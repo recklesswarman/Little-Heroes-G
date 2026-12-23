@@ -21,6 +21,7 @@ import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
 import { createReadinessHandler, createErrorMiddleware, registerProcessHandlers } from './server/serverHealth.js';
 import { logger, ignoreExpectedError, traceMiddleware } from './server/logger.js';
+import { runUpgradeWithTraceContext } from './server/traceContext.js';
 
 const lazyModule = (modulePath) => {
   let promise = null;
@@ -83,7 +84,7 @@ const streamTelemetryService = {
   handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
   handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
   stop: () => {
-    loadStreamTelemetryService()
+    return loadStreamTelemetryService()
       .then((mod) => {
         mod.streamTelemetryService.stop();
         return mod.streamTelemetryService.flush();
@@ -285,6 +286,7 @@ if (getPiRelayConfig()) {
   app.post('/api/local/stt', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalStt);
   app.post('/api/local/stt-fast', voiceLimiter, requirePiRelayAuth, rawAudio(RELAY_MAX_AUDIO_BYTES), relay.handleLocalSttFast);
   app.post('/api/local/story-audio', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudio);
+  app.post('/api/local/story-audio/batch', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioBatch);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, requirePiRelayAuth, relay.handleStoryAudioFile);
 } else {
   // Voice lab page (server/voiceLabService.js)
@@ -300,6 +302,7 @@ if (getPiRelayConfig()) {
   app.post('/api/local/stt', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleStt);
   app.post('/api/local/stt-fast', voiceLimiter, rawAudio(localAi.STT_MAX_BYTES), localAi.handleSttFast);
   app.post('/api/local/story-audio', voiceLimiter, storyAudio.handleRequest);
+  app.post('/api/local/story-audio/batch', voiceLimiter, storyAudio.handleBatchRequest);
   app.get('/api/local/story-audio/:id.wav', voiceLimiter, storyAudio.handleAudio);
 }
 
@@ -413,26 +416,46 @@ app.use(createErrorMiddleware({ logger }));
 
 const server = http.createServer(app);
 server.on('upgrade', (request, socket, head) => {
-  let pathname;
-  try {
-    pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
-  } catch {
-    return;
-  }
-  if (pathname !== '/api/gemini/live' && pathname !== '/live') return;
-  loadGeminiService()
-    .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head, { trustProxyHops }))
-    .catch((err) => {
-      logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', error: String(err?.message || err).slice(0, 300) });
+  runUpgradeWithTraceContext(request, () => {
+    let pathname;
+    try {
+      pathname = new URL(request.url, `http://${request.headers.host || 'localhost'}`).pathname;
+    } catch (urlErr) {
+      try {
+        logger.warn('WebSocket upgrade rejected (400 malformed_upgrade_url)', {
+          component: 'gemini_live_ws',
+          event: 'ws_upgrade_rejected',
+          status: 400,
+          reason: 'malformed_upgrade_url',
+          method: request?.method || 'GET',
+          error: String(urlErr?.message || urlErr).slice(0, 160)
+        });
+      } catch (logErr) {
+        ignoreExpectedError('best-effort upgrade rejection log must never block socket rejection', logErr);
+      }
+      try { socket.write('HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n'); } catch (writeErr) { ignoreExpectedError('upgrade socket may already be closed before the rejection is written', writeErr); }
       try { socket.destroy(); } catch (destroyErr) { ignoreExpectedError('upgrade socket may already be destroyed', destroyErr); }
-    });
+      return;
+    }
+    if (pathname !== '/api/gemini/live' && pathname !== '/live') return;
+    loadGeminiService()
+      .then((mod) => mod.handleGeminiLiveUpgrade(request, socket, head, { trustProxyHops }))
+      .catch((err) => {
+        try {
+          logger.warn('Gemini Live upgrade error', { event: 'gemini_live_upgrade_error', status: 503, error: String(err?.message || err).slice(0, 300) });
+        } catch (logErr) {
+          ignoreExpectedError('best-effort upgrade error log must never block socket destroy', logErr);
+        }
+        try { socket.destroy(); } catch (destroyErr) { ignoreExpectedError('upgrade socket may already be destroyed', destroyErr); }
+      });
+  });
 });
 
 registerProcessHandlers({
   server,
   onShutdown: () => {
     netGuardService.stop();
-    streamTelemetryService.stop();
+    return streamTelemetryService.stop();
   },
   logger
 });

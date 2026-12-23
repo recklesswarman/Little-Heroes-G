@@ -253,11 +253,16 @@ await check('geminiService handleGeminiLiveUpgrade logs structured 429 on rate-l
   });
   assert.ok(written.startsWith('HTTP/1.1 429 Too Many Requests'));
   assert.equal(destroyed, true);
-  assert.equal(logs.length, 1);
-  const parsed = JSON.parse(logs[0]);
-  assert.equal(parsed.event, 'rate_limit_exceeded');
-  assert.equal(parsed.route, 'live');
-  assert.equal(parsed.statusCode, 429);
+  const parsedLogs = logs.map((line) => JSON.parse(line));
+  const rateLimitLog = parsedLogs.find((e) => e.event === 'rate_limit_exceeded');
+  assert.ok(rateLimitLog, 'expected rate_limit_exceeded security log');
+  assert.equal(rateLimitLog.route, 'live');
+  assert.equal(rateLimitLog.statusCode, 429);
+  const upgradeRejectLog = parsedLogs.find((e) => e.event === 'ws_upgrade_rejected');
+  assert.ok(upgradeRejectLog, 'expected ws_upgrade_rejected structured log');
+  assert.equal(upgradeRejectLog.status, 429);
+  assert.equal(upgradeRejectLog.reason, 'rate_limited_uid');
+  assert.ok(upgradeRejectLog.traceId && upgradeRejectLog.requestId, 'ws_upgrade_rejected must include traceId and requestId');
 });
 
 await check('server.js wires createRateLimitHandler into staticRequestLimiter, streamTelemetryLimiter, rexLimiter, and voiceLimiter', async () => {
