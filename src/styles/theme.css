@@ -299,6 +299,10 @@
   scroll-margin-top: calc(5rem + var(--safe-area-top, env(safe-area-inset-top, 0px)));
 }
 
+@utility scroll-mt-sticky {
+  scroll-margin-top: var(--lh-sticky-top-offset, calc(5rem + var(--safe-area-top, env(safe-area-inset-top, 0px))));
+}
+
 @utility top-safe-2 {
   top: calc(0.5rem + var(--safe-area-top, env(safe-area-inset-top, 0px)));
 }

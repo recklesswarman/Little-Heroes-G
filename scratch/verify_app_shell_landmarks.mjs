@@ -61,7 +61,7 @@ await test('AppShell standard mode renders skip link first, single <main>, <head
   assert.ok(skipIdx > 0 && skipIdx < headerIdx, 'skip link must appear before <header>');
   assert.ok(headerIdx < mainIdx, '<header> must appear before <main>');
   assert.match(html, /<a\b[^>]*href="#main-content"[^>]*data-skip-link[^>]*>Skip to main content<\/a>/);
-  assert.match(html, /<main\b[^>]*class="[^"]*\bscroll-mt-20\b[^"]*"/i, 'standard shell <main> must include scroll-mt-20 for sticky header clearance');
+  assert.match(html, /<main\b[^>]*class="[^"]*\bscroll-mt-sticky\b[^"]*"/i, 'standard shell <main> must include scroll-mt-sticky for dynamic sticky header clearance');
   assert.ok(countTag(html, 'nav') >= 1, 'BottomNav preserves its <nav> landmark');
 });
 

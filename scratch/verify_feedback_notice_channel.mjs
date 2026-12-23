@@ -108,7 +108,9 @@ assert.equal(store.state.feedbackNotice.tone, 'error', 'Ledger refusal should ha
 const parentBannerHtml = renderFeedbackNoticeModal();
 assert.ok(parentBannerHtml.includes('id="feedback-notice-banner"'), 'parent_portal must render top status banner');
 assert.ok(!parentBannerHtml.includes('role="dialog"'), 'parent_portal banner must be non-blocking (not role="dialog")');
-assert.ok(parentBannerHtml.includes('role="alert"'), 'error banner in parent_portal should use role="alert"');
+assert.ok(!/\brole=/.test(parentBannerHtml), 'parent_portal banner must not mount an inline role (announced via persistent body live region)');
+assert.ok(!/\baria-live=/.test(parentBannerHtml), 'parent_portal banner must not mount an inline aria-live attribute');
+assert.ok(!/\bfixed\b/.test(parentBannerHtml), 'parent_portal banner must render in normal document flow (not position: fixed)');
 assert.ok(parentBannerHtml.includes('Not enough tokens on server'), 'parent_portal banner must display server refusal message');
 assert.ok(parentBannerHtml.includes('aria-label="Dismiss notice"'), 'parent_portal banner dismiss button must have accessible label');
 

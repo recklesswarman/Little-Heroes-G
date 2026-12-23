@@ -6,6 +6,7 @@ import { bootstrapCloudServices } from './services/cloudBootstrap.js';
 
 // Layout Components (always-visible shell only; modals & widgets load lazily via modalRegistry)
 import { renderAppShell, attachAppShellListeners, announceRouteChange, focusMainHeading, ensureRouteAnnouncer } from './components/AppShell.js';
+import { disconnectStickyTopOffsetObserver } from './utils/stickyChromeOffset.js';
 import {
   renderTopHeader,
   attachTopHeaderListeners,
@@ -348,10 +349,11 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     }
   };
 
-  // Stop any canvas-backed view's requestAnimationFrame loop from the
-  // previous render before tearing down/rebuilding app.innerHTML below --
-  // innerHTML alone removes the DOM node but not the running RAF loop.
+  // Stop any canvas-backed view's requestAnimationFrame loop and disconnect the
+  // sticky-header ResizeObserver from the previous render before tearing down /
+  // rebuilding app.innerHTML below.
   destroyActiveCanvas();
+  disconnectStickyTopOffsetObserver();
 
   const state = store.getState();
   const activeView = state.activeView;
@@ -754,11 +756,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false } = 
     headerHtml: isGuestPreview
       ? `${previewBannerHtml}${updateReadyPromptHtml}`
       : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`,
+    bannerHtml: isParentView ? feedbackNoticeHtml : '',
     navHtml: isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav()),
     modalsHtml: `
       ${previewSignUpSheetHtml}
       ${rewardModalHtml}
-      ${feedbackNoticeHtml}
+      ${isParentView ? '' : feedbackNoticeHtml}
       ${parentLockHtml}
       ${householdLinkHtml}
       ${petSelectionHtml}
