@@ -38,11 +38,44 @@ jobs:
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
       head_sha: ${{ steps.commit.outputs.head_sha }}
+      used_app_token: ${{ steps.commit.outputs.used_app_token }}
     steps:
+      # Mint a short-lived, repository-scoped GitHub App token for pushing bot/nightly-security-fix
+      # and opening/updating the PR so GitHub Actions schedules normal pull_request runs (allowing
+      # job-level branch guards to skip cleanly instead of recording zero-job failures on merge).
+      # Falls back to github.token with a warning when App secrets are unset or rotated.
+      - name: Check GitHub App credentials
+        id: app_creds
+        env:
+          APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID || secrets.BOT_APP_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::GitHub App secrets (BOT_APP_CLIENT_ID/BOT_APP_ID and BOT_APP_PRIVATE_KEY) are not configured; falling back to github.token."
+          fi
+
+      - name: Mint GitHub App token
+        id: app_token
+        if: steps.app_creds.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.BOT_APP_CLIENT_ID || secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          token: ${{ steps.app_token.outputs.token || github.token }}
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -80,12 +113,18 @@ jobs:
       - name: Commit and open / update the PR
         id: commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app_token.outputs.token || github.token }}
+          APP_CREDS_CONFIGURED: ${{ steps.app_creds.outputs.configured }}
+          USING_APP_TOKEN: ${{ steps.app_token.outputs.token != '' }}
         run: |
           set -euo pipefail
+          if [ "$APP_CREDS_CONFIGURED" = "true" ] && [ "$USING_APP_TOKEN" != "true" ]; then
+            echo "::warning::GitHub App token minting failed; falling back to github.token."
+          fi
           if git diff --quiet; then
             echo "Nothing to fix tonight."
             echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "used_app_token=$USING_APP_TOKEN" >> "$GITHUB_OUTPUT"
             exit 0
           fi
           git config user.name "github-actions[bot]"
@@ -101,8 +140,11 @@ jobs:
               --title "Nightly security fix: patch vulnerable dependencies" \
               --body-file "${RUNNER_TEMP}/report.md"
           fi
-          echo "changed=true" >> "$GITHUB_OUTPUT"
-          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo "changed=true"
+            echo "head_sha=$(git rev-parse HEAD)"
+            echo "used_app_token=$USING_APP_TOKEN"
+          } >> "$GITHUB_OUTPUT"
 
   ci:
     needs: remediate
@@ -153,6 +195,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+          USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
         run: |
           set -euo pipefail
           pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
@@ -176,6 +219,8 @@ jobs:
             done
             [ -n "$new_sha" ] || { echo "::error::Timed out waiting for $FIX_BRANCH head commit to update"; exit 1; }
             HEAD_SHA="$new_sha"
+            # update-branch ran with github.token, so treat this head commit as fallback-authenticated
+            USED_APP_TOKEN="false"
             gh workflow run ci.yml --ref "$FIX_BRANCH"
             id=""
             for _ in $(seq 1 30); do
@@ -189,13 +234,21 @@ jobs:
             timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
           fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
-          # Cancel any queued or in-progress pull_request runs for HEAD_SHA before merging.
+          # Cancel any non-completed pull_request runs for HEAD_SHA before merging.
+          # When falling back to github.token, unscheduled zero-job runs may remain outside
+          # standard active statuses and require the force-cancel endpoint.
           pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
-            -q '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | .id' || true)
+            -q '.workflow_runs[] | select(.status != "completed") | .id' || true)
           while IFS= read -r run_id; do
             [ -n "$run_id" ] || continue
-            echo "Cancelling pull_request run $run_id"
-            gh run cancel "$run_id" || true
+            if [ "${USED_APP_TOKEN:-false}" != "true" ]; then
+              echo "Force-cancelling fallback pull_request run $run_id"
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/force-cancel" >/dev/null 2>&1 \
+                || gh run cancel "$run_id" || true
+            else
+              echo "Cancelling pull_request run $run_id"
+              gh run cancel "$run_id" || true
+            fi
           done <<< "$pending_runs"
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
           # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).
