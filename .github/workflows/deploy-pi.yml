@@ -76,7 +76,8 @@ jobs:
 
   deploy:
     needs: preflight
-    if: github.repository == 'recklesswarman/Little-Heroes-G' && needs.preflight.outputs.runner_online == 'true'
+    if: github.repository == 'recklesswarman/Little-Heroes-G' && needs.preflight.outputs.runner_online == 'true' && github.ref == 'refs/heads/main'
+    environment: pi-production
     runs-on: [self-hosted, pi]
     timeout-minutes: 30
     env:
