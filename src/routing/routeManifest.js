@@ -192,6 +192,10 @@ export function resolveCanonicalView(viewOrAlias) {
   return entry ? entry.id : 'dashboard';
 }
 
+export function getViewTitle(viewOrAlias) {
+  return resolveRouteEntry(viewOrAlias)?.title || APP_TITLE_SUFFIX;
+}
+
 export function formatDocumentTitle(viewOrAlias) {
   const entry = resolveRouteEntry(viewOrAlias) || ROUTE_BY_ID.get('dashboard');
   return `${entry.title} - ${APP_TITLE_SUFFIX}`;
