@@ -39,9 +39,14 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      # `@dependabot rebase` comments posted with `GITHUB_TOKEN` authenticate as
+      # `github-actions[bot]`, which Dependabot rejects for lacking push access.
+      # Use `DEPENDABOT_REBASE_TOKEN` (falling back to `PR_AGENT_PUSH_TOKEN`) for
+      # comment creation and keep `GITHUB_TOKEN` for read-only repository queries.
       - name: Rebase stale or failing Dependabot PRs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEPENDABOT_REBASE_TOKEN: ${{ secrets.DEPENDABOT_REBASE_TOKEN || secrets.PR_AGENT_PUSH_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           MAIN_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
