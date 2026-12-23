@@ -293,8 +293,9 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(voice ? { texts, voice } : { texts })
-      }, STATUS_TIMEOUT_MS * 3, (r) => r.json(), fetchImpl, fetchOpts);
-      if (up.status === 404) {
+      }, STATUS_TIMEOUT_MS * 3, (r) => r.json().catch(() => null), fetchImpl, fetchOpts);
+      // A Pi that predates /batch answers the unknown POST with its app page (200, not JSON).
+      if (up.status === 404 || (up.ok && data === null)) {
         return res.status(404).json({ status: 'off', error: 'Batch endpoint unavailable' });
       }
       if (!up.ok && up.status !== 202) {

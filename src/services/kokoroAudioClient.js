@@ -343,7 +343,7 @@ export function createKokoroAudioClient({
     p.finish(false);
   }
 
-  function play(rawText, { voice: callVoice = '', configureAudio = null, onStart = null, onEnded = null, onStop = null, fetchImpl = globalThis.fetch, authImpl, householdCode } = {}) {
+  function play(rawText, { voice: callVoice = '', configureAudio = null, onStart = null, onEnded = null, onStop = null, onFail = null, fetchImpl = globalThis.fetch, authImpl, householdCode } = {}) {
     const item = ready(rawText, { voice: callVoice });
     if (!item || typeof Audio === 'undefined' || typeof fetchImpl !== 'function' || typeof URL?.createObjectURL !== 'function') return false;
     stop();
@@ -370,6 +370,14 @@ export function createKokoroAudioClient({
     };
     playing = me;
 
+    // The clip could not be fetched or played: let the caller use another voice instead.
+    const fail = () => {
+      if (done || playing !== me) return;
+      const useFallback = typeof onFail === 'function';
+      me.finish(!useFallback);
+      if (useFallback) onFail();
+    };
+
     (async () => {
       try {
         const authHeaders = await getVoiceAuthHeaders({ authImpl, householdCode });
@@ -384,7 +392,7 @@ export function createKokoroAudioClient({
           if (res.status === 401 || res.status === 403 || res.status === 404) {
             evictEntry(cacheKey(clean(rawText), resolveVoice(callVoice)));
           }
-          me.finish(true);
+          fail();
           return;
         }
         const blob = await res.blob();
@@ -395,17 +403,17 @@ export function createKokoroAudioClient({
         me.audio = audio;
         if (typeof configureAudio === 'function') configureAudio(audio, item);
         audio.addEventListener('ended', () => me.finish(true));
-        audio.addEventListener('error', () => me.finish(true));
+        audio.addEventListener('error', () => fail());
         const started = audio.play();
         if (started && typeof started.catch === 'function') {
           started.then(() => {
             if (!done && typeof onStart === 'function') onStart();
-          }).catch(() => me.finish(true));
+          }).catch(() => fail());
         } else if (!done && typeof onStart === 'function') {
           onStart();
         }
       } catch {
-        me.finish(true);
+        fail();
       }
     })();
 

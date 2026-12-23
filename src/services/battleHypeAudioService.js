@@ -177,9 +177,9 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
  * global sound is muted or its clip is not ready, so the caller can handle
  * muted captions or fall back to the browser voice instead.
  */
-export function playHypeAudio(rawText, { onStart = null, onEnded = null } = {}) {
+export function playHypeAudio(rawText, { onStart = null, onEnded = null, onFail = null } = {}) {
   if (Sound?.isMuted?.()) return false;
-  return client.play(rawText, { onStart, onEnded });
+  return client.play(rawText, { onStart, onEnded, onFail });
 }
 
 /** For tests. */

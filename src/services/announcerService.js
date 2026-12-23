@@ -267,7 +267,12 @@ export function speakHype(trigger, nowMs = Date.now()) {
   clearSilentHypeEndTimer();
   const playedKokoro = playHypeAudio(line, {
     onStart: () => dispatchHypeEvent('battle-hype-start', { line, muted: false }),
-    onEnded: () => dispatchHypeEvent('battle-hype-end', { line, muted: false })
+    onEnded: () => dispatchHypeEvent('battle-hype-end', { line, muted: false }),
+    // Offline or the clip is gone (remembered clips survive reloads): use the browser voice.
+    onFail: () => {
+      if (speechAvailable) speakWithBrowserVoice(line);
+      else emitSilentHypeCaption(line, false);
+    }
   });
   if (!playedKokoro) {
     if (speechAvailable) {

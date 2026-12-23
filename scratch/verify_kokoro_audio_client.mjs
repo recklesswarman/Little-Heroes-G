@@ -378,6 +378,30 @@ await test('prepareBatch falls back cleanly to single-item prepare() on HTTP 404
   assert.equal(client.ready('Boom!')?.id, '2'.repeat(24));
 });
 
+await test('a remembered clip that cannot be fetched hands over to onFail', async () => {
+  const { createKokoroAudioClient } = await import('../src/services/kokoroAudioClient.js');
+  const client = createKokoroAudioClient({ voice: 'am_adam' });
+  await client.prepare('Pow!', {
+    fetchImpl: async () => ({ ok: true, status: 200, headers: { get: () => 'application/json' }, json: async () => ({ status: 'ready', id: '3'.repeat(24) }) })
+  });
+  const previousAudio = globalThis.Audio;
+  globalThis.Audio = previousAudio || class {};
+  try {
+    let ended = 0;
+    await new Promise((resolve) => {
+      const played = client.play('Pow!', {
+        onEnded: () => { ended += 1; },
+        onFail: resolve,
+        fetchImpl: async () => { throw new TypeError('offline'); }
+      });
+      assert.equal(played, true);
+    });
+    assert.equal(ended, 0);
+  } finally {
+    globalThis.Audio = previousAudio;
+  }
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} Kokoro audio client check(s) failed`);
   process.exit(1);

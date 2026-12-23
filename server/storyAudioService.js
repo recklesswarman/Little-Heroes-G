@@ -28,6 +28,8 @@ import { getClientIp, logSecurityEvent, shouldLogSecurityEvent } from './securit
 export const STORY_AUDIO_MAX_CHARS = 6000;
 export const STORY_AUDIO_BATCH_MAX_ITEMS = 40;
 export const STORY_AUDIO_BATCH_MAX_ITEM_CHARS = 240;
+// Most batch (prewarm) clips waiting at once, so repeated batches can't pile unbounded work on the Pi.
+export const STORY_AUDIO_BATCH_MAX_QUEUED = 120;
 const RENDER_TIMEOUT_MS = 6 * 60 * 1000; // a long chapter on a Pi 4 takes a minute or two
 const FAILED_RETRY_MS = 10 * 60 * 1000;
 const KEEP_FILES = 300;
@@ -96,7 +98,7 @@ export function createStoryAudioService({
 
   function getStatus() {
     const currentTime = now();
-    const oldestQueuedMs = queue.length > 0 ? Math.max(0, currentTime - queue[0].enqueuedAt) : 0;
+    const oldestQueuedMs = queue.reduce((oldest, job) => Math.max(oldest, currentTime - job.enqueuedAt), 0);
     let recentRenderMs = null;
     if (recentRenderLatencies.length > 0) {
       let sum = 0;
@@ -264,7 +266,9 @@ export function createStoryAudioService({
     if (failedAt && now() - failedAt < FAILED_RETRY_MS) return { status: 'failed', id };
     failed.delete(id);
     pending.add(id);
-    queue.push({ id, text, voice, enqueuedAt: now() });
+    // A single request (a bedtime chapter someone is waiting for) goes ahead of batch prewarm clips.
+    const firstBatch = queue.findIndex((job) => job.batch);
+    queue.splice(firstBatch === -1 ? queue.length : firstBatch, 0, { id, text, voice, enqueuedAt: now() });
     log.info('Story audio enqueued', {
       event: 'story_audio_enqueued',
       audioId: id,
@@ -320,6 +324,7 @@ export function createStoryAudioService({
 
     const items = [];
     let enqueuedCount = 0;
+    let queuedBatch = queue.filter((job) => job.batch).length;
     let hasRendering = false;
     let hasReady = false;
     let hasFailed = false;
@@ -343,9 +348,16 @@ export function createStoryAudioService({
         items.push({ text, status: 'failed', id });
         continue;
       }
+      // Queue full: still 'rendering', so the client asks again and it is queued once there is room.
+      if (queuedBatch >= STORY_AUDIO_BATCH_MAX_QUEUED) {
+        hasRendering = true;
+        items.push({ text, status: 'rendering', id });
+        continue;
+      }
       failed.delete(id);
       pending.add(id);
-      queue.push({ id, text, voice, enqueuedAt });
+      queue.push({ id, text, voice, enqueuedAt, batch: true });
+      queuedBatch += 1;
       enqueuedCount += 1;
       hasRendering = true;
       items.push({ text, status: 'rendering', id });
