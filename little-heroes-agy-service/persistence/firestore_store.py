@@ -571,11 +571,11 @@ def _write_state_memory_payload(
     exists: bool,
     bounded_entries: dict[str, dict[str, Any]],
     txn: Any = None,
+    mark_migrated: bool = True,
 ) -> None:
-    payload = {
-        "rexMemory": bounded_entries,
-        "memorySchemaVersion": REX_MEMORY_SCHEMA_VERSION,
-    }
+    payload: dict[str, Any] = {"rexMemory": bounded_entries}
+    if mark_migrated:
+        payload["memorySchemaVersion"] = REX_MEMORY_SCHEMA_VERSION
     if txn is not None:
         if exists:
             txn.update(state_ref, payload)
@@ -826,7 +826,11 @@ def save_rex_fact(
             entries.pop(key, None)
             entries[key] = {"value": value, "updatedAt": datetime.now(timezone.utc)}
             bounded = _bound_memory_entries(entries, max_facts)
-            _write_state_memory_payload(state_ref, exists, bounded, txn=txn)
+            # Only the legacy backfill may mark the doc migrated: marking it here,
+            # before legacy rexMemory facts are merged in, would hide them for good.
+            _write_state_memory_payload(
+                state_ref, exists, bounded, txn=txn, mark_migrated=False
+            )
 
         if _supports_transactions(db):
             transaction = db.transaction()

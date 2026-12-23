@@ -634,6 +634,7 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
                     load_rex_memory("hero_7", None, uid="uid_solo"),
                     {"bedtime": "8pm"},
                 )
+                firestore_store._wait_for_pending_backfills()
 
         hh_state = fake_db.store.get("households/hh_42/heroes/hero_7/rexAgent/state")
         self.assertIsNotNone(hh_state)
@@ -660,6 +661,27 @@ class TestFirestoreStoreThreadSafetyAndContracts(unittest.TestCase):
             solo_state.get("rexMemory", {}).get("bedtime", {}).get("value"),
             "8pm",
         )
+
+    def test_save_before_backfill_does_not_hide_legacy_memory(self):
+        fake_db = _FakeFirestoreClient()
+        fake_db.store["households/hh_42/heroes/hero_9/rexMemory/child_name"] = {
+            "value": "Maya"
+        }
+        with mock.patch.object(
+            firestore_store, "_get_firestore_client", return_value=fake_db
+        ):
+            save_rex_fact("hero_9", "hh_42", "favorite_dino", "T-Rex")
+            self.assertEqual(
+                load_rex_memory("hero_9", "hh_42"),
+                {"child_name": "Maya", "favorite_dino": "T-Rex"},
+            )
+            firestore_store._wait_for_pending_backfills()
+
+        state = fake_db.store["households/hh_42/heroes/hero_9/rexAgent/state"]
+        self.assertEqual(
+            state["memorySchemaVersion"], firestore_store.REX_MEMORY_SCHEMA_VERSION
+        )
+        self.assertEqual(set(state["rexMemory"]), {"child_name", "favorite_dino"})
 
     def test_load_rex_memory_bounds_100_facts_and_preserves_child_name(self):
         from datetime import datetime, timedelta, timezone

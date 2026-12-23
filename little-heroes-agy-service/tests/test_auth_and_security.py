@@ -618,6 +618,10 @@ class AgyAuthAndSecurityTests(unittest.TestCase):
             )
 
             state_key = ("users", "uid_alice", "heroes", "hero_1", "rexAgent", "state")
+            # A save alone never marks the doc migrated; the first load's backfill does.
+            self.assertNotIn("memorySchemaVersion", self.db.store[state_key])
+            firestore_store.load_rex_memory("hero_1", None, uid="uid_alice")
+            firestore_store._wait_for_pending_backfills()
             self.assertIn(state_key, self.db.store)
             state_doc = self.db.store[state_key]
             self.assertEqual(state_doc.get("conversationId"), "conv-alice")
