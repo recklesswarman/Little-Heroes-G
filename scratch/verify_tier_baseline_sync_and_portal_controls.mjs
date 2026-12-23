@@ -355,11 +355,18 @@ test('Parent Portal Settings renders active domain tiers when Auto-Adaptive is o
   assert.ok(htmlOn.includes('General: Easy'), 'Shows General: Easy');
   assert.ok(htmlOn.includes('Reset adaptive tiers'), 'Shows Reset adaptive tiers button');
 
-  // Click the reset button via ParentPortalView listener wiring
+  // Click the reset button via ParentPortalView listener wiring (two-tap confirmation)
   document.body.setMockHtml(htmlOn);
   attachParentPortalListeners();
   const resetBtn = document.querySelector('.kid-reset-adaptive-tiers-btn');
   assert.ok(resetBtn, 'Reset button found in DOM');
+  resetBtn.click();
+  assert.equal(resetBtn.dataset.confirmArmed, '1', 'First tap arms adaptive tier reset confirmation');
+  assert.equal(
+    store.getHeroGameProgress('kid_sync_1').tiers.math,
+    'hard',
+    'First tap does not clear persisted domain tiers'
+  );
   resetBtn.click();
 
   const afterReset = store.getHeroGameProgress('kid_sync_1');

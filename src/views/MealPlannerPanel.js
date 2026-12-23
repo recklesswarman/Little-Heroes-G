@@ -15,6 +15,7 @@ import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuSe
 import { renderIcon } from '../utils/icon.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 let weekOffset = 0;
 const RETRY_MS = 5 * 60 * 1000;
@@ -46,13 +47,15 @@ function renderExtras(extras) {
 
 function renderMeal(type, meal) {
   const fam = meal.family.map((e) => `
-    <div class="flex items-center gap-2 bg-secondary/10 border border-secondary/30 rounded-xl px-2 py-1" data-meal-entry="${escapeHtml(e.id)}">
+    <div class="flex flex-wrap items-center gap-2 bg-secondary/10 border border-secondary/30 rounded-xl px-2 py-1" data-meal-entry="${escapeHtml(e.id)}">
       <span>${escapeHtml(e.emoji)}</span>
-      <span class="flex-1 text-sm font-bold">${escapeHtml(e.title)}${e.replacesSchool ? ' <span class="text-[10px] font-black uppercase text-secondary">instead of school</span>' : ''}${e.source && e.source !== 'app' ? ` <span class="text-[10px] text-on-surface-variant">from ${escapeHtml(e.source)}</span>` : ''}
+      <span class="flex-1 min-w-0 text-sm font-bold">${escapeHtml(e.title)}${e.replacesSchool ? ' <span class="text-[10px] font-black uppercase text-secondary">instead of school</span>' : ''}${e.source && e.source !== 'app' ? ` <span class="text-[10px] text-on-surface-variant">from ${escapeHtml(e.source)}</span>` : ''}
         ${e.notes ? `<span class="block text-[11px] font-medium text-on-surface-variant">${escapeHtml(e.notes)}</span>` : ''}
         ${e.recipeUrl ? `<a class="block text-[11px] text-secondary underline" href="${escapeHtml(e.recipeUrl)}" target="_blank" rel="noopener noreferrer">Recipe</a>` : ''}</span>
-      <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="w-9 h-9 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
-        ${renderIcon('delete', { className: 'text-base' })}</button>
+      <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+        <button type="button" data-meal-delete="${escapeHtml(e.id)}" class="min-w-[44px] min-h-[44px] px-2 rounded-full hover:bg-error/15 text-error flex items-center justify-center" aria-label="Remove ${escapeHtml(e.title)}">
+          ${renderIcon('delete', { className: 'text-base' })}</button>
+      </div>
     </div>`).join('');
   const school = meal.school?.main?.length
     ? `<div class="text-sm"><span class="text-[10px] font-black uppercase text-on-surface-variant">School:</span> ${meal.school.main.map((m) => `${escapeHtml(m.emoji)} ${escapeHtml(m.name)}`).join(' <span class="text-on-surface-variant">or</span> ')}</div>${renderExtras(meal.school.extras)}`
@@ -246,10 +249,18 @@ export function bindMealPlannerTab(root = document) {
     }
   });
 
-  root.querySelectorAll('[data-meal-delete]').forEach((btn) => btn.addEventListener('click', () => {
-    store.deleteMealEntry(btn.getAttribute('data-meal-delete'));
-    refresh();
-  }));
+  root.querySelectorAll('[data-meal-delete]').forEach((btn) => {
+    const id = btn.getAttribute('data-meal-delete');
+    attachTwoTapConfirm(btn, () => {
+      store.deleteMealEntry(id);
+      refresh();
+    }, {
+      armedHtml: '<span>Confirm</span>',
+      armedTitle: 'Tap again to remove meal',
+      armedAriaLabel: 'Confirm remove meal',
+      armedClass: ARMED_DELETE_PILL_CLASS
+    });
+  });
 
   const bindToggle = (id, key) => q(id)?.addEventListener('change', (e) => {
     store.updateMealSettings({ [key]: Boolean(e.target.checked) });

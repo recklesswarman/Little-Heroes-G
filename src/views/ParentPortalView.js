@@ -11,7 +11,6 @@ import {
   announceStatus,
   buildLabelInName
 } from '../utils/ariaControls.js';
-import { attachTwoTapConfirm } from '../utils/twoTapConfirm.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { setFridgeMode } from '../services/fridgeModeService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
@@ -28,6 +27,7 @@ import {
   renderAsyncErrorBanner,
   createRetryableCache
 } from '../utils/parentPortalAsyncHelpers.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import {
   registerPasskey,
   removePasskey,
@@ -1918,10 +1918,12 @@ export function renderParentPortalView() {
                           ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
                           : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
                   </button>
-                  <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                    ${renderIcon('mop', { className: 'text-sm' })}
-                    <span>Remove Test Kids</span>
-                  </button>
+                  <div class="inline-flex flex-wrap items-center gap-1.5">
+                    <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                      ${renderIcon('mop', { className: 'text-sm' })}
+                      <span>Remove Test Kids</span>
+                    </button>
+                  </div>
                   <div class="inline-flex items-center gap-1.5">
                     <button id="admin-signout-household-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
                       ${renderIcon('logout', { className: 'text-sm' })}
@@ -2173,7 +2175,7 @@ export function renderParentPortalView() {
                 label: 'Task / Routine Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2',
-                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary" />`
+                controlHtml: `<input id="new-task-title" type="text" placeholder="e.g. Put Away Laundry & Clothes" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-primary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-task-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
               })}
 
               ${renderFormField({
@@ -2324,8 +2326,8 @@ export function renderParentPortalView() {
 
                   return `
                   <div class="admin-task-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-task-card-id="${escapeHtml(t.id)}">
-                    <div class="flex items-start justify-between gap-3">
-                      <div class="flex items-start gap-3.5 min-w-0">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-[180px] flex-1">
                         <div class="flex items-center justify-center w-12 h-12 rounded-xl bg-slate-800 text-emerald-400 border border-slate-700/50 shadow-inner shrink-0">
                           ${renderIcon(t.icon || 'star', { className: 'text-2xl select-none', filled: true })}
                         </div>
@@ -2336,7 +2338,9 @@ export function renderParentPortalView() {
                         </div>
                       </div>
 
-                      ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
+                      <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+                        ${renderIconButton({ icon: 'delete', label: `Delete task: ${t.title || t.id}`, className: 'admin-delete-task-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-task-id': t.id, 'data-delete-task-zone': t.zone || 'Task Forest' }, iconClass: 'text-lg' })}
+                      </div>
                     </div>
 
                     <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
@@ -2441,7 +2445,7 @@ export function renderParentPortalView() {
                 id: 'new-reward-title',
                 label: 'Reward Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-reward-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
               })}
 
               ${renderFormField({
@@ -2487,7 +2491,7 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-reward-btn" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
+            <button id="admin-create-reward-btn" type="button" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
               + Publish to Hero Shop
             </button>
           </div>
@@ -2500,19 +2504,21 @@ export function renderParentPortalView() {
               ${realLifeRewards
                 .map((r) => {
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex items-center justify-between card-shadow">
-                    <div class="flex items-center gap-3.5">
-                      <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest">
+                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3 card-shadow">
+                    <div class="flex items-center gap-3.5 min-w-[180px] flex-1">
+                      <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest shrink-0">
                         ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                       </div>
-                      <div class="flex flex-col">
+                      <div class="flex flex-col min-w-0">
                         <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
                         <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(r.desc)}</span>
                         <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
                       </div>
                     </div>
 
-                    ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+                      ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    </div>
                   </div>
                 `;
                 })
@@ -4363,8 +4369,14 @@ export function attachParentPortalListeners() {
 
   const approveAllBtn = document.getElementById('admin-approve-all-btn');
   if (approveAllBtn) {
-    approveAllBtn.addEventListener('click', () => {
+    attachTwoTapConfirm(approveAllBtn, () => {
       store.approveAllPendingRequests();
+    }, {
+      armedLabel: () => {
+        const count = (store.getState().pendingApprovals || []).length;
+        return count > 0 ? `Tap again to approve all (${count})` : 'Tap again to approve all';
+      },
+      armedClass: 'bg-primary-container text-on-primary-container border-primary'
     });
   }
 
@@ -4799,9 +4811,18 @@ export function attachParentPortalListeners() {
 
   // TASKS TAB - Create Task
   const createTaskBtn = document.getElementById('admin-create-task-btn');
+  const newTaskTitleInput = document.getElementById('new-task-title');
+  const newTaskTitleError = document.getElementById('new-task-title-error');
+  if (newTaskTitleInput && newTaskTitleError) {
+    newTaskTitleInput.addEventListener('input', () => {
+      setFieldError(newTaskTitleInput, newTaskTitleError, '');
+    });
+  }
   if (createTaskBtn) {
     createTaskBtn.addEventListener('click', () => {
-      const title = document.getElementById('new-task-title')?.value;
+      const titleInput = document.getElementById('new-task-title');
+      const titleError = document.getElementById('new-task-title-error');
+      const title = titleInput?.value;
       const zone = document.getElementById('new-task-zone')?.value;
       const time = document.getElementById('new-task-time')?.value;
       const tokens = document.getElementById('new-task-tokens')?.value;
@@ -4810,21 +4831,26 @@ export function attachParentPortalListeners() {
       const icon = document.getElementById('new-task-icon')?.value;
       const schoolDaysOnly = document.getElementById('new-task-school-days')?.checked === true;
 
-      if (title && title.trim()) {
-        const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
-        newTaskHeroIds = [];
-        store.addNewTask({
-          title: title.trim(),
-          zone: zone || 'Task Forest',
-          timeWindow: time || 'Daily',
-          coins: tokens || 25,
-          points: points || 10,
-          desc: desc || '',
-          icon: icon || 'checklist',
-          schoolDaysOnly,
-          heroIds: selectedHeroIds
-        });
+      if (!title || !title.trim()) {
+        setFieldError(titleInput, titleError, 'Type a task title first.');
+        titleInput?.focus?.();
+        return;
       }
+
+      setFieldError(titleInput, titleError, '');
+      const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
+      newTaskHeroIds = [];
+      store.addNewTask({
+        title: title.trim(),
+        zone: zone || 'Task Forest',
+        timeWindow: time || 'Daily',
+        coins: tokens || 25,
+        points: points || 10,
+        desc: desc || '',
+        icon: icon || 'checklist',
+        schoolDaysOnly,
+        heroIds: selectedHeroIds
+      });
     });
   }
 
@@ -4862,10 +4888,32 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.admin-delete-task-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-delete-task-id');
-      const zone = btn.getAttribute('data-delete-task-zone');
+    const id = btn.getAttribute('data-delete-task-id');
+    const zone = btn.getAttribute('data-delete-task-zone');
+    const getPendingCount = () => {
+      const list = store.getState().pendingApprovals;
+      return Array.isArray(list) ? list.filter((r) => r && r.taskId === id).length : 0;
+    };
+    const buildLabel = () => {
+      const count = getPendingCount();
+      return count > 0 ? `Confirm delete (${count} pending)` : 'Confirm';
+    };
+    attachTwoTapConfirm(btn, () => {
       store.deleteTask(id, zone);
+    }, {
+      armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
+      armedTitle: () => {
+        const count = getPendingCount();
+        return count > 0 ? `Tap again to delete (${count} pending)` : 'Tap again to delete';
+      },
+      armedAriaLabel: () => buildLabel(),
+      armedAnnouncement: () => {
+        const count = getPendingCount();
+        return count > 0
+          ? `Delete armed (${count} pending child ${count === 1 ? 'request' : 'requests'} will also be removed). Activate again to confirm, or press Cancel or Escape.`
+          : 'Action armed. Activate again to confirm, or press Cancel or Escape.';
+      },
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
 
@@ -5018,30 +5066,66 @@ export function attachParentPortalListeners() {
 
   // REWARDS TAB - Create Real-Life Reward
   const createRewardBtn = document.getElementById('admin-create-reward-btn');
+  const newRewardTitleInput = document.getElementById('new-reward-title');
+  const newRewardTitleError = document.getElementById('new-reward-title-error');
+  if (newRewardTitleInput && newRewardTitleError) {
+    newRewardTitleInput.addEventListener('input', () => {
+      setFieldError(newRewardTitleInput, newRewardTitleError, '');
+    });
+  }
   if (createRewardBtn) {
     createRewardBtn.addEventListener('click', () => {
-      const title = document.getElementById('new-reward-title')?.value;
+      const titleInput = document.getElementById('new-reward-title');
+      const titleError = document.getElementById('new-reward-title-error');
+      const title = titleInput?.value;
       const cost = document.getElementById('new-reward-cost')?.value;
       const category = document.getElementById('new-reward-category')?.value;
       const desc = document.getElementById('new-reward-desc')?.value;
       const icon = document.getElementById('new-reward-icon')?.value;
 
-      if (title && title.trim()) {
-        store.addNewRealLifeReward({
-          title: title.trim(),
-          costPoints: cost || 50,
-          category: category || 'Experience',
-          desc: desc || '',
-          icon: icon || 'card_giftcard'
-        });
+      if (!title || !title.trim()) {
+        setFieldError(titleInput, titleError, 'Type a reward title first.');
+        titleInput?.focus?.();
+        return;
       }
+
+      setFieldError(titleInput, titleError, '');
+      store.addNewRealLifeReward({
+        title: title.trim(),
+        costPoints: cost || 50,
+        category: category || 'Experience',
+        desc: desc || '',
+        icon: icon || 'card_giftcard'
+      });
     });
   }
 
   document.querySelectorAll('.admin-delete-reward-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-delete-reward-id');
+    const id = btn.getAttribute('data-delete-reward-id');
+    const getPendingCount = () => {
+      const list = store.getState().pendingApprovals;
+      return Array.isArray(list) ? list.filter((r) => r && r.rewardId === id).length : 0;
+    };
+    const buildLabel = () => {
+      const count = getPendingCount();
+      return count > 0 ? `Confirm delete (${count} pending)` : 'Confirm';
+    };
+    attachTwoTapConfirm(btn, () => {
       store.deleteRealLifeReward(id);
+    }, {
+      armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
+      armedTitle: () => {
+        const count = getPendingCount();
+        return count > 0 ? `Tap again to delete (${count} pending)` : 'Tap again to delete';
+      },
+      armedAriaLabel: () => buildLabel(),
+      armedAnnouncement: () => {
+        const count = getPendingCount();
+        return count > 0
+          ? `Delete armed (${count} pending child ${count === 1 ? 'request' : 'requests'} will also be removed). Activate again to confirm, or press Cancel or Escape.`
+          : 'Action armed. Activate again to confirm, or press Cancel or Escape.';
+      },
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
 
@@ -5741,9 +5825,12 @@ export function attachParentPortalListeners() {
   // REMOVE TEST KIDS
   const removeTestDataBtn = document.getElementById('admin-remove-test-data-btn');
   if (removeTestDataBtn) {
-    removeTestDataBtn.addEventListener('click', () => {
+    attachTwoTapConfirm(removeTestDataBtn, () => {
       store.removeTestKids();
       store.notify();
+    }, {
+      armedLabel: 'Tap again to remove',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
     });
   }
 
@@ -5806,11 +5893,14 @@ export function attachParentPortalListeners() {
 
   // KID RESET ADAPTIVE TIERS (Settings Tab)
   document.querySelectorAll('.kid-reset-adaptive-tiers-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const kidId = btn.getAttribute('data-kid-id');
+    const kidId = btn.getAttribute('data-kid-id');
+    attachTwoTapConfirm(btn, () => {
       if (kidId) {
         store.resetHeroAdaptiveTiers(kidId);
       }
+    }, {
+      armedLabel: 'Tap again to reset',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
     });
   });
 

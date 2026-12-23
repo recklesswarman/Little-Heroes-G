@@ -9,6 +9,7 @@ import { netGuardRequest } from '../services/netGuardClient.js';
 import { formatTime, REASON_TEXT, MAX_TABLETS, DEFAULT_MORNING } from '../../shared/netGuard.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 const STALE_MS = 30 * 1000;
 const statusCache = createRetryableCache({ staleMs: STALE_MS, retryMs: STALE_MS });
@@ -62,7 +63,7 @@ function tabletRow(t, nowMs) {
           ${t.online ? btn('off', 'wifi_off', 'Turn off now') : btn('on', 'wifi', 'Turn on now')}
           ${btn('extend', 'more_time', '+15 min')}
           ${t.reason === 'parent-on' || t.reason === 'parent-off' || t.reason === 'extra-time' ? btn('auto', 'schedule', 'Back to schedule') : ''}
-          <button data-netguard-remove="${escapeHtml(t.id)}" class="text-red-300 font-headline text-[11px] font-black px-2 py-2 rounded-xl min-h-[40px]" title="Stop managing this tablet">Remove</button>
+          <button type="button" data-netguard-remove="${escapeHtml(t.id)}" class="text-red-300 font-headline text-[11px] font-black px-2 py-2 rounded-xl min-h-[44px]" title="Stop managing this tablet">Remove</button>
         </div>
       </div>
       <label class="text-[11px] font-bold text-on-surface-variant flex items-center gap-2">
@@ -310,9 +311,13 @@ export function bindTabletInternetCard() {
     });
   });
   card.querySelectorAll('[data-netguard-remove]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-netguard-remove');
+    const id = btn.getAttribute('data-netguard-remove');
+    attachTwoTapConfirm(btn, () => {
       run('save', { settings: currentSettings(), tablets: currentTablets().filter((t) => t.id !== id) }, { message: 'Tablet removed.' });
+    }, {
+      armedLabel: 'Confirm remove',
+      armedTitle: 'Tap again to remove tablet',
+      armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
   document.getElementById('netguard-save-btn')?.addEventListener('click', () => {
