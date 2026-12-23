@@ -155,7 +155,7 @@ check('main.js replaces TopHeader with PreviewBanner and BottomNav with PreviewB
     'main.js swaps headerHtml based on isGuestPreview'
   );
   assert.ok(
-    mainSrc.includes("navHtml: isGuestPreview ? renderPreviewBottomNav() : (isParentView ? '' : renderBottomNav())"),
+    /navHtml\s*[:=]\s*isGuestPreview \? renderPreviewBottomNav\(\) : \(isParentView \? '' : renderBottomNav\(\)\)/.test(mainSrc),
     'main.js swaps navHtml based on isGuestPreview'
   );
 });

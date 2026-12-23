@@ -198,7 +198,7 @@ assert(endHandlers.length === 0, `No animationend/transitionend handler can stal
 
 console.log('\n--- 8. main.js wiring ---');
 const mainSrc = fs.readFileSync('src/main.js', 'utf8');
-assert(/applyCalmMotionClass\(\);[\s\S]*watchOsReducedMotion\(\(\) => store\.notify\(\)\)/.test(mainSrc), 'main.js applies the class on boot and follows OS changes');
+assert(/applyCalmMotionClass\(\);[\s\S]*watchOsReducedMotion\(\(\) => store\.notify\([^)]*\)\)/.test(mainSrc), 'main.js applies the class on boot and follows OS changes');
 assert(/!prefersReducedMotion\(\)/.test(mainSrc), 'View transitions use the shared per-device check');
 assert(!/selectedHero\?\.reducedMotion/.test(mainSrc), 'No per-hero motion flag');
 

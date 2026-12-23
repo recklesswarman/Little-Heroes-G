@@ -24,6 +24,7 @@ import {
   fetchHousehold,
   fetchHouseholdWithAdmin,
   encodeFields,
+  normalizeFieldMask,
   normalizeTaskLogsSince,
   startOfLocalDayMs
 } from '../server/householdReader.js';
@@ -49,17 +50,50 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const NOW = Date.parse('2026-11-23T15:00:00.000Z'); // Mon Nov 23, 2026 10:00 AM EST
 const CODE = 'SCOPED01';
 
+function projectFieldMask(doc, fieldMask) {
+  if (!Array.isArray(fieldMask) || fieldMask.length === 0) return { ...doc };
+  const out = {};
+  for (const fieldPath of fieldMask) {
+    const parts = fieldPath.split('.');
+    let src = doc;
+    let found = true;
+    for (const part of parts) {
+      if (src && typeof src === 'object' && Object.prototype.hasOwnProperty.call(src, part)) {
+        src = src[part];
+      } else {
+        found = false;
+        break;
+      }
+    }
+    if (!found) continue;
+    let dst = out;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const part = parts[i];
+      if (!dst[part] || typeof dst[part] !== 'object' || Array.isArray(dst[part])) {
+        dst[part] = {};
+      }
+      dst = dst[part];
+    }
+    dst[parts[parts.length - 1]] = src;
+  }
+  return out;
+}
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 /**
  * In-memory Admin Firestore mock that records every document read, subcollection access,
- * and where() query clause so we can assert exact Firestore read volume and query shapes.
+ * fieldMask projection, payload byte size, and where() query clause.
  */
-function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = {} } = {}) {
+function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = {}, delayMs = 0 } = {}) {
   const stats = {
     rootReads: 0,
     walletSummaryReads: 0,
     subcollectionCalls: {},
     subcollectionDocReads: {},
     whereQueries: [],
+    fieldMasks: [],
+    rootPayloadBytes: 0,
     totalDocReads: 0
   };
 
@@ -69,6 +103,8 @@ function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = 
     stats.subcollectionCalls = {};
     stats.subcollectionDocReads = {};
     stats.whereQueries = [];
+    stats.fieldMasks = [];
+    stats.rootPayloadBytes = 0;
     stats.totalDocReads = 0;
   };
 
@@ -90,6 +126,7 @@ function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = 
       return makeCollectionRef(name, [...filters, { field, op, value }]);
     },
     async get() {
+      if (delayMs > 0) await wait(delayMs);
       stats.subcollectionCalls[name] = (stats.subcollectionCalls[name] || 0) + 1;
       for (const f of filters) stats.whereQueries.push({ collection: name, ...f });
       let docs = subcollections[name] || [];
@@ -108,17 +145,35 @@ function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = 
     }
   });
 
+  const readRootDoc = async (docId, fieldMask = null) => {
+    if (delayMs > 0) await wait(delayMs);
+    stats.rootReads += 1;
+    stats.totalDocReads += 1;
+    stats.fieldMasks.push(fieldMask ? [...fieldMask] : null);
+    if (!rootDoc || docId !== CODE) return { exists: false, data: () => undefined };
+    const projected = projectFieldMask(rootDoc, fieldMask);
+    stats.rootPayloadBytes += Buffer.byteLength(JSON.stringify(projected), 'utf8');
+    return { exists: true, data: () => projected };
+  };
+
   const adminDb = {
+    async getAll(...refsOrOptions) {
+      let readOpts = null;
+      const last = refsOrOptions[refsOrOptions.length - 1];
+      const refs = last && typeof last === 'object' && !('__docId' in last)
+        ? ((readOpts = last), refsOrOptions.slice(0, -1))
+        : refsOrOptions;
+      const fieldMask = Array.isArray(readOpts?.fieldMask) ? readOpts.fieldMask : null;
+      return Promise.all(refs.map((ref) => readRootDoc(ref.__docId, fieldMask)));
+    },
     collection(colName) {
       assert.equal(colName, 'households');
       return {
         doc(docId) {
           return {
+            __docId: docId,
             async get() {
-              stats.rootReads += 1;
-              stats.totalDocReads += 1;
-              if (!rootDoc || docId !== CODE) return { exists: false, data: () => undefined };
-              return { exists: true, data: () => ({ ...rootDoc }) };
+              return readRootDoc(docId, null);
             },
             collection(subName) {
               if (subName === 'public') {
@@ -127,6 +182,7 @@ function createTrackedAdminDb({ rootDoc, walletSummary = null, subcollections = 
                     assert.equal(pubId, 'walletSummary');
                     return {
                       async get() {
+                        if (delayMs > 0) await wait(delayMs);
                         stats.walletSummaryReads += 1;
                         stats.totalDocReads += 1;
                         if (!walletSummary) return { exists: false, data: () => undefined };
@@ -491,8 +547,21 @@ await test('regression guard: all four callers must pass minimal read scopes and
   await meals.getPlan({ query: { from: '2026-11-23', days: '3' } }, mockRes());
   assert.equal(calls.at(-1).opts.includeWalletSummary, false);
   assert.deepEqual(calls.at(-1).opts.subcollections, []);
+  assert.deepEqual(calls.at(-1).opts.fieldMask, ['mealPlan', 'stateSnapshot.mealPlan']);
 
   // calendar-prep.mjs (both runCalendarPrep and runCalendarCheck)
+  const expectedCalendarPrepMask = [
+    'ledgerMode',
+    'heroes',
+    'heroesMap',
+    'deletedHeroIds',
+    'mealPlan',
+    'stateSnapshot.ledgerMode',
+    'stateSnapshot.heroes',
+    'stateSnapshot.heroesMap',
+    'stateSnapshot.deletedHeroIds',
+    'stateSnapshot.mealPlan'
+  ];
   await runCalendarPrep({
     env: { HOUSEHOLD_CODES: CODE },
     dryRun: true,
@@ -502,6 +571,7 @@ await test('regression guard: all four callers must pass minimal read scopes and
   });
   assert.equal(calls.at(-1).opts.includeWalletSummary, false);
   assert.deepEqual(calls.at(-1).opts.subcollections, []);
+  assert.deepEqual(calls.at(-1).opts.fieldMask, expectedCalendarPrepMask);
 
   await runCalendarCheck({
     env: { HOUSEHOLD_CODES: CODE, GOOGLE_CALENDAR_ICS_URL: 'https://calendar.example/basic.ics' },
@@ -512,6 +582,7 @@ await test('regression guard: all four callers must pass minimal read scopes and
   });
   assert.equal(calls.at(-1).opts.includeWalletSummary, false);
   assert.deepEqual(calls.at(-1).opts.subcollections, []);
+  assert.deepEqual(calls.at(-1).opts.fieldMask, expectedCalendarPrepMask);
 
   // fridgeService
   const fridge = createFridgeHandler({
@@ -644,6 +715,166 @@ await test('ledger-created household (no kids on the doc): Admin reader takes na
   assert.equal(state.heroes[0].name, 'Nova', 'name from heroes/{heroId}, not the hero id');
   assert.equal(state.heroes[0].title, 'Explorer');
   assert.equal(state.heroes[0].coins, 7, 'balances still from walletSummary');
+});
+
+await test('fieldMask normalization, Admin getAll projection, auto-ledgerMode, fallback without getAll, and REST mask.fieldPaths', async () => {
+  assert.deepEqual(normalizeFieldMask(undefined), []);
+  assert.deepEqual(normalizeFieldMask(null), []);
+  assert.deepEqual(normalizeFieldMask([]), []);
+  assert.deepEqual(normalizeFieldMask([' mealPlan ', 'stateSnapshot.mealPlan', 'mealPlan']), ['mealPlan', 'stateSnapshot.mealPlan']);
+  assert.throws(() => normalizeFieldMask('mealPlan'), /Invalid fieldMask/);
+  assert.throws(() => normalizeFieldMask(['bad path']), /Invalid fieldMask path/);
+  assert.throws(() => normalizeFieldMask(['..bad']), /Invalid fieldMask path/);
+
+  // Admin getAll receives effective fieldMask and auto-appends ledgerMode when includeWalletSummary is true
+  const seeded = buildSeededHousehold({ historicalLogCount: 5, storyCount: 2 });
+  const { adminDb, stats, reset } = createTrackedAdminDb(seeded);
+  const maskedWithWallet = await fetchHouseholdWithAdmin(adminDb, CODE, {
+    includeWalletSummary: true,
+    subcollections: [],
+    fieldMask: ['heroesMap', 'stateSnapshot.mealPlan']
+  });
+  assert.deepEqual(stats.fieldMasks, [['heroesMap', 'stateSnapshot.mealPlan', 'ledgerMode']]);
+  assert.equal(stats.walletSummaryReads, 1, 'auto-appended ledgerMode enables authoritative walletSummary read');
+  assert.equal(maskedWithWallet.heroes.find((h) => h.id === 'hero_a').coins, 420);
+  assert.equal(maskedWithWallet.parentSettings, undefined, 'unrequested fields omitted by fieldMask');
+
+  // Admin fallback when mock adminDb omits getAll
+  reset();
+  const noGetAllDb = { collection: adminDb.collection.bind(adminDb) };
+  const fallbackState = await fetchHouseholdWithAdmin(noGetAllDb, CODE, {
+    includeWalletSummary: false,
+    subcollections: [],
+    fieldMask: ['mealPlan', 'stateSnapshot.mealPlan']
+  });
+  assert.deepEqual(stats.fieldMasks, [null], 'falls back to hRef.get() when adminDb.getAll is unavailable');
+  assert.ok(fallbackState.mealPlan, 'fallback still returns mealPlan');
+
+  // Ledger-native household (no root heroes) still loads heroes/{heroId} with calendar-prep fieldMask
+  const ledgerOnly = createTrackedAdminDb({
+    rootDoc: {
+      syncCode: CODE,
+      ledgerMode: 'authoritative',
+      stateSnapshot: { mealPlan: seeded.rootDoc.stateSnapshot.mealPlan }
+    },
+    subcollections: {
+      heroes: [{ id: 'hero_1', name: 'Nova', role: 'Explorer' }]
+    }
+  });
+  const calEnv = { HOUSEHOLD_CODES: CODE, GOOGLE_CALENDAR_ICS_URL: 'https://calendar.example/basic.ics' };
+  const logs = [];
+  await runCalendarCheck({
+    env: calEnv,
+    fetchHouseholdImpl: (code, opts) => fetchHouseholdWithAdmin(ledgerOnly.adminDb, code, opts),
+    fetchImpl: async () => ({ ok: true, text: async () => 'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR' }),
+    log: (line) => logs.push(line),
+    now: () => NOW
+  });
+  assert.equal(ledgerOnly.stats.subcollectionCalls.heroes, 1, 'calendar-prep loads heroes/{heroId} in authoritative mode');
+  assert.ok(logs.some((l) => l.includes('Nova')), 'calendar-prep names kids from heroes/{heroId}');
+
+  // REST mask.fieldPaths query parameters (and auto-appended ledgerMode when includeWalletSummary is true)
+  const restUrls = [];
+  const restFakeFetch = async (rawUrl) => {
+    restUrls.push(rawUrl);
+    const parsed = new URL(rawUrl);
+    if (parsed.pathname.endsWith('/public/walletSummary')) {
+      return {
+        ok: true,
+        json: async () => ({ fields: encodeFields({ heroes: { hero_a: { coins: 777, points: 50, level: 4 } } }) })
+      };
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        fields: encodeFields({
+          ledgerMode: 'authoritative',
+          heroes: [{ id: 'hero_a', name: 'Nova', coins: 10 }],
+          stateSnapshot: { mealPlan: { settings: { showSchoolMenu: true } } }
+        })
+      })
+    };
+  };
+
+  await fetchHousehold(CODE, {
+    fetchImpl: restFakeFetch,
+    config: { projectId: 'test', apiKey: 'test-key', databaseId: '(default)' },
+    includeWalletSummary: false,
+    fieldMask: ['mealPlan', 'stateSnapshot.mealPlan']
+  });
+  assert.equal(restUrls.length, 1);
+  const parsedNoWallet = new URL(restUrls[0]);
+  assert.equal(parsedNoWallet.searchParams.get('key'), 'test-key');
+  assert.deepEqual(parsedNoWallet.searchParams.getAll('mask.fieldPaths'), ['mealPlan', 'stateSnapshot.mealPlan']);
+
+  restUrls.length = 0;
+  const restWithWallet = await fetchHousehold(CODE, {
+    fetchImpl: restFakeFetch,
+    config: { projectId: 'test', apiKey: '', databaseId: '(default)' },
+    includeWalletSummary: true,
+    fieldMask: ['heroes']
+  });
+  assert.equal(restUrls.length, 2);
+  const parsedRoot = new URL(restUrls[0]);
+  const parsedWallet = new URL(restUrls[1]);
+  assert.deepEqual(parsedRoot.searchParams.getAll('mask.fieldPaths'), ['heroes', 'ledgerMode']);
+  assert.deepEqual(parsedWallet.searchParams.getAll('mask.fieldPaths'), [], 'walletSummary request has no root fieldMask');
+  assert.equal(restWithWallet.heroes[0].coins, 777);
+});
+
+await test('before-and-after verification: fieldMask cuts serialized payload bytes and parallel subcollections halve RTT', async () => {
+  const seeded = buildSeededHousehold({ historicalLogCount: 5, storyCount: 2 });
+  // Simulate realistic large fields on the root household document (legacy arrays, logs, stories, settings)
+  seeded.rootDoc.taskForest = Array.from({ length: 40 }, (_, i) => ({ id: `task_${i}`, title: `Chore ${i}`, description: 'Detailed chore instructions for the family board'.repeat(3) }));
+  seeded.rootDoc.habitIslands = Array.from({ length: 20 }, (_, i) => ({ id: `habit_${i}`, title: `Habit ${i}`, notes: 'Daily streak metadata and milestone rewards'.repeat(3) }));
+  seeded.rootDoc.bedtimeStoryLibrary = Array.from({ length: 25 }, (_, i) => ({ id: `story_${i}`, title: `Story ${i}`, body: 'Once upon a time in the glowing forest '.repeat(12) }));
+  seeded.rootDoc.movementSessionHistory = Array.from({ length: 60 }, (_, i) => ({ heroId: 'hero_a', durationMinutes: 15, timestamp: NOW - i * DAY_MS, notes: 'Family stretch workout' }));
+
+  const { adminDb, stats, reset } = createTrackedAdminDb(seeded);
+  const fullFetch = (code, opts) => fetchHouseholdWithAdmin(adminDb, code, { ...opts, fieldMask: undefined });
+  const maskedFetch = (code, opts) => fetchHouseholdWithAdmin(adminDb, code, opts);
+
+  const mealsEnv = { HOUSEHOLD_CODES: CODE, MEALS_API_TOKEN: 't'.repeat(32) };
+  const piEnv = { HOUSEHOLD_CODES: CODE, REPORT_TIME_ZONE: 'America/New_York' };
+
+  // 1. mealsService payload bytes before vs after fieldMask
+  reset();
+  const mealsBefore = createMealsHandlers({ env: mealsEnv, fetchHouseholdImpl: fullFetch, schoolMenu: schoolMenuStub, now: () => NOW });
+  await mealsBefore.getPlan({ query: { from: '2026-11-23', days: '5' } }, mockRes());
+  const mealsBytesBefore = stats.rootPayloadBytes;
+
+  reset();
+  const mealsAfter = createMealsHandlers({ env: mealsEnv, fetchHouseholdImpl: maskedFetch, schoolMenu: schoolMenuStub, now: () => NOW });
+  await mealsAfter.getPlan({ query: { from: '2026-11-23', days: '5' } }, mockRes());
+  const mealsBytesAfter = stats.rootPayloadBytes;
+  const mealsPct = ((mealsBytesBefore - mealsBytesAfter) / mealsBytesBefore) * 100;
+
+  // 2. calendar-prep.mjs payload bytes before vs after fieldMask
+  reset();
+  await runCalendarPrep({ env: piEnv, dryRun: true, fetchHouseholdImpl: fullFetch, schoolMenu: schoolMenuStub, now: () => NOW });
+  const calBytesBefore = stats.rootPayloadBytes;
+
+  reset();
+  await runCalendarPrep({ env: piEnv, dryRun: true, fetchHouseholdImpl: maskedFetch, schoolMenu: schoolMenuStub, now: () => NOW });
+  const calBytesAfter = stats.rootPayloadBytes;
+  const calPct = ((calBytesBefore - calBytesAfter) / calBytesBefore) * 100;
+
+  // 3. Simulated RTT (40ms per Firestore call): parallel subcollections complete in 1 RTT vs 2 RTT sequential baseline
+  const RTT_MS = 200; // wide hop so timer jitter on a busy runner cannot flip the comparison
+  const rttDb = createTrackedAdminDb({ ...seeded, delayMs: RTT_MS }).adminDb;
+  const tParallel = performance.now();
+  await fetchHouseholdWithAdmin(rttDb, CODE, { includeWalletSummary: false, subcollections: ['tasks', 'habits', 'task_logs'] });
+  const parallelMs = performance.now() - tParallel;
+  const sequentialBaselineMs = RTT_MS * 2;
+
+  console.log('\n  📊 Field Mask & Parallel Subcollection Verification:');
+  console.log(`     - mealsService root payload: ${mealsBytesBefore} B -> ${mealsBytesAfter} B (-${mealsPct.toFixed(1)}%)`);
+  console.log(`     - calendar-prep root payload: ${calBytesBefore} B -> ${calBytesAfter} B (-${calPct.toFixed(1)}%)`);
+  console.log(`     - parallel subcollection RTT (${RTT_MS}ms hop): ${parallelMs.toFixed(1)}ms vs ~${sequentialBaselineMs}ms sequential baseline\n`);
+
+  assert.ok(mealsPct > 90, `expected >90% payload reduction for mealsService, got ${mealsPct.toFixed(1)}%`);
+  assert.ok(calPct > 90, `expected >90% payload reduction for calendar-prep, got ${calPct.toFixed(1)}%`);
+  assert.ok(parallelMs < sequentialBaselineMs - 50, `expected 1-RTT parallel read < ${sequentialBaselineMs - 50}ms, got ${parallelMs.toFixed(1)}ms`);
 });
 
 if (failures) {
