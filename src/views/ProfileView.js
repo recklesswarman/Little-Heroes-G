@@ -78,20 +78,41 @@ function formatDifficultyBadge(difficulty, variant = 'full') {
   return variant === 'short' ? 'Medium' : 'Medium (5-6)';
 }
 
-function renderHeroDesigner(hero) {
-  if (!designer.open) return '';
-  if (!avatarMaker) {
-    // Shown for the moment it takes to download the avatar maker; the screen redraws when it arrives.
-    // After a failed download it waits for the panel to be opened again (no retry on every redraw).
-    if (!designer.loadFailed) loadAvatarMaker().then(() => store.notify()).catch(() => { designer.loadFailed = true; store.notify(); });
-    return `
+function renderHeroDesignerStatus() {
+  return `
       <section class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow" data-hero-designer data-hero-designer-loading>
         <p class="font-black text-sm text-on-surface-variant">${designer.loadFailed ? 'Could not load the hero designer. Check the connection and try again.' : '🎨 Getting the hero designer ready…'}</p>
       </section>`;
+}
+
+function renderHeroDesigner(hero) {
+  if (!designer.open) return '';
+  const style = designer.style || hero.avatarDesign?.style || 'adventurer';
+  if (!avatarMaker) {
+    // Shown for the moment it takes to download the avatar maker and active style; the screen redraws when ready.
+    // After a failed download it waits for the panel to be opened again (no retry on every redraw).
+    if (!designer.loadFailed) {
+      loadAvatarMaker()
+        .then((m) => m.loadAvatarStyle(style))
+        .then(() => store.notify())
+        .catch(() => { designer.loadFailed = true; store.notify(); });
+    }
+    return renderHeroDesignerStatus();
+  }
+  if (!avatarMaker.isAvatarStyleLoaded(style)) {
+    if (!designer.loadFailed) {
+      avatarMaker.loadAvatarStyle(style)
+        .then(() => store.notify())
+        .catch(() => {
+          const activeStyle = designer.style || store.getState().selectedHero?.avatarDesign?.style || 'adventurer';
+          if (activeStyle === style) designer.loadFailed = true;
+          store.notify();
+        });
+    }
+    return renderHeroDesignerStatus();
   }
   designer.loadFailed = false;
   const { AVATAR_STYLES, avatarChoices } = avatarMaker;
-  const style = designer.style || hero.avatarDesign?.style || 'adventurer';
   const choices = avatarChoices(hero.name || 'hero', style, designer.roll);
   const credit = AVATAR_STYLES.find((s) => s.id === style)?.credit || '';
   return `
@@ -649,6 +670,7 @@ export function attachProfileListeners() {
   document.querySelectorAll('[data-designer-style]').forEach((btn) => btn.addEventListener('click', () => {
     Sound.click();
     designer.style = btn.getAttribute('data-designer-style');
+    designer.loadFailed = false;
     store.notify();
   }));
 
@@ -661,7 +683,7 @@ export function attachProfileListeners() {
   document.querySelectorAll('[data-designer-pick]').forEach((btn) => btn.addEventListener('click', () => {
     const hero = store.getState().selectedHero;
     const design = { style: btn.getAttribute('data-style'), seed: btn.getAttribute('data-seed'), background: btn.getAttribute('data-bg') };
-    if (!avatarMaker) return; // the faces are only on screen once the maker has loaded
+    if (!avatarMaker || !avatarMaker.isAvatarStyleLoaded(design.style)) return; // the faces are only on screen once the maker and style have loaded
     uploadError = '';
     store.editHero(hero.id, { avatar: safeImageUrl(avatarMaker.heroAvatarDataUrl(design), KID_AVATARS[0].url), avatarDesign: design });
     Sound.fanfare();
