@@ -55,7 +55,12 @@ import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
-import { DEFAULT_HQ_THEME_ID, createDefaultHeroHQ } from '../data/heroHQDefaults.js';
+import {
+  DEFAULT_HQ_THEME_ID,
+  resolveDefaultHQThemeId,
+  createDefaultHeroHQ,
+  computeHeroHQProgressionStats
+} from '../data/heroHQDefaults.js';
 import { speakCompanion } from '../services/voiceFacade.js';
 import {
   isExistingActiveHousehold,
@@ -544,7 +549,8 @@ const updateMealSettings = (plan, patch) =>
   getCatalog('mealPlan')?.updateMealSettings?.(plan, patch) || { plan: normalizeMealPlan(plan), settings: normalizeMealPlan(plan).settings };
 const getHQTheme = (id) => getCatalog('heroHQ')?.getHQTheme?.(id) || null;
 const getFurnitureItem = (id) => getCatalog('heroHQ')?.getFurnitureItem?.(id) || null;
-const getTrophiesForDisplay = (state) => getCatalog('heroHQ')?.getTrophiesForDisplay?.(state) || [];
+const getTrophiesForDisplay = (state, progressionStats = null) =>
+  getCatalog('heroHQ')?.getTrophiesForDisplay?.(state, progressionStats) || [];
 const calculateActiveGearBuffs = (equipped) => getCatalog('petGearStudio')?.calculateActiveGearBuffs?.(equipped) || { xpMultiplier: 1, coinMultiplier: 1, sparkMultiplier: 1, cleaningPower: 1, shieldPower: 1, buffs: [] };
 const formatStatBonusName = (type) => getCatalog('petGearStudio')?.formatStatBonusName?.(type) || String(type || 'Power');
 const normalizeGearSlot = (slot) => getCatalog('petGearStudio')?.normalizeGearSlot?.(slot) || String(slot || 'hat').toLowerCase();
@@ -779,9 +785,9 @@ function createDefaultHeroWorldMapProgress() {
   };
 }
 
-function createDefaultHeroHQRecord() {
+function createDefaultHeroHQRecord(hero = null) {
   return {
-    themeId: 'dino_treehouse',
+    themeId: resolveDefaultHQThemeId(hero),
     isNightMode: false,
     equippedFurniture: { ...DEFAULT_HERO_HQ_EQUIPPED_FURNITURE },
     unlockedFurnitureIds: [...DEFAULT_HERO_HQ_UNLOCKED_FURNITURE],
@@ -2543,8 +2549,8 @@ class Store {
     };
   }
 
-  _normalizeHeroHQRecord(raw, legacyHQ = null, fallbackFeatured = null, authoritativeHq = null) {
-    const def = createDefaultHeroHQRecord();
+  _normalizeHeroHQRecord(raw, legacyHQ = null, fallbackFeatured = null, authoritativeHq = null, hero = null) {
+    const def = createDefaultHeroHQRecord(hero);
     const hasRaw = Boolean(raw && typeof raw === 'object' && !Array.isArray(raw));
     const hasAuth = Boolean(authoritativeHq && typeof authoritativeHq === 'object' && !Array.isArray(authoritativeHq));
     const src = hasRaw
@@ -2614,7 +2620,8 @@ class Store {
       hero.heroHQ,
       legacyState?.heroHQ || null,
       hero.featuredTrophyIds,
-      hero.hq || null
+      hero.hq || null,
+      hero
     );
     if (!hadHeroHQ && !legacyState && householdState?.heroHQ) {
       const owned = this._legacyFurnitureOwnedBy(hero.id, householdState.heroHQ);
@@ -3115,7 +3122,9 @@ class Store {
       heroHQ: this._normalizeHeroHQRecord(
         sHero.heroHQ || (idx !== -1 ? this.state.heroes[idx].heroHQ : null),
         null,
-        sHero.featuredTrophyIds || (idx !== -1 ? this.state.heroes[idx].featuredTrophyIds : null)
+        sHero.featuredTrophyIds || (idx !== -1 ? this.state.heroes[idx].featuredTrophyIds : null),
+        null,
+        sHero || (idx !== -1 ? this.state.heroes[idx] : null)
       ),
       activeExpeditions: cloneJourneyValue(
         Array.isArray(sHero.activeExpeditions)
@@ -6185,7 +6194,10 @@ class Store {
     if (!this.state.recentlyUnlocked) this.state.recentlyUnlocked = [];
     const alreadyInRecent = this.state.recentlyUnlocked.some((r) => r === trophyRelic || r?.id === trophyRelic);
     if (!alreadyInRecent) {
-      const displayTrophy = getTrophiesForDisplay({ ...this.state, selectedHero: currentHero }).find((t) => t.id === trophyRelic);
+      const displayTrophy = getTrophiesForDisplay(
+        { ...this.state, selectedHero: currentHero },
+        this.getHeroHQProgressionStats(currentHero?.id)
+      ).find((t) => t.id === trophyRelic);
       const trophyTitle = displayTrophy?.title || `${boss.name} Trophy`;
       this.state.recentlyUnlocked.unshift({
         id: trophyRelic,
@@ -10559,7 +10571,7 @@ class Store {
       this.state.selectedHero.flawlessZonesBest = Number(hero.flawlessZonesBest) || 0;
       // Restore incoming hero's per-hero journey records
       this.state.selectedHero.worldMapProgress = this._normalizeHeroWorldMapProgress(hero.worldMapProgress);
-      this.state.selectedHero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds);
+      this.state.selectedHero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds, null, hero);
       this.state.selectedHero.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
       this.state.selectedHero.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
       this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
@@ -12890,8 +12902,8 @@ class Store {
               (cloudH.heroHQ && typeof cloudH.heroHQ === 'object') ||
               (cloudH.hq && typeof cloudH.hq === 'object')
             );
-            const l = this._normalizeHeroHQRecord(localH?.heroHQ, null, localH?.featuredTrophyIds, localH?.hq);
-            const c = this._normalizeHeroHQRecord(cloudH.heroHQ, null, cloudH.featuredTrophyIds, cloudH.hq);
+            const l = this._normalizeHeroHQRecord(localH?.heroHQ, null, localH?.featuredTrophyIds, localH?.hq, localH);
+            const c = this._normalizeHeroHQRecord(cloudH.heroHQ, null, cloudH.featuredTrophyIds, cloudH.hq, cloudH);
             const preferLocal = preferLocalRewards || !hasCloudHQ;
             const mergedHQ = {
               themeId: preferLocal ? (l.themeId || c.themeId) : (c.themeId || l.themeId),
@@ -13166,8 +13178,8 @@ class Store {
       }
       if (cloudData.heroHQ && typeof cloudData.heroHQ === 'object' && !cloudHero0?.heroHQ && !cloudHero0?.hq) {
         migratedLegacyFlat = true;
-        const migratedHQ = this._normalizeHeroHQRecord(null, cloudData.heroHQ, primaryHero.featuredTrophyIds);
-        const curHQ = this._normalizeHeroHQRecord(primaryHero.heroHQ, null, primaryHero.featuredTrophyIds);
+        const migratedHQ = this._normalizeHeroHQRecord(null, cloudData.heroHQ, primaryHero.featuredTrophyIds, null, primaryHero);
+        const curHQ = this._normalizeHeroHQRecord(primaryHero.heroHQ, null, primaryHero.featuredTrophyIds, null, primaryHero);
         primaryHero.heroHQ = {
           themeId: curHQ.themeId !== 'dino_treehouse' ? curHQ.themeId : migratedHQ.themeId,
           isNightMode: curHQ.isNightMode || migratedHQ.isNightMode,
@@ -14054,19 +14066,25 @@ class Store {
     this.saveState();
   }
 
+  getHeroHQProgressionStats(heroId = null) {
+    const targetHeroId = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || null;
+    const movementStats = this.getMovementStats(targetHeroId);
+    return computeHeroHQProgressionStats(this.state, targetHeroId, { movementStats });
+  }
+
   checkHQMilestoneUnlocks() {
     const hero = this.getSelectedHero();
     this._ensureHeroJourneyFields(hero);
     const unlocked = new Set(hero.heroHQ.unlockedFurnitureIds || []);
     const newlyUnlocked = [];
 
-    const brushStreak = this.state.brushStreak || hero?.streak || 0;
-    const choreCount = (this.state.choresCompletedCount || 0) + (this.state.taskCompletionLogs?.length || 0);
-    const danceCount = this.getMovementStats(hero?.id).totalSessions || 0;
-    const expCount = hero.expeditionHistory?.length || 0;
-    const bossDefeatCount = (this.state.dentalBattleHistory?.length || 0) + (this.state.hygieneBattle?.bossesDefeated?.length || 0);
-    const learningStars = this.state.learningGames?.totalStars || 0;
-    const masteryMap = hero.gameMasteryMap || {};
+    const stats = this.getHeroHQProgressionStats(hero?.id);
+    const brushStreak = stats.brushStreak;
+    const choreCount = stats.choreCount;
+    const danceCount = stats.movementSessions;
+    const expCount = stats.expeditionCount;
+    const bossDefeatCount = stats.bossDefeatCount;
+    const learningStars = stats.learningStars;
 
     _getFurnitureItems().forEach(item => {
       if (unlocked.has(item.id)) return;
@@ -14108,7 +14126,7 @@ class Store {
           qualifies = expCount >= 2;
           break;
         case 'pet_level_5':
-          qualifies = (hero?.level || 1) >= 5;
+          qualifies = stats.heroLevel >= 5;
           break;
         case 'learning_streak_3':
           qualifies = learningStars >= 3;
@@ -14117,10 +14135,10 @@ class Store {
           qualifies = learningStars >= 5;
           break;
         case 'learning_math_1':
-          qualifies = Boolean(this.state.learningGames?.mathPassed || masteryMap?.math);
+          qualifies = stats.hasMathMastery;
           break;
         case 'learning_science_1':
-          qualifies = Boolean(this.state.learningGames?.sciencePassed || masteryMap?.science);
+          qualifies = stats.hasScienceMastery;
           break;
         case 'boss_defeat_1':
           qualifies = bossDefeatCount >= 1;
@@ -14129,7 +14147,7 @@ class Store {
           qualifies = bossDefeatCount >= 3;
           break;
         case 'boss_cavity_king':
-          qualifies = Boolean(this.state.dentalBadges?.includes('cavity_crusher') || this.state.hygieneBattle?.sugarfangDefeated);
+          qualifies = stats.hasDefeatedCavityKing;
           break;
         default:
           break;
@@ -16662,10 +16680,10 @@ class Store {
     const hero = matchedHero ||
       (!heroId ? (this.state.selectedHero || this.state.heroes?.[0] || null) : null);
     if (hero && (!hero.heroHQ || typeof hero.heroHQ !== 'object')) {
-      hero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds);
+      hero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds, null, hero);
     }
-    const defaultHQ = createDefaultHeroHQ();
-    const base = hero?.heroHQ ? cloneJourneyValue(hero.heroHQ) : createDefaultHeroHQRecord();
+    const defaultHQ = createDefaultHeroHQ(hero);
+    const base = hero?.heroHQ ? cloneJourneyValue(hero.heroHQ) : createDefaultHeroHQRecord(hero);
     if (isLegacyLedger()) {
       return {
         ...defaultHQ,
