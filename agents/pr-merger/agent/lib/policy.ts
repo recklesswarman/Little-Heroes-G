@@ -53,6 +53,8 @@ export function classifyBranch(input: {
   openPrBranches: Set<string>;
   mergedPrByBranch: Map<string, number>;
   closedUnmergedPrByBranch: Map<string, number>;
+  openPrBySha?: Map<string, number>;
+  mergedPrBySha?: Map<string, number>;
   isAncestorOfMain?: boolean;
 }): BranchClassification {
   if (PROTECTED_BRANCHES.has(input.name)) {
@@ -75,6 +77,18 @@ export function classifyBranch(input: {
     };
   }
 
+  const openPrForSha = input.openPrBySha?.get(input.sha);
+  if (openPrForSha !== undefined) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "open_pr",
+      safeToAutoDelete: false,
+      reason: `Tip commit matches open PR #${openPrForSha} (handled by pr-merger)`,
+      associatedPrNumber: openPrForSha,
+    };
+  }
+
   const mergedPr = input.mergedPrByBranch.get(input.name);
   if (mergedPr !== undefined) {
     return {
@@ -84,6 +98,18 @@ export function classifyBranch(input: {
       safeToAutoDelete: true,
       reason: `Leftover branch from merged PR #${mergedPr}`,
       associatedPrNumber: mergedPr,
+    };
+  }
+
+  const mergedPrForSha = input.mergedPrBySha?.get(input.sha);
+  if (mergedPrForSha !== undefined) {
+    return {
+      name: input.name,
+      sha: input.sha,
+      category: "merged_leftover",
+      safeToAutoDelete: true,
+      reason: `Tip commit already merged via PR #${mergedPrForSha}`,
+      associatedPrNumber: mergedPrForSha,
     };
   }
 
