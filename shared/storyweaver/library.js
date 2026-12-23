@@ -116,15 +116,16 @@ export function normalizePictureBookLibrary(raw, hero = null, options = null) {
 }
 
 /** Merge local and cloud hero picture-book library state on cloud sync. */
-export function mergePictureBookLibrary(localRaw, cloudRaw, hero = null) {
+export function mergePictureBookLibrary(localRaw, cloudRaw) {
   const hasLocal = Boolean(localRaw && typeof localRaw === 'object');
   const hasCloud = Boolean(cloudRaw && typeof cloudRaw === 'object');
-  if (!hasLocal && !hasCloud) return normalizePictureBookLibrary(undefined, hero);
-  if (!hasCloud) return normalizePictureBookLibrary(localRaw, hero);
-  if (!hasLocal) return normalizePictureBookLibrary(cloudRaw, hero);
+  // Stored form only: synthesizing a default level here would persist it on every
+  // cloud merge and pin the adaptive reading tier.
+  if (!hasCloud) return normalizeStoredPictureBookLibrary(localRaw);
+  if (!hasLocal) return normalizeStoredPictureBookLibrary(cloudRaw);
 
-  const local = normalizePictureBookLibrary(localRaw, hero);
-  const cloud = normalizePictureBookLibrary(cloudRaw, hero);
+  const local = normalizeStoredPictureBookLibrary(localRaw);
+  const cloud = normalizeStoredPictureBookLibrary(cloudRaw);
 
   // Merge recentlyOpened by slug keeping the latest openedAt timestamp.
   const recentBySlug = new Map();
@@ -138,10 +139,21 @@ export function mergePictureBookLibrary(localRaw, cloudRaw, hero = null) {
     .sort((a, b) => b.openedAt - a.openedAt)
     .slice(0, PICTURE_BOOK_RECENT_MAX);
 
-  return {
-    preferredLevel: cloud.preferredLevel,
-    readAlongOnly: cloud.readAlongOnly,
-    savedSlugs: [...cloud.savedSlugs],
-    recentlyOpened
-  };
+  const merged = { savedSlugs: [...cloud.savedSlugs], recentlyOpened };
+  const preferredLevel = cloud.preferredLevel ?? local.preferredLevel;
+  const readAlongOnly = cloud.readAlongOnly ?? local.readAlongOnly;
+  if (preferredLevel !== undefined) merged.preferredLevel = preferredLevel;
+  if (readAlongOnly !== undefined) merged.readAlongOnly = readAlongOnly;
+  return merged;
+}
+
+/** Copy the reader's manual filter choices from `source` onto `target`, leaving unset ones unset. */
+export function withStoredBookPrefs(target, source) {
+  const out = { ...target };
+  const stored = normalizeStoredPictureBookLibrary(source);
+  for (const key of ['preferredLevel', 'readAlongOnly']) {
+    if (stored[key] !== undefined) out[key] = stored[key];
+    else delete out[key];
+  }
+  return out;
 }

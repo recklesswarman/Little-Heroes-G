@@ -147,7 +147,8 @@ import {
   normalizePictureBookLibrary,
   normalizeStoredPictureBookLibrary,
   normalizeRecentPictureBook,
-  mergePictureBookLibrary
+  mergePictureBookLibrary,
+  withStoredBookPrefs
 } from '../../shared/storyweaver/library.js';
 import {
   HERO_PROFILE_STAMPED_FIELD_SET,
@@ -12851,8 +12852,7 @@ class Store {
         };
         let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
         if (localTierWins && localH.pictureBookLibrary) {
-          const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
-          mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+          mergedPictureBookLibrary = withStoredBookPrefs(mergedPictureBookLibrary, localH.pictureBookLibrary);
         }
         return {
           ...defaultState.selectedHero,

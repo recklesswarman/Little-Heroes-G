@@ -390,3 +390,13 @@ await test('empty-state Reset filters restores adaptive defaults, clears interes
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
 if (failed > 0) process.exit(1);
+
+// Cloud merge must not synthesize level/read-along defaults (that would pin the adaptive tier).
+{
+  const { mergePictureBookLibrary } = await import('../shared/storyweaver/library.js');
+  const untouched = mergePictureBookLibrary({ savedSlugs: [] }, { savedSlugs: [] }, { gameDifficulty: 'easy' });
+  if ('preferredLevel' in untouched || 'readAlongOnly' in untouched) throw new Error('merge synthesized book preferences');
+  const kept = mergePictureBookLibrary({ preferredLevel: '3', readAlongOnly: false }, { savedSlugs: [] });
+  if (kept.preferredLevel !== '3' || kept.readAlongOnly !== false) throw new Error('merge dropped a local manual choice');
+  console.log('PASS: picture book merge keeps unset preferences unset');
+}
