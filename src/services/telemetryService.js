@@ -91,7 +91,7 @@ function pruneRateAndDedupe(now) {
 }
 
 function makeSignature(payload) {
-  return [payload.component, payload.op || '', payload.errorName, payload.kind, (payload.frames || [])[0] || ''].join('|');
+  return [payload.component, payload.op || '', payload.errorName, payload.kind, payload.errorCode || '', (payload.frames || [])[0] || ''].join('|');
 }
 
 function isOffline() {
