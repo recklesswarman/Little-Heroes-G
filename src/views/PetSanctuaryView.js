@@ -1497,3 +1497,29 @@ export function abandonPetSanctuaryExpeditionIfRunning() {
     expeditionInterval = null;
   }
 }
+
+export const subscribedSlices = Object.freeze(['pet_sanctuary', 'pets']);
+
+export function mount(root, { setMainContent } = {}) {
+  if (typeof setMainContent === 'function') {
+    setMainContent(renderPetSanctuaryView());
+  } else if (root) {
+    root.innerHTML = renderPetSanctuaryView();
+  }
+  attachPetSanctuaryListeners();
+}
+
+export function update(_state, changedSlices, root, ctx) {
+  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
+    return;
+  }
+  mount(root, ctx);
+}
+
+export function unmount() {
+  abandonPetSanctuaryExpeditionIfRunning();
+  if (activeCanvasInstance) {
+    activeCanvasInstance.destroy();
+    activeCanvasInstance = null;
+  }
+}
