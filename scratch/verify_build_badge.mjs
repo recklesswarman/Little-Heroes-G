@@ -9,11 +9,12 @@ async function test(name, fn) { try { await fn(); console.log(`  ✅ ${name}`); 
 
 console.log('🧪 Header build badge');
 
-await test('the label is the short commit id of the build', () => {
-  assert.equal(getBuildLabel('v1.0.0-6f8c88f'), '6f8c88f');
-  assert.equal(getBuildLabel('v3.19.1-battle-audit-fixes-20261120'), '20261120');
-  assert.equal(getBuildLabel(''), 'build');
-  assert.ok(!/[<>"'() ]/.test(getBuildLabel('<img src=x onerror=alert(1)>')));
+await test('the label is a plain-language version string without raw commit SHAs', () => {
+  assert.equal(getBuildLabel('v1.0.0-6f8c88f'), 'Version 1.0.0');
+  assert.equal(getBuildLabel('v3.19.1-battle-audit-fixes-20261120'), 'Version 3.19.1');
+  assert.equal(getBuildLabel('6f8c88f'), 'Current version');
+  assert.equal(getBuildLabel(''), 'Current version');
+  assert.ok(!/[<>"'()]/.test(getBuildLabel('<img src=x onerror=alert(1)>')));
 });
 await test('the kid header no longer exposes the raw build SHA cache-purge button', () => {
   const src = fs.readFileSync(new URL('../src/components/TopHeader.js', import.meta.url), 'utf8');

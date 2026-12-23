@@ -201,7 +201,7 @@ console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle in Kids & Household
   toggleBtn.click();
   assert(store.isHeroAutoAdaptive('kid_alpha') === !beforeAdaptive, 'Clicking Auto-Adaptive toggle flips per-child state');
 
-  setActiveAdminTab('analytics');
+  setActiveAdminTab('standards');
   const insightsHtml = renderParentPortalView();
   assert(insightsHtml.includes('Reading Foundations'), 'Insights groups standards under Reading Foundations');
   assert(insightsHtml.includes('Math &amp; Operations'), 'Insights groups standards under Math & Operations');
