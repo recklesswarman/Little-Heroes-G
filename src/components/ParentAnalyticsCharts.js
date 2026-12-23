@@ -22,6 +22,7 @@ import {
   ASYNC_CONTROL_BUSY_CLASSES
 } from '../utils/asyncControlA11y.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
+import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 
 let pendingChartRecoveryHeadingId = null;
 
@@ -82,6 +83,7 @@ let screenTimeChartInstance = null;
 let routineResizeObserver = null;
 let screenTimeResizeObserver = null;
 let windowResizeListener = null;
+let resizeRafId = null;
 // Bumped by every dispose, so a draw that was waiting for ECharts to download knows it is out of date.
 let chartsGeneration = 0;
 
@@ -728,6 +730,12 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
  */
 export function disposeAnalyticsCharts() {
   chartsGeneration += 1;
+  if (resizeRafId !== null) {
+    if (typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(resizeRafId);
+    }
+    resizeRafId = null;
+  }
   if (routineResizeObserver) {
     try { routineResizeObserver.disconnect(); } catch (err) { ignoreExpectedError('routine chart ResizeObserver already disconnected', err); }
     routineResizeObserver = null;
@@ -832,6 +840,7 @@ function renderChartLoadError({ selectedKidId = 'all', timeframe = '7d' } = {}) 
 export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' } = {}) {
   // Always cleanup prior instances first
   disposeAnalyticsCharts();
+  registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
   return loadEcharts()
     .then((echarts) => {
@@ -887,10 +896,10 @@ function drawAnalyticsCharts(echarts, { selectedKidId, timeframe }) {
   }
 
   // Responsive resize handler with rAF protection
-  let resizeRaf = null;
   const handleResize = () => {
-    if (resizeRaf) cancelAnimationFrame(resizeRaf);
-    resizeRaf = requestAnimationFrame(() => {
+    if (resizeRafId !== null) cancelAnimationFrame(resizeRafId);
+    resizeRafId = requestAnimationFrame(() => {
+      resizeRafId = null;
       if (routineChartInstance && routineEl.clientWidth > 0) {
         routineChartInstance.resize();
       }
