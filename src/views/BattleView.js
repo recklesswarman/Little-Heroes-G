@@ -420,10 +420,21 @@ let lastProgressTimestamp = {
 // Dynamic Companion Dialogue Text
 let currentRexCoachText = 'Get ready! Scrub in gentle circles on your top right teeth!';
 
+// Helper to check if a boss is visible to the active hero
+function isBossVisibleToHero(boss, heroId) {
+  if (!boss) return false;
+  const target = boss.targetChildProfile;
+  if (!target || target === 'all') return true;
+  if (!heroId) return false;
+  return String(target) === String(heroId);
+}
+
 // Helper to retrieve boss data
 export function getBattleBoss(bossId) {
   const currentSelectedId = bossId || selectedBossId || (store.getSelectedBossId ? store.getSelectedBossId() : 'sugar_bandit');
-  const parentBosses = store.getParentCustomBosses ? store.getParentCustomBosses() : [];
+  const activeHeroId = store.getState?.()?.selectedHero?.id || null;
+  const parentBosses = (store.getParentCustomBosses ? store.getParentCustomBosses() : [])
+    .filter(b => isBossVisibleToHero(b, activeHeroId));
   const foundCustom = parentBosses.find(b => b.id === currentSelectedId);
   if (foundCustom) {
     return {
@@ -455,8 +466,8 @@ export function getBattleBoss(bossId) {
       name: 'The Sugar Bandit King'
     };
   }
-  const preset = HYGIENE_BOSSES.find(b => b.id === currentSelectedId);
-  return preset || HYGIENE_BOSSES[0];
+  const preset = HYGIENE_BOSSES.find(b => b.id === currentSelectedId && isBossVisibleToHero(b, activeHeroId));
+  return preset || HYGIENE_BOSSES.find(b => isBossVisibleToHero(b, activeHeroId)) || HYGIENE_BOSSES[0];
 }
 
 // Resolve the current hero's equipped weapon and battle buff
@@ -842,13 +853,17 @@ export function renderBattleView() {
   const battleEncouragement = formatInterestEncouragement(hygieneKid, 'battle', parentSettings);
 
   // List of primary hygiene bosses for bottom villain dock
-  const availableVillains = HYGIENE_BOSSES.map(b => ({
-    id: b.id,
-    name: b.name.replace(/^The\s+/i, ''),
-    emoji: b.emoji || b.avatar || '🍬',
-    color: b.color || '#f59e0b'
-  }));
-  const parentBosses = store.getParentCustomBosses ? store.getParentCustomBosses() : [];
+  const activeHeroId = store.getState?.()?.selectedHero?.id || null;
+  const availableVillains = HYGIENE_BOSSES
+    .filter(b => isBossVisibleToHero(b, activeHeroId))
+    .map(b => ({
+      id: b.id,
+      name: b.name.replace(/^The\s+/i, ''),
+      emoji: b.emoji || b.avatar || '🍬',
+      color: b.color || '#f59e0b'
+    }));
+  const parentBosses = (store.getParentCustomBosses ? store.getParentCustomBosses() : [])
+    .filter(pb => isBossVisibleToHero(pb, activeHeroId));
   parentBosses.forEach(pb => {
     if (!availableVillains.some(v => v.id === pb.id)) {
       availableVillains.push({

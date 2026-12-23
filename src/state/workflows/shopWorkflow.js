@@ -311,6 +311,60 @@ export function buyDigitalGear(store, gearId) {
     return { success: true, item, isNew: true };
   }
 
+  // 2d. PET PEN TOYS: Per-hero unlocked playground toys
+  const isCustomToy = item.subCategory === 'toy' ||
+    item.category === 'Pet Toys' ||
+    item.category === 'Toys' ||
+    item.category === 'toy' ||
+    Boolean(item.toyType) ||
+    (store.state.parentCustomToys || []).some((t) => t && t.id === item.id);
+  if (isCustomToy) {
+    const isToyOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
+    if (isToyOwned) {
+      Sound.sparkle();
+      store.showReward(
+        '🎾 Toy Ready to Play!',
+        `${item.title || item.name} is already unlocked in your Pet Sanctuary!`,
+        0,
+        0,
+        item.image
+      );
+      return { success: true, item, alreadyOwned: true };
+    }
+
+    const check = checkDualBalances();
+    if (!check.ok) return { success: false, reason: check.reason };
+
+    deductDualBalances();
+    hero.inventory.push(item.id);
+    store.state.inventory = [...hero.inventory];
+
+    store.addXP(20);
+    Sound.fanfare();
+    try { confetti({ particleCount: 50, spread: 65 }); } catch (err) { ignoreExpectedError('toy unlock confetti skipped when canvas unavailable', err); }
+    try {
+      speakCompanion(item.cheerVoiceLine || item.voiceLine || `Yay! You unlocked ${item.title || item.name} for the Pet Sanctuary!`);
+    } catch (err) {
+      reportError(err, { service: 'store', op: 'speakCompanionReward' });
+    }
+
+    store.logAction(
+      `${hero.name} unlocked Pet Toy ${item.title || item.name}`,
+      `Cost: ${coinCost} Tokens 🪙${sparkCost > 0 ? ` + ${sparkCost} Sparks ⚡` : ''}`
+    );
+    store.syncSelectedHeroWithHeroes();
+    store.saveState(false, true);
+
+    store.showReward(
+      '🎾 Pet Toy Unlocked!',
+      `${item.title || item.name} is now ready in your Pet Sanctuary!`,
+      0,
+      20,
+      item.image
+    );
+    return { success: true, item, isNew: true };
+  }
+
   // 3. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
   const isGearOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
   if (isGearOwned) {
