@@ -464,7 +464,9 @@ await check('StoryControlsPanel renders remembered friends and removes/clears pe
   document.body.setMockHtml(renderStoryControlsTab());
   bindStoryControlsTab(document);
   document.querySelector('[data-story-clear-memory="hero_a"]').click();
-  assert.deepStrictEqual(store.getStoryMemory('hero_a'), { ledger: [], recurringCharacters: [] }, 'Maya memory cleared');
+  const { clearedAt, ...remaining } = store.getStoryMemory('hero_a');
+  assert.deepStrictEqual(remaining, { ledger: [], recurringCharacters: [] }, 'Maya memory cleared');
+  assert.ok(clearedAt > 0, 'the clear is remembered so an older cloud copy cannot restore it');
   assert.strictEqual(store.getStoryMemory('hero_b').recurringCharacters.length, 1, 'Leo memory still intact');
 });
 
