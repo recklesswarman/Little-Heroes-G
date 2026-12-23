@@ -70,7 +70,7 @@ function createMockFirestore() {
       return makeDocRef(path);
     },
     async getAll(...refs) {
-      return Promise.all(refs.map((ref) => ref.get()));
+      return Promise.all(refs.filter((ref) => typeof ref.get === 'function').map((ref) => ref.get()));
     },
     async runTransaction(fn) {
       const stagedWrites = [];
@@ -79,7 +79,7 @@ function createMockFirestore() {
           return ref.get();
         },
         async getAll(...refs) {
-          return Promise.all(refs.map((ref) => ref.get()));
+          return Promise.all(refs.filter((ref) => typeof ref.get === 'function').map((ref) => ref.get()));
         },
         set(ref, data, opts) {
           stagedWrites.push({ op: 'set', ref, data: clone(data), opts });

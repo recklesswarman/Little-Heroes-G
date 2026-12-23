@@ -184,6 +184,15 @@ function _listAdded(before, after) {
   return (Array.isArray(after) ? after : []).map(String).filter((id) => !was.has(id));
 }
 
+function _safeOpSegment(value) {
+  const str = String(value || '').trim();
+  return /^[A-Za-z0-9_-]{1,48}$/.test(str) ? str : 'unknown';
+}
+
+function _isBenignPurchaseRace(err) {
+  return /already owns one-time item/i.test(String(err?.message || ''));
+}
+
 // Save what the action changed on each kid's profile (and the selected kid's HQ).
 function _writeProfiles(store, shadow) {
   const code = store.state?.household?.syncCode;
@@ -195,6 +204,7 @@ function _writeProfiles(store, shadow) {
     if (Object.keys(fields).length === 0) continue;
     writes.push(ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
       console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+      reportError(err, { service: 'ledgerStoreBridge', op: 'writeProfiles', severity: 'error', code: err?.code });
     }));
   }
   return Promise.all(writes);
@@ -239,7 +249,10 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
         throw err;
       }
     );
-    op.catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: methodName }));
+    op.catch((err) => {
+      if (_isBenignPurchaseRace(err)) return;
+      reportError(err, { service: 'ledgerStoreBridge', op: methodName });
+    });
     this.__lastLedgerOp = op;
     return shadow.result;
   };
@@ -307,7 +320,7 @@ export function attachLedgerBridge(store) {
 
   // One place that tells the kid or parent when the server says no, or when a
   // change made offline couldn't be saved within 24 hours.
-  ledgerClient.onRunError(({ action, err }) => {
+  ledgerClient.onRunError(({ action, err, reported = false }) => {
     if (isLegacyLedger()) return;
     console.warn('[ledgerBridge] ledger call refused:', action, err?.code || err?.message);
     // A purchase can double-send (a fast double-tap before the UI disables the
@@ -316,15 +329,33 @@ export function attachLedgerBridge(store) {
     // -- the server is just confirming they already own it -- so pull its
     // up-to-date balances/inventory back in instead of alarming them with a
     // generic "Hmm, that didn't work" error for something they already have.
-    if (action === 'purchase' && /already owns one-time item/i.test(String(err?.message || ''))) {
+    if (action === 'purchase' && _isBenignPurchaseRace(err)) {
       _projectBalances(store);
       if (typeof store.notify === 'function') store.notify();
       _showLedgerMessage(store, 'Already yours!', 'Looks like you already have that one. 🎉', 'info', 'inventory_2');
       return;
     }
+    if (!reported) {
+      reportError(err, {
+        service: 'ledgerStoreBridge',
+        op: `onRunError.${_safeOpSegment(action)}`,
+        severity: 'error',
+        code: err?.code
+      });
+    }
     _showLedgerMessage(store, 'Hmm, that didn\'t work', _friendlyLedgerError(err), 'error', 'error');
   });
-  ledgerClient.onOutboxExpired((entry) => {
+  ledgerClient.onOutboxExpired((entry, meta = {}) => {
+    if (!meta?.reported) {
+      const expiredErr = new Error('Outbox entry expired after 24 hours');
+      expiredErr.code = 'outbox-expired';
+      reportError(expiredErr, {
+        service: 'ledgerStoreBridge',
+        op: `onOutboxExpired.${_safeOpSegment(entry?.action)}`,
+        severity: 'error',
+        code: 'outbox-expired'
+      });
+    }
     _showLedgerMessage(store, 'Couldn\'t save a change', `A change from this device (${entry?.action || 'update'}) couldn't reach the server for 24 hours and was dropped.`, 'warning', 'warning');
   });
 
@@ -391,7 +422,7 @@ export function attachLedgerBridge(store) {
       }
 
       if (typeof store.notify === 'function') {
-        store.notify();
+        store.notify(['wallet', 'header', 'approvals']);
       }
     } finally {
       _notifyingFromWallet = false;
@@ -409,6 +440,7 @@ export function attachLedgerBridge(store) {
     for (const [heroId, fields] of Object.entries(profilePatchesFromState(store))) {
       ledgerClient.updateHeroProfileFields(code, heroId, fields).catch((err) => {
         console.warn('[ledgerBridge] profile save failed:', heroId, err?.code || err?.message);
+        reportError(err, { service: 'ledgerStoreBridge', op: 'syncProfiles', severity: 'error', code: err?.code });
       });
     }
   };

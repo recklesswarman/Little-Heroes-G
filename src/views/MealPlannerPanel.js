@@ -13,6 +13,7 @@ import { buildMealDays, MEAL_TYPES, MEAL_LABELS, MEAL_EMOJI } from '../../shared
 import { addDays, schoolSlugFrom, EXTRA_GROUP_LABELS } from '../../shared/schoolMenu.js';
 import { loadSchoolMenu, localDayKey, weekStart } from '../services/schoolMenuService.js';
 import { renderIcon } from '../utils/icon.js';
+import { renderFormField } from '../utils/formFieldHelpers.js';
 import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPortalAsyncHelpers.js';
 
 let weekOffset = 0;
@@ -114,16 +115,37 @@ export function renderMealPlannerTab() {
           : ''
       }
 
-      <form id="meal-add-form" class="grid grid-cols-1 sm:grid-cols-6 gap-2 bg-surface rounded-2xl border-2 border-secondary-container/60 p-3">
-        <select id="meal-add-date" class="sm:col-span-2 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px]" aria-label="Day">
+      <form id="meal-add-form" class="grid grid-cols-1 sm:grid-cols-6 gap-2 items-end bg-surface rounded-2xl border-2 border-secondary-container/60 p-3">
+        ${renderFormField({
+          id: 'meal-add-date',
+          label: 'Day',
+          wrapperClass: 'sm:col-span-2',
+          controlHtml: `<select id="meal-add-date" class="w-full bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px]">
           ${dayOptions.map((d) => `<option value="${d}">${escapeHtml(dayTitle(d))}</option>`).join('')}
-        </select>
-        <select id="meal-add-type" class="bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px]" aria-label="Meal">
+        </select>`
+        })}
+        ${renderFormField({
+          id: 'meal-add-type',
+          label: 'Meal',
+          wrapperClass: 'sm:col-span-1',
+          controlHtml: `<select id="meal-add-type" class="w-full bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm font-bold min-h-[44px]">
           ${MEAL_TYPES.map((t) => `<option value="${t}" ${t === 'dinner' ? 'selected' : ''}>${MEAL_LABELS[t]}</option>`).join('')}
-        </select>
-        <input id="meal-add-title" type="text" maxlength="80" required placeholder="e.g. Tacos" class="sm:col-span-3 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" aria-label="What's for this meal" />
-        <input id="meal-add-notes" type="text" maxlength="300" placeholder="Notes (optional)" class="sm:col-span-4 bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" aria-label="Notes" />
-        <label class="sm:col-span-1 flex items-center gap-2 text-xs font-bold"><input id="meal-add-replaces" type="checkbox" class="w-5 h-5" /> Instead of school</label>
+        </select>`
+        })}
+        ${renderFormField({
+          id: 'meal-add-title',
+          label: "What's for this meal",
+          wrapperClass: 'sm:col-span-3',
+          required: true,
+          controlHtml: `<input id="meal-add-title" type="text" maxlength="80" required placeholder="e.g. Tacos" class="w-full bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />`
+        })}
+        ${renderFormField({
+          id: 'meal-add-notes',
+          label: 'Notes (optional)',
+          wrapperClass: 'sm:col-span-4',
+          controlHtml: `<input id="meal-add-notes" type="text" maxlength="300" placeholder="e.g. Extra guacamole, nut-free" class="w-full bg-surface rounded-xl border-2 border-secondary-container px-3 py-2 text-sm min-h-[44px]" />`
+        })}
+        <label class="sm:col-span-1 flex items-center gap-2 text-xs font-bold min-h-[44px]"><input id="meal-add-replaces" type="checkbox" class="w-5 h-5" /> Instead of school</label>
         <button type="submit" class="sm:col-span-1 bg-secondary text-on-secondary font-headline font-black text-xs px-4 rounded-xl min-h-[44px]">Add meal</button>
         <p id="meal-add-msg" class="sm:col-span-6 text-xs font-bold text-error" role="status" aria-live="polite"></p>
       </form>

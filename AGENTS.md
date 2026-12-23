@@ -17,7 +17,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
-- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, root ESLint (`npx --no -- eslint`) on staged files covered by `eslint.config.js` (`src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, `server.js`), plus all five offline root lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scratch/verify_user_copy_hygiene.mjs`)
+- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, root ESLint (`npx --no -- eslint`) on staged files covered by `eslint.config.js` (`src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, `server.js`), plus all six offline root lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scripts/check_aria_controls.mjs`, `scratch/verify_user_copy_hygiene.mjs`)
 - **Root CSS files (`src/styles/**/*.css`)**: `node scripts/check_tailwind_sources.mjs`
 - **Root HTML files (`index.html`, `voice-lab.html`)**: `node scripts/check_file_inputs.mjs`
 - **GitHub Actions workflows and composite actions (`.github/workflows/*.{yml,yaml}`, `.github/actions/**/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
@@ -94,11 +94,12 @@ npm ci
 npm run lint
 npm run build
 ```
-`npm run lint` runs `eslint src server shared server.js` followed by five offline static guardrail scripts:
+`npm run lint` runs `eslint src server shared server.js` followed by six offline static guardrail scripts:
 - `node scripts/check_silent_catches.mjs`: fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 - `node scripts/check_reduced_motion.mjs`: flags direct `canvas-confetti` imports outside `src/utils/safeConfetti.js` and `src/utils/itemConfetti.js`, `window.confetti` / `globalThis.confetti` usage, and hardcoded `behavior: 'smooth'` scroll options under `src/`.
 - `node scripts/check_tailwind_sources.mjs`: verifies strict Tailwind v4 `source(none)` stylesheets under `src/styles/` declare `@source` directives for every transitively imported UI module.
 - `node scripts/check_file_inputs.mjs`: checks `src/`, `index.html`, and `voice-lab.html` for hidden `<input type="file">` elements missing a `data-file-trigger-for` button and prohibited `<label aria-label=...>` attributes.
+- `node scripts/check_aria_controls.mjs`: checks `src/` for raw `<button data-*-tab>` markup bypassing `renderTabList`, click-only `querySelectorAll('[data-*-tab]')` listeners without `bindTabList`/`attachTabListKeyboard`, and imperative toggle icon glyph swaps without ARIA state synchronization.
 - `node scratch/verify_user_copy_hygiene.mjs`: enforces user-facing copy hygiene across `src/views/`, `src/components/`, and `src/arcade/` (blocking engineering jargon, AI model names, RFC citations, server paths, hardcoded LAN IPs, and competing currency labels) and runs `src/utils/userCopy.js` unit checks.
 
 ### 3. Firebase Functions (`functions`)
@@ -106,7 +107,7 @@ npm run build
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
 
-`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
+`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger`:
@@ -271,7 +272,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Household Codes (no shared default)
 
 - A device with no household code has **no household**: it never gets a default code and never joins, syncs to or links to one. With local heroes/progress it runs local-only (`syncCode` is `''`); otherwise it shows the sign-in wall, or the create-or-join choice for a signed-in parent. It reaches the cloud only after the parent creates a household (fresh `HERO-XXXXXXXX` from `generateHouseholdCode()`) or joins one by code.
-- Parent invites for new devices are built but off: a device joins with the household code alone. To require a parent-issued invite, deploy the ledger Function with `LEDGER_REQUIRE_INVITES=1` (`functions-ledger/src/auth.ts`) and set `PARENT_INVITES_ENABLED` to `true` in `src/config/parentInvites.js`, which shows the invite boxes. Removed devices are refused either way.
+- Parent invites for new devices are built but off: a device joins with the household code alone. To require a parent-issued invite, deploy the ledger Function with `LEDGER_REQUIRE_INVITES=1` (`functions-ledger/src/auth.ts`) and set `PARENT_INVITES_ENABLED` to `true` in `src/config/parentInvites.js`, which shows the invite boxes. Removed devices are refused either way. Failed `joinHousehold` attempts are rate-limited per UID and per IP (`join_rate_limits`, server-only); a lockout never blocks existing members or verified parents from re-joining.
 - `HERO-8842` was once that shared default and put unrelated families in one household. It is listed in `RETIRED_SHARED_HOUSEHOLD_CODES` (`src/utils/householdHeuristics.js`, and the ledger's copy in `functions-ledger/src/auth.ts`). A stored copy counts as no household (`usableHouseholdCode()` returns `''`); the ledger refuses new members, invites and creation for it, while existing member docs stay.
 - Never write `|| 'HERO-…'` or similar literal fallbacks for a household code. `scratch/verify_no_shared_household_fallback.mjs` fails on them.
 
