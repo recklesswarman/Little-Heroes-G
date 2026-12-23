@@ -32,6 +32,7 @@ from agents.telemetry import (
     start_timer as _start_timer,
 )
 
+from gemini_config import resolve_gemini_config
 from schemas import RexAgentResponse
 from tools import ALL_REX_TOOLS, request_state
 from persistence import (
@@ -246,26 +247,7 @@ def _make_rex_config(
             hero_id, household_id=household_id, uid=uid
         )
 
-    use_vertex = os.environ.get("USE_VERTEX", "false").lower() in (
-        "true",
-        "1",
-    ) or not os.environ.get("GEMINI_API_KEY")
-    model_name = os.environ.get(
-        "GEMINI_MODEL",
-        "gemini-2.5-flash" if use_vertex else "gemini-3.8-flash",
-    )
-    auth_kwargs = (
-        {
-            "vertex": True,
-            "project": os.environ.get(
-                "GOOGLE_CLOUD_PROJECT",
-                os.environ.get("PROJECT_ID", "little-heroes-quest-8842"),
-            ),
-            "location": os.environ.get("GOOGLE_CLOUD_LOCATION", "us-central1"),
-        }
-        if use_vertex
-        else {"api_key": os.environ.get("GEMINI_API_KEY")}
-    )
+    _, model_name, auth_kwargs = resolve_gemini_config()
 
     return LocalAgentConfig(
         model=model_name,
