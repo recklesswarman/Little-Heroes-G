@@ -65,6 +65,7 @@ function isDistFresh(entryPath) {
     'src/state/store.js',
     'src/state/storeCatalogs.js',
     'src/state/petFallbacks.js',
+    'src/data/petsCore.js',
     'src/state/customPets.js',
     'src/state/petProfileResolver.js',
     'src/state/catalogSerialization.js',

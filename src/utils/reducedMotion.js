@@ -128,10 +128,6 @@ export function watchOsReducedMotion(onChange) {
       mql.addEventListener('change', handler);
       return () => mql.removeEventListener('change', handler);
     }
-    if (typeof mql.addListener === 'function') {
-      mql.addListener(handler);
-      return () => mql.removeListener(handler);
-    }
   } catch {
     return () => {};
   }

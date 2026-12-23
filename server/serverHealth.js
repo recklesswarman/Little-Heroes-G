@@ -11,6 +11,8 @@ import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_READINESS_TIMEOUT_MS = 2500;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
+export const DEFAULT_VOICE_EXTRAS_ERROR_THRESHOLD = 3;
+export const DEFAULT_STORY_AUDIO_MAX_QUEUE_WAIT_MS = 5 * 60 * 1000;
 
 const MAX_STACK_FRAMES = 8;
 const MAX_STACK_CHARS = 1024;
@@ -111,7 +113,118 @@ async function runWithTimeout(promise, timeoutMs) {
   }
 }
 
-async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch, logger = defaultLogger, target = 'pi-relay-ready' } = {}) {
+function resolvePositiveNumber(value, fallback) {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0 ? num : fallback;
+}
+
+function evaluateVoiceExtrasReadiness(data, {
+  errorThreshold = DEFAULT_VOICE_EXTRAS_ERROR_THRESHOLD,
+  logger = defaultLogger
+} = {}) {
+  const ve = data?.voiceExtras && typeof data.voiceExtras === 'object' ? data.voiceExtras : null;
+  if (!ve || ve.configured !== true) {
+    return { ok: true, skipped: true };
+  }
+  const reachable = ve.reachable === true;
+  const kokoro = typeof data.kokoro === 'boolean' ? data.kokoro : null;
+  const moonshine = typeof data.moonshine === 'boolean' ? data.moonshine : null;
+  const consecutiveErrors = Number.isFinite(Number(ve.consecutiveErrors))
+    ? Math.max(0, Number(ve.consecutiveErrors))
+    : 0;
+
+  let reason = null;
+  let error = null;
+  if (!reachable) {
+    reason = 'unreachable';
+    error = 'Pi voice-extras sidecar is unreachable';
+  } else if (kokoro === false && moonshine === false) {
+    reason = 'engines_unavailable';
+    error = 'Pi voice-extras engines unavailable (kokoro=false, moonshine=false)';
+  } else if (consecutiveErrors >= errorThreshold) {
+    reason = 'consecutive_errors';
+    error = `Pi voice-extras consecutive errors (${consecutiveErrors} >= ${errorThreshold})`;
+  }
+
+  const base = {
+    configured: true,
+    reachable,
+    ...(kokoro !== null ? { kokoro } : {}),
+    ...(moonshine !== null ? { moonshine } : {}),
+    consecutiveErrors
+  };
+
+  if (reason) {
+    logger?.warn?.('Pi voice-extras readiness check degraded', {
+      event: 'readiness_voice_extras_degraded',
+      reason,
+      ...base,
+      threshold: errorThreshold
+    });
+    return { ok: false, ...base, error };
+  }
+  return { ok: true, ...base };
+}
+
+function evaluateStoryAudioReadiness(data, {
+  maxQueueWaitMs = DEFAULT_STORY_AUDIO_MAX_QUEUE_WAIT_MS,
+  logger = defaultLogger
+} = {}) {
+  const sa = data?.storyAudio && typeof data.storyAudio === 'object' ? data.storyAudio : null;
+  if (!sa || sa.configured !== true) {
+    return { ok: true, skipped: true };
+  }
+  const queueDepth = Number.isFinite(Number(sa.queueDepth)) ? Math.max(0, Number(sa.queueDepth)) : 0;
+  const pendingCount = Number.isFinite(Number(sa.pendingCount)) ? Math.max(0, Number(sa.pendingCount)) : 0;
+  const failedCount = Number.isFinite(Number(sa.failedCount)) ? Math.max(0, Number(sa.failedCount)) : 0;
+  const oldestQueuedMs = Number.isFinite(Number(sa.oldestQueuedMs)) ? Math.max(0, Number(sa.oldestQueuedMs)) : 0;
+  const running = sa.running === true;
+
+  const reasons = [];
+  const errors = [];
+  if (failedCount > 0) {
+    reasons.push('failed_jobs');
+    errors.push(`Story audio has ${failedCount} failed render job(s)`);
+  }
+  if (oldestQueuedMs > maxQueueWaitMs) {
+    reasons.push('queue_stalled');
+    errors.push(`Story audio queue wait (${oldestQueuedMs}ms) exceeds threshold (${maxQueueWaitMs}ms)`);
+  }
+
+  const base = {
+    configured: true,
+    queueDepth,
+    pendingCount,
+    failedCount,
+    oldestQueuedMs,
+    running
+  };
+
+  if (reasons.length > 0) {
+    logger?.warn?.('Pi story-audio readiness check degraded', {
+      event: 'readiness_story_audio_degraded',
+      reason: reasons.join(','),
+      ...base,
+      maxQueueWaitMs
+    });
+    return { ok: false, ...base, error: errors.join('; ') };
+  }
+  return { ok: true, ...base };
+}
+
+async function probePiRelayStatus(url, {
+  headers = {},
+  timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch,
+  logger = defaultLogger,
+  target = 'pi-relay-ready',
+  voiceExtrasErrorThreshold = DEFAULT_VOICE_EXTRAS_ERROR_THRESHOLD,
+  storyAudioMaxQueueWaitMs = DEFAULT_STORY_AUDIO_MAX_QUEUE_WAIT_MS
+} = {}) {
+  const skippedSidecars = {
+    voiceExtras: { ok: true, skipped: true },
+    storyAudio: { ok: true, skipped: true }
+  };
   try {
     const res = await tracedFetch(
       url,
@@ -133,7 +246,7 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
         status: res.status,
         reason: (res.status === 401 || res.status === 403) ? 'token_mismatch' : 'upstream_status'
       });
-      return { ok: false, status: res.status, error: reason };
+      return { piRelay: { ok: false, status: res.status, error: reason }, ...skippedSidecars };
     }
     if (typeof res.json === 'function') {
       let data;
@@ -146,7 +259,7 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
           reason: 'invalid_json',
           errorMessage: String(parseErr?.message || parseErr).slice(0, 200)
         });
-        return { ok: false, status: res.status, error: 'Invalid Pi status JSON response' };
+        return { piRelay: { ok: false, status: res.status, error: 'Invalid Pi status JSON response' }, ...skippedSidecars };
       }
       if (!data || typeof data !== 'object') {
         logger?.warn?.('Pi relay readiness check returned non-object payload', {
@@ -154,10 +267,12 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
           status: res.status,
           reason: 'invalid_payload'
         });
-        return { ok: false, status: res.status, error: 'Invalid Pi status payload' };
+        return { piRelay: { ok: false, status: res.status, error: 'Invalid Pi status payload' }, ...skippedSidecars };
       }
       const tts = data.tts === true;
       const stt = data.stt === true;
+      const voiceExtras = evaluateVoiceExtrasReadiness(data, { errorThreshold: voiceExtrasErrorThreshold, logger });
+      const storyAudio = evaluateStoryAudioReadiness(data, { maxQueueWaitMs: storyAudioMaxQueueWaitMs, logger });
       if (!tts && !stt) {
         logger?.warn?.('Pi relay reports all voice services unavailable', {
           event: 'readiness_pi_relay_failed',
@@ -166,11 +281,19 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
           tts: false,
           stt: false
         });
-        return { ok: false, status: res.status, tts: false, stt: false, error: 'Pi voice services unavailable (tts=false, stt=false)' };
+        return {
+          piRelay: { ok: false, status: res.status, tts: false, stt: false, error: 'Pi voice services unavailable (tts=false, stt=false)' },
+          voiceExtras,
+          storyAudio
+        };
       }
-      return { ok: true, status: res.status, tts, stt };
+      return {
+        piRelay: { ok: true, status: res.status, tts, stt },
+        voiceExtras,
+        storyAudio
+      };
     }
-    return { ok: true, status: res.status };
+    return { piRelay: { ok: true, status: res.status }, ...skippedSidecars };
   } catch (err) {
     const timedOut = err?.name === 'AbortError' || err?.name === 'TimeoutError';
     const errorText = timedOut ? 'timeout' : String(err?.message || err);
@@ -179,7 +302,7 @@ async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READI
       reason: timedOut ? 'timeout' : 'network_error',
       errorMessage: errorText.slice(0, 200)
     });
-    return { ok: false, error: errorText };
+    return { piRelay: { ok: false, error: errorText }, ...skippedSidecars };
   }
 }
 
@@ -287,6 +410,8 @@ async function inspectNetGuard(netGuardService, timeoutMs, { logger = defaultLog
  *      - Configured Pi voice relay (/status)
  *      - Firestore Admin (_health/ping) when adminReaderEnabled or netGuardAdminEnabled
  *  - Non-critical (failure -> HTTP 200 with status: "degraded"):
+ *      - Pi voice-extras sidecar telemetry (Kokoro/Moonshine reachability & error threshold)
+ *      - Pi story-audio queue telemetry (failed jobs & max queue wait threshold)
  *      - Configured Cloudflare Image Worker (/health)
  *      - Local NetGuard Pi-hole in-memory health state (no extra Pi-hole network call)
  */
@@ -297,9 +422,19 @@ export async function checkServerReadiness({
   netGuardService = null,
   getAdminDbImpl = getAdminDb,
   getNetGuardAdminDbImpl = getNetGuardAdminDb,
+  voiceExtrasErrorThreshold = null,
+  storyAudioMaxQueueWaitMs = null,
   logger = defaultLogger
 } = {}) {
   const startedAt = Date.now();
+  const resolvedVoiceExtrasErrorThreshold = resolvePositiveNumber(
+    voiceExtrasErrorThreshold ?? env.VOICE_EXTRAS_READINESS_ERROR_THRESHOLD,
+    DEFAULT_VOICE_EXTRAS_ERROR_THRESHOLD
+  );
+  const resolvedStoryAudioMaxQueueWaitMs = resolvePositiveNumber(
+    storyAudioMaxQueueWaitMs ?? env.STORY_AUDIO_READINESS_MAX_QUEUE_WAIT_MS,
+    DEFAULT_STORY_AUDIO_MAX_QUEUE_WAIT_MS
+  );
   const geminiConfigured = Boolean(String(env.GEMINI_API_KEY || '').trim());
   const checks = {
     gemini: { ok: geminiConfigured, ...(geminiConfigured ? {} : { error: 'GEMINI_API_KEY is not configured' }) }
@@ -330,13 +465,19 @@ export async function checkServerReadiness({
         timeoutMs,
         fetchImpl,
         logger,
-        target: 'pi-relay-ready'
+        target: 'pi-relay-ready',
+        voiceExtrasErrorThreshold: resolvedVoiceExtrasErrorThreshold,
+        storyAudioMaxQueueWaitMs: resolvedStoryAudioMaxQueueWaitMs
       }).then((result) => {
-        checks.piRelay = result;
+        checks.piRelay = result.piRelay;
+        checks.voiceExtras = result.voiceExtras;
+        checks.storyAudio = result.storyAudio;
       })
     );
   } else {
     checks.piRelay = { ok: true, skipped: true };
+    checks.voiceExtras = { ok: true, skipped: true };
+    checks.storyAudio = { ok: true, skipped: true };
   }
 
   probes.push(

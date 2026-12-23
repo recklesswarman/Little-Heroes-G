@@ -100,16 +100,18 @@ function ensureAdminApp() {
   }
 }
 
-async function isVerifiedHouseholdMember(
+const HOUSEHOLD_REVOCATION_FIELD_MASK = ["revokedUids"];
+
+export async function isVerifiedHouseholdMember(
   db: ReturnType<typeof getFirestore>,
   householdCode: string,
   uid: string
 ): Promise<boolean> {
   const householdRef = db.collection("households").doc(householdCode);
-  const [householdSnap, memberSnap] = await Promise.all([
-    householdRef.get(),
-    householdRef.collection("members").doc(uid).get(),
-  ]);
+  const memberRef = householdRef.collection("members").doc(uid);
+  const [householdSnap, memberSnap] = typeof db.getAll === "function"
+    ? await db.getAll(householdRef, memberRef, { fieldMask: HOUSEHOLD_REVOCATION_FIELD_MASK })
+    : await Promise.all([householdRef.get(), memberRef.get()]);
   if (!householdSnap?.exists || !memberSnap?.exists) return false;
   const revokedUids = householdSnap.data()?.revokedUids;
   return !(Array.isArray(revokedUids) && revokedUids.includes(uid));

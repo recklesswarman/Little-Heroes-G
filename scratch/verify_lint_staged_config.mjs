@@ -49,7 +49,7 @@ await check('defines all nine expected staged-file patterns', () => {
     '.github/workflows/*.{yml,yaml}',
     '.github/actions/**/*.{yml,yaml}',
     '*.py',
-    'functions/**/*.{js,ts}',
+    'functions/**/*.{js,mjs,ts}',
     'functions-ledger/**/*.{js,ts}',
     'cloudflare-worker/**/*',
   ]) {
@@ -316,8 +316,8 @@ await check('Functions rules run lint, typecheck, and check_silent_catches.mjs f
     const evalScript = [
       `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
       `console.log(JSON.stringify({`,
-      `  functionsSrc: cfg['functions/**/*.{js,ts}'](['functions/src/index.ts']),`,
-      `  functionsTest: cfg['functions/**/*.{js,ts}'](['functions/test/sample.test.js']),`,
+      `  functionsSrc: cfg['functions/**/*.{js,mjs,ts}'](['functions/src/index.ts']),`,
+      `  functionsTest: cfg['functions/**/*.{js,mjs,ts}'](['functions/test/callableLifecycleLogging.test.mjs']),`,
       `  ledgerSrc: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/src/index.ts']),`,
       `  ledgerTest: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/test/sample.test.js']),`,
       `}));`,
@@ -359,7 +359,7 @@ await check('Functions rules fail closed when subpackage node_modules are missin
     const evalScript = [
       `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
       `console.log(JSON.stringify({`,
-      `  functions: cfg['functions/**/*.{js,ts}'](['functions/src/index.ts']),`,
+      `  functions: cfg['functions/**/*.{js,mjs,ts}'](['functions/src/index.ts']),`,
       `  ledger: cfg['functions-ledger/**/*.{js,ts}'](['functions-ledger/src/index.ts']),`,
       `}));`,
     ].join('\n');
