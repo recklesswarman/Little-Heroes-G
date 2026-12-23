@@ -542,6 +542,24 @@ function closeInteractiveCelebration() {
 }
 
 const getMovementRoutine = (id) => getCatalog('movementRoutines')?.getMovementRoutine?.(id) || { id, name: 'Hero Workout', rewardCoins: 40, rewardXP: 60, rewardSparks: 10 };
+const calculateMovementRoutineRewards = (routine, feverBursts = 1) => {
+  const calc = getCatalog('movementRoutines')?.calculateMovementRoutineRewards;
+  if (typeof calc === 'function') return calc(routine, feverBursts);
+  const baseSparks = Number(routine?.rewardSparks) || 10;
+  const feverBonusSparks = (Number(feverBursts) || 0) > 1 ? 5 : 0;
+  const sparks = baseSparks + feverBonusSparks;
+  return {
+    coins: Number(routine?.rewardCoins) || 40,
+    xp: Number(routine?.rewardXP) || 60,
+    baseSparks,
+    feverBonusSparks,
+    sparks,
+    petCareXp: sparks,
+    pendingPoints: 10,
+    petJoyBoost: 25,
+    petEnergyBoost: 20
+  };
+};
 const getHygieneBoss = (id) => getCatalog('hygieneBosses')?.getHygieneBoss?.(id) || null;
 const getExpeditionBiome = (id) => getCatalog('petExpeditions')?.getExpeditionBiome?.(id) || null;
 const calculateExpeditionAffinity = (...args) => getCatalog('petExpeditions')?.calculateExpeditionAffinity?.(...args) || { multiplier: 1, label: 'Ready' };
@@ -10411,10 +10429,11 @@ class Store {
     const activePet = this.getActivePet();
     const petId = activePet.id || 1;
 
-    const coinsEarned = routine.rewardCoins || 40;
-    const xpEarned = routine.rewardXP || 60;
-    const sparksEarned = (routine.rewardSparks || 10) + (feverBursts > 1 ? 5 : 0);
-    const pendingPoints = 10;
+    const rewards = calculateMovementRoutineRewards(routine, feverBursts);
+    const coinsEarned = rewards.coins;
+    const xpEarned = rewards.xp;
+    const sparksEarned = rewards.sparks;
+    const pendingPoints = rewards.pendingPoints;
 
     // 1. Rewards to Hero (tokens/XP/sparks auto-issue immediately; Gold
     // Points are queued below for Parent Approval -- previously neither
@@ -10426,10 +10445,10 @@ class Store {
     this.addPetSparks(petId, sparksEarned);
 
     // 2. Active Pet Training XP & Vitality Boosts
-    this.addPetCareXp(petId, sparksEarned);
+    this.addPetCareXp(petId, rewards.petCareXp);
     const pStats = this.ensurePetStats(petId);
-    pStats.joy = Math.min(100, (pStats.joy || 80) + 25);
-    pStats.energy = Math.min(100, (pStats.energy || 70) + 20);
+    pStats.joy = Math.min(100, (pStats.joy || 80) + rewards.petJoyBoost);
+    pStats.energy = Math.min(100, (pStats.energy || 70) + rewards.petEnergyBoost);
 
     // 3. Movement Session History
     if (!this.state.movementSessionHistory) {
@@ -10502,9 +10521,15 @@ class Store {
     this.saveState();
 
     return {
-      coins: coinsEarned,
-      xp: xpEarned,
-      sparks: sparksEarned,
+      coins: rewards.coins,
+      xp: rewards.xp,
+      sparks: rewards.sparks,
+      baseSparks: rewards.baseSparks,
+      feverBonusSparks: rewards.feverBonusSparks,
+      petCareXp: rewards.petCareXp,
+      pendingPoints: rewards.pendingPoints,
+      petJoyBoost: rewards.petJoyBoost,
+      petEnergyBoost: rewards.petEnergyBoost,
       durationMinutes: durationMinutes,
       routine: routine
     };
