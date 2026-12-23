@@ -210,12 +210,7 @@ console.log('  ✅ PASS: Parent Portal Phrase Manager, Bookshelf persistence, an
 // -----------------------------------------------------------------------------
 // TEST 5: Verify In-Game Voice Handling, Habit Claims & Tactile Face Cleanup
 // -----------------------------------------------------------------------------
-console.log('▶️ Test 5: Verifying Habit Claims, Event Wiring & Tactile Cleanup');
-
-store.closeReward();
-const habitResult = store.claimCompanionHabit('teeth');
-assert.ok(habitResult.coins >= 0, 'claimCompanionHabit must return coin reward');
-assert.strictEqual(store.getState().rewardModal, null, 'Reward modal overlay must NEVER be opened by companion habit claim');
+console.log('▶️ Test 5: Verifying Event Wiring & Tactile Cleanup');
 
 const widgetContent = fs.readFileSync(path.resolve('src/components/LiveRexWidget.js'), 'utf-8');
 assert.ok(

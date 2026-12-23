@@ -694,7 +694,7 @@ describe("createNightlyReconcileJob ntfy alerting", () => {
 
 describe("formatErrorMessage and mirror version guard", () => {
   it("replaces households/{code} in error text with the hh_ tag", () => {
-    const text = formatErrorMessage(new Error('No document to update: projects/p/databases/(default)/documents/households/FAM9/wallets/h1'));
+    const text = formatErrorMessage(new Error("No document to update: projects/p/databases/(default)/documents/households/FAM9/wallets/h1"));
     assert.doesNotMatch(text, /FAM9/);
     assert.match(text, /households\/hh_[0-9a-f]{10}\/wallets\/h1/);
   });
@@ -844,7 +844,7 @@ describe("Cloud Monitoring log-based alert policy & structured JSON output", () 
   it("emits parseable Cloud Logging JSON payloads with top-level event fields via firebase-functions/logger", async () => {
     const captured = [];
     const origStderrWrite = process.stderr.write.bind(process.stderr);
-    process.stderr.write = (chunk, ...rest) => {
+    process.stderr.write = (chunk) => {
       captured.push(String(chunk));
       return true;
     };
