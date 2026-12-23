@@ -80,12 +80,31 @@ function createMockDb({ onPasskeyTxRead } = {}) {
       }
     };
   }
+  function splitGetAllArgs(args) {
+    const last = args[args.length - 1];
+    const hasReadOptions = Boolean(last && typeof last === "object" && !("path" in last));
+    const readOptions = hasReadOptions ? last : undefined;
+    const refs = hasReadOptions ? args.slice(0, -1) : args;
+    return { refs, readOptions };
+  }
+  function getMaskedSnapshot(ref, fieldMask) {
+    return ref.get().then((snap) => {
+      if (!snap.exists || !Array.isArray(fieldMask)) return snap;
+      const raw = snap.data() || {};
+      const masked = {};
+      for (const f of fieldMask) {
+        if (Object.prototype.hasOwnProperty.call(raw, f)) masked[f] = raw[f];
+      }
+      return { exists: true, id: snap.id, data: () => masked };
+    });
+  }
   return {
     _docs: docs,
     collection: (name) => collRef(name),
     doc: (p) => docRef(p),
-    async getAll(...refs) {
-      return Promise.all(refs.map((r) => r.get()));
+    async getAll(...args) {
+      const { refs, readOptions } = splitGetAllArgs(args);
+      return Promise.all(refs.map((r) => getMaskedSnapshot(r, readOptions?.fieldMask)));
     },
     async runTransaction(fn) {
       const writes = [];
@@ -96,7 +115,10 @@ function createMockDb({ onPasskeyTxRead } = {}) {
           }
           return ref.get();
         },
-        getAll: (...refs) => Promise.all(refs.map((r) => r.get())),
+        getAll: (...args) => {
+          const { refs, readOptions } = splitGetAllArgs(args);
+          return Promise.all(refs.map((r) => getMaskedSnapshot(r, readOptions?.fieldMask)));
+        },
         set: (ref, data, opts) => writes.push(() => ref.set(data, opts)),
         create: (ref, data) => writes.push(() => ref.create(data)),
         update: (ref, data) => writes.push(() => ref.update(data)),
