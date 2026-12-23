@@ -94,7 +94,7 @@ async function run() {
     console.log('  ✅ unauthenticated dispatch emits structured log');
 
     // Setup household & members
-    await call(TABLET, 'createHousehold', {
+    await call(GOOGLE_PARENT, 'createHousehold', {
       name: 'Audit Family',
       timeZone: 'America/New_York',
       firstHero: { id: 'hero_a', name: 'Hero A', coins: 100, points: 50, level: 1 }
@@ -262,9 +262,9 @@ async function run() {
     const docs = await allAuditDocs();
     const byEventOutcome = (ev, oc) => docs.filter((d) => d.event === ev && (!oc || d.outcome === oc));
 
-    // TABLET changes role from creator ("parent") to "device" on first joinHousehold; KID and GOOGLE_PARENT are new;
-    // KID's repeat join (same role) does not write another audit document.
-    assert.equal(byEventOutcome('household_join', 'allowed').length, 3, 'new memberships and role changes audited, repeat joins skipped');
+    // TABLET and KID are new members on joinHousehold; GOOGLE_PARENT is already a "parent" member from
+    // createHousehold, and KID's repeat join (same role) does not write another audit document.
+    assert.equal(byEventOutcome('household_join', 'allowed').length, 2, 'new memberships and role changes audited, repeat joins skipped');
     // A denial for a caller-supplied household code is logged, never written under that household.
     assert.equal(byEventOutcome('auth_denied', 'denied').length, 0, 'catch-all denials are log-only');
     const deniedLog = capturedLogs.find((l) => l.payload?.event === 'auth_denied');

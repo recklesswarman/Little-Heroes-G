@@ -15,6 +15,7 @@ import {
   handleGetParentPinStatus,
   handleVerifyParentPin,
   handleSetParentPin,
+  isRealAccount,
   isRetiredSharedHouseholdCode,
   RETIRED_SHARED_HOUSEHOLD_MESSAGE
 } from "./auth";
@@ -608,6 +609,9 @@ async function dispatchLedgerActionInner(
 
   // --- Household creation ---
   if (action === "createHousehold") {
+    if (!isRealAccount(auth)) {
+      throw new HttpsError("permission-denied", "Sign in with a parent account to create a household");
+    }
     // A retired shared code is never a new household's code (it already exists anyway).
     if (isRetiredSharedHouseholdCode(code)) {
       logSecurityEvent(code, auth, {

@@ -62,12 +62,25 @@ async function run() {
   const call = (auth, action, args = {}, nowMs = NOW) => dispatchLedgerAction(db, auth, { action, code: CODE, args }, { nowMs });
 
   try {
-    await call(TABLET, 'createHousehold', {
+    // Anonymous callers cannot create authoritative households
+    await rejects(
+      call(TABLET, 'createHousehold', {
+        name: 'Secure Family', timeZone: 'America/New_York',
+        firstHero: { id: 'hero_a', name: 'Hero A', coins: 500, points: 100, level: 1 }
+      }),
+      'permission-denied',
+      'anonymous createHousehold'
+    );
+    assert.equal((await hRef.get()).exists, false, 'anonymous createHousehold must not create household doc');
+
+    // Create household as a real parent account, then simulate a legacy anonymous tablet uid in parentUids
+    await call(GOOGLE_PARENT, 'createHousehold', {
       name: 'Secure Family', timeZone: 'America/New_York',
       firstHero: { id: 'hero_a', name: 'Hero A', coins: 500, points: 100, level: 1 }
     });
-    await hRef.update({ parentEmails: ['parent@example.com'] });
-    const tabletJoin = await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet' });
+    await hRef.update({ parentUids: [GOOGLE_PARENT.uid, TABLET.uid], parentEmails: ['parent@example.com'] });
+    const tabletInvite = await call(GOOGLE_PARENT, 'createInviteToken', {});
+    const tabletJoin = await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet', inviteToken: tabletInvite.inviteToken });
     assert.equal(tabletJoin.role, 'device', 'an anonymous uid in parentUids joins as a device');
     // Uninvited anonymous caller is rejected with permission-denied and writes no member doc
     await rejects(call(KID, 'joinHousehold', { deviceId: 'kid_1', deviceLabel: 'Kid Tablet' }), 'permission-denied', 'uninvited anonymous join');
