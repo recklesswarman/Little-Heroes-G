@@ -195,6 +195,58 @@ export function renderToggleGroup({
 }
 
 /**
+ * Atomically updates a live toggle <button> DOM element's aria-pressed state,
+ * optional aria-label and title, decorative icon glyph text, and optional
+ * inner label markup.
+ */
+export function syncToggleButton(
+  buttonEl,
+  {
+    pressed,
+    ariaLabel,
+    title,
+    icon,
+    iconSelector = '.material-symbols-outlined',
+    content
+  } = {}
+) {
+  if (!buttonEl) return buttonEl;
+
+  if (pressed !== undefined && typeof buttonEl.setAttribute === 'function') {
+    buttonEl.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+  }
+
+  if (ariaLabel !== undefined && typeof buttonEl.setAttribute === 'function') {
+    if (ariaLabel === null || ariaLabel === '') {
+      buttonEl.removeAttribute?.('aria-label');
+    } else {
+      buttonEl.setAttribute('aria-label', String(ariaLabel));
+    }
+  }
+
+  if (title !== undefined && typeof buttonEl.setAttribute === 'function') {
+    if (title === null || title === '') {
+      buttonEl.removeAttribute?.('title');
+    } else {
+      buttonEl.setAttribute('title', String(title));
+    }
+  }
+
+  if (content !== undefined) {
+    buttonEl.innerHTML = String(content);
+  }
+
+  if (icon !== undefined && typeof buttonEl.querySelector === 'function') {
+    const iconEl = buttonEl.querySelector(iconSelector);
+    if (iconEl) {
+      iconEl.textContent = String(icon);
+    }
+  }
+
+  return buttonEl;
+}
+
+/**
  * Attaches roving tabindex keyboard navigation (ArrowLeft, ArrowRight, Home, End)
  * to a role="tablist" container by ID, aligning with scrollPreserve.js.
  *
