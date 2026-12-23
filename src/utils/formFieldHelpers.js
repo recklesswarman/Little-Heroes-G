@@ -77,18 +77,26 @@ function injectControlAriaAttrs(controlHtml, safeId, { isInvalid, describedByIds
   return `${html.slice(0, tagStart)}${updatedTag}${html.slice(tagEnd + 1)}`;
 }
 
+const DEFAULT_LABEL_CLASS = 'block text-[11px] font-black uppercase tracking-wider text-on-surface-variant text-left mb-1';
+const DEFAULT_WRAPPER_CLASS = 'flex flex-col gap-1';
+const DEFAULT_HINT_CLASS = 'text-[11px] text-on-surface-variant text-left mt-1';
+
 /**
- * Renders an accessible form field with an explicit <label for="..."> association
- * (WCAG 2.2 SC 4.1.2 / Technique H44) and optional ARIA validation/description links
- * (WCAG 2.2 SC 1.3.1 ARIA1 & SC 3.3.1 ARIA21). Escapes label, id, and class attributes via escapeHtml.
+ * Renders an accessible form field with an explicit persistent visible <label for="...">
+ * association (WCAG 2.2 SC 3.3.2 / SC 4.1.2 / Technique H44 / G131 / G162) and optional
+ * persistent hint and ARIA validation/description links (WCAG 2.2 SC 1.3.1 ARIA1 & SC 3.3.1 ARIA21).
+ * Escapes label, id, hint, and class attributes via escapeHtml.
  *
  * @param {object} options
  * @param {string} options.id - Required non-empty id matching the control's id attribute.
  * @param {string} options.label - Required non-empty label text.
  * @param {string} [options.controlHtml=''] - Raw HTML string for the form control.
- * @param {string} [options.labelClass=''] - Optional CSS classes for the <label>.
- * @param {string|null|false} [options.wrapperClass] - Optional wrapper <div> classes; pass null or false to omit the wrapper <div>.
- * @param {boolean} [options.srOnlyLabel=false] - When true, visually hides the label with Tailwind's sr-only class.
+ * @param {string} [options.labelClass=''] - Optional CSS classes overriding the default visible compact label style.
+ * @param {string|null|false} [options.wrapperClass] - Optional wrapper <div> classes merged with stacked layout ('flex flex-col gap-1'); pass null or false to omit the wrapper <div>.
+ * @param {boolean} [options.srOnlyLabel=false] - @deprecated Ignored so text inputs and selects always keep persistent visible labels.
+ * @param {string} [options.hint=''] - Optional persistent helper text rendered below the control and linked via aria-describedby.
+ * @param {string} [options.hintId=''] - Optional id for the hint element (defaults to `${id}-hint` when hint is provided).
+ * @param {string} [options.hintClass=''] - Optional CSS classes overriding the default hint paragraph style.
  * @param {boolean} [options.invalid=false] - When true, injects aria-invalid="true" on the control matching id.
  * @param {string} [options.errorId=''] - Optional id of the error message element to link via aria-describedby when invalid.
  * @param {string} [options.errorMessage=''] - Optional inline error text; when non-empty, marks field invalid and renders an alert <p>.
@@ -102,7 +110,11 @@ export function renderFormField({
   controlHtml = '',
   labelClass = '',
   wrapperClass,
+  // eslint-disable-next-line no-unused-vars -- deprecated opt-out intentionally ignored to enforce visible labels
   srOnlyLabel = false,
+  hint = '',
+  hintId = '',
+  hintClass = '',
   invalid = false,
   errorId = '',
   errorMessage = '',
@@ -121,18 +133,13 @@ export function renderFormField({
   const safeId = escapeHtml(trimmedId);
   const safeLabel = escapeHtml(trimmedLabel);
 
-  const labelClasses = [];
-  if (srOnlyLabel) {
-    labelClasses.push('sr-only');
-  }
   const extraLabelClass = String(labelClass ?? '').trim();
-  if (extraLabelClass) {
-    for (const cls of extraLabelClass.split(/\s+/)) {
-      if (cls && !labelClasses.includes(cls)) {
-        labelClasses.push(cls);
-      }
-    }
-  }
+  const resolvedLabelClass = extraLabelClass || DEFAULT_LABEL_CLASS;
+
+  const trimmedHint = String(hint ?? '').trim();
+  const trimmedHintId = String(hintId ?? '').trim();
+  const resolvedHintId = trimmedHint ? (trimmedHintId || `${trimmedId}-hint`) : '';
+  const resolvedHintClass = String(hintClass ?? '').trim() || DEFAULT_HINT_CLASS;
 
   const trimmedErrorMessage = String(errorMessage ?? '').trim();
   const isInvalid = Boolean(invalid) || Boolean(trimmedErrorMessage);
@@ -140,7 +147,7 @@ export function renderFormField({
   const resolvedErrorId = trimmedErrorId || (trimmedErrorMessage ? `${trimmedId}-error` : '');
 
   const describedByIds = mergeTokenList(
-    describedBy,
+    mergeTokenList(describedBy, resolvedHintId ? [resolvedHintId] : []),
     isInvalid && resolvedErrorId ? [resolvedErrorId] : []
   );
 
@@ -150,22 +157,26 @@ export function renderFormField({
     isRequired: Boolean(required)
   });
 
+  const hintHtml = trimmedHint
+    ? `<p id="${escapeHtml(resolvedHintId)}" class="${escapeHtml(resolvedHintClass)}">${escapeHtml(trimmedHint)}</p>`
+    : '';
+
   const inlineErrorHtml = trimmedErrorMessage
     ? `<p id="${escapeHtml(resolvedErrorId)}" role="alert" class="text-xs text-error font-bold mt-1">${escapeHtml(trimmedErrorMessage)}</p>`
     : '';
 
-  const labelClassAttr = labelClasses.length ? ` class="${escapeHtml(labelClasses.join(' '))}"` : '';
-  const fieldHtml = `<label for="${safeId}"${labelClassAttr}>${safeLabel}</label>${enhancedControlHtml}${inlineErrorHtml}`;
+  const labelClassAttr = ` class="${escapeHtml(resolvedLabelClass)}"`;
+  const fieldHtml = `<label for="${safeId}"${labelClassAttr}>${safeLabel}</label>${enhancedControlHtml}${hintHtml}${inlineErrorHtml}`;
 
   if (wrapperClass === null || wrapperClass === false) {
     return fieldHtml;
   }
 
   const trimmedWrapper = typeof wrapperClass === 'string' ? wrapperClass.trim() : '';
-  if (trimmedWrapper) {
-    return `<div class="${escapeHtml(trimmedWrapper)}">${fieldHtml}</div>`;
-  }
-  return `<div>${fieldHtml}</div>`;
+  const resolvedWrapperClasses = trimmedWrapper
+    ? mergeTokenList(DEFAULT_WRAPPER_CLASS, trimmedWrapper).join(' ')
+    : DEFAULT_WRAPPER_CLASS;
+  return `<div class="${escapeHtml(resolvedWrapperClasses)}">${fieldHtml}</div>`;
 }
 
 /**

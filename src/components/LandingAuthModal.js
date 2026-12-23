@@ -1239,15 +1239,20 @@ function renderHouseholdHandoffScreen() {
     </section>
 
     ${handoffShowQuickAdd && canAddMoreChildren ? `
-      <form id="handoff-quick-add-form" class="flex items-center gap-2 bg-[#131d2e] border border-slate-700 rounded-2xl p-2 relative z-10">
-        <input
-          id="handoff-quick-add-name"
-          type="text"
-          aria-label="Sibling's name"
-          placeholder="Sibling's name..."
-          required
-          class="flex-1 min-w-0 bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
-        />
+      <form id="handoff-quick-add-form" class="flex items-end gap-2 bg-[#131d2e] border border-slate-700 rounded-2xl p-2 relative z-10">
+        ${renderFormField({
+          id: 'handoff-quick-add-name',
+          label: "Sibling's name",
+          wrapperClass: 'flex-1 min-w-0',
+          required: true,
+          controlHtml: `<input
+            id="handoff-quick-add-name"
+            type="text"
+            placeholder="e.g. Maya"
+            required
+            class="w-full bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
+          />`
+        })}
         <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
           Add Hero
         </button>
