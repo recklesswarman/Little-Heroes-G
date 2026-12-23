@@ -57,7 +57,7 @@ import {
 import { reportError, flushQueuedErrors, ignoreExpectedError } from './services/telemetryService.js';
 import { markPerformance, measurePerformance, queueRumMetric, queueRumEvent } from './utils/rumQueue.js';
 import { destroyActiveCanvas } from './utils/activeViewCanvasRegistry.js';
-import { isExistingActiveHousehold, isActiveOnboardingStep, usableHouseholdCode } from './utils/householdHeuristics.js';
+import { resolveHouseholdReadiness, isActiveOnboardingStep } from './utils/householdHeuristics.js';
 import {
   modalDialogAttrs,
   initModalDialogA11y,
@@ -487,29 +487,17 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   }
   lastCanonicalView = canonicalActiveView;
 
-  // Check if this device has been revoked by a household parent
+  // Classify device readiness via the shared resolver (revoked -> existing -> active parent onboarding -> visitor)
   const myDeviceId = (typeof localStorage !== 'undefined') ? localStorage.getItem('stitch_device_id') : null;
-  const isRevoked = Boolean(
-    state.isDeviceRevoked === true ||
-    (myDeviceId && (
-      state.devices?.[myDeviceId]?.revoked === true ||
-      (Array.isArray(state.revokedDeviceIds) && state.revokedDeviceIds.includes(myDeviceId))
-    ))
-  );
-
-  // Auto-heal active household devices if valid household signals exist locally AND not revoked
-  const isExistingHouseholdDevice = !isRevoked && isExistingActiveHousehold(state);
+  const readiness = resolveHouseholdReadiness(state, {
+    deviceId: myDeviceId,
+    hasConfirmedAuthSession: true,
+    preserveUnlinkedOnboarding: true
+  });
   const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
   const isInOnboardingFlow = isActiveOnboardingStep(state.householdSetupStep) || isPendingHandoff;
 
-  if ((!state.isAuthenticated || !state.isHouseholdConfigured) && isExistingHouseholdDevice && !isInOnboardingFlow) {
-    state.isAuthenticated = true;
-    state.isHouseholdConfigured = true;
-    state.householdSetupStep = 'ready';
-    // No usable code (none, or the retired shared one): run local-only with the
-    // device's own heroes. Never assign a default household code.
-    state.household.syncCode = usableHouseholdCode(state.household.syncCode);
-  } else if (isRevoked) {
+  if (readiness.status === 'revoked') {
     state.isAuthenticated = false;
     state.isHouseholdConfigured = false;
     state.pendingHouseholdHandoff = false;
@@ -518,6 +506,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     if (state.household) {
       state.household.syncCode = '';
     }
+  } else if (readiness.status === 'existing_household' && (!state.isAuthenticated || !state.isHouseholdConfigured) && !isInOnboardingFlow) {
+    state.isAuthenticated = readiness.isAuthenticated;
+    state.isHouseholdConfigured = readiness.isHouseholdConfigured;
+    state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
+    state.householdSetupStep = readiness.householdSetupStep;
+    // No usable code (none, or the retired shared one): run local-only with the
+    // device's own heroes. Never assign a default household code.
+    state.household.syncCode = readiness.syncCode;
   }
 
   // Strict Auth Wall Gate:
@@ -1454,6 +1450,21 @@ window.addEventListener('pagehide', () => {
   store.flushPendingLocalSave();
 });
 
+function hasStaleOnboardingHash(hash = (typeof window !== 'undefined' ? window.location?.hash : '')) {
+  let rawHash = String(hash || '').trim().toLowerCase();
+  if (!rawHash) return false;
+  try {
+    rawHash = decodeURIComponent(rawHash);
+  } catch (err) {
+    ignoreExpectedError('malformed URI component in location hash', err);
+  }
+  const normalized = rawHash.replace(/^#+/, '').replace(/^\/+/, '');
+  return normalized === 'onboarding' ||
+    normalized.startsWith('onboarding/') ||
+    normalized.startsWith('onboarding?') ||
+    normalized.startsWith('onboarding&');
+}
+
 // Some flows set store.state.activeView directly (sign-out, household setup, the locked
 // portal fallback in the render switch) instead of calling store.navigate(). After each
 // render, bring the address bar and document.title back in line with the screen shown,
@@ -1466,8 +1477,16 @@ function syncUrlAndTitleWithView() {
   if ((!state.isAuthenticated || !state.isHouseholdConfigured) && !FRIDGE_VIEW_NAMES.includes(activeView) && !isDirectPreview) {
     return;
   }
+  const isPendingHandoff = Boolean(state.isHouseholdConfigured) && (state.pendingHouseholdHandoff === true || state.householdSetupStep === 'handoff');
+  if (state.householdSetupStep === 'handoff' || isPendingHandoff) {
+    return;
+  }
   const canonical = resolveCanonicalView(activeView);
-  if (resolveRouteFromUrl() !== canonical || document.title !== formatDocumentTitle(canonical)) {
+  if (
+    resolveRouteFromUrl() !== canonical ||
+    document.title !== formatDocumentTitle(canonical) ||
+    hasStaleOnboardingHash(window.location?.hash)
+  ) {
     store._syncBrowserRoute(activeView, { historyMode: 'replace' });
   }
 }

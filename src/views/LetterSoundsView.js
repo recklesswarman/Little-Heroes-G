@@ -91,12 +91,13 @@ export function renderLetterSoundsView() {
 
   const card = LETTER_SOUNDS.find((c) => c.letter === selected) || null;
   const soundCheck = getSoundCheckPrompt(checkIndex);
+  const backTarget = store.getSubViewReturnTarget('letter_sounds');
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4" data-letter-sounds>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2.5">
-            <button type="button" id="letter-sounds-back-btn" data-letters-home class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-slate-200 font-semibold text-xs min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0">← Home</button>
+            <button type="button" id="letter-sounds-back-btn" data-letters-home class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-white font-semibold text-xs sm:text-sm min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0"><span aria-hidden="true" class="text-[#34d399] font-black">←</span> <span>${escapeHtml(backTarget.label)}</span></button>
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">Letter Sounds</h1>
             <span data-letters-practiced-count class="inline-flex items-center gap-1.5 rounded-full bg-[#2ecc71]/20 text-[#2ecc71] border border-[#2ecc71]/40 px-3 py-1 text-xs font-black">
               ${renderIcon('check_circle', { className: 'text-sm', filled: true })}
@@ -190,7 +191,7 @@ export function attachLetterSoundsListeners() {
   document.getElementById('letter-sounds-back-btn')?.addEventListener('click', () => {
     Sound.click?.();
     stopCompanionAudio();
-    store.navigate('dashboard');
+    store.returnFromSubView('letter_sounds');
   });
   document.querySelectorAll('[data-letter]').forEach((btn) => {
     btn.addEventListener('click', () => {

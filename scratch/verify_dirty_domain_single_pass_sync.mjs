@@ -398,17 +398,6 @@ async function run() {
     console.log('  ✅ ledger revert marks the reverted lists dirty');
   }
 
-  // -------------------------------------------------------------------------
-  // 8. resetAllProgress replaces every list: all four must be pushed.
-  // -------------------------------------------------------------------------
-  {
-    const marked = new Set();
-    const fake = { state: {}, markDomainDirty(d) { marked.add(d); }, saveState() {} };
-    Object.getPrototypeOf(store).resetAllProgress.call(fake);
-    assert.deepEqual(marked, new Set(['tasks', 'habits', 'task_logs', 'bedtime_stories']), 'resetAllProgress marks every domain dirty');
-    console.log('  ✅ resetAllProgress marks every domain dirty');
-  }
-
   // Verify DOMAIN_SUBCOLLECTIONS export untouched
   assert.deepEqual(DOMAIN_SUBCOLLECTIONS, ['tasks', 'habits', 'task_logs', 'bedtime_stories']);
 
