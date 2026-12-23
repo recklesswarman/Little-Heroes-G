@@ -168,6 +168,7 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
       retries: 5,
       errorCode: 'unavailable'
     }]);
+    await svc.drain();
     let health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 0, 'alertsSent must remain 0 when storm alert returns sent: false');
     assert.ok(warnings.some((w) => w.event === 'ntfy_forward_not_sent'), 'logs ntfy_forward_not_sent warning');
@@ -181,6 +182,7 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
       count: 25,
       windowMs: 10_000
     }]);
+    await svc.drain();
     health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 0, 'alertsSent must remain 0 when storm alert throws');
     assert.ok(warnings.some((w) => w.event === 'ntfy_forward_failed'), 'logs ntfy_forward_failed warning');
@@ -194,6 +196,7 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
       reads: 85,
       writes: 0
     }]);
+    await svc.drain();
     health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 0, 'alertsSent must remain 0 when quota warning returns sent: false');
     assert.ok(warnings.some((w) => w.event === 'ntfy_quota_warning_not_sent'), 'logs ntfy_quota_warning_not_sent warning');
@@ -207,10 +210,11 @@ await test('streamTelemetryService does not increment alertsSent when sendNtfyIm
       retries: 3,
       errorCode: 'deadline-exceeded'
     }]);
+    await svc.drain();
     health = await svc.getHealthSnapshot();
     assert.equal(health.alerts.sent, 1, 'alertsSent must increment when sendNtfyImpl returns sent: true');
   } finally {
-    svc.stop();
+    await svc.stop();
   }
 });
 
