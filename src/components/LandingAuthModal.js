@@ -1,10 +1,8 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
-import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
 import { renderToggleGroup } from '../utils/ariaControls.js';
-import { firebaseAuth } from '../services/firebaseAuthService.js';
-import { Sound } from '../audio/sfx.js';
-import { speakRex } from '../services/voiceService.js';
+import { Sound } from '../audio/soundFacade.js';
+import { speakRex } from '../services/voiceFacade.js';
 import { trackEvent } from '../services/analyticsService.js';
 import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
@@ -16,23 +14,73 @@ import {
   sanitizeInterests
 } from '../../shared/heroPersonalization.js';
 import {
-  DEFAULT_STARTER_FOCUS_HABITS,
-  HERO_LEARNING_TIERS,
-  READING_LEVEL_OPTIONS
-} from '../../shared/heroPersonalizationPresets.js';
-import {
-  renderHeroPersonalizationPanel,
-  attachHeroPersonalizationPanelListeners
-} from './HeroPersonalizationPanel.js';
-import {
   renderParentAuthPanel,
-  attachParentAuthPanelListeners
+  attachParentAuthPanelListeners,
+  loadFirebaseAuth
 } from './parentAuthPanel.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
+
+const DEFAULT_STARTER_COMPANION_ID = '1';
+const DEFAULT_STARTER_FOCUS_HABITS = ['brushing_teeth', 'reading_homework', 'bedtime_rest'];
+
+let createWizardStepsMod = null;
+let createWizardStepsPromise = null;
+let createWizardStepsFailed = false;
+
+function tryLoadCreateWizardStepsSyncInNode() {
+  // Vite statically defines import.meta.env in browser builds, so this
+  // Node-only fallback is dead-code eliminated during `vite build`.
+  if (typeof import.meta.env !== 'undefined') return null;
+  if (!globalThis.process?.versions?.node) return null;
+  if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
+    if (!modBuiltin?.createRequire) return null;
+    const req = modBuiltin.createRequire(import.meta.url);
+    const loaded = req('./landingCreateWizardSteps.js');
+    if (loaded) {
+      createWizardStepsMod = loaded;
+      createWizardStepsFailed = false;
+      return loaded;
+    }
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable for landingCreateWizardSteps', err);
+  }
+  return null;
+}
+
+function getCreateWizardStepsMod() {
+  if (createWizardStepsMod) return createWizardStepsMod;
+  return tryLoadCreateWizardStepsSyncInNode();
+}
+
+export function preloadCreateHouseholdWizard({ notifyOnSettle = false } = {}) {
+  const existing = getCreateWizardStepsMod();
+  if (existing) return Promise.resolve(existing);
+  if (createWizardStepsPromise) return createWizardStepsPromise;
+  createWizardStepsFailed = false;
+  createWizardStepsPromise = import('./landingCreateWizardSteps.js')
+    .then((mod) => {
+      createWizardStepsMod = mod;
+      createWizardStepsFailed = false;
+      if (notifyOnSettle) store.notify();
+      return mod;
+    })
+    .catch((err) => {
+      createWizardStepsFailed = true;
+      ignoreExpectedError('landingCreateWizardSteps chunk unavailable offline', err);
+      if (notifyOnSettle) store.notify();
+      return null;
+    })
+    .finally(() => {
+      createWizardStepsPromise = null;
+    });
+  return createWizardStepsPromise;
+}
 
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
@@ -80,7 +128,7 @@ let verificationFeedbackMessage = '';
 let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
 let isVerificationActionLoading = false;
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
-let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+let createSelectedPetId = DEFAULT_STARTER_COMPANION_ID;
 let createShowAllPets = false;
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
 let handoffCopiedFeedback = false;
@@ -178,7 +226,7 @@ function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
     store.clearPendingJoinRecovery();
   }
   createWizardStep = 1;
-  createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  createSelectedPetId = DEFAULT_STARTER_COMPANION_ID;
   createShowAllPets = false;
   createPersonalizationDraft = createDefaultPersonalizationDraft();
 }
@@ -756,6 +804,43 @@ function renderSiblingDeferralNotice(childDisplayName) {
   `;
 }
 
+function renderCreateWizardLazyFallback(stepNum) {
+  return `
+      <div class="px-5 sm:px-8 py-12 flex flex-col items-center justify-center text-center gap-3 min-h-[260px]">
+        <div class="text-4xl ${createWizardStepsFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
+        <h2 id="landing-auth-modal-title" class="font-headline text-xl font-black text-on-surface">
+          ${createWizardStepsFailed ? "Can't load setup step right now" : `Loading step ${stepNum} of 3...`}
+        </h2>
+        <p class="text-xs sm:text-sm text-on-surface-variant font-medium max-w-sm">
+          ${createWizardStepsFailed
+            ? 'Check your internet connection and tap Retry to continue setting up your family.'
+            : 'Getting quests and starter companions ready for your hero.'}
+        </p>
+        ${createWizardStepsFailed ? `
+          <button
+            type="button"
+            id="btn-retry-create-wizard-steps"
+            class="mt-2 inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all active:scale-95 cursor-pointer"
+          >
+            Retry
+          </button>
+        ` : ''}
+      </div>
+
+      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
+        <button
+          type="button"
+          id="btn-create-step-back"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
+        >
+          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
+          <span>Back</span>
+        </button>
+        <span class="text-xs font-medium text-on-surface-variant">Step ${stepNum} of 3</span>
+      </footer>
+    `;
+}
+
 /**
  * Screen 3: Unified 3-Step Family Setup Flow (Supports 1 to 4 child heroes)
  * Step 1: Family & Hero Basics
@@ -770,16 +855,14 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   const selectedAvatar = activeChild.avatar || KID_AVATARS[0].url;
   const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
   const childDisplayName = (draftChildren[0]?.name || '').trim() || 'Your Hero';
-  const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(createSelectedPetId)) || PETS_DATABASE[0];
-  const visiblePets = getVisibleStarterPets({
-    expanded: createShowAllPets,
-    selectedPetId: createSelectedPetId
-  });
-  const remainingPetsCount = Math.max(0, PETS_DATABASE.length - STARTER_COMPANION_IDS.length);
-  const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === createPersonalizationDraft.gameDifficulty) || HERO_LEARNING_TIERS[1];
-  const selectedReadingObj = READING_LEVEL_OPTIONS.find((r) => r.id === createPersonalizationDraft.readingLevel) || READING_LEVEL_OPTIONS[1];
-  const activeHabitsCount = sanitizeFocusHabits(createPersonalizationDraft.focusHabits).length;
   const siblingNoticeHtml = renderSiblingDeferralNotice(childDisplayName);
+
+  const wizardStepsMod = createWizardStep > 1 ? getCreateWizardStepsMod() : createWizardStepsMod;
+  if (createWizardStep === 1 && !wizardStepsMod && !createWizardStepsPromise && !createWizardStepsFailed) {
+    preloadCreateHouseholdWizard({ notifyOnSettle: false });
+  } else if (createWizardStep > 1 && !wizardStepsMod && !createWizardStepsPromise && !createWizardStepsFailed) {
+    preloadCreateHouseholdWizard({ notifyOnSettle: true });
+  }
 
   const topBackId = createWizardStep === 1 ? 'auth-back-to-choice-btn' : 'btn-create-step-back-top';
 
@@ -934,138 +1017,29 @@ function renderCreateHouseholdScreen(parentDisplayName) {
       </form>
     ` : ''}
 
-    ${createWizardStep === 2 ? `
-      <!-- Step 2: Learning Tier & Personalization -->
-      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
-        <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
-            Tailor ${escapeHtml(childDisplayName)}'s Learning &amp; Habits
-          </h2>
-          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
-            One quick setup for daily quests, reading level, and Rex coaching.
-          </p>
-        </div>
+    ${createWizardStep === 2
+      ? (wizardStepsMod
+        ? wizardStepsMod.renderCreateWizardStep2({
+            childDisplayName,
+            siblingNoticeHtml,
+            personalizationDraft: createPersonalizationDraft,
+            step2Subtitle: 'One quick setup for daily quests, reading level, and Rex coaching.'
+          })
+        : renderCreateWizardLazyFallback(2))
+      : ''}
 
-        ${siblingNoticeHtml}
-
-        ${renderHeroPersonalizationPanel({
-          idPrefix: 'landing-create',
-          gameDifficulty: createPersonalizationDraft.gameDifficulty,
-          readingLevel: createPersonalizationDraft.readingLevel,
-          readingLevelCustomized: createPersonalizationDraft.readingLevelCustomized,
-          focusHabits: createPersonalizationDraft.focusHabits,
-          interests: createPersonalizationDraft.interests,
-          showCustomInterestInput: createPersonalizationDraft.showCustomInterestInput,
-          customInterestDraft: createPersonalizationDraft.customInterestDraft,
-          showStarterQuestsPreview: true,
-          layout: 'two-column'
-        })}
-      </div>
-
-      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
-        <button
-          type="button"
-          id="btn-create-step-back"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
-        >
-          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
-          <span>Back</span>
-        </button>
-        <button
-          type="button"
-          id="btn-create-step2-next"
-          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
-        >
-          <span>Next: Companion &amp; Launch</span>
-          ${renderIcon('arrow_forward', { className: 'text-[18px]' })}
-        </button>
-      </footer>
-    ` : ''}
-
-    ${createWizardStep === 3 ? `
-      <!-- Step 3: Starter Companion & Launch -->
-      <div id="landing-step3-scroll" class="px-4 sm:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:gap-3.5 max-h-[72vh] overflow-y-auto">
-        <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-[22px] sm:text-3xl font-black text-on-surface leading-snug">
-            Choose ${escapeHtml(childDisplayName)}'s First Companion
-          </h2>
-          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
-            Pick a Stage 1 starter companion. They'll hatch and grow as ${escapeHtml(childDisplayName)} completes daily quests!
-          </p>
-        </div>
-
-        <!-- Compact Setup Summary Pill -->
-        <div class="flex flex-wrap items-center justify-center gap-2 p-2.5 sm:p-3 rounded-2xl bg-surface-container-low border border-outline-variant/60 text-[11px] sm:text-xs font-bold text-on-surface-variant">
-          <span class="px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
-        </div>
-
-        ${siblingNoticeHtml}
-
-        <div id="landing-pets-grid" class="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Choose starter companion">
-          ${visiblePets.map((pet) => {
-            const isSelected = String(pet.id) === String(createSelectedPetId);
-            return `
-              <button
-                type="button"
-                data-landing-pet-id="${escapeHtml(String(pet.id))}"
-                aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="landing-pet-card relative flex flex-col items-center text-center rounded-2xl p-3 sm:p-3.5 min-h-[124px] transition-all cursor-pointer ${
-                  isSelected
-                    ? 'border-2 border-primary bg-primary-container/15 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
-                    : 'border border-outline-variant/70 bg-surface-container-low hover:border-primary/40'
-                }"
-              >
-                ${isSelected
-                  ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
-                  : ''
-                }
-                <div class="w-14 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 mb-2 shrink-0 overflow-hidden">
-                  <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
-                </div>
-                <div class="text-xs sm:text-sm font-bold text-on-surface leading-tight">${escapeHtml(pet.name)}</div>
-                <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(pet.title)}</div>
-              </button>
-            `;
-          }).join('')}
-        </div>
-
-        <button
-          type="button"
-          id="btn-landing-toggle-all-pets"
-          aria-expanded="${createShowAllPets ? 'true' : 'false'}"
-          class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-outline-variant/80 bg-surface-container-low/70 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <span>${createShowAllPets
-            ? `Show top ${STARTER_COMPANION_IDS.length} starters`
-            : `See all ${PETS_DATABASE.length} companions (${remainingPetsCount} more)`
-          }</span>
-          ${renderIcon('expand_more', { className: `text-[18px] transition-transform ${createShowAllPets ? 'rotate-180' : ''}` })}
-        </button>
-      </div>
-
-      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
-        <button
-          type="button"
-          id="btn-create-step-back"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
-        >
-          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
-          <span>Back</span>
-        </button>
-        <button
-          type="button"
-          id="btn-launch-family"
-          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer"
-        >
-          <span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>
-          ${renderIcon('rocket_launch', { className: 'text-[18px]' })}
-        </button>
-      </footer>
-    ` : ''}
+    ${createWizardStep === 3
+      ? (wizardStepsMod
+        ? wizardStepsMod.renderCreateWizardStep3({
+            childDisplayName,
+            currentFamilyName,
+            siblingNoticeHtml,
+            personalizationDraft: createPersonalizationDraft,
+            selectedPetId: createSelectedPetId,
+            showAllPets: createShowAllPets
+          })
+        : renderCreateWizardLazyFallback(3))
+      : ''}
   `;
 }
 
@@ -1638,6 +1612,7 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
+        const firebaseAuth = await loadFirebaseAuth();
         const res = await firebaseAuth.resendVerificationEmail();
         if (res?.alreadyVerified) {
           verificationFeedbackTone = 'success';
@@ -1665,6 +1640,7 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
+        const firebaseAuth = await loadFirebaseAuth();
         const res = await firebaseAuth.refreshEmailVerification();
         if (res?.verified) {
           Sound.fanfare();
@@ -1693,6 +1669,7 @@ export function attachLandingAuthModalListeners() {
         method: 'create_household'
       });
       resetOnboardingDrafts();
+      preloadCreateHouseholdWizard({ notifyOnSettle: false });
       store.setHouseholdSetupStep('create');
     });
   }
@@ -1876,12 +1853,21 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
-  // Step 2: Personalization panel listeners
+  // Step 2: Personalization panel listeners (loaded lazily with create wizard steps)
   if (createWizardStep === 2) {
-    attachHeroPersonalizationPanelListeners({
-      idPrefix: 'landing-create',
-      draft: createPersonalizationDraft,
+    const wizardStepsMod = getCreateWizardStepsMod();
+    wizardStepsMod?.attachCreateWizardStep2Listeners({
+      personalizationDraft: createPersonalizationDraft,
       onChange: () => store.notify()
+    });
+  }
+
+  const retryWizardStepsBtn = document.getElementById('btn-retry-create-wizard-steps');
+  if (retryWizardStepsBtn) {
+    retryWizardStepsBtn.addEventListener('click', () => {
+      Sound.click();
+      preloadCreateHouseholdWizard({ notifyOnSettle: true });
+      store.notify();
     });
   }
 
@@ -1972,7 +1958,7 @@ export function attachLandingAuthModalListeners() {
         ),
         focusHabits: sanitizeFocusHabits(createPersonalizationDraft.focusHabits),
         interests: sanitizeInterests(createPersonalizationDraft.interests),
-        petId: String(createSelectedPetId || PETS_DATABASE[0]?.id || '1'),
+        petId: String(createSelectedPetId || DEFAULT_STARTER_COMPANION_ID),
         hasCompletedOnboarding: true
       };
 

@@ -603,7 +603,12 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
         window.location.reload();
       });
-      requestModal('landing_auth', renderApp);
+      requestModal('landing_auth', () => {
+        renderApp();
+        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+          scheduleCloudBootstrap();
+        }
+      });
       createFinalizeFocus(beforeRenderFocus)(landingLoadingTitle);
       return;
     }
@@ -617,6 +622,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     attachAppShellListeners(app);
     landingAuth.attachLandingAuthModalListeners();
     createFinalizeFocus(beforeRenderFocus)('Little Hero Adventures');
+    scheduleCloudBootstrap();
     return;
   }
 
@@ -1497,12 +1503,39 @@ function waitForEntryStylesheet(link, timeoutMs = 2500) {
 // The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
 // they are already in the page when the first announcement is written (screen readers ignore
 // text put into a region inserted at the same moment).
+let cloudBootstrapScheduled = false;
+function scheduleCloudBootstrap() {
+  if (cloudBootstrapScheduled) return;
+  cloudBootstrapScheduled = true;
+  Promise.resolve().then(() => {
+    bootstrapCloudServices();
+  });
+}
+
+const startupState = store.getState();
+const deferCloudBootstrapForLandingAuth = !isOAuthRedirectPending() &&
+  (!startupState.isAuthenticated || !startupState.isHouseholdConfigured) &&
+  !isExistingActiveHousehold(startupState) &&
+  !FRIDGE_VIEW_NAMES.includes(startupState.activeView) &&
+  !isPreviewableView(startupState.activeView) &&
+  !DANCE_PARTY_VIEW_NAMES.includes(startupState.activeView);
+
 ensureRouteAnnouncer();
-lastRenderedView = store.getState().activeView;
+lastRenderedView = startupState.activeView;
 cancelScheduledRender();
 const pendingEntryCss = getPendingEntryStylesheet();
 if (pendingEntryCss) {
   entryStylesReady = false;
+  if (deferCloudBootstrapForLandingAuth) {
+    requestModal('landing_auth', () => {
+      if (entryStylesReady) {
+        renderApp();
+        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+          scheduleCloudBootstrap();
+        }
+      }
+    });
+  }
   waitForEntryStylesheet(pendingEntryCss).then(() => {
     entryStylesReady = true;
     cancelScheduledRender();
@@ -1517,9 +1550,11 @@ if (pendingEntryCss) {
 }
 
 // Stage 2: Post-Paint Async Cloud Bootstrap (Firebase Auth + Firestore Real-Time Sync)
-Promise.resolve().then(() => {
-  bootstrapCloudServices();
-});
+// On unauthenticated cold loads with no pending OAuth redirect, wait until the lightweight
+// landing_auth chunk resolves so background firebase-firestore downloads do not starve sign-in UI.
+if (!deferCloudBootstrapForLandingAuth) {
+  scheduleCloudBootstrap();
+}
 
 // A returning Google redirect normally settles in a second or two (firebaseAuthService clears
 // the flag). If the network hangs, don't leave a parent on "Completing Google Sign-In..." for
@@ -1540,7 +1575,6 @@ import('./pwa/registerServiceWorker.js')
 
 // Family calendar "get ready" chores (shared/calendarPrep.js), refreshed every 30 minutes
 // once a household is configured with a sync code.
-const startupState = store.getState();
 if (startupState.isHouseholdConfigured && startupState.household?.syncCode) {
   startFamilyCalendarSync();
 }
