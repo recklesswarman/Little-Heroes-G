@@ -184,7 +184,18 @@ function requireAuth(auth: SubagentAuthContext | undefined | null): SubagentAuth
   return auth;
 }
 
-const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = ["parentUids", "parentEmails", "heroes", "heroesMap"];
+const SUBAGENT_HOUSEHOLD_AUTH_FIELDS = [
+  "revokedUids",
+  "parentUids",
+  "parentEmails",
+  "heroes",
+  "heroesMap"
+];
+
+function isUidRevoked(householdData: Record<string, any>, uid: string): boolean {
+  const revokedUids = Array.isArray(householdData.revokedUids) ? householdData.revokedUids : [];
+  return revokedUids.includes(uid);
+}
 
 async function getProjectedDocs(
   db: Firestore,
@@ -210,33 +221,44 @@ async function isAuthorizedHouseholdMember(
   db: Firestore,
   householdCode: string,
   auth: SubagentAuthContext,
-  preloadedMemberSnap?: DocumentSnapshot
-): Promise<{ authorized: boolean; householdData: Record<string, any> | null }> {
+  preloadedMemberSnap?: DocumentSnapshot,
+  preloadedHouseholdData?: Record<string, any> | null
+): Promise<{ authorized: boolean; revoked: boolean; householdData: Record<string, any> | null }> {
   const hRef = db.collection("households").doc(householdCode);
-  const memberSnap = preloadedMemberSnap ?? await hRef.collection("members").doc(auth.uid).get();
+  const [memberSnap, householdData] = await Promise.all([
+    preloadedMemberSnap !== undefined
+      ? Promise.resolve(preloadedMemberSnap)
+      : hRef.collection("members").doc(auth.uid).get(),
+    preloadedHouseholdData !== undefined
+      ? Promise.resolve(preloadedHouseholdData)
+      : fetchProjectedHouseholdData(db, householdCode)
+  ]);
 
-  if (memberSnap.exists) {
-    return { authorized: true, householdData: null };
+  if (!householdData) {
+    return { authorized: false, revoked: false, householdData: null };
   }
 
-  const householdData = await fetchProjectedHouseholdData(db, householdCode);
-  if (!householdData) {
-    return { authorized: false, householdData: null };
+  if (isUidRevoked(householdData, auth.uid)) {
+    return { authorized: false, revoked: true, householdData };
+  }
+
+  if (memberSnap.exists) {
+    return { authorized: true, revoked: false, householdData };
   }
 
   const parentUids = Array.isArray(householdData.parentUids) ? householdData.parentUids : [];
   if (parentUids.includes(auth.uid)) {
-    return { authorized: true, householdData };
+    return { authorized: true, revoked: false, householdData };
   }
 
   const email = auth.token?.email;
   const emailVerified = auth.token?.email_verified === true;
   const parentEmails = Array.isArray(householdData.parentEmails) ? householdData.parentEmails : [];
   if (emailVerified && typeof email === "string" && email && parentEmails.includes(email)) {
-    return { authorized: true, householdData };
+    return { authorized: true, revoked: false, householdData };
   }
 
-  return { authorized: false, householdData };
+  return { authorized: false, revoked: false, householdData };
 }
 
 async function householdContainsHero(
@@ -280,14 +302,82 @@ interface HeroAuthorizationResult {
 }
 
 /**
+ * Verifies that the authenticated caller is an active, non-revoked member of a household
+ * when `heroId` is omitted. Self-asserted `user_households/{uid}` links are used only as
+ * a lookup hint and never grant access without server-verified membership in `households/{code}`.
+ */
+async function authorizeHouseholdAccess(
+  db: Firestore,
+  auth: SubagentAuthContext,
+  rawHouseholdCode: unknown
+): Promise<{ authorizedHouseholdCode: string }> {
+  if (
+    rawHouseholdCode !== undefined &&
+    rawHouseholdCode !== null &&
+    rawHouseholdCode !== "" &&
+    !normalizeOptionalHouseholdCode(rawHouseholdCode)
+  ) {
+    throw new HttpsError("invalid-argument", "Invalid householdCode.");
+  }
+
+  const explicitCode = normalizeOptionalHouseholdCode(rawHouseholdCode);
+  let candidateCode = explicitCode;
+  if (!candidateCode) {
+    const linkSnap = await db.collection("user_households").doc(auth.uid).get();
+    candidateCode = linkSnap.exists
+      ? normalizeOptionalHouseholdCode(linkSnap.data()?.householdCode)
+      : null;
+  }
+
+  if (!candidateCode) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "no_household_link",
+      householdCode: explicitCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Caller is not a member of any household.");
+  }
+
+  const { authorized, revoked } = await isAuthorizedHouseholdMember(db, candidateCode, auth);
+  if (revoked) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "revoked_uid",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
+
+  if (!authorized) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "not_household_member",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Caller is not a member of this household.");
+  }
+
+  return { authorizedHouseholdCode: candidateCode };
+}
+
+/**
  * Verifies that the authenticated caller is authorized to access/mutate `heroes/{heroId}`.
  *
  * Rules:
  * - If `heroes/{heroId}` exists and has ownership/household metadata (`parentUid`, `ownerUid`,
  *   `authorizedUids`, or `householdCode`), the caller must match the owner or be an authorized
- *   member of that hero's household.
+ *   member of that hero's household, and must not be listed in `households/{code}.revokedUids`.
  * - If `heroes/{heroId}` exists as a legacy record without owner/household metadata, OR does not
- *   exist yet, the caller must be a verified member of a household that contains `heroId`.
+ *   exist yet, the caller must be a verified, non-revoked member of a household that contains `heroId`.
  *   Self-asserted `user_households/{uid}` links are used only as a lookup hint and never grant
  *   access without server-verified membership in `households/{code}`.
  */
@@ -313,13 +403,15 @@ async function authorizeHeroAccess(
   let preloadedLinkSnap: DocumentSnapshot | undefined;
   let preloadedMemberSnap: DocumentSnapshot | undefined;
   let preloadedSubHeroSnap: DocumentSnapshot | undefined;
+  let preloadedHouseholdData: Record<string, any> | null | undefined;
 
   if (explicitCode) {
     const hRef = db.collection("households").doc(explicitCode);
-    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap] = await Promise.all([
+    [heroSnap, preloadedMemberSnap, preloadedSubHeroSnap, preloadedHouseholdData] = await Promise.all([
       heroRef.get(),
       hRef.collection("members").doc(auth.uid).get(),
-      hRef.collection("heroes").doc(heroId).get()
+      hRef.collection("heroes").doc(heroId).get(),
+      fetchProjectedHouseholdData(db, explicitCode)
     ]);
   } else {
     [heroSnap, preloadedLinkSnap] = await Promise.all([
@@ -347,16 +439,62 @@ async function authorizeHeroAccess(
         ownerUid === auth.uid ||
         authorizedUids.includes(auth.uid)
       ) {
+        const revocationCheckCode =
+          docHouseholdCode ??
+          explicitCode ??
+          (preloadedLinkSnap?.exists
+            ? normalizeOptionalHouseholdCode(preloadedLinkSnap.data()?.householdCode)
+            : null);
+        if (revocationCheckCode) {
+          const householdData =
+            revocationCheckCode === explicitCode && preloadedHouseholdData !== undefined
+              ? preloadedHouseholdData
+              : await fetchProjectedHouseholdData(db, revocationCheckCode);
+          if (!householdData) {
+            logSecurityEvent({
+              event: "auth_denied",
+              errorCode: "permission-denied",
+              functionName: "subagents",
+              reason: "unknown_household",
+              householdCode: revocationCheckCode,
+              uid: auth.uid,
+            });
+            throw new HttpsError("permission-denied", "Household does not exist.");
+          }
+          if (isUidRevoked(householdData, auth.uid)) {
+            logSecurityEvent({
+              event: "auth_denied",
+              errorCode: "permission-denied",
+              functionName: "subagents",
+              reason: "revoked_uid",
+              householdCode: revocationCheckCode,
+              uid: auth.uid,
+            });
+            throw new HttpsError("permission-denied", "Device has been revoked.");
+          }
+        }
         return { authorizedHouseholdCode: docHouseholdCode };
       }
 
       if (docHouseholdCode) {
-        const { authorized } = await isAuthorizedHouseholdMember(
+        const { authorized, revoked } = await isAuthorizedHouseholdMember(
           db,
           docHouseholdCode,
           auth,
-          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined
+          docHouseholdCode === explicitCode ? preloadedMemberSnap : undefined,
+          docHouseholdCode === explicitCode ? preloadedHouseholdData : undefined
         );
+        if (revoked) {
+          logSecurityEvent({
+            event: "auth_denied",
+            errorCode: "permission-denied",
+            functionName: "subagents",
+            reason: "revoked_uid",
+            householdCode: docHouseholdCode,
+            uid: auth.uid,
+          });
+          throw new HttpsError("permission-denied", "Device has been revoked.");
+        }
         if (authorized) {
           return { authorizedHouseholdCode: docHouseholdCode };
         }
@@ -392,20 +530,36 @@ async function authorizeHeroAccess(
 
   let memberSnap = preloadedMemberSnap;
   let subHeroSnap = preloadedSubHeroSnap;
-  if (!memberSnap || !subHeroSnap) {
+  let candidateHouseholdData = candidateCode === explicitCode ? preloadedHouseholdData : undefined;
+  if (!memberSnap || !subHeroSnap || candidateHouseholdData === undefined) {
     const hRef = db.collection("households").doc(candidateCode);
-    [memberSnap, subHeroSnap] = await Promise.all([
-      hRef.collection("members").doc(auth.uid).get(),
-      hRef.collection("heroes").doc(heroId).get()
+    [memberSnap, subHeroSnap, candidateHouseholdData] = await Promise.all([
+      memberSnap !== undefined ? Promise.resolve(memberSnap) : hRef.collection("members").doc(auth.uid).get(),
+      subHeroSnap !== undefined ? Promise.resolve(subHeroSnap) : hRef.collection("heroes").doc(heroId).get(),
+      candidateHouseholdData !== undefined
+        ? Promise.resolve(candidateHouseholdData)
+        : fetchProjectedHouseholdData(db, candidateCode)
     ]);
   }
 
-  const { authorized, householdData } = await isAuthorizedHouseholdMember(
+  const { authorized, revoked, householdData } = await isAuthorizedHouseholdMember(
     db,
     candidateCode,
     auth,
-    memberSnap
+    memberSnap,
+    candidateHouseholdData
   );
+  if (revoked) {
+    logSecurityEvent({
+      event: "auth_denied",
+      errorCode: "permission-denied",
+      functionName: "subagents",
+      reason: "revoked_uid",
+      householdCode: candidateCode,
+      uid: auth.uid,
+    });
+    throw new HttpsError("permission-denied", "Device has been revoked.");
+  }
   if (!authorized) {
     logSecurityEvent({
       event: "auth_denied",
@@ -675,6 +829,7 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
 
 interface ChoreReservation {
   token: string;
+  limitDocId: string;
   previousCallerTimestamp: unknown;
   previousHeroTimestamp: unknown;
   heroId: string | null;
@@ -687,7 +842,10 @@ async function reserveChoreCooldown(
   authorizedHouseholdCode: string | null,
   nowMs: number
 ): Promise<ChoreReservation> {
-  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const limitDocId = authorizedHouseholdCode
+    ? `chore_hh_${authorizedHouseholdCode}`
+    : `chore_uid_${uid}`;
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(limitDocId);
   const heroRef = heroId ? db.collection("heroes").doc(heroId) : null;
   const token = crypto.randomUUID();
   const nowTs = Timestamp.fromMillis(nowMs);
@@ -701,7 +859,7 @@ async function reserveChoreCooldown(
 
     // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
     // check two children's chores back to back (a refusal here falls back to an unchecked reward).
-    // Without a hero, the caller is the only thing to throttle.
+    // Without a hero, throttle at the verified household level so rotating UIDs cannot reset limits.
     const callerLastMs = callerSnap.exists ? toMillis(callerSnap.data()?.lastRequestAt) : null;
     if (!heroRef && callerLastMs !== null && nowMs - callerLastMs < CHORE_SUBMISSION_COOLDOWN_MS) {
       throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
@@ -721,6 +879,7 @@ async function reserveChoreCooldown(
       callerLimitRef,
       {
         uid,
+        ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
         lastRequestAt: nowTs,
         pendingReservationToken: token,
         updatedAt: nowTs
@@ -758,6 +917,7 @@ async function reserveChoreCooldown(
 
   return {
     token,
+    limitDocId,
     previousCallerTimestamp,
     previousHeroTimestamp,
     heroId
@@ -766,10 +926,9 @@ async function reserveChoreCooldown(
 
 async function releaseChoreReservation(
   db: Firestore,
-  uid: string,
   reservation: ChoreReservation
 ): Promise<void> {
-  const callerLimitRef = db.collection("subagent_rate_limits").doc(`chore_uid_${uid}`);
+  const callerLimitRef = db.collection("subagent_rate_limits").doc(reservation.limitDocId);
   const heroRef = reservation.heroId ? db.collection("heroes").doc(reservation.heroId) : null;
 
   try {
@@ -831,6 +990,9 @@ export async function handleVerifyChoreSubmission(
   if (heroId) {
     const authResult = await authorizeHeroAccess(db, caller, heroId, data.householdCode);
     authorizedHouseholdCode = authResult.authorizedHouseholdCode;
+  } else {
+    const authResult = await authorizeHouseholdAccess(db, caller, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
   }
 
   const nowMs = (deps.nowMs || Date.now)();
@@ -855,7 +1017,7 @@ export async function handleVerifyChoreSubmission(
     });
     if (!evaluation.isSafe) {
       if (evaluation.status === "error") {
-        await releaseChoreReservation(db, caller.uid, reservation);
+        await releaseChoreReservation(db, reservation);
         const errorResponse: VerifyChoreResponse = {
           verified: false,
           confidenceScore: 0,
@@ -942,7 +1104,7 @@ export async function handleVerifyChoreSubmission(
     };
     return response;
   } catch (err) {
-    await releaseChoreReservation(db, caller.uid, reservation);
+    await releaseChoreReservation(db, reservation);
     if (err instanceof HttpsError) {
       throw err;
     }
@@ -966,17 +1128,38 @@ export const verifyChoreSubmission = onCall(
 // -------------------------------------------------------------------------
 interface MicroQuestReservation {
   token: string;
+  limitDocId: string;
   previousTimestamp: unknown;
   previousDayKey: string | null;
   previousDailyCount: number;
 }
 
+function getMicroQuestLimitDocId(
+  uid: string,
+  heroId: string | null,
+  authorizedHouseholdCode: string | null
+): string {
+  if (authorizedHouseholdCode && heroId) {
+    return `micro_quests_hh_${authorizedHouseholdCode}_hero_${heroId}`;
+  }
+  if (authorizedHouseholdCode) {
+    return `micro_quests_hh_${authorizedHouseholdCode}`;
+  }
+  if (heroId) {
+    return `micro_quests_hero_${heroId}`;
+  }
+  return `micro_quests_uid_${uid}`;
+}
+
 async function reserveMicroQuestQuota(
   db: Firestore,
   uid: string,
+  heroId: string | null,
+  authorizedHouseholdCode: string | null,
   nowMs: number
 ): Promise<MicroQuestReservation> {
-  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  const limitDocId = getMicroQuestLimitDocId(uid, heroId, authorizedHouseholdCode);
+  const limitRef = db.collection("subagent_rate_limits").doc(limitDocId);
   const token = crypto.randomUUID();
   const nowTs = Timestamp.fromMillis(nowMs);
   const dayKey = new Date(nowMs).toISOString().slice(0, 10);
@@ -1012,6 +1195,8 @@ async function reserveMicroQuestQuota(
       limitRef,
       {
         uid,
+        ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
+        ...(heroId ? { heroId } : {}),
         lastRequestAt: nowTs,
         dayKey,
         dailyCount: currentDayCount + 1,
@@ -1024,6 +1209,7 @@ async function reserveMicroQuestQuota(
 
   return {
     token,
+    limitDocId,
     previousTimestamp,
     previousDayKey,
     previousDailyCount
@@ -1032,10 +1218,9 @@ async function reserveMicroQuestQuota(
 
 async function releaseMicroQuestReservation(
   db: Firestore,
-  uid: string,
   reservation: MicroQuestReservation
 ): Promise<void> {
-  const limitRef = db.collection("subagent_rate_limits").doc(`micro_quests_uid_${uid}`);
+  const limitRef = db.collection("subagent_rate_limits").doc(reservation.limitDocId);
   try {
     await db.runTransaction(async (t) => {
       const snap = await t.get(limitRef);
@@ -1073,12 +1258,23 @@ export async function handleGenerateDailyMicroQuests(
   const data = (rawData && typeof rawData === "object" ? rawData : {}) as MicroQuestRequest;
 
   const heroId = validateOptionalHeroId(data.heroId);
+  let authorizedHouseholdCode: string | null = null;
   if (heroId) {
-    await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+    const authResult = await authorizeHeroAccess(db, caller, heroId, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
+  } else {
+    const authResult = await authorizeHouseholdAccess(db, caller, data.householdCode);
+    authorizedHouseholdCode = authResult.authorizedHouseholdCode;
   }
 
   const nowMs = (deps.nowMs || Date.now)();
-  const reservation = await reserveMicroQuestQuota(db, caller.uid, nowMs);
+  const reservation = await reserveMicroQuestQuota(
+    db,
+    caller.uid,
+    heroId,
+    authorizedHouseholdCode,
+    nowMs
+  );
 
   const child = clampString(data.heroName || data.childName, MAX_HERO_NAME_LEN, "Little Hero");
   const childAge =
@@ -1212,7 +1408,7 @@ Tailor the tasks to be fun, actionable, and age-appropriate for the "${timePhase
       generatedAt: new Date(nowMs).toISOString()
     };
   } catch (err: unknown) {
-    await releaseMicroQuestReservation(db, caller.uid, reservation);
+    await releaseMicroQuestReservation(db, reservation);
     logWarn("micro_quest_generation_fallback", "Autonomous micro-quest generation failed; using fallback set", {
       reason: err instanceof SyntaxError ? "parse_error" : "api_error",
       errorMessage: err instanceof Error ? err.message : String(err),
