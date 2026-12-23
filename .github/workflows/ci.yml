@@ -27,6 +27,7 @@ jobs:
       workflows: ${{ steps.filter.outputs.workflows }}
       root: ${{ steps.filter.outputs.root }}
       functions: ${{ steps.filter.outputs.functions }}
+      worker: ${{ steps.filter.outputs.worker }}
       ledger_emulator: ${{ steps.filter.outputs.ledger_emulator }}
       agy_service: ${{ steps.filter.outputs.agy_service }}
     steps:
@@ -50,15 +51,16 @@ jobs:
               echo "workflows=$1"
               echo "root=$2"
               echo "functions=$3"
-              echo "ledger_emulator=$4"
-              echo "agy_service=$5"
+              echo "worker=$4"
+              echo "ledger_emulator=$5"
+              echo "agy_service=$6"
             } >> "$GITHUB_OUTPUT"
-            echo "Detected scopes: workflows=$1 root=$2 functions=$3 ledger_emulator=$4 agy_service=$5"
+            echo "Detected scopes: workflows=$1 root=$2 functions=$3 worker=$4 ledger_emulator=$5 agy_service=$6"
           }
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] || { [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; }; then
             echo "Running full verification suite for ${EVENT_NAME} (${GITHUB_REF})."
-            emit_outputs true true true true true
+            emit_outputs true true true true true true
             exit 0
           fi
 
@@ -71,14 +73,14 @@ jobs:
 
           if [ -z "${base_sha}" ] || [ "${base_sha}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             echo "Base SHA '${base_sha}' unavailable; defaulting to full verification suite."
-            emit_outputs true true true true true
+            emit_outputs true true true true true true
             exit 0
           fi
 
           if ! changed_files=$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null); then
             if ! changed_files=$(git diff --name-only "${base_sha}" HEAD 2>/dev/null); then
               echo "Unable to compute git diff; defaulting to full verification suite."
-              emit_outputs true true true true true
+              emit_outputs true true true true true true
               exit 0
             fi
           fi
@@ -86,6 +88,7 @@ jobs:
           workflows=false
           root=false
           functions=false
+          worker=false
           ledger_emulator=false
           agy_service=false
 
@@ -96,7 +99,7 @@ jobs:
             case "${file}" in
               package.json|package-lock.json|firebase.json|.github/workflows/ci.yml)
                 echo "Shared root configuration changed (${file}); running full verification suite."
-                emit_outputs true true true true true
+                emit_outputs true true true true true true
                 exit 0
                 ;;
             esac
@@ -108,7 +111,7 @@ jobs:
             esac
 
             case "${file}" in
-              src/*|server/*|server.js|shared/*|public/*|scripts/*|scratch/*|redirect/*|cloudflare-worker/*|index.html|voice-lab.html|vite.config.js|postcss.config.js|eslint.config.js|bundle-budgets.json|tsconfig.json|apphosting.yaml|metadata.json|firebase-applet-config.json|firebase-blueprint.json|firebase.preview.json|lint-staged.config.js|.husky/*|.github/*|AGENTS.md|CLAUDE.md)
+              src/*|server/*|server.js|shared/*|public/*|scripts/*|scratch/*|redirect/*|cloudflare-worker/*|functions/*|functions-ledger/*|little-heroes-agy-service/*|index.html|voice-lab.html|vite.config.js|postcss.config.js|eslint.config.js|bundle-budgets.json|tsconfig.json|apphosting.yaml|metadata.json|firebase-applet-config.json|firebase-blueprint.json|firebase.preview.json|lint-staged.config.js|.husky/*|.github/*|AGENTS.md|CLAUDE.md)
                 root=true
                 ;;
             esac
@@ -116,6 +119,12 @@ jobs:
             case "${file}" in
               functions/*|shared/*)
                 functions=true
+                ;;
+            esac
+
+            case "${file}" in
+              cloudflare-worker/*|.github/workflows/deploy-worker.yml|eslint.config.js)
+                worker=true
                 ;;
             esac
 
@@ -132,7 +141,7 @@ jobs:
             esac
           done <<< "${changed_files}"
 
-          emit_outputs "${workflows}" "${root}" "${functions}" "${ledger_emulator}" "${agy_service}"
+          emit_outputs "${workflows}" "${root}" "${functions}" "${worker}" "${ledger_emulator}" "${agy_service}"
 
   workflow-lint:
     needs: changes
@@ -268,6 +277,37 @@ jobs:
         working-directory: functions
         run: npm run test:unit
 
+  # Same lint and Wrangler dry-run checks as "Deploy image Worker" so invalid Worker code
+  # or wrangler.toml changes fail the required `test` status check before merge.
+  worker:
+    needs: changes
+    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.worker == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            cloudflare-worker/package-lock.json
+      - name: Install root dependencies
+        run: npm ci
+      - name: Lint worker
+        run: npm run lint:worker
+      - name: Install worker dependencies
+        working-directory: cloudflare-worker
+        run: npm ci
+      - name: Build worker without deploying
+        working-directory: cloudflare-worker
+        run: npx wrangler deploy --dry-run --outdir dist
+
   # Required status check gate for branch protection and Merge Queue on main.
   test:
     permissions:
@@ -280,6 +320,7 @@ jobs:
       - root-tests
       - root-lint-build
       - functions
+      - worker
       - ledger-emulator
       - agy-service
     if: always() && github.head_ref != 'bot/nightly-security-fix'
@@ -291,6 +332,7 @@ jobs:
           ROOT_TESTS_RESULT: ${{ needs.root-tests.result }}
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
+          WORKER_RESULT: ${{ needs.worker.result }}
           LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
           AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
@@ -300,6 +342,7 @@ jobs:
           echo "root-tests: ${ROOT_TESTS_RESULT}"
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
+          echo "worker: ${WORKER_RESULT}"
           echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
           echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${CHANGES_RESULT}" != "success" ]; then
@@ -326,6 +369,7 @@ jobs:
           check_result "root-tests" "${ROOT_TESTS_RESULT}" || failed=1
           check_result "root-lint-build" "${ROOT_LINT_BUILD_RESULT}" || failed=1
           check_result "functions" "${FUNCTIONS_RESULT}" || failed=1
+          check_result "worker" "${WORKER_RESULT}" || failed=1
           check_result "ledger-emulator" "${LEDGER_EMULATOR_RESULT}" || failed=1
           check_result "agy-service" "${AGY_SERVICE_RESULT}" || failed=1
 
