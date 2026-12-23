@@ -23,6 +23,27 @@ function getDb(): Firestore {
   return dbInstance;
 }
 
+function extractCallerIp(rawRequest?: {
+  ip?: string;
+  headers?: Record<string, unknown>;
+  socket?: { remoteAddress?: string };
+}): string | null {
+  if (!rawRequest) return null;
+  // Google's front end appends the real client address to X-Forwarded-For; earlier
+  // entries (and therefore req.ip behind "trust proxy") are whatever the caller sent.
+  const rawForwarded = rawRequest.headers?.["x-forwarded-for"];
+  const forwarded = Array.isArray(rawForwarded) ? rawForwarded.join(",") : rawForwarded;
+  if (typeof forwarded === "string" && forwarded.trim()) {
+    const last = forwarded.split(",").pop()?.trim();
+    if (last) return last;
+  }
+  if (typeof rawRequest.ip === "string" && rawRequest.ip.trim()) {
+    return rawRequest.ip.trim();
+  }
+  const remote = rawRequest.socket?.remoteAddress;
+  return typeof remote === "string" && remote.trim() ? remote.trim() : null;
+}
+
 export const ledger = onCall(
   {
     region: "us-central1",
@@ -39,8 +60,12 @@ export const ledger = onCall(
           signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
         }
       : null;
+    const callerIp = extractCallerIp(request.rawRequest);
     return runLedgerCallableWithTrace(request, (traceCtx, cleanData) =>
-      dispatchLedgerAction(getDb(), auth, cleanData, { requestId: traceCtx.requestId })
+      dispatchLedgerAction(getDb(), auth, cleanData, {
+        requestId: traceCtx.requestId,
+        callerIp
+      })
     );
   }
 );
