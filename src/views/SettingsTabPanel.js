@@ -267,7 +267,7 @@ export function renderSecuritySection({
                                               <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                             </div>
                                           </div>
-                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
                                             Remove
                                           </button>
                                         </div>
@@ -291,7 +291,7 @@ export function renderSecuritySection({
                                             <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                           </div>
                                         </div>
-                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
                                           Remove
                                         </button>
                                       </div>
@@ -379,7 +379,7 @@ export function renderSecuritySection({
                           <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
                           <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
                         </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
+                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn touch-target-min px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
                       </div>
                     `).join('')}
                   </div>
@@ -503,7 +503,7 @@ export function renderKidLearningControls(h, settings = store.getState()?.parent
                       <p class="text-[10px] text-on-surface-variant italic">
                         ${currentDiff === 'easy' ? '✨ Toddler voice narration.' : currentDiff === 'hard' ? '🧠 Advanced math &amp; logic.' : '📚 Phonics &amp; counting.'}
                       </p>
-                      <button type="button" data-kid-id="${escapeHtml(h?.id)}" data-reading-font="${h?.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn ${h?.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container-high hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h?.readingFont ? 'true' : 'false'}">
+                      <button type="button" data-kid-id="${escapeHtml(h?.id)}" data-reading-font="${h?.readingFont ? 'off' : 'on'}" class="kid-reading-font-btn touch-target-min ${h?.readingFont ? 'bg-primary text-on-primary border-primary-container' : 'bg-surface-container-high hover:bg-surface-bright text-primary border-surface-container-highest'} font-headline text-[10px] font-black px-2.5 py-1 rounded-lg border flex items-center gap-1 active:scale-95" title="Easy-reading font (Atkinson Hyperlegible)" aria-pressed="${h?.readingFont ? 'true' : 'false'}">
                         ${renderIcon('format_size', { className: 'text-xs' })} ${h?.readingFont ? 'Easy Font On' : 'Easy Font'}
                       </button>
                     </div>

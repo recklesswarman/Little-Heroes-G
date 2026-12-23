@@ -6,6 +6,7 @@
 @source '../views/ShopView.js';
 @source '../utils/itemCredit.js';
 @source '../utils/itemVisual.js';
+@source '../utils/twoTapConfirm.js';
 @source '../data/digitalRewardsCatalog.js';
 @source '../data/petGearStudioData.js';
 @source '../data/seedItems2026.js';

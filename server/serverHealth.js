@@ -7,13 +7,82 @@ import {
   getNetGuardAdminDb
 } from './adminFirestore.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
+import { tracedFetch } from './tracedFetch.js';
 
 export const DEFAULT_READINESS_TIMEOUT_MS = 2500;
 export const DEFAULT_DRAIN_TIMEOUT_MS = 5000;
 
-async function probeUrl(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch } = {}) {
+const MAX_STACK_FRAMES = 8;
+const MAX_STACK_CHARS = 1024;
+
+function sanitizeLogString(value, maxLen = 200) {
+  if (value === undefined || value === null) return '';
+  let text = String(value);
+  // Strip query strings from URLs and paths
+  text = text.replace(/(\b(?:https?|file):\/\/[^\s?)'"\]]+)\?[^\s)'"\]]+/gi, '$1');
+  text = text.replace(/([A-Za-z0-9._/~:-]+\/[A-Za-z0-9._/~:-]*)\?[^\s)'"\],;]+/g, '$1');
+  // Redact private keys, bearer/basic auth, JWTs, known API key prefixes, and key=value secrets
+  text = text.replace(/-----BEGIN [A-Z ]+PRIVATE KEY-----[\s\S]*?-----END [A-Z ]+PRIVATE KEY-----/g, '[REDACTED]');
+  text = text.replace(/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, '$1 [REDACTED]');
+  text = text.replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/g, '[REDACTED]');
+  text = text.replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9_]{20,})\b/g, '[REDACTED]');
+  text = text.replace(
+    /\b(authorization|api[_-]?key|token|secret|password|passcode|credential|cookie|pin|private[_-]?key)\s*[:=]\s*(['"]?)[^\s,;'"&)]+\2/gi,
+    '$1=[REDACTED]'
+  );
+  return text.length > maxLen ? text.slice(0, maxLen) : text;
+}
+
+function formatSanitizedStackTrace(err, { maxFrames = MAX_STACK_FRAMES, maxChars = MAX_STACK_CHARS } = {}) {
+  const rawStack = typeof err?.stack === 'string' ? err.stack : '';
+  if (!rawStack) return '';
+  const lines = rawStack
+    .split(/\r?\n/)
+    .map((line) => line.trimEnd())
+    .filter((line) => line.trim().length > 0);
+  if (lines.length === 0) return '';
+  const frameLines = lines.filter((line) => /^\s*at\s+/.test(line));
+  const selected = (frameLines.length > 0 ? frameLines : lines).slice(0, maxFrames);
+  const sanitized = selected.map((line) => sanitizeLogString(line, maxChars)).join('\n');
+  return sanitized.length > maxChars ? sanitized.slice(0, maxChars) : sanitized;
+}
+
+function createProbeTraceLogger(logger, { capSeverityAtWarn = true } = {}) {
+  return (entry) => {
+    const severity = entry?.severity || 'INFO';
+    const message = entry?.message || entry?.event || 'relay_request';
+    const fields = { ...entry };
+    delete fields.severity;
+    delete fields.message;
+    if (severity === 'ERROR' && !capSeverityAtWarn) {
+      logger?.error?.(message, fields);
+    } else if (severity === 'WARNING' || (severity === 'ERROR' && capSeverityAtWarn)) {
+      logger?.warn?.(message, fields);
+    } else {
+      logger?.info?.(message, fields);
+    }
+  };
+}
+
+async function probeUrl(url, {
+  headers = {},
+  timeoutMs = DEFAULT_READINESS_TIMEOUT_MS,
+  fetchImpl = globalThis.fetch,
+  logger = defaultLogger,
+  target = ''
+} = {}) {
   try {
-    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) });
+    const res = await tracedFetch(
+      url,
+      { method: 'GET', headers },
+      {
+        fetchImpl,
+        timeoutMs,
+        target,
+        logger: createProbeTraceLogger(logger, { capSeverityAtWarn: true }),
+        logErrorBody: false
+      }
+    );
     if (res.ok) {
       return { ok: true, status: res.status };
     }
@@ -42,9 +111,19 @@ async function runWithTimeout(promise, timeoutMs) {
   }
 }
 
-async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch, logger = defaultLogger } = {}) {
+async function probePiRelayStatus(url, { headers = {}, timeoutMs = DEFAULT_READINESS_TIMEOUT_MS, fetchImpl = globalThis.fetch, logger = defaultLogger, target = 'pi-relay-ready' } = {}) {
   try {
-    const res = await fetchImpl(url, { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) });
+    const res = await tracedFetch(
+      url,
+      { method: 'GET', headers },
+      {
+        fetchImpl,
+        timeoutMs,
+        target,
+        logger: createProbeTraceLogger(logger, { capSeverityAtWarn: true }),
+        logErrorBody: false
+      }
+    );
     if (!res.ok) {
       const reason = (res.status === 401 || res.status === 403)
         ? `HTTP ${res.status} (relay token mismatch or unauthorized)`
@@ -108,7 +187,8 @@ async function probeFirestore({
   env,
   timeoutMs,
   getAdminDbImpl,
-  getNetGuardAdminDbImpl
+  getNetGuardAdminDbImpl,
+  logger = defaultLogger
 }) {
   const useAdminReader = adminReaderEnabled(env);
   const useNetGuardAdmin = netGuardAdminEnabled(env);
@@ -122,6 +202,10 @@ async function probeFirestore({
       timeoutMs
     );
     if (!db || typeof db.collection !== 'function') {
+      logger?.warn?.('Firestore readiness check failed: admin client unavailable', {
+        event: 'readiness_firestore_failed',
+        reason: 'unavailable'
+      });
       return { ok: false, error: 'unavailable' };
     }
     await runWithTimeout(
@@ -131,7 +215,14 @@ async function probeFirestore({
     return { ok: true };
   } catch (err) {
     const timedOut = err?.name === 'AbortError';
-    return { ok: false, error: timedOut ? 'timeout' : 'unavailable' };
+    const reason = timedOut ? 'timeout' : 'unavailable';
+    logger?.warn?.('Firestore readiness probe failed', {
+      event: 'readiness_firestore_failed',
+      reason,
+      errorName: err?.name || 'Error',
+      errorMessage: sanitizeLogString(err?.message || err, 200)
+    });
+    return { ok: false, error: reason };
   }
 }
 
@@ -146,7 +237,7 @@ function resolveImageWorkerUrl(env = process.env) {
   return raw.replace(/\/+$/, '');
 }
 
-async function inspectNetGuard(netGuardService, timeoutMs) {
+async function inspectNetGuard(netGuardService, timeoutMs, { logger = defaultLogger } = {}) {
   if (!netGuardService || !netGuardService.config?.local) {
     return { ok: true, skipped: true };
   }
@@ -157,11 +248,34 @@ async function inspectNetGuard(netGuardService, timeoutMs) {
         timeoutMs
       );
       const healthy = st?.piholeOk !== false && !st?.error;
-      return healthy ? { ok: true } : { ok: false, error: 'pihole_unavailable' };
+      if (!healthy) {
+        logger?.warn?.('NetGuard readiness check reported unhealthy Pi-hole state', {
+          event: 'readiness_netguard_failed',
+          reason: 'pihole_unavailable',
+          ...(st?.error ? { errorMessage: sanitizeLogString(st.error, 200) } : {})
+        });
+        return { ok: false, error: 'pihole_unavailable' };
+      }
+      return { ok: true };
     }
     const healthy = netGuardService.piholeOk !== false && !netGuardService.lastError;
-    return healthy ? { ok: true } : { ok: false, error: 'pihole_unavailable' };
-  } catch {
+    if (!healthy) {
+      logger?.warn?.('NetGuard readiness check reported unhealthy Pi-hole state', {
+        event: 'readiness_netguard_failed',
+        reason: 'pihole_unavailable',
+        ...(netGuardService.lastError ? { errorMessage: sanitizeLogString(netGuardService.lastError, 200) } : {})
+      });
+      return { ok: false, error: 'pihole_unavailable' };
+    }
+    return { ok: true };
+  } catch (err) {
+    const timedOut = err?.name === 'AbortError';
+    logger?.warn?.('NetGuard readiness check threw error', {
+      event: 'readiness_netguard_failed',
+      reason: timedOut ? 'timeout' : 'exception',
+      errorName: err?.name || 'Error',
+      errorMessage: sanitizeLogString(err?.message || err, 200)
+    });
     return { ok: false, error: 'pihole_unavailable' };
   }
 }
@@ -185,6 +299,7 @@ export async function checkServerReadiness({
   getNetGuardAdminDbImpl = getNetGuardAdminDb,
   logger = defaultLogger
 } = {}) {
+  const startedAt = Date.now();
   const geminiConfigured = Boolean(String(env.GEMINI_API_KEY || '').trim());
   const checks = {
     gemini: { ok: geminiConfigured, ...(geminiConfigured ? {} : { error: 'GEMINI_API_KEY is not configured' }) }
@@ -194,7 +309,12 @@ export async function checkServerReadiness({
   const rexCfg = getRexRelayConfig(env);
   if (rexCfg) {
     probes.push(
-      probeUrl(`${rexCfg.url}/api/rex/ready`, { timeoutMs, fetchImpl }).then((result) => {
+      probeUrl(`${rexCfg.url}/api/rex/ready`, {
+        timeoutMs,
+        fetchImpl,
+        logger,
+        target: 'rex-relay-ready'
+      }).then((result) => {
         checks.rexRelay = result;
       })
     );
@@ -209,7 +329,8 @@ export async function checkServerReadiness({
         headers: { Authorization: `Bearer ${piCfg.token}` },
         timeoutMs,
         fetchImpl,
-        logger
+        logger,
+        target: 'pi-relay-ready'
       }).then((result) => {
         checks.piRelay = result;
       })
@@ -219,7 +340,7 @@ export async function checkServerReadiness({
   }
 
   probes.push(
-    probeFirestore({ env, timeoutMs, getAdminDbImpl, getNetGuardAdminDbImpl }).then((result) => {
+    probeFirestore({ env, timeoutMs, getAdminDbImpl, getNetGuardAdminDbImpl, logger }).then((result) => {
       checks.firestore = result;
     })
   );
@@ -227,7 +348,12 @@ export async function checkServerReadiness({
   const workerUrl = resolveImageWorkerUrl(env);
   if (workerUrl) {
     probes.push(
-      probeUrl(`${workerUrl}/health`, { timeoutMs, fetchImpl }).then((result) => {
+      probeUrl(`${workerUrl}/health`, {
+        timeoutMs,
+        fetchImpl,
+        logger,
+        target: 'image-worker-health'
+      }).then((result) => {
         checks.imageWorker = result;
       })
     );
@@ -236,7 +362,7 @@ export async function checkServerReadiness({
   }
 
   probes.push(
-    inspectNetGuard(netGuardService, timeoutMs).then((result) => {
+    inspectNetGuard(netGuardService, timeoutMs, { logger }).then((result) => {
       checks.netGuard = result;
     })
   );
@@ -246,7 +372,30 @@ export async function checkServerReadiness({
   const criticalChecks = [checks.gemini, checks.rexRelay, checks.piRelay, checks.firestore];
   const criticalOk = criticalChecks.every((c) => c?.ok === true);
   const allOk = Object.values(checks).every((c) => c?.ok === true);
-  return { ok: criticalOk, status: allOk ? 'ok' : 'degraded', checks };
+  const readinessStatus = allOk ? 'ok' : 'degraded';
+
+  if (!criticalOk || readinessStatus === 'degraded') {
+    const failedChecks = Object.entries(checks)
+      .filter(([, result]) => result?.ok !== true)
+      .map(([name]) => name);
+    const durationMs = Math.max(0, Date.now() - startedAt);
+    const summaryFields = {
+      event: 'readiness_check_degraded',
+      status: criticalOk ? 200 : 503,
+      readinessStatus,
+      ok: criticalOk,
+      criticalFailure: !criticalOk,
+      failedChecks,
+      durationMs
+    };
+    if (!criticalOk && typeof logger?.error === 'function') {
+      logger.error(`Readiness check failed: ${failedChecks.join(', ')}`, summaryFields);
+    } else {
+      logger?.warn?.(`Readiness check degraded: ${failedChecks.join(', ')}`, summaryFields);
+    }
+  }
+
+  return { ok: criticalOk, status: readinessStatus, checks };
 }
 
 export function createReadinessHandler(options = {}) {
@@ -297,13 +446,26 @@ export function createErrorMiddleware({ logger = defaultLogger } = {}) {
 
     const rawUrl = String(req?.originalUrl || req?.path || '/');
     const pathOnly = rawUrl.split('?')[0] || '/';
-    logger.error(String(err?.message || err).slice(0, 300) || 'Express request error', {
+    const message = sanitizeLogString(err?.message || err, 300) || 'Express request error';
+    const fields = {
       event: 'express_error',
       method: req?.method,
       path: pathOnly,
       status,
       errorName: err?.name || 'Error'
-    });
+    };
+
+    if (status >= 500) {
+      const stackTrace = formatSanitizedStackTrace(err);
+      if (stackTrace) {
+        fields.stackTrace = stackTrace;
+      }
+      logger.error(message, fields);
+    } else if (typeof logger.warn === 'function') {
+      logger.warn(message, fields);
+    } else {
+      logger.error(message, fields);
+    }
 
     return res.status(status).json({
       error: status === 400 ? 'Invalid request payload' : 'Internal server error'
@@ -312,8 +474,9 @@ export function createErrorMiddleware({ logger = defaultLogger } = {}) {
 }
 
 /**
- * Registers SIGTERM, uncaughtException, and unhandledRejection handlers with
- * duplicate-signal protection, cleanup hook (e.g. netGuardService.stop()), and bounded drain timeout.
+ * Registers SIGTERM, SIGINT, uncaughtException, and unhandledRejection handlers with
+ * duplicate-signal protection, async cleanup hook (e.g. netGuardService.stop() + streamTelemetryService.stop()),
+ * and bounded drain timeout.
  */
 export function registerProcessHandlers({
   server,
@@ -349,46 +512,63 @@ export function registerProcessHandlers({
       logError(`Process shutting down due to ${signal}`, shutdownFields);
     }
 
-    try {
-      onShutdown();
-    } catch (err) {
-      logError(`Shutdown hook failed: ${String(err?.message || err).slice(0, 300)}`, {
-        event: 'shutdown_hook_failed',
-        errorName: err?.name || 'Error'
-      });
-    }
+    let exited = false;
+    const finishExit = () => {
+      if (exited) return;
+      exited = true;
+      clearTimeout(forceTimer);
+      processRef.exit(exitCode);
+    };
 
     const forceTimer = setTimeout(() => {
+      if (exited) return;
       logError(`Shutdown drain timeout exceeded (${drainTimeoutMs}ms)`, {
         event: 'shutdown_drain_timeout',
         signal,
         drainTimeoutMs
       });
-      processRef.exit(exitCode);
+      finishExit();
     }, drainTimeoutMs);
     forceTimer.unref?.();
 
-    if (server && typeof server.close === 'function') {
-      try {
-        server.close(() => {
-          clearTimeout(forceTimer);
-          processRef.exit(exitCode);
-        });
-      } catch (err) {
-        clearTimeout(forceTimer);
-        logError(`Server close failed: ${String(err?.message || err).slice(0, 300)}`, {
-          event: 'server_close_failed',
+    const shutdownHookPromise = Promise.resolve()
+      .then(() => onShutdown())
+      .catch((err) => {
+        logError(`Shutdown hook failed: ${String(err?.message || err).slice(0, 300)}`, {
+          event: 'shutdown_hook_failed',
           errorName: err?.name || 'Error'
         });
-        processRef.exit(exitCode);
-      }
-    } else {
-      clearTimeout(forceTimer);
-      processRef.exit(exitCode);
-    }
+      });
+
+    const serverClosePromise = (server && typeof server.close === 'function')
+      ? new Promise((resolve) => {
+          try {
+            server.close((err) => {
+              if (err) {
+                logError(`Server close failed: ${String(err?.message || err).slice(0, 300)}`, {
+                  event: 'server_close_failed',
+                  errorName: err?.name || 'Error'
+                });
+              }
+              resolve();
+            });
+          } catch (err) {
+            logError(`Server close failed: ${String(err?.message || err).slice(0, 300)}`, {
+              event: 'server_close_failed',
+              errorName: err?.name || 'Error'
+            });
+            resolve();
+          }
+        })
+      : Promise.resolve();
+
+    return Promise.allSettled([serverClosePromise, shutdownHookPromise]).then(() => {
+      finishExit();
+    });
   }
 
   const onSigterm = () => shutdown('SIGTERM', 0);
+  const onSigint = () => shutdown('SIGINT', 0);
   const onUncaughtException = (err) => {
     shutdown('uncaughtException', 1, {
       name: err?.name || 'Error',
@@ -403,6 +583,7 @@ export function registerProcessHandlers({
   };
 
   processRef.on('SIGTERM', onSigterm);
+  processRef.on('SIGINT', onSigint);
   processRef.on('uncaughtException', onUncaughtException);
   processRef.on('unhandledRejection', onUnhandledRejection);
 
@@ -410,6 +591,7 @@ export function registerProcessHandlers({
     shutdown,
     dispose() {
       processRef.off?.('SIGTERM', onSigterm);
+      processRef.off?.('SIGINT', onSigint);
       processRef.off?.('uncaughtException', onUncaughtException);
       processRef.off?.('unhandledRejection', onUnhandledRejection);
     }
