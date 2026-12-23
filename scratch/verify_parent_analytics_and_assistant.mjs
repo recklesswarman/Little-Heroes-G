@@ -248,18 +248,22 @@ async function runAsyncTests() {
   });
 
   // Test 5: ParentPortalView integration verification
-  test('ParentPortalView exports renderParentPortalView and includes analytics overhaul markup', async () => {
+  test('ParentPortalView exports renderParentPortalView and separates Progress Overview charts from AI Coaching & Reports chat', async () => {
     const { renderParentPortalView, setActiveAdminTab } = await import('../src/views/ParentPortalView.js');
     setActiveAdminTab('analytics');
-    const html = renderParentPortalView();
+    const overviewHtml = renderParentPortalView();
 
-    assert(html.includes('Parent & Developmental Analytics Dashboard'), 'Must contain Analytics Dashboard header');
-    assert(html.includes('id="chart-routine-consistency"'), 'Must contain Chart 1 container');
-    assert(html.includes('id="chart-screentime-balance"'), 'Must contain Chart 2 container');
-    assert(html.includes('id="parent-data-chat-panel"'), 'Must contain Embedded AI Data Assistant panel');
-    assert(html.includes('id="chat-streaming-bubble"'), 'Must contain active streaming container');
-    assert(html.includes('id="analytics-chat-form"'), 'Must contain chat input form');
-    assert(html.includes('analytics-query-chip'), 'Must contain quick query suggestion chips');
+    assert(overviewHtml.includes('Progress Overview'), 'Must contain Progress Overview header');
+    assert(overviewHtml.includes('id="chart-routine-consistency"'), 'Must contain Chart 1 container');
+    assert(overviewHtml.includes('id="chart-screentime-balance"'), 'Must contain Chart 2 container');
+    assert(!overviewHtml.includes('id="parent-data-chat-panel"'), 'Progress Overview must not embed AI Data Assistant panel');
+
+    setActiveAdminTab('reports');
+    const reportsHtml = renderParentPortalView();
+    assert(reportsHtml.includes('id="parent-data-chat-panel"'), 'AI Coaching & Reports must contain Embedded AI Data Assistant panel');
+    assert(reportsHtml.includes('id="chat-streaming-bubble"'), 'AI Coaching & Reports must contain active streaming container');
+    assert(reportsHtml.includes('id="analytics-chat-form"'), 'AI Coaching & Reports must contain chat input form');
+    assert(reportsHtml.includes('analytics-query-chip'), 'AI Coaching & Reports must contain quick query suggestion chips');
   });
 
   console.log('\n=============================================');

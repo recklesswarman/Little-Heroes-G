@@ -380,5 +380,33 @@ test('cloud merge keeps the newest tier change and does not mix tier fields acro
   assert.deepEqual(local().interests, ['Art', 'Space']);
 });
 
+// 11. Divergent readingLevel vs gameDifficulty and Story Controls reading reset preserve gameDifficulty & top-level key count
+test('divergent readingLevel and Story Controls ageBand reset keep gameDifficulty intact across domains', () => {
+  const keysBefore = Object.keys(store.getState()).length;
+  const kid = store.addHero({ name: 'DivergeKid', gameDifficulty: 'hard', readingLevel: 'pre_reader' });
+  store.switchHero(kid.id);
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'math'), 'hard');
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'general'), 'hard');
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'reading'), 'easy');
+
+  store.editHero(kid.id, { gameDifficulty: 'easy', readingLevel: 'independent' });
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'math'), 'easy');
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'general'), 'easy');
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'reading'), 'hard');
+
+  store.editHero(kid.id, { gameDifficulty: 'hard', readingLevel: 'independent' });
+  store.recordDomainTierShift(kid.id, 'math', 'hard', 5000);
+  store.recordDomainTierShift(kid.id, 'reading', 'hard', 5000);
+  store.setStoryProfile(kid.id, { ageBand: '3-4' });
+
+  const hero = store.getState().heroes.find((h) => h.id === kid.id);
+  assert.equal(hero.gameDifficulty, 'hard', 'Story Controls ageBand change does not overwrite gameDifficulty');
+  assert.equal(hero.readingLevel, 'pre_reader');
+  assert.equal(store.getHeroGameProgress(kid.id).tiers.reading, null, 'Story Controls clears stale reading promotion');
+  assert.equal(store.getHeroGameProgress(kid.id).tiers.math, 'hard', 'Story Controls preserves math promotion');
+  assert.equal(store.getEffectiveDifficulty(kid.id, 'reading'), 'easy');
+  assert.equal(Object.keys(store.getState()).length, keysBefore, 'no new top-level store keys added');
+});
+
 console.log(`\nPASS: verify_unified_hero_personalization (${passed} assertions groups passed)`);
 process.exit(0);

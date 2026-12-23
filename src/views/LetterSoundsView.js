@@ -42,7 +42,7 @@ export function renderLetterSoundsView() {
   const practiced = new Set(Array.isArray(hero.practicedLetters) ? hero.practicedLetters : []);
   const progress = store.getHeroGameProgress(hero?.id);
   const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
-  const readingTier = store.getEffectiveDifficulty(hero?.id, 'reading');
+  const companion = getCompanionCopy(store.getActivePet?.());
   const now = Date.now();
 
   const letterNamesRec = getSkillRecord(progress, 'RF.K.1.d');
@@ -51,57 +51,41 @@ export function renderLetterSoundsView() {
   const rf1Due = isDue(letterNamesRec);
   const rf3Due = isDue(letterSoundsRec);
   const phonicsNeedsFocus = autoAdaptive && (rf1Due || rf3Due || letterNamesRec.m < 65 || letterSoundsRec.m < 65);
-  const phonicsAvgMastery = Math.round((letterNamesRec.m + letterSoundsRec.m) / 2);
-
-  // When Auto-Adaptive is enabled and some letters are already practiced, surface unpracticed letters first
-  const orderedCards = autoAdaptive && practiced.size > 0 && practiced.size < LETTER_SOUNDS.length
-    ? [
-        ...LETTER_SOUNDS.filter((c) => !practiced.has(c.letter)),
-        ...LETTER_SOUNDS.filter((c) => practiced.has(c.letter))
-      ]
-    : LETTER_SOUNDS;
 
   const card = LETTER_SOUNDS.find((c) => c.letter === selected) || null;
   return `
     <div class="p-4 sm:p-6 flex flex-col gap-4" data-letter-sounds>
       <div class="flex flex-wrap items-center justify-between gap-3">
-        <div>
+        <div class="min-w-0">
           <div class="flex flex-wrap items-center gap-2.5">
+            <button type="button" id="letter-sounds-back-btn" data-letters-home class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-slate-200 font-semibold text-xs min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0">← Home</button>
             <h1 class="font-headline text-2xl sm:text-3xl font-black text-white">Letter Sounds</h1>
             <span data-letters-practiced-count class="inline-flex items-center gap-1.5 rounded-full bg-[#2ecc71]/20 text-[#2ecc71] border border-[#2ecc71]/40 px-3 py-1 text-xs font-black">
               ${renderIcon('check_circle', { className: 'text-sm', filled: true })}
               ${practiced.size} / 26 practiced
             </span>
-            <span data-letters-tier class="inline-flex items-center rounded-full bg-amber-500/15 text-amber-300 border border-amber-400/40 px-2.5 py-0.5 text-[10px] font-black uppercase">
-              READING TIER: ${escapeHtml(readingTier.toUpperCase())}
-            </span>
           </div>
-          <p class="text-sm font-bold text-slate-300 mt-0.5">Tap a letter, ${escapeHtml(hero.name || 'hero')}! ${getCompanionCopy(store.getActivePet?.()).shortNameHtml} will say its sound.</p>
+          <p class="text-sm font-bold text-slate-300 mt-1">Tap a letter, ${escapeHtml(hero.name || 'hero')}! ${companion.shortNameHtml} will say its sound.</p>
         </div>
-        <button type="button" data-letters-quiz class="min-h-[44px] px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform cursor-pointer">Quiz me! ${getCompanionCopy(store.getActivePet?.()).emojiHtml}</button>
+        <button type="button" data-letters-quiz class="min-h-[44px] px-5 py-2.5 rounded-xl bg-linear-to-r from-[#00d2ff] to-[#2ecc71] text-slate-950 font-headline font-black text-sm shrink-0 shadow-lg border-b-4 border-[#00677f]/50 active:scale-95 transition-transform cursor-pointer">Quiz me! ${companion.emojiHtml}</button>
       </div>
       ${phonicsNeedsFocus ? `
       <div data-phonics-focus-banner class="rounded-2xl bg-[#0f2334] border-2 ${rf1Due || rf3Due ? 'border-amber-400/60' : 'border-cyan-400/50'} px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-        <div class="flex items-center gap-3 min-w-0">
+        <div class="flex items-center gap-3 min-w-0 flex-1">
           <div class="w-10 h-10 rounded-xl ${rf1Due || rf3Due ? 'bg-amber-500/15 text-amber-300 border-amber-400/40' : 'bg-cyan-500/15 text-cyan-300 border-cyan-400/40'} border flex items-center justify-center shrink-0">
             ${renderIcon('school', { className: 'text-xl' })}
           </div>
           <div class="min-w-0">
-            <div class="flex flex-wrap items-center gap-2">
-              <span class="text-[10px] font-black uppercase tracking-wider ${rf1Due || rf3Due ? 'text-amber-300' : 'text-cyan-300'}">
-                ${rf1Due || rf3Due ? 'Phonics Due for Review' : 'Phonics Focus'}
-              </span>
-              <span class="text-[10px] font-extrabold px-2 py-0.5 rounded-full bg-slate-800 text-emerald-300 border border-emerald-500/30">
-                RF.K.1.d &amp; RF.K.3.a · ${phonicsAvgMastery}%
-              </span>
-            </div>
+            <h2 class="font-headline text-sm sm:text-base font-black text-white leading-tight">
+              ${rf1Due || rf3Due ? 'Ready for a Sound Quiz?' : 'Letter Sound Practice'}
+            </h2>
             <p class="text-xs font-bold text-slate-300 mt-0.5">
-              ${practiced.size < 26 ? `${26 - practiced.size} unpracticed letters highlighted first — tap a letter or jump into a phonics quiz!` : 'All 26 letters explored — take a quick phonics quiz to boost mastery!'}
+              ${practiced.size < 26 ? `Try a quick sound game with ${companion.shortNameHtml}, or tap glowing letters to hear their sounds!` : `You tried all 26 letters! Play a quick sound game with ${companion.shortNameHtml}!`}
             </p>
           </div>
         </div>
         <button type="button" data-letters-quiz class="min-h-[44px] px-4 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline font-black text-xs shrink-0 active:scale-95 transition-transform cursor-pointer">
-          Targeted Phonics Quiz
+          Play Sound Quiz
         </button>
       </div>` : ''}
       ${card ? `
@@ -116,13 +100,13 @@ export function renderLetterSoundsView() {
             </div>
           </div>
         </div>
-        <button type="button" data-letter-replay="${card.letter}" class="inline-flex items-center gap-2 rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-[#f39c12] border border-[#f39c12]/50 px-4 py-2.5 text-sm font-black active:scale-95 transition-transform">
+        <button type="button" data-letter-replay="${card.letter}" class="inline-flex items-center gap-2 min-h-[44px] rounded-xl bg-slate-800/90 hover:bg-slate-700/90 text-[#f39c12] border border-[#f39c12]/50 px-4 py-2.5 text-sm font-black active:scale-95 transition-transform cursor-pointer">
           ${renderIcon('volume_up', { className: 'text-lg' })}
           <span>Hear Sound</span>
         </button>
       </div>` : ''}
       <div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-9 gap-2.5">
-        ${orderedCards.map((c, i) => {
+        ${LETTER_SOUNDS.map((c, i) => {
           const isPracticed = practiced.has(c.letter);
           const isHighlighted = autoAdaptive && !isPracticed && practiced.size > 0;
           const color = COLORS[i % COLORS.length];
@@ -145,6 +129,11 @@ export function renderLetterSoundsView() {
 }
 
 export function attachLetterSoundsListeners() {
+  document.getElementById('letter-sounds-back-btn')?.addEventListener('click', () => {
+    Sound.click?.();
+    stopCompanionAudio();
+    store.navigate('dashboard');
+  });
   document.querySelectorAll('[data-letter]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const card = LETTER_SOUNDS.find((c) => c.letter === btn.getAttribute('data-letter'));
@@ -158,7 +147,7 @@ export function attachLetterSoundsListeners() {
         itemId: card.letter
       });
       const speech = letterSpeech(card);
-      speakCompanion(speech, { petId: 'rex' });
+      speakCompanion(speech);
       announceStatus(speech, { politeness: 'polite' });
       const saved = store.recordLetterPractice(card.letter);
       if (!saved) store.notify();
@@ -170,7 +159,7 @@ export function attachLetterSoundsListeners() {
     if (!card) return;
     Sound.click?.();
     const speech = letterSpeech(card);
-    speakCompanion(speech, { petId: 'rex' });
+    speakCompanion(speech);
     announceStatus(speech, { politeness: 'polite' });
   });
   document.querySelectorAll('[data-letters-quiz]').forEach((btn) => {

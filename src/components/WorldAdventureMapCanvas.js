@@ -17,6 +17,7 @@ import {
 } from '../data/worldMapData.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
 export class WorldAdventureMapCanvas {
   constructor(canvasElement, options = {}) {
@@ -48,9 +49,28 @@ export class WorldAdventureMapCanvas {
     this.pinchStartDist = 0;
 
     // Animation & Particle State
-    this.animFrameId = null;
-    this.lastTime = performance.now();
+    this.isDestroyed = false;
     this.time = 0;
+    this.animationLoop = createCanvasAnimationLoop({
+      maxDt: 100,
+      unit: 'ms',
+      pauseOnReducedMotion: true,
+      onFrame: (dt) => {
+        if (this.isDestroyed) return;
+        this.time += dt * 0.001;
+
+        // Smooth zoom lerp
+        this.camera.zoom += (this.camera.targetZoom - this.camera.zoom) * 0.12;
+
+        this.update(dt);
+        this.render();
+      },
+      onStaticFrame: () => {
+        if (this.isDestroyed) return;
+        this.camera.zoom = this.camera.targetZoom;
+        this.render();
+      }
+    });
 
     // Toy-Box Interactive Animations
     this.shakingTrees = new Map(); // id -> { remainingMs: 0 }
@@ -157,7 +177,10 @@ export class WorldAdventureMapCanvas {
     this.handlePointerUp = this.onPointerUp.bind(this);
     this.handleWheel = this.onWheel.bind(this);
     this.handleKeyDown = this.onKeyDown.bind(this);
-    this.handleResize = () => this.resize();
+    this.handleResize = () => {
+      this.resize();
+      this.renderIfPaused();
+    };
 
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
@@ -184,6 +207,7 @@ export class WorldAdventureMapCanvas {
         const factor = dist / this.pinchStartDist;
         this.camera.targetZoom = Math.max(0.65, Math.min(1.85, this.camera.targetZoom * factor));
         this.pinchStartDist = dist;
+        this.renderIfPaused();
       }
     };
     this.canvas.addEventListener('touchstart', this.handleTouchStart, { passive: true });
@@ -192,15 +216,18 @@ export class WorldAdventureMapCanvas {
 
   orbitBy(deltaRad = 0.22) {
     this.camera.rotY += deltaRad;
+    this.renderIfPaused();
   }
 
   tiltBy(deltaRad = 0.12) {
     this.camera.tilt = Math.max(0.35, Math.min(1.15, this.camera.tilt + deltaRad));
+    this.renderIfPaused();
   }
 
   zoomBy(delta = 0.18) {
     this.camera.targetZoom = Math.max(0.65, Math.min(1.85, this.camera.targetZoom + delta));
     this.camera.zoom = this.camera.targetZoom;
+    this.renderIfPaused();
   }
 
   cycleFocusTarget(step = 1) {
@@ -218,6 +245,7 @@ export class WorldAdventureMapCanvas {
     if (target && target.type === 'waypoint' && target.data?.id) {
       store.setWorldWaypointSelected?.(target.data.id);
     }
+    this.renderIfPaused();
     return target || null;
   }
 
@@ -341,6 +369,7 @@ export class WorldAdventureMapCanvas {
 
     this.lastPointerX = e.clientX;
     this.lastPointerY = e.clientY;
+    this.renderIfPaused();
   }
 
   onPointerUp(e) {
@@ -360,6 +389,7 @@ export class WorldAdventureMapCanvas {
     e.preventDefault();
     const zoomDelta = e.deltaY * -0.0015;
     this.camera.targetZoom = Math.max(0.65, Math.min(1.85, this.camera.targetZoom + zoomDelta));
+    this.renderIfPaused();
   }
 
   handleCanvasClick(clickX, clickY) {
@@ -412,6 +442,7 @@ export class WorldAdventureMapCanvas {
       default:
         break;
     }
+    this.renderIfPaused();
   }
 
   tapCustomLandmark(landmark, screenX, screenY) {
@@ -584,21 +615,31 @@ export class WorldAdventureMapCanvas {
     return 'bedtime';
   }
 
+  get isRunning() {
+    return this.animationLoop ? this.animationLoop.isRunning : false;
+  }
+
+  get rafId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
+
+  get animFrameId() {
+    return this.animationLoop ? this.animationLoop.rafId : null;
+  }
+
+  get lastTimestamp() {
+    return this.animationLoop ? this.animationLoop.lastTimestamp : null;
+  }
+
+  renderIfPaused() {
+    if (this.animationLoop && !this.isRunning && !this.isDestroyed) {
+      this.animationLoop.renderFrame();
+    }
+  }
+
   startLoop() {
-    const loop = (timestamp) => {
-      const dt = Math.min(100, timestamp - this.lastTime);
-      this.lastTime = timestamp;
-      this.time += dt * 0.001;
-
-      // Smooth zoom lerp
-      this.camera.zoom += (this.camera.targetZoom - this.camera.zoom) * 0.12;
-
-      this.update(dt);
-      this.render();
-
-      this.animFrameId = requestAnimationFrame(loop);
-    };
-    this.animFrameId = requestAnimationFrame(loop);
+    if (this.isDestroyed) return;
+    this.animationLoop.start();
   }
 
   update(dt) {
@@ -1644,18 +1685,20 @@ export class WorldAdventureMapCanvas {
     const waypoints = this.getWaypoints();
     const maxIdx = Math.max(0, waypoints.length - 1);
     this.targetWaypointIdx = Math.max(0, Math.min(maxIdx, idx));
+    this.renderIfPaused();
   }
 
   recenter() {
     this.camera.rotY = Math.PI / 4;
     this.camera.tilt = 0.65;
     this.camera.targetZoom = 1.0;
+    this.renderIfPaused();
   }
 
   destroy() {
-    if (this.animFrameId) {
-      cancelAnimationFrame(this.animFrameId);
-      this.animFrameId = null;
+    this.isDestroyed = true;
+    if (this.animationLoop) {
+      this.animationLoop.stop();
     }
     if (typeof this._keydownCleanup === 'function') {
       this._keydownCleanup();

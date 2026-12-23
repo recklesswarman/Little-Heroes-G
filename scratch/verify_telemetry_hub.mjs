@@ -1191,6 +1191,224 @@ await test('maybeForwardStormAlert and evaluateQuotaWarnings only increment aler
   svc.stop();
 });
 
+// -----------------------------------------------------------------------------
+// Multi-day retention: transactional flush prunes windowBuckets & caps recentAnomalies
+// -----------------------------------------------------------------------------
+await test('30 days of moderate traffic keeps ops_telemetry/stream_summary bounded with no expired windowBuckets and <= maxRecentEvents anomalies', async () => {
+  const { db, FieldValue } = createFakeFirestore();
+  let virtualNow = Date.UTC(2026, 0, 1, 0, 0, 0);
+  const ws = { available: true, activeConnections: 1, totalConnections: 0, totalClosed: 0, totalMessagesIn: 0, totalMessagesOut: 0 };
+  const healthWindowMs = 5 * 60 * 1000;
+  const maxRecentEvents = 50;
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ws,
+    sendNtfyImpl: async () => ({ sent: true, status: 200 }),
+    getNtfyConfigImpl: () => ({ enabled: false }),
+    getAdminDbImpl: async () => db,
+    authorizeMember: async () => ({ ok: true, uid: 'u-sim' }),
+    fieldValueImpl: FieldValue,
+    env: { TELEMETRY_HEALTH_TOKEN: 'op-token' },
+    now: () => virtualNow,
+    logger: { warn() {} },
+    healthWindowMs,
+    maxRecentEvents,
+    maxHighSeverityPerUidPerWindow: 1000,
+    autoStartFlushTimer: false
+  });
+
+  const streams = ['household', 'wallets', 'heroes', 'tasks', 'habits', 'inventory'];
+  const days = 30;
+  const eventsPerDay = 200;
+  const highSeverityPerDay = 30;
+  const stepMs = Math.floor((24 * 60 * 60 * 1000) / eventsPerDay);
+  let maxObservedRecent = 0;
+
+  for (let day = 0; day < days; day += 1) {
+    for (let i = 0; i < eventsPerDay; i += 1) {
+      virtualNow += stepMs;
+      ws.totalConnections += 1;
+      const isHigh = i < highSeverityPerDay;
+      const stream = streams[i % streams.length];
+      const evt = isHigh
+        ? { type: i % 2 === 0 ? 'sync_churn_detected' : 'stream_stuck', severity: 'high', stream, count: 10, windowMs: 10000, sessionId: 'secret-sess', reason: 'private-reason' }
+        : { type: 'ws_error', severity: 'warn', stream: 'gemini_live_ws', errorCode: 'timeout', sessionId: 'secret-sess', reason: 'private-reason' };
+      await svc.ingestEvents([evt], { uid: `u-${i % 10}` });
+      if (!isHigh && i % 20 === 0) {
+        await svc.flush();
+      }
+    }
+    await svc.flush();
+    const doc = db._dump().get(`${TELEMETRY_COLLECTION}/stream_summary`);
+    assert.ok(doc, 'stream_summary must exist after flush');
+    maxObservedRecent = Math.max(maxObservedRecent, (doc.recentAnomalies || []).length);
+    assert.ok(
+      (doc.recentAnomalies || []).length <= maxRecentEvents,
+      `recentAnomalies must never exceed ${maxRecentEvents} (got ${(doc.recentAnomalies || []).length} on day ${day + 1})`
+    );
+  }
+
+  // Emit one final active high-severity event within the current window and flush
+  virtualNow += 1000;
+  await svc.ingestEvents([
+    { type: 'sync_churn_detected', severity: 'high', stream: 'household', count: 12, windowMs: 10000 }
+  ], { uid: 'u-final' });
+  await svc.flush();
+
+  const summaryDoc = db._dump().get(`${TELEMETRY_COLLECTION}/stream_summary`);
+  const cutoffMin = Math.floor((virtualNow - healthWindowMs * 2) / 60_000);
+  const bucketKeys = Object.keys(summaryDoc.windowBuckets || {});
+  assert.ok(bucketKeys.length >= 1, 'active window bucket must be retained');
+  for (const key of bucketKeys) {
+    assert.ok(
+      Number(key) >= cutoffMin,
+      `expired windowBucket key ${key} must be pruned (cutoff ${cutoffMin})`
+    );
+  }
+
+  assert.equal(summaryDoc.recentAnomalies.length, maxRecentEvents, 'recentAnomalies must be capped at maxRecentEvents');
+  assert.equal(maxObservedRecent, maxRecentEvents);
+  for (const item of summaryDoc.recentAnomalies) {
+    assert.equal('sessionId' in item, false, 'persisted anomalies must not contain sessionId');
+    assert.equal('reason' in item, false, 'persisted anomalies must not contain reason');
+  }
+
+  const expectedTotal = days * eventsPerDay + 1;
+  assert.equal(summaryDoc.totalEvents, expectedTotal, 'totalEvents must preserve exact monotonic count across 30 days');
+  assert.equal(summaryDoc.websocket.totalConnections, days * eventsPerDay, 'websocket counters must preserve exact monotonic count');
+  const serializedBytes = Buffer.byteLength(JSON.stringify(summaryDoc), 'utf8');
+  assert.ok(serializedBytes <= 16 * 1024, `stream_summary must stay <= 16 KiB after 30 days (got ${serializedBytes} bytes)`);
+
+  svc.stop();
+});
+
+// -----------------------------------------------------------------------------
+// Fast unauthenticated health probe & transactional flush failure fallback
+// -----------------------------------------------------------------------------
+await test('unauthenticated handleHealth performs zero Firestore reads when WS is unavailable, skips full anomaly cloning when healthy, and flush restores pending deltas on tx failure', async () => {
+  const { db: baseDb, FieldValue } = createFakeFirestore();
+  let virtualNow = Date.UTC(2026, 11, 15, 12, 0, 0);
+  let wsAvailable = false;
+  let firestoreGets = 0;
+  let failNextTx = false;
+  const accessedDiagnosticFields = [];
+  const loggedEvents = [];
+
+  const spiedDb = {
+    collection(col) {
+      const baseCol = baseDb.collection(col);
+      return {
+        doc(id) {
+          const baseRef = baseCol.doc(id);
+          return {
+            ...baseRef,
+            async get() {
+              firestoreGets += 1;
+              const snap = await baseRef.get();
+              if (col === TELEMETRY_COLLECTION && id === 'stream_summary' && snap.exists) {
+                const raw = snap.data();
+                const proxied = {
+                  windowBuckets: raw.windowBuckets,
+                  updatedAt: raw.updatedAt
+                };
+                for (const field of ['byType', 'byStream', 'recentAnomalies', 'websocket', 'totalEvents', 'alertsSent', 'alertsSuppressed']) {
+                  Object.defineProperty(proxied, field, {
+                    enumerable: true,
+                    get() {
+                      accessedDiagnosticFields.push(field);
+                      return raw[field];
+                    }
+                  });
+                }
+                return { exists: true, data: () => proxied };
+              }
+              return snap;
+            }
+          };
+        }
+      };
+    },
+    async runTransaction(fn) {
+      if (failNextTx) {
+        failNextTx = false;
+        throw new Error('simulated_tx_conflict');
+      }
+      return baseDb.runTransaction(fn);
+    }
+  };
+
+  const svc = createStreamTelemetryService({
+    getWsStats: () => ({ available: wsAvailable, activeConnections: wsAvailable ? 1 : 0, totalConnections: 5 }),
+    sendNtfyImpl: async () => ({ sent: true, status: 200 }),
+    getNtfyConfigImpl: () => ({ enabled: false }),
+    getAdminDbImpl: async () => spiedDb,
+    authorizeMember: async () => ({ ok: true, uid: 'u1' }),
+    fieldValueImpl: FieldValue,
+    env: { TELEMETRY_HEALTH_TOKEN: 'op-secret' },
+    now: () => virtualNow,
+    logger: {
+      warn(msg) {
+        try {
+          loggedEvents.push(JSON.parse(msg));
+        } catch {
+          loggedEvents.push({ event: String(msg) });
+        }
+      }
+    },
+    degradedChurnThreshold: 2,
+    autoStartFlushTimer: false
+  });
+
+  // 1. Unauthenticated probe with WS unavailable -> HTTP 503 and ZERO Firestore reads
+  const wsDownRes = mockRes();
+  await svc.handleHealth({ headers: {} }, wsDownRes);
+  assert.equal(wsDownRes.statusCode, 503);
+  assert.equal(wsDownRes.headers['cache-control'], 'no-store');
+  assert.deepEqual(Object.keys(wsDownRes.body).sort(), ['ok', 'status', 'timestamp']);
+  assert.equal(wsDownRes.body.ok, false);
+  assert.equal(wsDownRes.body.status, 'degraded');
+  assert.equal(firestoreGets, 0, 'unauthenticated handleHealth must perform zero Firestore reads when websocket.available is false');
+
+  // 2. Flush transaction failure restores pending deltas via mergePendingBack and logs telemetry_flush_failed
+  wsAvailable = true;
+  failNextTx = true;
+  await svc.ingestEvents([{ type: 'ws_error', severity: 'warn', stream: 'gemini_live_ws', errorCode: 'timeout' }], { uid: 'u1' });
+  const failedFlush = await svc.flush();
+  assert.equal(failedFlush.flushed, false);
+  assert.equal(failedFlush.error, true);
+  assert.ok(loggedEvents.some((e) => e.event === 'telemetry_flush_failed'), 'failed tx must log telemetry_flush_failed');
+
+  // Retry flush succeeds with restored pending deltas
+  const retryFlush = await svc.flush();
+  assert.equal(retryFlush.flushed, true);
+  const storedSummary = baseDb._dump().get(`${TELEMETRY_COLLECTION}/stream_summary`);
+  assert.equal(storedSummary.totalEvents, 1, 'pending totalEvents restored after tx failure');
+  assert.equal(storedSummary.websocket.totalConnections, 5, 'pending wsDeltas restored after tx failure');
+
+  // 3. Unauthenticated probe when healthy -> skips accessing/cloning byType, byStream, recentAnomalies, websocket
+  firestoreGets = 0;
+  accessedDiagnosticFields.length = 0;
+  const healthyProbeRes = mockRes();
+  await svc.handleHealth({ headers: {} }, healthyProbeRes);
+  assert.equal(healthyProbeRes.statusCode, 200);
+  assert.equal(healthyProbeRes.headers['cache-control'], 'no-store');
+  assert.deepEqual(Object.keys(healthyProbeRes.body).sort(), ['ok', 'status', 'timestamp']);
+  assert.equal(healthyProbeRes.body.ok, true);
+  assert.equal(healthyProbeRes.body.status, 'ok');
+  assert.equal(firestoreGets, 2, 'healthy minimal probe reads only stream_summary and daily_quota');
+  assert.deepEqual(accessedDiagnosticFields, [], 'minimal probe must skip cloning byType, byStream, recentAnomalies, and websocket counters');
+
+  // 4. Operator request still reads full diagnostics
+  const opRes = mockRes();
+  await svc.handleHealth({ headers: { authorization: 'Bearer op-secret' } }, opRes);
+  assert.equal(opRes.statusCode, 200);
+  assert.equal(opRes.body.anomalies.total, 1);
+  assert.equal(opRes.body.websocket.totalConnections, 5);
+  assert.ok(accessedDiagnosticFields.includes('recentAnomalies'), 'operator health check still reads full diagnostics');
+
+  svc.stop();
+});
+
 if (failures > 0) {
   console.error(`\n❌ ${failures} telemetry hub test(s) failed.`);
   process.exit(1);

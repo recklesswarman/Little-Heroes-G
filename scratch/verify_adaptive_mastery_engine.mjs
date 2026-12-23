@@ -92,6 +92,14 @@ console.log('\n--- 2. Sibling isolation across store.switchHero & legacy gameMas
   const alphaRec = store.getRecommendedQuestForHero('kid_alpha');
   assert(store.getGameMastery('rex_reading_rocket', 'kid_alpha').stars === 2, 'Alpha earned 2 stars for 10/12 first-try score');
   assert(alphaRec.recommended.gameId === 'rex_reading_rocket', 'Alpha is recommended Reading Rocket due to weak/due RF.K.2.b');
+  assert(
+    alphaRec.recommended.kidFocusLabel && !alphaRec.recommended.kidFocusLabel.includes('(RF.'),
+    'kidFocusLabel omits raw standard code in parentheses'
+  );
+  assert(
+    alphaRec.recommended.focusLabel && alphaRec.recommended.focusLabel.includes('(RF.'),
+    'focusLabel still retains standard code for parent-facing callers'
+  );
 
   // Switch to kid_beta
   store.switchHero('kid_beta');
@@ -110,8 +118,10 @@ console.log('\n--- 3. WorldAdventureMapView: Recommended Next Quest, Mastery Rea
   const html = renderWorldAdventureMapView();
   assert(html.includes('data-purpose="recommended-next-quest"'), 'WorldAdventureMapView renders Recommended Next Quest hero card');
   assert(html.includes('data-purpose="mastery-realms-section"'), 'WorldAdventureMapView renders Your Mastery Realms grid');
-  assert(html.includes('Play Adaptive Quest'), 'Hero card includes Play Adaptive Quest CTA');
-  assert(html.includes('DUE FOR REVIEW'), 'Hero card highlights Due for Review badge when a standard is due');
+  assert(html.includes('Play Quest'), 'Hero card includes kid-friendly Play Quest CTA');
+  assert(html.includes('Practice Again'), 'Hero card highlights Practice Again badge when a standard is due');
+  assert(!html.includes('DUE FOR REVIEW') && !html.includes('AUTO-ADAPTIVE') && !html.includes('MATH TIER') && !html.includes('READING TIER'), 'Adaptive Mastery Hub hides educator tier and adaptive jargon');
+  assert(!/\b(RF\.K|RF\.1|RF\.2|K\.CC|K\.OA|2\.OA|2\.NBT)\./.test(html), 'WorldAdventureMapView hub renders zero raw Common Core codes');
 
   // Verify strict Explorer Palette on adaptive hub (no pink/purple classes or hex)
   const hubStart = html.indexOf('data-purpose="recommended-next-quest"');
@@ -128,6 +138,7 @@ console.log('\n--- 3. WorldAdventureMapView: Recommended Next Quest, Mastery Rea
   launchBtn.click();
 
   const quizHtml = renderWorldAdventureMapView();
+  assert(!/\b(RF\.K|RF\.1|RF\.2|K\.CC|K\.OA|2\.OA|2\.NBT)\./.test(quizHtml), 'Active mini-game header renders zero raw Common Core codes');
   document.body.setMockHtml(quizHtml);
   attachWorldAdventureMapListeners();
   const optBtns = Array.from(document.querySelectorAll('.world-game-opt-btn'));
@@ -201,7 +212,7 @@ console.log('\n--- 5. ParentPortalView: Auto-Adaptive toggle in Kids & Household
   toggleBtn.click();
   assert(store.isHeroAutoAdaptive('kid_alpha') === !beforeAdaptive, 'Clicking Auto-Adaptive toggle flips per-child state');
 
-  setActiveAdminTab('analytics');
+  setActiveAdminTab('standards');
   const insightsHtml = renderParentPortalView();
   assert(insightsHtml.includes('Reading Foundations'), 'Insights groups standards under Reading Foundations');
   assert(insightsHtml.includes('Math &amp; Operations'), 'Insights groups standards under Math & Operations');

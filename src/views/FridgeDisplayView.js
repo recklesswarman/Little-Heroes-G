@@ -11,6 +11,7 @@ import { store } from '../state/store.js';
 import { isFridgeMode, setFridgeMode } from '../services/fridgeModeService.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 import { serverApiUrl, tracedFetch } from '../services/serverApi.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { buildFridgeSnapshot } from '../../shared/fridgeSnapshot.js';
@@ -93,13 +94,14 @@ export function isNightTime(date = new Date(), bedtimeHour = 20) {
 export function renderSpaceCard(snapshot) {
   const sp = snapshot?.extras?.space;
   if (!sp) return '';
+  const companion = getCompanionCopy(store.getActivePet?.());
   return `
     <section class="bg-slate-900/80 rounded-3xl border-2 border-indigo-400/40 overflow-hidden" data-fridge-space>
       <img src="${escapeHtml(sp.image)}" alt="${escapeHtml(sp.title)}" class="w-full max-h-56 object-cover" loading="lazy" referrerpolicy="no-referrer" />
       <div class="p-4">
         <div class="flex items-center justify-between gap-2">
           <h2 class="font-headline text-xl font-black text-indigo-200 min-w-0">🔭 ${escapeHtml(sp.title)}</h2>
-          <button type="button" data-fridge-say="space" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="Rex, read space picture of the day"><span aria-hidden="true">🔊</span></button>
+          <button type="button" data-fridge-say="space" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="${companion.shortNameHtml}, read space picture of the day"><span aria-hidden="true">🔊</span></button>
         </div>
         <p data-fridge-say-text class="mt-1 text-base font-bold text-slate-200">${escapeHtml(sp.fact)}</p>
         <p class="mt-1 text-xs font-bold text-muted-accessible">Space picture of the day: ${escapeHtml(sp.credit)} · NASA APOD</p>
@@ -111,11 +113,12 @@ export function renderSpaceCard(snapshot) {
 export function renderHistoryCard(snapshot) {
   const h = snapshot?.extras?.history;
   if (!h) return '';
+  const companion = getCompanionCopy(store.getActivePet?.());
   return `
     <section class="bg-slate-900/80 rounded-3xl border-2 border-amber-300/40 p-4" data-fridge-history>
       <div class="flex items-center justify-between gap-2">
         <h2 class="font-headline text-xl font-black text-amber-200">📜 On this day</h2>
-        <button type="button" data-fridge-say="history" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="Rex, read on this day"><span aria-hidden="true">🔊</span></button>
+        <button type="button" data-fridge-say="history" class="shrink-0 w-10 h-10 rounded-full bg-slate-800 text-xl flex items-center justify-center" aria-label="${companion.shortNameHtml}, read on this day"><span aria-hidden="true">🔊</span></button>
       </div>
       <p data-fridge-say-text class="kid-read mt-1 text-lg font-bold text-slate-100">${escapeHtml(h.text)}</p>
       <p class="mt-1 text-xs font-bold text-muted-accessible">From ${escapeHtml(h.source || 'Wikipedia')} (CC BY-SA)</p>
@@ -414,12 +417,13 @@ export function renderFridgeBody(snapshot, { now = new Date(), calendarView = ge
     ? `<div class="text-sm font-black uppercase text-slate-400 mb-1">${escapeHtml(dayLabel(nextDay.date, snapshot.today))}'s lunch</div>${renderMealRow('lunch', { ...nextDay.meals.lunch, school: nextDay.meals.lunch.school ? { ...nextDay.meals.lunch.school, extras: [] } : null }, { big: false })}`
     : '';
   if (night) {
+    const companion = getCompanionCopy(store.getActivePet?.());
     return `
       <h1 class="sr-only">Fridge Display</h1>
       <div class="flex-1 flex flex-col items-center justify-center text-center gap-6 p-6 sm:p-8 opacity-80">
         <div class="text-6xl">🌙</div>
         <div class="fridge-clock font-headline text-6xl sm:text-8xl font-black text-slate-200" data-fridge-clock></div>
-        <p class="text-2xl sm:text-3xl font-black text-slate-300">Goodnight, heroes! Rex is sleeping too.</p>
+        <p class="text-2xl sm:text-3xl font-black text-slate-300">Goodnight, heroes! ${companion.shortNameHtml} is sleeping too.</p>
         ${tomorrowEvents.length ? `<div class="max-w-xl w-full text-left">${renderEvents({ ...snapshot, events: tomorrowEvents })}</div>` : ''}
         ${tomorrowLunch ? `<div class="max-w-xl w-full text-left">${tomorrowLunch}</div>` : ''}
         ${renderWeather(snapshot, { now, compact: true })}
@@ -685,7 +689,7 @@ export function attachFridgeDisplayListeners() {
       const say = ev.target?.closest?.('[data-fridge-say]');
       if (say) {
         const text = say.closest('[data-fridge-space], [data-fridge-history]')?.querySelector('[data-fridge-say-text]')?.textContent || '';
-        if (text) speakCompanion(text, { petId: 'rex' });
+        if (text) speakCompanion(text);
         return;
       }
       const mealBtn = ev.target?.closest?.('[data-fridge-meal-view]');

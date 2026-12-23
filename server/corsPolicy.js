@@ -37,6 +37,7 @@ export function createApiCors({ env = process.env } = {}) {
     const calendarApi = path.startsWith('/calendar');
     const imageApi = path === '/story/illustration' || path === '/ai/image';
     const geminiApi = path.startsWith('/gemini');
+    const dictionaryApi = path === '/dictionary' || path.startsWith('/dictionary/');
     const localVoiceApi = path === '/local' || path.startsWith('/local/') || path === '/voice' || path.startsWith('/voice/');
     const notifyApi = path === '/notify' || path.startsWith('/notify/')
       || path === '/report/weekly' || path.startsWith('/report/weekly/');
@@ -48,7 +49,7 @@ export function createApiCors({ env = process.env } = {}) {
       res.setHeader('Access-Control-Allow-Methods', mealsApi ? 'GET, POST, PUT, PATCH, DELETE, OPTIONS' : 'GET, POST, OPTIONS');
       res.setHeader(
         'Access-Control-Allow-Headers',
-        (localVoiceApi || mealsApi || rexApi || calendarApi || imageApi || geminiApi || streamTelemetryApi || notifyApi)
+        (localVoiceApi || mealsApi || rexApi || calendarApi || imageApi || geminiApi || dictionaryApi || streamTelemetryApi || notifyApi)
           ? 'Content-Type, Authorization, X-Household-Code, traceparent, tracestate, X-Request-Id'
           : (netguardApi
             ? 'Content-Type, Authorization, X-Parent-Id-Token, traceparent, tracestate, X-Request-Id'
