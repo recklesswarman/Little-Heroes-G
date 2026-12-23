@@ -33,6 +33,42 @@ export function petSpeciesFromName(fullName) {
   return m ? m[1].trim() : '';
 }
 
+function cleanSelectedFriends(untrusted, avoidTopics = []) {
+  if (!Array.isArray(untrusted)) return [];
+  const out = [];
+  for (const raw of untrusted) {
+    if (out.length >= 2) break;
+    if (typeof raw === 'string') {
+      const name = cleanField(raw, 24, { avoidTopics });
+      if (!name || out.some(c => c.name.toLowerCase() === name.toLowerCase())) continue;
+      out.push({ name, role: '', trait: '' });
+      continue;
+    }
+    if (!raw || typeof raw !== 'object') continue;
+    const name = cleanField(raw.name, 24, { avoidTopics });
+    if (!name || out.some(c => c.name.toLowerCase() === name.toLowerCase())) continue;
+    out.push({
+      name,
+      role: cleanField(raw.role, 24, { avoidTopics }),
+      trait: cleanField(raw.trait, 24, { avoidTopics })
+    });
+  }
+  return out;
+}
+
+function cleanSequelContext(raw, avoidTopics = []) {
+  if (!raw || typeof raw !== 'object') return null;
+  const title = cleanField(raw.title, 80, { avoidTopics });
+  if (!title) return null;
+  return {
+    storyId: cleanField(raw.storyId, 60),
+    title,
+    realmId: cleanField(raw.realmId, 40),
+    realmName: cleanField(raw.realmName, 40, { avoidTopics }),
+    summary: cleanField(raw.summary, 200, { avoidTopics })
+  };
+}
+
 /**
  * Build the normalized request. Only the hero name is required; everything else is a suggestion
  * the planner may use or skip. `realm`/`moral` are catalog objects resolved by the caller.
@@ -42,6 +78,8 @@ export function buildRequest(body = {}, { realm, moral } = {}) {
     ? body.avoidTopics.map(t => cleanName(String(t), '', 30).toLowerCase()).filter(t => t.length > 1).slice(0, 20)
     : [];
   const customWish = sanitizeWish(body.customWish, { avoidTopics });
+  const selectedFriends = cleanSelectedFriends(body.selectedFriends, avoidTopics);
+  const sequelContext = cleanSequelContext(body.sequelContext, avoidTopics);
   return {
     heroName: cleanName(body.heroName, 'Little Hero'),
     petName: body.petName ? cleanName(body.petName, '', 30) : '',
@@ -105,25 +143,114 @@ export function buildRequest(body = {}, { realm, moral } = {}) {
       .map(c => cleanField(typeof c === 'string' ? c : '', 60)).slice(0, 4),
     // Plot fingerprints of this child's earlier stories, and friends they have met (untrusted input).
     ledgerDigest: cleanLedgerDigest(body.ledgerDigest),
-    recurringCharacters: cleanRecurring(body.recurringCharacters)
+    recurringCharacters: cleanRecurring(body.recurringCharacters),
+    // Explicit child/parent continuity selections (sanitized against avoidTopics).
+    selectedFriends,
+    sequelContext
   };
 }
 
+/** Normalized personalization options forwarded to generateProceduralBedtimeStory across all call sites. */
+export function buildProceduralOptions(request = {}) {
+  return {
+    ageBand: AGE_BANDS.includes(request?.ageBand) ? request.ageBand : '5-6',
+    pronouns: PRONOUNS.includes(request?.pronouns) ? request.pronouns : 'they',
+    petPronouns: PET_PRONOUN_CHOICES.includes(request?.petPronouns) ? request.petPronouns : 'they',
+    tone: TONES.includes(request?.tone) ? request.tone : 'calm',
+    heroInterests: Array.isArray(request?.heroInterests) ? request.heroInterests : [],
+    focusHabits: Array.isArray(request?.focusHabits) ? request.focusHabits : [],
+    selectedFriends: Array.isArray(request?.selectedFriends) ? request.selectedFriends : [],
+    sequelTitle: request?.sequelContext?.title || '',
+    avoidTopics: Array.isArray(request?.avoidTopics) ? request.avoidTopics : []
+  };
+}
+
+function chipTextOf(chip) {
+  return typeof chip === 'string' ? chip : String(chip?.text || '');
+}
+
+function chapterHasAvoidTopic(chapter, topics) {
+  if (!chapter || !topics.length) return false;
+  const fields = [
+    chapter.chapterText,
+    chapter.text,
+    chapter.title,
+    chapter.subtitle,
+    chapter.whisperLine,
+    chapter.sleepyCue,
+    chapter.moralReflection,
+    chapter.prompt,
+    chapter.promptQuestion
+  ];
+  if (fields.some(value => value && matchesAvoidTopic(value, topics))) return true;
+  if (Array.isArray(chapter.choices) && chapter.choices.some(c => matchesAvoidTopic(chipTextOf(c), topics))) return true;
+  if (Array.isArray(chapter.defaultChips) && chapter.defaultChips.some(c => matchesAvoidTopic(chipTextOf(c), topics))) return true;
+  if (Array.isArray(chapter.suggestionChips) && chapter.suggestionChips.some(c => matchesAvoidTopic(chipTextOf(c), topics))) return true;
+  return false;
+}
+
+function safeFieldValue(value, fallback, topics) {
+  if (!value || !matchesAvoidTopic(value, topics)) return value;
+  return matchesAvoidTopic(fallback, topics) ? '' : fallback;
+}
+
+function filterChipList(list, topics) {
+  if (!Array.isArray(list)) return list;
+  return list.filter(item => !matchesAvoidTopic(chipTextOf(item), topics));
+}
+
+function sanitizeOfflineChapter(chapter, idx, request, topics) {
+  const heroName = request?.heroName || 'Little Hero';
+  const rawText = String(chapter?.chapterText || chapter?.text || '');
+  let kept = rawText.split(/(?<=[.!?])\s+/).filter(s => s && !matchesAvoidTopic(s, topics)).join(' ').trim();
+  if (!kept.includes(heroName)) {
+    const safeLine = `${heroName} rested calmly in the quiet night.`;
+    kept = `${safeLine} ${kept}`.trim();
+  }
+  const chNum = Math.max(1, Math.min(4, (Number(idx) || 0) + 1));
+  const out = {
+    ...chapter,
+    chapterText: kept,
+    text: kept,
+    title: safeFieldValue(chapter?.title, `Chapter ${chNum}`, topics),
+    subtitle: safeFieldValue(chapter?.subtitle, 'A Quiet Bedtime Chapter', topics),
+    whisperLine: safeFieldValue(chapter?.whisperLine, `Rest easy tonight, ${heroName}.`, topics),
+    sleepyCue: safeFieldValue(chapter?.sleepyCue, 'Take one slow, gentle breath.', topics),
+    moralReflection: safeFieldValue(chapter?.moralReflection, 'Kindness and calm make bedtime peaceful.', topics)
+  };
+  if (chapter?.prompt !== undefined) {
+    out.prompt = safeFieldValue(chapter.prompt, 'The night is calm and cozy.', topics);
+  }
+  if (chapter?.promptQuestion !== undefined) {
+    out.promptQuestion = safeFieldValue(chapter.promptQuestion, 'The night is calm and cozy.', topics);
+  }
+  if (Array.isArray(chapter?.choices)) {
+    out.choices = filterChipList(chapter.choices, topics);
+  }
+  if (Array.isArray(chapter?.defaultChips)) {
+    out.defaultChips = filterChipList(chapter.defaultChips, topics);
+  }
+  if (Array.isArray(chapter?.suggestionChips)) {
+    out.suggestionChips = filterChipList(chapter.suggestionChips, topics);
+  }
+  return out;
+}
+
 /**
- * An offline (weaver) chapter that respects the parent's topics to avoid: try other variants a few
- * times; if one still mentions a topic, drop the sentences that do. The hero's name always stays in.
+ * An offline (weaver) chapter that respects the parent's topics to avoid: try other variants with a
+ * stepped retry attempt; if one still mentions a topic in any text field, sanitize every field so
+ * zero avoidTopics terms remain. The hero's name always stays in.
  */
-export function offlineChapter(proceduralChapter, idx, request) {
-  const make = () => (proceduralChapter ? proceduralChapter(idx) : { chapterText: '' });
-  const topics = request.avoidTopics || [];
-  let chapter = make();
+export function offlineChapter(proceduralChapter, idx, request = {}) {
+  const make = (attempt) => (proceduralChapter ? proceduralChapter(idx, attempt) : { chapterText: '' });
+  const topics = Array.isArray(request?.avoidTopics) ? request.avoidTopics : [];
+  let chapter = make(0);
   if (!topics.length) return chapter;
-  const textOf = (c) => String(c?.chapterText || c?.text || '');
-  for (let i = 0; i < 5 && matchesAvoidTopic(textOf(chapter), topics); i++) chapter = make();
-  if (!matchesAvoidTopic(textOf(chapter), topics)) return chapter;
-  let kept = textOf(chapter).split(/(?<=[.!?])\s+/).filter(s => !matchesAvoidTopic(s, topics)).join(' ').trim();
-  if (!kept.includes(request.heroName)) kept = `${request.heroName} rested quietly under the soft stars. ${kept}`.trim();
-  return { ...chapter, chapterText: kept, text: kept };
+  for (let attempt = 1; attempt <= 5 && chapterHasAvoidTopic(chapter, topics); attempt++) {
+    chapter = make(attempt);
+  }
+  if (!chapterHasAvoidTopic(chapter, topics)) return chapter;
+  return sanitizeOfflineChapter(chapter, idx, request, topics);
 }
 
 function cleanSummaries(list) {

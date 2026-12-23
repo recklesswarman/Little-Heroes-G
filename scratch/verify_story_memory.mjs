@@ -1,6 +1,7 @@
 import assert from 'node:assert';
 import {
   emptyStoryMemory, normalizeStoryMemory, mergeStoryMemory, commitStory, memoryForRequest,
+  removeFriend, clearedStoryMemory,
   RECURRING_MAX, DIGEST_SEND, FRIENDS_SEND
 } from '../shared/storyEngine/memory.js';
 import { LEDGER_MAX, cleanLedgerDigest, cleanRecurring } from '../shared/storyEngine/ledger.js';
@@ -160,6 +161,22 @@ await check('seam: a story the app remembers makes the server planner avoid it n
   assert.strictEqual(out.ledgerCheck.attempts, 2, 'same theme as the remembered story is replanned');
   assert.strictEqual(out.bible.plotDNA.problemType, 'journey-or-way-home');
   assert.ok(prompts[0].includes('RECENT THEMES') && prompts[0].includes('too-bright-or-loud'));
+});
+
+await check('a removed friend and a cleared memory stay gone after merging an older copy', () => {
+  const old = {
+    ledger: [{ id: 'a', t: 100, title: 'A' }],
+    recurringCharacters: [{ name: 'Orion', count: 2, lastSeen: 100 }, { name: 'Pip', count: 1, lastSeen: 100 }]
+  };
+  const without = removeFriend(old, 'orion', { now: 200 });
+  assert.deepStrictEqual(mergeStoryMemory(without, old).recurringCharacters.map(f => f.name), ['Pip']);
+  assert.deepStrictEqual(mergeStoryMemory(old, without).recurringCharacters.map(f => f.name), ['Pip']);
+  const metAgain = mergeStoryMemory(without, { recurringCharacters: [{ name: 'Orion', lastSeen: 300 }] });
+  assert.ok(metAgain.recurringCharacters.some(f => f.name === 'Orion'), 'a friend met again returns');
+  const merged = mergeStoryMemory(old, clearedStoryMemory({ now: 200 }));
+  assert.deepStrictEqual([merged.ledger.length, merged.recurringCharacters.length], [0, 0]);
+  const after = mergeStoryMemory(merged, { ledger: [{ id: 'b', t: 300, title: 'B' }] });
+  assert.deepStrictEqual(after.ledger.map(e => e.id), ['b']);
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }

@@ -576,9 +576,21 @@ const normalizeStoryMemory = (raw) => {
   const fn = getCatalog('storyMemory')?.normalizeStoryMemory;
   if (fn) return fn(raw);
   return (raw && typeof raw === 'object')
-    ? { ledger: Array.isArray(raw.ledger) ? raw.ledger : [], recurringCharacters: Array.isArray(raw.recurringCharacters) ? raw.recurringCharacters : [] }
+    ? { ...raw, ledger: Array.isArray(raw.ledger) ? raw.ledger : [], recurringCharacters: Array.isArray(raw.recurringCharacters) ? raw.recurringCharacters : [] }
     : { ledger: [], recurringCharacters: [] };
 };
+const removeStoryFriend = (memory, name) => {
+  const fn = getCatalog('storyMemory')?.removeFriend;
+  if (fn) return fn(memory, name);
+  return {
+    ...memory,
+    recurringCharacters: (memory?.recurringCharacters || []).filter(
+      (c) => String(c?.name || '').trim().toLowerCase() !== name
+    )
+  };
+};
+const clearedStoryMemory = () =>
+  getCatalog('storyMemory')?.clearedStoryMemory?.() || { ledger: [], recurringCharacters: [], clearedAt: Date.now() };
 const mergeStoryMemory = (a, b) => {
   const fn = getCatalog('storyMemory')?.mergeStoryMemory;
   if (fn) return fn(a, b);
@@ -16186,6 +16198,54 @@ class Store {
       inArray.storyMemory = mergeStoryMemory(inArray.storyMemory, next);
     }
     return next;
+  }
+
+  /**
+   * Remove one remembered friend (case-insensitive) from this child's storyMemory
+   * on both selectedHero and heroes[], then persist locally and trigger cloud sync.
+   */
+  removeRecurringCharacter(heroId, friendName) {
+    const id = heroId || this.state.selectedHero?.id;
+    const targetName = String(friendName || '').trim().toLowerCase();
+    if (!id || !targetName) return this.getStoryMemory(id);
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return normalizeStoryMemory();
+    const current = normalizeStoryMemory(target.storyMemory);
+    const next = removeStoryFriend(current, targetName);
+    target.storyMemory = next;
+    if (inArray && inArray !== target) {
+      inArray.storyMemory = next;
+    }
+    if (sel && sel.id === id && sel !== target) {
+      sel.storyMemory = next;
+    }
+    this.saveState();
+    return next;
+  }
+
+  /**
+   * Clear all remembered friends and plot ledger entries for one child on both
+   * selectedHero and heroes[], then persist locally and trigger cloud sync.
+   */
+  clearStoryMemory(heroId) {
+    const id = heroId || this.state.selectedHero?.id;
+    if (!id) return normalizeStoryMemory();
+    const sel = this.state.selectedHero;
+    const inArray = (this.state.heroes || []).find((h) => h.id === id);
+    const target = sel && sel.id === id ? sel : inArray;
+    if (!target) return normalizeStoryMemory();
+    const cleared = clearedStoryMemory();
+    target.storyMemory = cleared;
+    if (inArray && inArray !== target) {
+      inArray.storyMemory = cleared;
+    }
+    if (sel && sel.id === id && sel !== target) {
+      sel.storyMemory = cleared;
+    }
+    this.saveState();
+    return cleared;
   }
 
   completeBedtimeStory(storyData) {

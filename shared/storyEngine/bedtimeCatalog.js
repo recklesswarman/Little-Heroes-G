@@ -902,6 +902,86 @@ const WEAVER_PRAISE_LINES = [
 ];
 const pickWeaverLine = (bank, seed, offset) => bank[Math.abs((seed | 0) + offset * 7) % bank.length];
 
+const WEAVER_SIMPLE_COMFORT_LINES = [
+  'We are ready for a soft, calm night.',
+  'Kind hearts make bedtime cozy.',
+  'Slow steps keep the night peaceful.',
+  'We can take our time under the stars.'
+];
+const WEAVER_SIMPLE_SAFE_LINES = [
+  'You are safe with us tonight.',
+  'Friends stay close in the quiet dark.',
+  'We will help you feel warm and calm.',
+  'Everything is soft and friendly here.'
+];
+const WEAVER_SIMPLE_PRAISE_LINES = [
+  'You did a great job today, little hero.',
+  'You were kind and brave all day long.',
+  'Thank you for having such a gentle heart.',
+  'Now it is time for warm, happy dreams.'
+];
+
+function resolveWeaverAgeBand(options = {}) {
+  const rawBand = typeof options?.ageBand === 'string' ? options.ageBand.trim() : '';
+  if (rawBand === '3-4' || rawBand === '5-6' || rawBand === '7-8') return rawBand;
+  const rawReading = typeof options?.readingLevel === 'string' ? options.readingLevel.trim().toLowerCase() : '';
+  if (rawReading === 'pre_reader') return '3-4';
+  if (rawReading === 'early') return '5-6';
+  if (rawReading === 'independent') return '7-8';
+  // Default to the full ~180-220 word prose for backward compatibility with callers that omit ageBand/readingLevel.
+  return '7-8';
+}
+
+function pronounForms(raw, allowIt = false) {
+  const p = typeof raw === 'string' ? raw.trim().toLowerCase() : 'they';
+  if (p === 'she') return { subj: 'she', Subj: 'She', obj: 'her', poss: 'her', Poss: 'Her', was: 'was', feels: 'feels', smiles: 'smiles', nods: 'nods', steps: 'steps', climbs: 'climbs', curls: 'curls', rests: 'rests', has: 'has' };
+  if (p === 'he') return { subj: 'he', Subj: 'He', obj: 'him', poss: 'his', Poss: 'His', was: 'was', feels: 'feels', smiles: 'smiles', nods: 'nods', steps: 'steps', climbs: 'climbs', curls: 'curls', rests: 'rests', has: 'has' };
+  if (allowIt && p === 'it') return { subj: 'it', Subj: 'It', obj: 'it', poss: 'its', Poss: 'Its', was: 'was', feels: 'feels', smiles: 'smiles', nods: 'nods', steps: 'steps', climbs: 'climbs', curls: 'curls', rests: 'rests', has: 'has' };
+  return { subj: 'they', Subj: 'They', obj: 'them', poss: 'their', Poss: 'Their', was: 'were', feels: 'feel', smiles: 'smile', nods: 'nod', steps: 'step', climbs: 'climb', curls: 'curl', rests: 'rest', has: 'have' };
+}
+
+function matchesAnyAvoid(text, avoidTopics) {
+  if (!text || !Array.isArray(avoidTopics) || !avoidTopics.length) return false;
+  const lower = String(text).toLowerCase();
+  return avoidTopics.some((t) => {
+    const clean = String(t || '').trim().toLowerCase();
+    return clean.length > 1 && lower.includes(clean);
+  });
+}
+
+function normalizeWeaverFriends(list, avoidTopics = []) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (out.length >= 2) break;
+    const rawName = typeof item === 'string' ? item : item?.name;
+    const name = String(rawName || '').replace(/\s+/g, ' ').trim().slice(0, 24);
+    if (!name || matchesAnyAvoid(name, avoidTopics)) continue;
+    if (out.some((f) => f.name.toLowerCase() === name.toLowerCase())) continue;
+    const role = typeof item === 'object' ? String(item?.role || '').replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+    const trait = typeof item === 'object' ? String(item?.trait || '').replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+    out.push({
+      name,
+      role: matchesAnyAvoid(role, avoidTopics) ? '' : role,
+      trait: matchesAnyAvoid(trait, avoidTopics) ? '' : trait
+    });
+  }
+  return out;
+}
+
+function formatFriendNames(friends) {
+  if (!friends.length) return '';
+  if (friends.length === 1) return friends[0].name;
+  return `${friends[0].name} and ${friends[1].name}`;
+}
+
+function toneAdjective(tone, ageBand) {
+  if (tone === 'silly') return ageBand === '3-4' ? 'giggly' : 'gently playful';
+  if (tone === 'cozy') return ageBand === '3-4' ? 'snug' : 'warm and cozy';
+  if (tone === 'adventurous') return ageBand === '3-4' ? 'curious' : 'wondrous';
+  return ageBand === '3-4' ? 'soft' : 'calm and peaceful';
+}
+
 
 export function generateProceduralBedtimeStory(
   realmId = 'space',
@@ -911,14 +991,38 @@ export function generateProceduralBedtimeStory(
   customWish = '',
   chapterIndex = 0,
   userChoices = [],
-  seed = null
+  seed = null,
+  options = {}
 ) {
+  const opts = options && typeof options === 'object' ? options : {};
   const realm = getBedtimeRealm(realmId);
   const moral = BEDTIME_MORALS.find(m => m.id === moralId) || BEDTIME_MORALS[0];
   const hName = heroName || 'Little Hero';
   const pName = activePetName || 'Rex';
   const safeChoices = Array.isArray(userChoices) ? userChoices : [];
   const choiceText = (safeChoices[chapterIndex - 1] || '').trim();
+
+  const ageBand = resolveWeaverAgeBand(opts);
+  const heroP = pronounForms(opts.pronouns, false);
+  const petP = pronounForms(opts.petPronouns, true);
+  const tone = typeof opts.tone === 'string' ? opts.tone.trim().toLowerCase() : 'calm';
+  const toneWord = toneAdjective(tone, ageBand);
+  const avoidTopics = Array.isArray(opts.avoidTopics) ? opts.avoidTopics : [];
+
+  const safeInterests = (Array.isArray(opts.heroInterests) ? opts.heroInterests : [])
+    .map((item) => String(item || '').replace(/\s+/g, ' ').trim().slice(0, 24))
+    .filter((item) => item && !matchesAnyAvoid(item, avoidTopics));
+  const topInterest = safeInterests[0] || '';
+
+  const safeHabits = (Array.isArray(opts.focusHabits) ? opts.focusHabits : [])
+    .map((item) => String(item || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40))
+    .filter((item) => item && !matchesAnyAvoid(item, avoidTopics));
+  const topHabit = safeHabits[0] || '';
+
+  const selectedFriends = normalizeWeaverFriends(opts.selectedFriends, avoidTopics);
+  const friendNames = formatFriendNames(selectedFriends);
+  const rawSequelTitle = typeof opts.sequelTitle === 'string' ? opts.sequelTitle.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const sequelTitle = rawSequelTitle && !matchesAnyAvoid(rawSequelTitle, avoidTopics) ? rawSequelTitle : '';
 
   // High-entropy rotation incorporating seed entropy and child/realm inputs
   const nameHash = String(hName + pName + realm.id + moral.id).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
@@ -939,7 +1043,9 @@ export function generateProceduralBedtimeStory(
   const openingSentence = openingFn(hName, pName, subBiome);
 
   const whisperFn = BEDTIME_WHISPER_BANKS[chIdx][combinedSeed % BEDTIME_WHISPER_BANKS[chIdx].length];
-  const whisperLine = whisperFn(hName);
+  const whisperLine = ageBand === '3-4'
+    ? (chIdx === 3 ? `Goodnight, ${hName}. Sleep tight and have sweet dreams.` : `You are safe and cozy tonight, ${hName}.`)
+    : whisperFn(hName);
 
   // Scene descriptor weather particles mapping based on realm
   let weatherParticles = 'fireflies';
@@ -955,12 +1061,34 @@ export function generateProceduralBedtimeStory(
   };
 
   if (chIdx === 0) {
-    // Chapter 1: Departure & Gentle Curiosity (~180-220 words)
-    const wishSentence = customWish
-      ? `Tonight was extra comforting because ${hName}'s family had shared a tender bedtime wish: "${customWish}". `
-      : `${hName} paused to reflect on today's heroic moments, from brushing teeth thoroughly to speaking kindly to family and friends. `;
-
-    const text = `${openingSentence} Their calming bedtime journey was just unfolding, guided by the soft, rhythmic hum of evening crickets and gentle night breezes. Together, they made sure their bedtime satchel was packed with care, placing ${choiceProp} securely alongside warm woolly socks and their favorite explorer journal. A faithful companion adjusted their soft explorer collar with quiet satisfaction, giving a cheerful tail swish to signal that everything was in its proper place, nudging the satchel closed with a reassuring murmur: "${pickWeaverLine(WEAVER_COMFORT_LINES, combinedSeed, 0)}" ${wishSentence}The cool evening air brushed gently against their cheeks, carrying away the busy energy of the afternoon. Each slow, relaxed step along the emerald-bordered trail felt lighter than the last, as the world prepared for peaceful slumber. With their shoulders loosening and minds settling into quiet comfort, they walked forward into the embrace of the tranquil twilight.`;
+    let text;
+    if (ageBand === '3-4') {
+      const sequelLine = sequelTitle ? `${hName} smiled and thought about "${sequelTitle}." ` : '';
+      const friendLine = friendNames ? `${friendNames} waved hello and walked beside ${heroP.obj}. ` : '';
+      const interestLine = topInterest ? `${heroP.Subj} carried a little ${topInterest} charm in ${heroP.poss} pocket. ` : '';
+      const wishLine = customWish
+        ? `${hName} remembered a warm bedtime wish: "${customWish}." `
+        : (topHabit ? `${hName} did a great job with ${topHabit} today. ` : `${hName} had a happy, kind day. `);
+      text = `Night came softly to ${realm.name}. ${hName} walked down the quiet path under the stars. ${sequelLine}${friendLine}A faithful companion gave ${petP.poss} tail a happy wag and stayed close. ${interestLine}${heroP.Subj} packed ${choiceProp} and warm socks in ${heroP.poss} bag. "${pickWeaverLine(WEAVER_SIMPLE_COMFORT_LINES, combinedSeed, 0)}" ${wishLine}The air felt ${toneWord} on ${heroP.poss} cheeks. Step by slow step, ${hName} walked into the gentle night.`;
+    } else if (ageBand === '5-6') {
+      const sequelLine = sequelTitle ? `Still smiling from "${sequelTitle}," ${hName} felt ready for a new gentle tale. ` : '';
+      const friendLine = friendNames ? `Returning ${selectedFriends.length === 1 ? 'friend' : 'friends'} ${friendNames} joined ${heroP.obj} along the glowing trail. ` : '';
+      const interestLine = topInterest ? `${heroP.Subj} tucked a tiny ${topInterest} keepsake beside ${choiceProp}. ` : '';
+      const wishLine = customWish
+        ? `Tonight felt extra warm because of a special bedtime wish: "${customWish}." `
+        : (topHabit ? `${hName} felt proud of practicing ${topHabit} today. ` : `${hName} smiled about all the kind moments from today. `);
+      text = `Twilight settled gently over ${subBiome} in ${realm.name}. ${hName} set out on a ${toneWord} bedtime walk. ${sequelLine}${friendLine}${heroP.Subj} packed ${choiceProp} and warm socks neatly inside ${heroP.poss} bag. ${interestLine}A faithful companion straightened ${petP.poss} cozy collar and nudged ${heroP.obj} with a happy murmur: "${pickWeaverLine(WEAVER_COMFORT_LINES, combinedSeed, 0)}" ${wishLine}The cool evening breeze brushed across ${heroP.poss} cheeks, carrying away the busy energy of the day. With relaxed shoulders and a calm heart, ${hName} stepped forward into the quiet night.`;
+    } else {
+      const sequelLine = sequelTitle ? `Fresh from the memories of "${sequelTitle}," ${hName} wondered what gentle surprise tonight would bring. ` : '';
+      const friendLine = friendNames ? `Familiar ${selectedFriends.length === 1 ? 'friend' : 'friends'} ${friendNames} met ${heroP.obj} by the lantern post, eager to share the walk. ` : '';
+      const interestLine = topInterest ? `${heroP.Subj} even brought along a favorite ${topInterest} sketchbook tucked beside ${choiceProp}. ` : '';
+      const wishSentence = customWish
+        ? `Tonight was extra comforting because ${hName}'s family had shared a tender bedtime wish: "${customWish}". `
+        : (topHabit
+          ? `${hName} paused to feel proud of today's steady effort with ${topHabit} and every kind word shared along the way. `
+          : `${hName} paused to reflect on today's heroic moments, from brushing teeth thoroughly to speaking kindly to family and friends. `);
+      text = `${openingSentence} ${sequelLine}${heroP.Poss} ${toneWord} bedtime journey was just unfolding, guided by the soft, rhythmic hum of evening crickets and gentle night breezes. ${friendLine}Together, ${heroP.subj} made sure ${heroP.poss} bedtime satchel was packed with care, placing ${choiceProp} securely alongside warm woolly socks and ${heroP.poss} favorite explorer journal. ${interestLine}A faithful companion adjusted ${petP.poss} soft explorer collar with quiet satisfaction, giving a cheerful tail swish to signal that everything was in its proper place, nudging the satchel closed with a reassuring murmur: "${pickWeaverLine(WEAVER_COMFORT_LINES, combinedSeed, 0)}" ${wishSentence}The cool evening air brushed gently against ${heroP.poss} cheeks, carrying away the busy energy of the afternoon. Each slow, relaxed step along the emerald-bordered trail felt lighter than the last, as the world prepared for peaceful slumber. With ${heroP.poss} shoulders loosening and mind settling into quiet comfort, ${heroP.subj} walked forward into the embrace of the tranquil twilight.`;
+    }
 
     const sceneDescriptor = {
       environmentBiome: subBiome,
@@ -976,12 +1104,12 @@ export function generateProceduralBedtimeStory(
     return {
       chapterIndex: 0,
       chapterNumber: 1,
-      title: 'Chapter 1: The Evening Departure',
+      title: ageBand === '3-4' ? 'Chapter 1: A Quiet Walk' : 'Chapter 1: The Evening Departure',
       subtitle: `${realm.name} - Under the Twilight Sky`,
       text,
       chapterText: text,
       whisperLine,
-      sleepyCue: 'Take one slow, deep breath as the evening stars begin to glow.',
+      sleepyCue: ageBand === '3-4' ? 'Take one slow, cozy breath.' : 'Take one slow, deep breath as the evening stars begin to glow.',
       moralReflection: 'Every great journey begins with a brave little first step into the quiet evening.',
       choices: realm.act1DefaultChips.map(c => c.text),
       sceneMood: 'tranquil',
@@ -996,8 +1124,20 @@ export function generateProceduralBedtimeStory(
   }
 
   if (chIdx === 1) {
-    // Chapter 2: Whimsical Encounter & Gentle Mystery (~180-220 words)
-    const text = `${openingSentence} The soothing atmosphere surrounded the glade with a blanket of quiet, as dew drops sparkled peacefully along the sleepy fern leaves. Soft rustling guided the way forward toward a sheltered alcove. There, resting quietly under a canopy of velvety night leaves, was ${archetype.act2Discovery}. The little friend blinked drowsy eyes, shivering just a tiny bit in the stillness of the unfamiliar evening. ${hName} stepped forward with slow, gentle care, holding up ${choiceProp} to cast a warm, comforting amber glow across the moss. Offering gentle, warm reassurance that washed away every trace of nervousness, a quiet voice whispered: "${pickWeaverLine(WEAVER_SAFE_LINES, combinedSeed, 1)}" The sweet creature snuggled closer against the moss, feeling the reassuring presence of kindness and warmth. A profound sense of peaceful friendship filled the glade as they prepared to solve the evening's gentle puzzle together.`;
+    let text;
+    if (ageBand === '3-4') {
+      const friendLine = friendNames ? `${friendNames} peeked softly beside ${hName}. ` : '';
+      const interestLine = topInterest ? `${hName} shared a happy ${topInterest} smile. ` : '';
+      text = `Soft leaves rustled in ${realm.name}. ${hName} looked into a cozy nook. There sat ${archetype.act2Discovery}, blinking sleepy eyes. ${friendLine}${hName} stepped up slowly and held out ${choiceProp}. ${heroP.Subj} made a warm golden light. A quiet voice offered a gentle word: "${pickWeaverLine(WEAVER_SIMPLE_SAFE_LINES, combinedSeed, 1)}" ${interestLine}The little friend snuggled close and felt safe and warm.`;
+    } else if (ageBand === '5-6') {
+      const friendLine = friendNames ? `${friendNames} leaned in quietly to help ${hName}. ` : '';
+      const interestLine = topInterest ? `Thinking of ${heroP.poss} love for ${topInterest}, ${heroP.subj} stayed curious and calm. ` : '';
+      text = `A gentle hush wrapped around ${subBiome} as tiny dewdrops sparkled on the sleepy leaves. ${hName} followed a soft rustling sound toward a cozy nook. Resting there was ${archetype.act2Discovery}, blinking drowsy eyes in the quiet evening. ${friendLine}${hName} stepped forward with slow care, holding up ${choiceProp} to share a warm amber glow. ${interestLine}A quiet voice offered a calm whisper: "${pickWeaverLine(WEAVER_SAFE_LINES, combinedSeed, 1)}" The little friend snuggled closer, warmed by such kind care.`;
+    } else {
+      const friendLine = friendNames ? `${friendNames} stood calmly beside ${heroP.obj}, watching with bright, encouraging eyes. ` : '';
+      const interestLine = topInterest ? `Drawing on ${heroP.poss} favorite ${topInterest} curiosity, ${heroP.subj} noticed every gentle detail. ` : '';
+      text = `${openingSentence} The soothing atmosphere surrounded the glade with a blanket of quiet, as dew drops sparkled peacefully along the sleepy fern leaves. Soft rustling guided the way forward toward a sheltered alcove. There, resting quietly under a canopy of velvety night leaves, was ${archetype.act2Discovery}. The little friend blinked drowsy eyes, shivering just a tiny bit in the stillness of the unfamiliar evening. ${friendLine}${hName} stepped forward with slow, gentle care, holding up ${choiceProp} to cast a warm, comforting amber glow across the moss. ${interestLine}Offering gentle, warm reassurance that washed away every trace of nervousness, a quiet voice whispered: "${pickWeaverLine(WEAVER_SAFE_LINES, combinedSeed, 1)}" The sweet creature snuggled closer against the moss, feeling the reassuring presence of kindness and warmth. A profound sense of peaceful friendship filled the glade as ${heroP.subj} prepared to solve the evening's gentle puzzle together.`;
+    }
 
     const sceneDescriptor = {
       environmentBiome: subBiome,
@@ -1013,12 +1153,12 @@ export function generateProceduralBedtimeStory(
     return {
       chapterIndex: 1,
       chapterNumber: 2,
-      title: 'Chapter 2: The Curious Discovery',
+      title: ageBand === '3-4' ? 'Chapter 2: A New Friend' : 'Chapter 2: The Curious Discovery',
       subtitle: 'Helpful Senses & Quiet Wonders',
       text,
       chapterText: text,
       whisperLine,
-      sleepyCue: 'Notice how soft the night sounds are, like a whispered lullaby.',
+      sleepyCue: ageBand === '3-4' ? 'Listen to the soft, quiet night.' : 'Notice how soft the night sounds are, like a whispered lullaby.',
       moralReflection: 'Noticing when someone needs a friend is a true superhero superpower.',
       choices: realm.act2DefaultChips.map(c => c.text),
       sceneMood: 'mystical',
@@ -1033,8 +1173,17 @@ export function generateProceduralBedtimeStory(
   }
 
   if (chIdx === 2) {
-    // Chapter 3: Calming Cooperative Resolution (~180-220 words)
-    const text = `${openingSentence} In this tranquil setting, it became clear that their new little friend was facing a bedtime hurdle: ${moral.tagline.toLowerCase()}. ${archetype.act3Challenge} A gentle thought came to mind: "Remember, brave explorer, ${moral.moralGuidance.toLowerCase()}" ${hName} nodded with a peaceful smile, practicing ${moral.name.toLowerCase()} with heartfelt care. Working together with quiet patience, ${hName} demonstrated true heroic character through ${archetype.act3Resolution}. A gentle action of warmth and care showed how simple and wonderfully rewarding it feels to do the right thing. The little friend let out a long, contented sigh of pure relief, nuzzling deep into the soft, warm blanket. A gentle amber glow illuminated the entire clearing, dissolving every worry into nighttime stillness. ${hName} felt every muscle soften, knowing kindness had made the world a safer, cozier place tonight. With peaceful harmony restored, the journey turned toward sweet slumber.`;
+    let text;
+    if (ageBand === '3-4') {
+      const friendLine = friendNames ? `${friendNames} helped too, with gentle hands. ` : '';
+      text = `${hName} wanted to help the sleepy friend. ${archetype.act3Challenge} ${heroP.Subj} took a slow breath and smiled. ${friendLine}With calm care, ${heroP.subj} helped through ${archetype.act3Resolution}. The little friend let out a big, cozy sigh and tucked into a warm blanket. Warm amber light filled the glade. ${hName} felt calm and proud of ${heroP.poss} kind heart.`;
+    } else if (ageBand === '5-6') {
+      const friendLine = friendNames ? `${friendNames} pitched in right beside ${heroP.obj} with patient care. ` : '';
+      text = `In the quiet heart of ${subBiome}, ${hName} saw that the little friend needed help with ${moral.name.toLowerCase()}. ${archetype.act3Challenge} ${heroP.Subj} remembered a kind truth: "${moral.tagline}." ${heroP.Subj} ${heroP.nods} with a calm smile. ${friendLine}Working gently with patient care, ${heroP.subj} helped through ${archetype.act3Resolution}. The little friend let out a happy sigh and snuggled into a soft blanket. A warm amber glow filled the clearing as ${hName} felt ${heroP.poss} shoulders relax.`;
+    } else {
+      const friendLine = friendNames ? `${friendNames} joined right in alongside ${heroP.obj}, making the teamwork feel effortless and warm. ` : '';
+      text = `${openingSentence} In this tranquil setting, it became clear that ${heroP.poss} new little friend was facing a bedtime hurdle: ${moral.tagline.toLowerCase()}. ${archetype.act3Challenge} A gentle thought came to mind: "Remember, brave explorer, ${moral.moralGuidance.toLowerCase()}" ${hName} nodded with a peaceful smile, practicing ${moral.name.toLowerCase()} with heartfelt care. ${friendLine}Working together with quiet patience, ${hName} demonstrated true heroic character through ${archetype.act3Resolution}. A gentle action of warmth and care showed how simple and wonderfully rewarding it feels to do the right thing. The little friend let out a long, contented sigh of pure relief, nuzzling deep into the soft, warm blanket. A gentle amber glow illuminated the entire clearing, dissolving every worry into nighttime stillness. ${hName} felt every muscle soften, knowing kindness had made the world a safer, cozier place tonight. With peaceful harmony restored, the journey turned toward sweet slumber.`;
+    }
 
     const sceneDescriptor = {
       environmentBiome: subBiome,
@@ -1050,12 +1199,12 @@ export function generateProceduralBedtimeStory(
     return {
       chapterIndex: 2,
       chapterNumber: 3,
-      title: 'Chapter 3: The Lesson of the Stars',
+      title: ageBand === '3-4' ? 'Chapter 3: Kind Helpers' : 'Chapter 3: The Lesson of the Stars',
       subtitle: moral.name,
       text,
       chapterText: text,
       whisperLine,
-      sleepyCue: 'Breathe out slowly, blowing away all the day\'s busy thoughts like dandelion seeds.',
+      sleepyCue: ageBand === '3-4' ? 'Blow out one soft breath like a gentle breeze.' : 'Breathe out slowly, blowing away all the day\'s busy thoughts like dandelion seeds.',
       moralReflection: moral.slumberResolution,
       choices: realm.act3DefaultChips.map(c => c.text),
       sceneMood: 'gentle',
@@ -1069,8 +1218,18 @@ export function generateProceduralBedtimeStory(
     };
   }
 
-  // Chapter 4: Curling Up in Cozy Starlight Nest, Drifting off to Sleep (~180-220 words)
-  const text = `${openingSentence} The little forest creature was already nestled in its hammock, breathing peacefully with soft, rhythmic murmurs of deep content. ${hName} climbed into the cozy bed, feeling a wonderful, heavy warmth spreading from their toes all the way up to their eyelids. A faithful companion curled into a soft, fluffy circle at ${hName}'s side, resting a sleepy chin on paws and letting out an enormous, cozy yawn. That gentle yawn was so wonderfully contagious that ${hName} let out a slow, cozy yawn too, sinking deeper into the soft pillows. A warm whisper echoed into the calm twilight: "${pickWeaverLine(WEAVER_PRAISE_LINES, combinedSeed, 2)}" Now breathe in the cool stillness for four slow, peaceful counts... hold the quiet comfort... and breathe out softly for four relaxing counts. The sky dimmed to midnight slate as glowing aurora ribbons faded into a gentle, sleepy lullaby. Close your eyes, brave champion, and drift into sweet dreams where starlight watches over you until the sun returns.`;
+  // Chapter 4: Curling Up in Cozy Starlight Nest, Drifting off to Sleep
+  let text;
+  if (ageBand === '3-4') {
+    const friendLine = friendNames ? `${friendNames} whispered goodnight from a cozy nest nearby. ` : '';
+    text = `Now it was time to sleep in ${realm.name}. ${friendLine}${hName} climbed into ${heroP.poss} soft, warm bed. ${heroP.Poss} toes felt cozy and heavy. A faithful companion curled up beside ${heroP.obj} and rested ${petP.poss} sleepy head, letting out a big, slow yawn. ${hName} yawned too and snuggled into ${heroP.poss} pillow. "${pickWeaverLine(WEAVER_SIMPLE_PRAISE_LINES, combinedSeed, 2)}" Breathe in softly. Breathe out slowly. Goodnight, ${hName}. Sweet dreams.`;
+  } else if (ageBand === '5-6') {
+    const friendLine = friendNames ? `${friendNames} waved a sleepy goodnight before tucking in nearby. ` : '';
+    text = `The softest starlight glowed over ${subBiome} as bedtime arrived. ${friendLine}${hName} climbed into ${heroP.poss} cozy bed, feeling warm and sleepy from ${heroP.poss} toes up to ${heroP.poss} eyes. A faithful companion curled into a snug circle beside ${heroP.obj}, resting ${petP.poss} chin on ${petP.poss} paws and letting out a big, cozy yawn. ${hName} yawned right back and sank deeper into ${heroP.poss} soft pillow. A gentle voice whispered: "${pickWeaverLine(WEAVER_PRAISE_LINES, combinedSeed, 2)}" Breathe in slowly for four calm counts, and breathe out softly for four calm counts. Close your eyes, ${hName}, and drift into sweet, peaceful dreams.`;
+  } else {
+    const friendLine = friendNames ? `${friendNames} shared one last warm wave before settling into cozy starlight hammocks nearby. ` : '';
+    text = `${openingSentence} The little forest creature was already nestled in its hammock, breathing peacefully with soft, rhythmic murmurs of deep content. ${friendLine}${hName} climbed into ${heroP.poss} cozy bed, feeling a wonderful, heavy warmth spreading from ${heroP.poss} toes all the way up to ${heroP.poss} eyelids. A faithful companion curled into a soft, fluffy circle at ${hName}'s side, resting ${petP.poss} sleepy chin on ${petP.poss} paws and letting out an enormous, cozy yawn. That gentle yawn was so wonderfully contagious that ${hName} let out a slow, cozy yawn too, sinking deeper into ${heroP.poss} soft pillows. A warm whisper echoed into the calm twilight: "${pickWeaverLine(WEAVER_PRAISE_LINES, combinedSeed, 2)}" Now breathe in the cool stillness for four slow, peaceful counts... hold the quiet comfort... and breathe out softly for four relaxing counts. The sky dimmed to midnight slate as glowing aurora ribbons faded into a gentle, sleepy lullaby. Close your eyes, brave champion, and drift into sweet dreams where starlight watches over you until the sun returns.`;
+  }
 
   const sceneDescriptor = {
     environmentBiome: subBiome,
@@ -1086,12 +1245,12 @@ export function generateProceduralBedtimeStory(
   return {
     chapterIndex: 3,
     chapterNumber: 4,
-    title: 'Chapter 4: The Slumber Sanctuary',
+    title: ageBand === '3-4' ? 'Chapter 4: Time for Sleep' : 'Chapter 4: The Slumber Sanctuary',
     subtitle: 'Cozy Dreams & Goodnight',
     text,
     chapterText: text,
     whisperLine,
-    sleepyCue: 'Inhale peace for 4 seconds... exhale dreams for 4 seconds...',
+    sleepyCue: ageBand === '3-4' ? 'Breathe in softly... breathe out slowly...' : 'Inhale peace for 4 seconds... exhale dreams for 4 seconds...',
     moralReflection: moral.slumberResolution,
     choices: [],
     sceneMood: 'deep_slumber',
@@ -1129,7 +1288,8 @@ export function generateFullBedtimeStory(
   activePetName = 'Rex',
   customWish = '',
   userChoices = [],
-  seed = null
+  seed = null,
+  options = {}
 ) {
   const realm = getBedtimeRealm(realmId);
   const moral = BEDTIME_MORALS.find(m => m.id === moralId) || BEDTIME_MORALS[0];
@@ -1140,10 +1300,10 @@ export function generateFullBedtimeStory(
     ? seed
     : (Date.now() + Math.floor(Math.random() * 2147483647));
 
-  const ch1 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 0, userChoices, baseEntropy);
-  const ch2 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 1, userChoices, baseEntropy);
-  const ch3 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 2, userChoices, baseEntropy);
-  const ch4 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 3, userChoices, baseEntropy);
+  const ch1 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 0, userChoices, baseEntropy, options);
+  const ch2 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 1, userChoices, baseEntropy, options);
+  const ch3 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 2, userChoices, baseEntropy, options);
+  const ch4 = generateProceduralBedtimeStory(realm.id, moral.id, hName, pName, customWish, 3, userChoices, baseEntropy, options);
 
   const nameHash = String(hName + pName + realm.id + moral.id).split('').reduce((acc, c) => acc + c.charCodeAt(0), 0);
   const combinedSeed = Math.abs((baseEntropy ^ (nameHash * 31)) | 0);

@@ -36,6 +36,9 @@ const select = (id, heroId, field, value, options, labels) => `
 
 function renderChild(hero) {
   const p = store.getStoryProfile(hero.id);
+  const memory = store.getStoryMemory(hero.id);
+  const friends = Array.isArray(memory?.recurringCharacters) ? memory.recurringCharacters : [];
+  const hasMemory = friends.length > 0 || (Array.isArray(memory?.ledger) && memory.ledger.length > 0);
   const childField = (label, fieldName, value, options, labels) => {
     const id = `story-${hero.id}-${fieldName}`;
     return renderFormField({
@@ -54,6 +57,34 @@ function renderChild(hero) {
       ${childField('Story tone', 'tone', p.tone, TONES, TONE_LABELS)}
       ${childField(`${hero.name || 'Hero'}'s pronouns`, 'pronouns', p.pronouns, PRONOUN_CHOICES, PRONOUN_LABELS)}
       ${childField('Pet companion pronouns', 'petPronouns', p.petPronouns, PET_PRONOUN_CHOICES, PRONOUN_LABELS)}
+    </div>
+    <div class="pt-3 border-t border-secondary-container/40 flex flex-col gap-2" data-story-memory-section="${escapeHtml(hero.id)}">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div class="text-xs font-headline font-black text-on-surface">Remembered story friends</div>
+          <p class="text-[11px] text-on-surface-variant">Friends ${escapeHtml(hero.name || 'this child')} met in past bedtime stories.</p>
+        </div>
+        ${hasMemory ? `
+          <button type="button" data-story-clear-memory="${escapeHtml(hero.id)}" aria-label="Clear story memory for ${escapeHtml(hero.name || 'Hero')}"
+            class="text-xs font-black text-error border-2 border-error/40 hover:bg-error/10 rounded-xl px-3 min-h-[44px] active:scale-95 transition-all cursor-pointer">
+            Clear story memory
+          </button>
+        ` : ''}
+      </div>
+      <div class="flex flex-wrap gap-2" data-story-memory-friends="${escapeHtml(hero.id)}">
+        ${friends.length ? friends.map((friend) => {
+          const detail = [friend.role, friend.trait].filter(Boolean).join(' · ');
+          const label = detail ? `${friend.name} (${detail})` : friend.name;
+          return `<span class="inline-flex items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
+            <span>${escapeHtml(label)}</span>
+            <button type="button" data-story-remove-friend="${escapeHtml(friend.name)}" data-story-friend-hero="${escapeHtml(hero.id)}"
+              class="min-w-[44px] min-h-[44px] -my-1 -mr-1 rounded-full hover:bg-secondary/20 flex items-center justify-center cursor-pointer"
+              aria-label="Remove remembered friend ${escapeHtml(friend.name)} for ${escapeHtml(hero.name || 'Hero')}">
+              ${renderIcon('close', { className: 'text-base' })}
+            </button>
+          </span>`;
+        }).join('') : '<span class="text-xs text-on-surface-variant">No remembered friends yet.</span>'}
+      </div>
     </div>
   </div>`;
 }
@@ -206,6 +237,27 @@ export function bindStoryControlsTab(root = document) {
   root.querySelectorAll('[data-story-field]').forEach((el) => {
     el.addEventListener('change', () => {
       store.setStoryProfile(el.getAttribute('data-story-hero'), { [el.getAttribute('data-story-field')]: el.value });
+      Sound.click();
+      refresh();
+    });
+  });
+
+  root.querySelectorAll('[data-story-remove-friend]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = btn.getAttribute('data-story-friend-hero');
+      const friendName = btn.getAttribute('data-story-remove-friend');
+      if (!heroId || !friendName) return;
+      store.removeRecurringCharacter(heroId, friendName);
+      Sound.click();
+      refresh();
+    });
+  });
+
+  root.querySelectorAll('[data-story-clear-memory]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const heroId = btn.getAttribute('data-story-clear-memory');
+      if (!heroId) return;
+      store.clearStoryMemory(heroId);
       Sound.click();
       refresh();
     });

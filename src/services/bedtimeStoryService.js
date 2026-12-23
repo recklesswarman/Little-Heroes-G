@@ -23,8 +23,14 @@ import {
 } from '../data/bedtimeStoryData.js';
 import { resolvePet } from '../state/customPets.js';
 import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
-import { sanitizeWish } from '../../shared/storyEngine/safety.js';
-import { petSpeciesFromName, buildRequest, generateBedtimeChapter } from '../../shared/storyEngine/engine.js';
+import { sanitizeWish, cleanField } from '../../shared/storyEngine/safety.js';
+import {
+  petSpeciesFromName,
+  buildRequest,
+  buildProceduralOptions,
+  offlineChapter,
+  generateBedtimeChapter
+} from '../../shared/storyEngine/engine.js';
 import { makeFirebaseGenerate } from './firebaseEngineAdapter.js';
 import { memoryForRequest } from '../../shared/storyEngine/memory.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
@@ -575,12 +581,44 @@ class BedtimeStoryService {
 
     // Build comprehensive child context with anti-repetition memory & daytime accomplishments
     // The service builder (not store.buildChildStoryContext) carries the anti-repetition memory.
+    const avoidTopics = store.getStoryControls().avoidTopics || [];
     const typedWish = typeof customWish === 'string' ? customWish.trim() : '';
-    customWish = sanitizeWish(customWish, { avoidTopics: store.getStoryControls().avoidTopics });
+    customWish = sanitizeWish(customWish, { avoidTopics });
     if (typedWish && !customWish) {
       // The wish was filtered (or is against a topic the parent asked to avoid): tell the parent, never keep the text.
       try { store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId }); } catch (err) { reportError(err, { service: 'bedtimeStoryService', op: 'logStorySafetyEvent.wishBlocked' }); }
     }
+    const selectedFriends = (Array.isArray(options.selectedFriends) ? options.selectedFriends : [])
+      .map((item) => {
+        if (typeof item === 'string') {
+          const name = cleanField(item, 24, { avoidTopics });
+          return name ? { name, role: '', trait: '' } : null;
+        }
+        if (!item || typeof item !== 'object') return null;
+        const name = cleanField(item.name, 24, { avoidTopics });
+        if (!name) return null;
+        return {
+          name,
+          role: cleanField(item.role, 24, { avoidTopics }),
+          trait: cleanField(item.trait, 24, { avoidTopics })
+        };
+      })
+      .filter(Boolean)
+      .filter((item, idx, arr) => arr.findIndex(x => x.name.toLowerCase() === item.name.toLowerCase()) === idx)
+      .slice(0, 2);
+
+    const rawSequel = options.sequelContext && typeof options.sequelContext === 'object' ? options.sequelContext : null;
+    const cleanSequelTitle = rawSequel ? cleanField(rawSequel.title, 80, { avoidTopics }) : '';
+    const sequelContext = cleanSequelTitle
+      ? {
+          storyId: cleanField(rawSequel.storyId, 60),
+          title: cleanSequelTitle,
+          realmId: cleanField(rawSequel.realmId, 40),
+          realmName: cleanField(rawSequel.realmName, 40, { avoidTopics }),
+          summary: cleanField(rawSequel.summary, 200, { avoidTopics })
+        }
+      : null;
+
     const context = buildChildStoryContext(heroId, { realmId, moralId, customWish, ...options });
 
     const realm = getBedtimeRealm(realmId);
@@ -627,6 +665,9 @@ class BedtimeStoryService {
       userChoices: [],
       childContext: context,
       selectedDaytimeContext,
+      selectedFriends,
+      sequelContext,
+      sequelOfStoryId: sequelContext?.storyId || null,
       completed: false,
       createdAt: Date.now()
     };
@@ -1135,7 +1176,10 @@ class BedtimeStoryService {
       previousChapters: (session.chapterSummaries || []).slice(0, actNumber - 1),
       // Only needed when the story is being planned (no plan yet): the plots this child has had
       // (so a new one is different) and friends they have met (optional to bring back).
-      ...(session.storyBible ? {} : memoryForRequest(store.getStoryMemory(session.heroId)))
+      ...(session.storyBible ? {} : memoryForRequest(store.getStoryMemory(session.heroId))),
+      // Explicit child/parent continuity directives (sanitized again in engine.buildRequest).
+      selectedFriends: Array.isArray(session.selectedFriends) ? session.selectedFriends.slice(0, 2) : [],
+      sequelContext: session.sequelContext || null
     };
   }
 
@@ -1192,6 +1236,8 @@ class BedtimeStoryService {
     const model = firebaseAI.getStoryModel?.() || null;
     const generate = makeFirebaseGenerate(model);
     const seed = session.childContext?.antiRepetition?.deterministicSeed ?? null;
+    const baseSeed = typeof seed === 'number' && !isNaN(seed) ? seed : Date.now();
+    const proceduralOpts = buildProceduralOptions(request);
     const out = await generateBedtimeChapter({
       generate,
       request,
@@ -1200,7 +1246,17 @@ class BedtimeStoryService {
       previousSummaries: (session.chapterSummaries || []).slice(0, actNumber - 1),
       recentTitles: pastTitles,
       recentArchetypes,
-      proceduralChapter: (idx) => generateProceduralBedtimeStory(realm.id, moral.id, request.heroName, session.petName, request.customWish, idx, session.userChoices || [], seed)
+      proceduralChapter: (idx, attempt = 0) => generateProceduralBedtimeStory(
+        realm.id,
+        moral.id,
+        request.heroName,
+        session.petName,
+        request.customWish,
+        idx,
+        session.userChoices || [],
+        baseSeed + attempt * 9973,
+        proceduralOpts
+      )
     });
     return {
       ...out.chapter,
@@ -1237,15 +1293,44 @@ class BedtimeStoryService {
   }
 
   createOfflineAct(actNumber, realm, moral, heroName, petName, customWish, previousChoice, antiRepetition = {}) {
-    const procedural = generateProceduralBedtimeStory(
-      realm.id,
-      moral?.id || 'brave_dark',
-      heroName,
-      petName,
-      customWish,
+    const resolvedMoral = moral || BEDTIME_MORALS.find(m => m.id === 'brave_dark') || BEDTIME_MORALS[0];
+    const session = this.activeSession;
+    const state = store.getState ? store.getState() : (store.state || {});
+    const heroId = session?.heroId || state?.selectedHero?.id || null;
+    const body = session
+      ? this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral: resolvedMoral })
+      : (() => {
+          const heroRecord = (state.heroes || []).find((h) => h.id === heroId)
+            || (heroId && state.selectedHero?.id === heroId ? state.selectedHero : null);
+          const personalization = heroRecord ? resolveHeroPersonalization(heroRecord, state.parentSettings) : { interests: [], focusHabits: [] };
+          return {
+            heroName,
+            petName,
+            customWish,
+            userChoices: [],
+            ...(store.getStoryRequestFields ? store.getStoryRequestFields(heroId) : {}),
+            heroInterests: personalization.interests,
+            focusHabits: personalization.focusHabits
+          };
+        })();
+    const request = buildRequest(body, { realm, moral: resolvedMoral });
+    const proceduralOpts = buildProceduralOptions(request);
+    const rawSeed = typeof antiRepetition === 'number' ? antiRepetition : (antiRepetition?.deterministicSeed ?? null);
+    const baseSeed = typeof rawSeed === 'number' && !isNaN(rawSeed) ? rawSeed : Date.now();
+    const procedural = offlineChapter(
+      (idx, attempt = 0) => generateProceduralBedtimeStory(
+        realm.id,
+        resolvedMoral.id,
+        request.heroName || heroName,
+        petName,
+        request.customWish,
+        idx,
+        session?.userChoices || [],
+        baseSeed + attempt * 9973,
+        proceduralOpts
+      ),
       actNumber - 1,
-      this.activeSession?.userChoices || [],
-      typeof antiRepetition === 'number' ? antiRepetition : (antiRepetition?.deterministicSeed ?? null)
+      request
     );
 
     const fallbackSvg = generateFallbackSvg(realm.id, actNumber, previousChoice || '');
@@ -1323,15 +1408,50 @@ class BedtimeStoryService {
       }
     } catch (e) { ignoreExpectedError('story server unavailable; fall back to the next story source', e); }
 
-    return generateFullBedtimeStory(
+    const fallbackRequest = buildRequest({
+      heroName: context.child.name,
+      petName: context.activePet.name,
+      customWish: options.customWish || '',
+      userChoices: options.userChoices || [],
+      ...(store.getStoryRequestFields ? store.getStoryRequestFields(heroId) : {}),
+      heroInterests: context.child.interests || [],
+      focusHabits: context.child.focusHabits || [],
+      selectedFriends: options.selectedFriends || [],
+      sequelContext: options.sequelContext || null
+    }, { realm, moral });
+    const fallbackOpts = buildProceduralOptions(fallbackRequest);
+    const rawSeed = context.antiRepetition?.deterministicSeed ?? null;
+    const baseSeed = typeof rawSeed === 'number' && !isNaN(rawSeed) ? rawSeed : Date.now();
+    const fullStory = generateFullBedtimeStory(
       realm.id,
       moral.id,
-      context.child.name,
+      fallbackRequest.heroName,
       context.activePet.name,
-      options.customWish || '',
-      options.userChoices || [],
-      context.antiRepetition?.deterministicSeed ?? null
+      fallbackRequest.customWish,
+      fallbackRequest.userChoices,
+      baseSeed,
+      fallbackOpts
     );
+    return {
+      ...fullStory,
+      chapters: [0, 1, 2, 3].map((i) => offlineChapter(
+        (idx, attempt = 0) => (attempt === 0 && fullStory.chapters[idx]
+          ? fullStory.chapters[idx]
+          : generateProceduralBedtimeStory(
+            realm.id,
+            moral.id,
+            fallbackRequest.heroName,
+            context.activePet.name,
+            fallbackRequest.customWish,
+            idx,
+            fallbackRequest.userChoices,
+            baseSeed + attempt * 9973,
+            fallbackOpts
+          )),
+        i,
+        fallbackRequest
+      ))
+    };
   }
 
   getActiveSession() {
