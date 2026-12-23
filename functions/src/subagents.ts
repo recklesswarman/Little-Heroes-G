@@ -1127,7 +1127,7 @@ export const verifyChoreSubmission = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "verifyChoreSubmission")
 );
 
 // -------------------------------------------------------------------------
@@ -1252,7 +1252,7 @@ export const generateDailyMicroQuests = onCall(
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
-  })
+  }, "generateDailyMicroQuests")
 );
 
 export async function handleGenerateDailyMicroQuests(
