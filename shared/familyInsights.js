@@ -264,6 +264,18 @@ export function buildChoreSnapshot(state = {}, heroId, { now = Date.now(), timeZ
     });
 }
 
+/**
+ * Is real-life reward `r` visible/redeemable for `heroId`?
+ * Rewards without a non-empty `heroIds` array apply to all kids.
+ */
+export function isRealLifeRewardForHero(r, heroId) {
+  if (!r) return false;
+  if (Array.isArray(r.heroIds) && r.heroIds.length > 0 && heroId && !r.heroIds.includes(heroId)) {
+    return false;
+  }
+  return true;
+}
+
 /** Points, coins and the parent-set real-life rewards, with what is affordable now. */
 export function buildRewardSnapshot(state = {}, hero = {}) {
   const points = num(hero.points);
@@ -271,14 +283,17 @@ export function buildRewardSnapshot(state = {}, hero = {}) {
   return {
     points,
     coins: num(hero.coins),
-    rewards: arr(state.realLifeRewards).filter((r) => r && r.id).slice(0, 30).map((r) => ({
-      id: String(r.id).slice(0, 60),
-      title: cleanText(r.title, 50),
-      costPoints: num(r.costPoints),
-      affordable: points >= num(r.costPoints),
-      pointsNeeded: Math.max(0, num(r.costPoints) - points),
-      alreadyRequested: pendingIds.has(r.id)
-    }))
+    rewards: arr(state.realLifeRewards)
+      .filter((r) => r && r.id && isRealLifeRewardForHero(r, hero.id))
+      .slice(0, 30)
+      .map((r) => ({
+        id: String(r.id).slice(0, 60),
+        title: cleanText(r.title, 50),
+        costPoints: num(r.costPoints),
+        affordable: points >= num(r.costPoints),
+        pointsNeeded: Math.max(0, num(r.costPoints) - points),
+        alreadyRequested: pendingIds.has(r.id)
+      }))
   };
 }
 

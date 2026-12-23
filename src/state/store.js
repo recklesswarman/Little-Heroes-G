@@ -69,7 +69,7 @@ import {
 } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex } from '../utils/secureRandom.js';
-import { dayKey } from '../../shared/familyInsights.js';
+import { dayKey, isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 
 const HOUSEHOLD_DAY_FORMATTERS = new Map();
 const HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT = 64;
@@ -4363,6 +4363,22 @@ class Store {
     this.saveState();
   }
 
+  isRealLifeRewardForHero(reward, heroOrId = this.state.selectedHero) {
+    const heroId = typeof heroOrId === 'string' ? heroOrId : heroOrId?.id;
+    return isRealLifeRewardForHero(reward, heroId);
+  }
+
+  setRealLifeRewardHeroIds(rewardId, heroIds) {
+    const list = this.state.realLifeRewards;
+    const reward = (Array.isArray(list) ? list : []).find((r) => r && r.id === rewardId);
+    if (!reward) return false;
+    const normalized = this.normalizeTaskHeroIds(heroIds);
+    if (normalized && normalized.length > 0) reward.heroIds = normalized;
+    else delete reward.heroIds;
+    this.saveState();
+    return true;
+  }
+
   // 2. ADD NEW REAL-LIFE REWARD (Parent Portal)
   addNewRealLifeReward(rewardData) {
     const newId = 'reward_' + Date.now();
@@ -4370,6 +4386,7 @@ class Store {
     const category = rewardData.category || 'Experience';
     const colorTheme = category === 'Treat' ? 'yellow' : category === 'Outing' ? 'green' : 'orange';
     const generatedGraphic = generate3DIcon(iconName, colorTheme, rewardData.title.slice(0, 14));
+    const normalizedHeroIds = this.normalizeTaskHeroIds(rewardData.heroIds);
 
     const newReward = {
       id: newId,
@@ -4378,7 +4395,8 @@ class Store {
       category: category,
       image: generatedGraphic,
       icon: iconName,
-      desc: rewardData.desc || 'Custom parent-created privilege.'
+      desc: rewardData.desc || 'Custom parent-created privilege.',
+      ...(normalizedHeroIds ? { heroIds: normalizedHeroIds } : {})
     };
 
     this.state.realLifeRewards.push(newReward);
@@ -8554,7 +8572,11 @@ class Store {
 
   redeemRealLifeReward(rewardId) {
     const reward = this.state.realLifeRewards.find(r => r.id === rewardId);
-    if (!reward) return;
+    if (!reward) return false;
+    if (!this.isRealLifeRewardForHero(reward, this.state.selectedHero)) {
+      Sound.hit();
+      return false;
+    }
 
     if (this.state.selectedHero.points < reward.costPoints) {
       Sound.hit();
@@ -8567,7 +8589,7 @@ class Store {
         image: reward.image || null,
         pill: `You have ${currentPoints} · Need ${reward.costPoints} Gold Points`
       });
-      return;
+      return false;
     }
 
     const newApproval = {
@@ -8596,6 +8618,7 @@ class Store {
       reward.icon
     );
     this.saveState();
+    return true;
   }
 
   // Pet Economy: gear ownership/pricing helpers for the wardrobe-style gear
@@ -10879,6 +10902,14 @@ class Store {
     };
     stripDeletedHeroFromTasks(this.state.habitIslands, 'habits');
     stripDeletedHeroFromTasks(this.state.taskForest, 'tasks');
+    if (Array.isArray(this.state.realLifeRewards)) {
+      for (const reward of this.state.realLifeRewards) {
+        if (!reward || !Array.isArray(reward.heroIds) || !reward.heroIds.includes(heroId)) continue;
+        const remaining = reward.heroIds.filter((id) => id !== heroId);
+        if (remaining.length === 0) delete reward.heroIds;
+        else reward.heroIds = remaining;
+      }
+    }
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero

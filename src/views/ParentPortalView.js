@@ -47,6 +47,7 @@ import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
+import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
@@ -211,6 +212,8 @@ let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
+let newRewardHeroIds = [];
+let activeRewardFilterHeroId = 'all';
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -256,6 +259,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     setActiveAdminTab('approvals');
     newTaskHeroIds = [];
     activeTaskFilterHeroId = 'all';
+    newRewardHeroIds = [];
+    activeRewardFilterHeroId = 'all';
     editingKid = null;
     editKidPhotoError = '';
     editKidReturnView = null;
@@ -694,25 +699,34 @@ function getOrInitSteeringDraft(hero, parentSettings) {
   return steeringDraft;
 }
 
-function isRewardInHeroShop(title, realLifeRewards = []) {
+function isRewardInHeroShop(title, realLifeRewards = [], heroId = null) {
   const target = String(title || '').trim().toLowerCase();
   if (!target) return false;
   return (Array.isArray(realLifeRewards) ? realLifeRewards : []).some(
-    (r) => String(r?.title || '').trim().toLowerCase() === target
+    (r) => String(r?.title || '').trim().toLowerCase() === target && (!heroId || isRealLifeRewardForHero(r, heroId))
   );
 }
 
-function addRecommendedRewardToShopOnce(rewardTitle) {
+function addRecommendedRewardToShopOnce(rewardTitle, heroId = null) {
   const cleanTitle = String(rewardTitle || '').trim();
   if (!cleanTitle) return false;
+  const targetHeroId = typeof heroId === 'string' && heroId.trim() && heroId !== 'all' ? heroId.trim() : null;
   const currentRewards = store.getState().realLifeRewards || [];
-  if (isRewardInHeroShop(cleanTitle, currentRewards)) return false;
+  if (isRewardInHeroShop(cleanTitle, currentRewards, targetHeroId)) return false;
+  const existingOtherHeroReward = targetHeroId
+    ? currentRewards.find((r) => String(r?.title || '').trim().toLowerCase() === cleanTitle.toLowerCase())
+    : null;
+  if (existingOtherHeroReward && typeof store.setRealLifeRewardHeroIds === 'function') {
+    const existingIds = Array.isArray(existingOtherHeroReward.heroIds) ? existingOtherHeroReward.heroIds : [];
+    return store.setRealLifeRewardHeroIds(existingOtherHeroReward.id, [...existingIds, targetHeroId]);
+  }
   store.addNewRealLifeReward({
     title: cleanTitle,
     costPoints: 50,
     category: 'Experience',
     icon: 'camping',
-    desc: 'Added from Weekly Developmental Report recommendation.'
+    desc: 'Added from Weekly Developmental Report recommendation.',
+    ...(targetHeroId ? { heroIds: [targetHeroId] } : {})
   });
   return true;
 }
@@ -1587,7 +1601,7 @@ export function renderParentPortalView() {
             const draft = reportHero ? getOrInitSteeringDraft(reportHero, settings) : null;
             const suggestedHabits = Array.isArray(report.habitFocusAreas) ? report.habitFocusAreas : [];
             const suggestedSlugs = new Set(suggestedHabits.map((h) => h?.slug).filter(Boolean));
-            const rewardAlreadyAdded = isRewardInHeroShop(report.recommendedReward, realLifeRewards);
+            const rewardAlreadyAdded = isRewardInHeroShop(report.recommendedReward, realLifeRewards, reportHero?.id || null);
 
             // Build per-child focus habit chip list (standard options + any active/suggested valid slugs)
             const habitOptionsMap = new Map(HERO_FOCUS_HABIT_OPTIONS.map((opt) => [opt.id, opt]));
@@ -1733,6 +1747,7 @@ export function renderParentPortalView() {
                       type="button"
                       id="report-add-reward-btn"
                       data-reward-title="${escapeHtml(report.recommendedReward)}"
+                      ${reportHero?.id ? `data-reward-hero-id="${escapeHtml(reportHero.id)}"` : ''}
                       ${rewardAlreadyAdded ? 'disabled' : ''}
                       class="px-4 py-2 rounded-xl font-headline text-xs font-black transition-all flex items-center gap-1.5 ${
                         rewardAlreadyAdded
@@ -2132,7 +2147,8 @@ export function renderParentPortalView() {
 
               <!-- Recommended Bonding Reward -->
               ${activeParentInsights.recommendedReward ? (() => {
-                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards);
+                const insightsRewardHeroId = selectedAnalyticsKidId !== 'all' ? selectedAnalyticsKidId : null;
+                const insightsRewardAdded = isRewardInHeroShop(activeParentInsights.recommendedReward, realLifeRewards, insightsRewardHeroId);
                 return `
                   <div class="bg-amber-500/10 border border-amber-500/30 p-3.5 rounded-2xl flex flex-wrap items-center justify-between gap-3">
                     <div class="flex items-center gap-3 min-w-0">
@@ -2150,6 +2166,7 @@ export function renderParentPortalView() {
                           : 'bg-secondary text-on-secondary hover:brightness-110 active:scale-95'
                       }"
                       data-reward-title="${escapeHtml(activeParentInsights.recommendedReward)}"
+                      ${insightsRewardHeroId ? `data-reward-hero-id="${escapeHtml(insightsRewardHeroId)}"` : ''}
                       ${insightsRewardAdded ? 'disabled' : ''}
                     >
                       ${renderIcon(insightsRewardAdded ? 'check_circle' : 'add_shopping_cart', { className: 'text-sm' })}
@@ -2969,40 +2986,137 @@ export function renderParentPortalView() {
               })}
             </div>
 
-            <button id="admin-create-reward-btn" type="button" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-tertiary-container self-end px-8 mt-2 active:scale-95 hover:brightness-110">
-              + Publish to Hero Shop
-            </button>
+            ${(() => {
+              const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+              const validHeroIdSet = new Set(validHeroIds);
+              const activeFormHeroIds = newRewardHeroIds.filter((id) => validHeroIdSet.has(id));
+              const formAllKids = activeFormHeroIds.length === 0 || (validHeroIds.length > 0 && activeFormHeroIds.length >= validHeroIds.length);
+              const activeChipClass = 'bg-primary text-on-primary border border-primary shadow-xs';
+              const inactiveChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+              return `
+              <div class="pt-4 border-t border-surface-container-highest/60 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div class="flex flex-wrap items-center gap-2.5">
+                  <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Available For:</span>
+                  <div id="new-reward-hero-chips" role="group" aria-label="Available for kids" class="flex flex-wrap items-center gap-2">
+                    <button type="button" data-new-reward-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                      ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
+                      <span>All Kids</span>
+                    </button>
+                    ${heroes.map((h) => {
+                      const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
+                      const label = formatTaskHeroLabel(h);
+                      return `
+                      <button type="button" data-new-reward-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                        ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
+                        <span>${escapeHtml(label)}</span>
+                      </button>`;
+                    }).join('')}
+                  </div>
+                </div>
+
+                <button id="admin-create-reward-btn" type="button" class="bg-tertiary text-on-tertiary font-headline text-xs font-black py-3.5 min-h-[44px] rounded-xl chunky-btn border-tertiary-container px-8 shrink-0 active:scale-95 hover:brightness-110">
+                  + Publish to Hero Shop
+                </button>
+              </div>`;
+            })()}
           </div>
 
           <!-- Existing Real-Life Rewards List -->
+          ${(() => {
+            const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
+            const validHeroIdSet = new Set(validHeroIds);
+            const effectiveFilterHeroId = activeRewardFilterHeroId !== 'all' && validHeroIdSet.has(activeRewardFilterHeroId)
+              ? activeRewardFilterHeroId
+              : 'all';
+            const visibleRealLifeRewards = effectiveFilterHeroId === 'all'
+              ? realLifeRewards
+              : realLifeRewards.filter((r) => isRealLifeRewardForHero(r, effectiveFilterHeroId));
+            const activePillClass = 'bg-primary text-on-primary shadow-xs';
+            const inactivePillClass = 'text-on-surface-variant hover:text-inverse-surface hover:bg-surface-container-high';
+            const activeCardChipClass = 'bg-primary text-on-primary border border-primary';
+            const inactiveCardChipClass = 'bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40';
+            const countLabel = effectiveFilterHeroId === 'all'
+              ? `${realLifeRewards.length}`
+              : `${visibleRealLifeRewards.length} of ${realLifeRewards.length}`;
+
+            return `
           <div class="flex flex-col gap-3">
-            <h3 class="font-headline text-sm font-black text-inverse-surface">Live Real-Life Rewards in Shop (${realLifeRewards.length})</h3>
-            
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              ${realLifeRewards
-                .map((r) => {
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h3 class="font-headline text-sm font-black text-inverse-surface">Live Real-Life Rewards in Shop (${countLabel})</h3>
+
+              <div id="admin-reward-filter-bar" role="group" aria-label="Filter live rewards by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
+                <button type="button" data-reward-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                  All Kids
+                </button>
+                ${heroes.map((h) => {
+                  const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <div class="bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3 card-shadow">
-                    <div class="flex items-center gap-3.5 min-w-[180px] flex-1">
-                      <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest shrink-0">
-                        ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
+                  <button type="button" data-reward-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                    ${escapeHtml(formatTaskHeroLabel(h))}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>
+            
+            ${
+              visibleRealLifeRewards.length === 0
+                ? `
+            <div class="bg-surface-container/60 rounded-2xl p-6 border border-surface-container-highest text-center">
+              <p class="text-xs font-bold text-on-surface-variant">No real-life rewards match this filter yet.</p>
+            </div>
+            `
+                : `
+            <div id="admin-live-rewards-grid" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+              ${visibleRealLifeRewards
+                .map((r) => {
+                  const assignedIds = Array.isArray(r.heroIds) ? r.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
+                  const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+
+                  return `
+                  <div class="admin-reward-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-reward-card-id="${escapeHtml(r.id)}">
+                    <div class="flex flex-wrap items-start justify-between gap-3">
+                      <div class="flex items-start gap-3.5 min-w-0 flex-1">
+                        <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest shrink-0">
+                          ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
+                        </div>
+                        <div class="flex flex-col min-w-0">
+                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
+                          <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
+                          ${r.desc ? `<span class="text-[11px] text-on-surface-variant font-semibold mt-1">${escapeHtml(r.desc)}</span>` : ''}
+                        </div>
                       </div>
-                      <div class="flex flex-col min-w-0">
-                        <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
-                        <span class="text-[10px] text-on-surface-variant font-bold">${escapeHtml(r.desc)}</span>
-                        <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
+
+                      <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
+                        ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
                       </div>
                     </div>
 
-                    <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
-                      ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                    <div class="pt-3 border-t border-surface-container-highest/60 flex flex-wrap items-center justify-between gap-2.5">
+                      <span class="text-[11px] font-bold text-on-surface-variant">Assigned to:</span>
+                      <div role="group" aria-label="Assign ${escapeHtml(r.title)} to kids" class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" data-reward-assign-id="${escapeHtml(r.id)}" data-reward-hero-id="all" aria-pressed="${isAllKids ? 'true' : 'false'}" class="admin-reward-hero-chip min-h-[40px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAllKids ? activeCardChipClass : inactiveCardChipClass}">
+                          ${isAllKids ? renderIcon('check', { className: 'text-sm' }) : ''}
+                          <span>All Kids</span>
+                        </button>
+                        ${heroes.map((h) => {
+                          const isAssigned = !isAllKids && assignedIds.includes(h.id);
+                          return `
+                          <button type="button" data-reward-assign-id="${escapeHtml(r.id)}" data-reward-hero-id="${escapeHtml(h.id)}" aria-pressed="${isAssigned ? 'true' : 'false'}" class="admin-reward-hero-chip min-h-[40px] px-3 py-1.5 rounded-full text-[11px] font-headline font-black inline-flex items-center gap-1 transition-colors cursor-pointer ${isAssigned ? activeCardChipClass : inactiveCardChipClass}">
+                            ${isAssigned ? renderIcon('check', { className: 'text-sm' }) : ''}
+                            <span>${escapeHtml(formatTaskHeroLabel(h))}</span>
+                          </button>`;
+                        }).join('')}
+                      </div>
                     </div>
                   </div>
                 `;
                 })
                 .join('')}
             </div>
-          </div>
+            `
+            }
+          </div>`;
+          })()}
         </section>
       `
           : ''
@@ -4748,7 +4862,8 @@ export function attachParentPortalListeners() {
   if (reportAddRewardBtn) {
     reportAddRewardBtn.addEventListener('click', () => {
       const title = reportAddRewardBtn.getAttribute('data-reward-title');
-      if (addRecommendedRewardToShopOnce(title)) {
+      const heroId = reportAddRewardBtn.getAttribute('data-reward-hero-id') || (selectedReportKidId !== 'all' ? selectedReportKidId : null);
+      if (addRecommendedRewardToShopOnce(title, heroId)) {
         store.notify();
       }
     });
@@ -5254,6 +5369,38 @@ export function attachParentPortalListeners() {
     input.addEventListener('change', handleRewardRateChange(input, 'points'));
   });
 
+  // REWARDS TAB - Form "Available For" Chips (in-place DOM update to preserve typed draft fields)
+  const syncNewRewardHeroChipUI = () => {
+    const heroesNow = store.getState().heroes || [];
+    const validIds = heroesNow.map((h) => h.id).filter(Boolean);
+    const validSet = new Set(validIds);
+    const selected = newRewardHeroIds.filter((id) => validSet.has(id));
+    const isAll = selected.length === 0 || (validIds.length > 0 && selected.length >= validIds.length);
+    const baseClass = 'new-reward-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer';
+    const activeClass = `${baseClass} bg-primary text-on-primary border border-primary shadow-xs`;
+    const inactiveClass = `${baseClass} bg-surface-container-high border border-surface-container-highest text-on-surface-variant hover:text-inverse-surface hover:border-primary/40`;
+    const heroById = new Map(heroesNow.map((h) => [h.id, h]));
+
+    document.querySelectorAll('.new-reward-hero-chip').forEach((chip) => {
+      const chipId = chip.getAttribute('data-new-reward-hero-id');
+      const pressed = chipId === 'all' ? isAll : (!isAll && selected.includes(chipId));
+      const label = chipId === 'all' ? 'All Kids' : formatTaskHeroLabel(heroById.get(chipId));
+      chip.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      chip.className = pressed ? activeClass : inactiveClass;
+      chip.innerHTML = `${pressed ? renderIcon('check', { className: 'text-base' }) : ''}<span>${escapeHtml(label)}</span>`;
+    });
+  };
+
+  document.querySelectorAll('.new-reward-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const clickedId = chip.getAttribute('data-new-reward-hero-id');
+      const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
+      newRewardHeroIds = computeNextTaskHeroSelection(newRewardHeroIds, clickedId, allHeroIds);
+      syncNewRewardHeroChipUI();
+    });
+  });
+
   // REWARDS TAB - Create Real-Life Reward
   const createRewardBtn = document.getElementById('admin-create-reward-btn');
   const newRewardTitleInput = document.getElementById('new-reward-title');
@@ -5280,15 +5427,42 @@ export function attachParentPortalListeners() {
       }
 
       setFieldError(titleInput, titleError, '');
+      const selectedHeroIds = newRewardHeroIds.length > 0 ? [...newRewardHeroIds] : undefined;
+      newRewardHeroIds = [];
       store.addNewRealLifeReward({
         title: title.trim(),
         costPoints: cost || 50,
         category: category || 'Experience',
         desc: desc || '',
-        icon: icon || 'card_giftcard'
+        icon: icon || 'card_giftcard',
+        heroIds: selectedHeroIds
       });
     });
   }
+
+  // REWARDS TAB - Child Filter Bar
+  document.querySelectorAll('.admin-reward-filter-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activeRewardFilterHeroId = pill.getAttribute('data-reward-filter-hero') || 'all';
+      store.notify();
+    });
+  });
+
+  // REWARDS TAB - Inline Reward Card Assignment Chips
+  document.querySelectorAll('.admin-reward-hero-chip').forEach((chip) => {
+    chip.addEventListener('click', () => {
+      Sound.click();
+      const rewardId = chip.getAttribute('data-reward-assign-id');
+      const clickedHeroId = chip.getAttribute('data-reward-hero-id');
+      const currentState = store.getState();
+      const allHeroIds = (currentState.heroes || []).map((h) => h.id).filter(Boolean);
+      const reward = (currentState.realLifeRewards || []).find((r) => r && r.id === rewardId);
+      if (!reward) return;
+      const nextHeroIds = computeNextTaskHeroSelection(reward.heroIds || [], clickedHeroId, allHeroIds);
+      store.setRealLifeRewardHeroIds(rewardId, nextHeroIds);
+    });
+  });
 
   document.querySelectorAll('.admin-delete-reward-btn').forEach((btn) => {
     const id = btn.getAttribute('data-delete-reward-id');
@@ -6533,7 +6707,8 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.insights-add-reward-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const title = btn.getAttribute('data-reward-title');
-      if (addRecommendedRewardToShopOnce(title)) {
+      const heroId = btn.getAttribute('data-reward-hero-id') || (selectedAnalyticsKidId !== 'all' ? selectedAnalyticsKidId : null);
+      if (addRecommendedRewardToShopOnce(title, heroId)) {
         store.notify();
       }
     });
