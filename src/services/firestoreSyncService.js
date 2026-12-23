@@ -2023,7 +2023,9 @@ class FirestoreSyncService {
           !prevLastSync ||
           prevLastSync === 'Not connected' ||
           prevLastSync === 'Local Mode Active' ||
-          prevLastSync === 'Sync Paused (Saved on Device)';
+          prevLastSync === 'Sync Paused (Saved on Device)' ||
+          // Label persisted by builds before the rename; still needs replacing.
+          prevLastSync === 'Live Read-Only (Write Quota Paused)';
 
         if (state.household && needsLastSyncUpdate) {
           const nextLastSync = "Verified In Sync Just Now";

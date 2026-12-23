@@ -51,6 +51,8 @@ let createHouseholdSuccess = '';
 let householdVerifyFeedback = '';
 let householdVerifyTone = 'info'; // 'info' | 'success' | 'error'
 let isHouseholdVerifyLoading = false;
+// Keeps the "Switch or Create Household" disclosure as the user left it across re-renders.
+let switchCreateDisclosureOpen = false;
 
 export function setHouseholdLinkModalState(next = {}) {
   if (typeof next.isOpen === 'boolean') isHouseholdModalOpen = next.isOpen;
@@ -439,7 +441,7 @@ export function renderHouseholdLinkModal() {
             </div>` : ''}
 
             <!-- Secondary Workflows: Switch or Create Household -->
-            <details id="household-switch-create-disclosure" class="group w-full bg-surface-container-high rounded-2xl border border-surface-container-highest overflow-hidden text-left">
+            <details id="household-switch-create-disclosure" ${switchCreateDisclosureOpen ? 'open' : ''} class="group w-full bg-surface-container-high rounded-2xl border border-surface-container-highest overflow-hidden text-left">
               <summary class="list-none [&::-webkit-details-marker]:hidden cursor-pointer px-4 py-3 flex items-center justify-between gap-2 text-xs font-headline font-black text-inverse-surface hover:bg-surface-bright/60 transition-colors">
                 <span>Switch or Create Household</span>
                 ${renderIcon('chevron_right', { className: 'text-lg text-on-surface-variant transition-transform group-open:rotate-90' })}
@@ -495,6 +497,7 @@ export function initHouseholdModal() {
   window.addEventListener('open-household-modal', () => {
     if (!store.isParentUnlocked()) return;
     isHouseholdModalOpen = true;
+    switchCreateDisclosureOpen = false;
     store.notify();
   });
 
@@ -504,6 +507,12 @@ export function initHouseholdModal() {
 }
 
 export function attachHouseholdLinkModalListeners() {
+  // Background sync re-renders the modal; keep the disclosure as the user left it.
+  const disclosure = document.getElementById('household-switch-create-disclosure');
+  disclosure?.addEventListener?.('toggle', () => {
+    switchCreateDisclosureOpen = Boolean(disclosure.open);
+  });
+
   const activeAuthError = householdAuthError || store.getAuthError();
   const errorEl = document.querySelector('[data-household-auth-error]');
   if (errorEl) errorEl.textContent = activeAuthError;
