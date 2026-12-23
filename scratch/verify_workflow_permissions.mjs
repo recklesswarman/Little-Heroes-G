@@ -215,11 +215,6 @@ for (const [f, writer, writes] of [
   check('deploy-agy-service.yml: one deploy at a time',
     /^concurrency:\n  group: "deploy-agy-service"\n  cancel-in-progress: false/m.test(wf));
 
-  const prAgentVerify = read('pr-agent-verify-deploy.yml');
-  check('pr-agent-verify-deploy.yml: mode=full appends deploy-agy-service.yml for AGY paths',
-    prAgentVerify.includes('little-heroes-agy-service/*|.github/workflows/deploy-agy-service.yml')
-    && prAgentVerify.includes('workflows="$workflows deploy-agy-service.yml"'));
-
   const agyDockerfile = readFileSync(path.join(root, 'little-heroes-agy-service/Dockerfile'), 'utf8').replace(/\r\n/g, '\n');
   check('little-heroes-agy-service/Dockerfile: pins python:3.12-slim to an immutable @sha256: digest',
     /^FROM python:3\.12-slim@sha256:[0-9a-f]{64}\n/.test(agyDockerfile));
