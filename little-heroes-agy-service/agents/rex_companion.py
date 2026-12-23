@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict
+import contextvars
 import logging
 import os
 import threading
@@ -498,7 +499,8 @@ def _submit_background_write(
     """Schedule a post-turn write on the bounded persistence executor without blocking."""
     try:
         loop = asyncio.get_running_loop()
-        fut = loop.run_in_executor(get_persistence_executor(), func, *args)
+        ctx = contextvars.copy_context()
+        fut = loop.run_in_executor(get_persistence_executor(), ctx.run, func, *args)
         fut.add_done_callback(_make_future_error_consumer(error_message, error_event))
     except Exception as exc:  # noqa: BLE001
         logger.warning(
