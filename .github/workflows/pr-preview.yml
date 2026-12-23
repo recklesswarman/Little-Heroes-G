@@ -47,6 +47,7 @@ jobs:
     concurrency:
       group: "pr-preview-${{ github.event.pull_request.number }}"
       cancel-in-progress: true
+    environment: Preview
     permissions:
       checks: write
       contents: read
@@ -76,7 +77,7 @@ jobs:
         uses: FirebaseExtended/action-hosting-deploy@29553fc0f0df023a63adbadd02d89f8e4011932a # v0.12.0
         with:
           repoToken: "${{ secrets.GITHUB_TOKEN }}"
-          firebaseServiceAccount: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+          firebaseServiceAccount: "${{ secrets.FIREBASE_PREVIEW_SERVICE_ACCOUNT }}"
           projectId: little-heroes-quest-8842
           expires: 3d
       - name: Verify preview URL returns HTTP 200
@@ -108,6 +109,7 @@ jobs:
     concurrency:
       group: "pr-preview-${{ github.event.pull_request.number }}"
       cancel-in-progress: false
+    environment: Preview
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -117,7 +119,7 @@ jobs:
         id: auth
         uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
-          credentials_json: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+          credentials_json: "${{ secrets.FIREBASE_PREVIEW_SERVICE_ACCOUNT }}"
           token_format: access_token
       - name: Delete this pull request's preview channel
         env:

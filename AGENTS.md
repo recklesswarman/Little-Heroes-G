@@ -212,10 +212,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Pull Request Previews (opt-in)
 
 - `.github/workflows/pr-preview.yml` deploys a Firebase Hosting preview channel only for pull requests that carry the `preview` label (Firebase allows 50 preview channels per site, so previewing every pull request ran out of channels).
+- Both the `preview` and `cleanup` jobs bind to the `Preview` GitHub environment and authenticate with the dedicated `FIREBASE_PREVIEW_SERVICE_ACCOUNT` secret stored only in `Preview` (never the production `FIREBASE_SERVICE_ACCOUNT`). Scope the GCP service account behind `FIREBASE_PREVIEW_SERVICE_ACCOUNT` to Firebase Hosting preview channel permissions only — excluding Cloud Functions, Firestore, Storage, Artifact Registry, and Cloud Run roles.
 - Add the `preview` label to get a preview link; it is redeployed on each push while the label stays on. Removing the `preview` label (`unlabeled`) or merging/closing a pull request that carries the `preview` label (`closed`) deletes the channel (`cleanup` job); `cleanup` sets `cancel-in-progress: false` so it never cancels in-progress runs. Channels also expire after 3 days.
 - Pull requests without the label show the `preview` (and on close, `cleanup`) jobs as skipped; that is expected and is not a failing check.
 - The `preview` job runs `npm run lint` before building, and after deploying it checks that the preview URL answers HTTP 200 (failing the job otherwise).
-- Local check: `node scratch/verify_pr_preview_opt_in.mjs`.
+- Local checks: `node scratch/verify_pr_preview_opt_in.mjs`, `node scratch/verify_workflow_permissions.mjs`, and `npm run lint:workflows`.
 
 ## Firebase Functions Deploy Checks
 
@@ -245,11 +246,13 @@ node scratch/verify_cloudflare_worker_origin.mjs
 - Run `npm run lint:workflows` locally before pushing any workflow edits.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
-## GitHub Actions Token Permissions
+## GitHub Actions Token Permissions & Environment Isolation
 
 - Every workflow sets a read-only default (`permissions: contents: read`, or `{}`); only the job that publishes asks for write access. Pages: `build` (`contents: read`, `pages: read` for `configure-pages`) → `deploy` (`pages: write`, `id-token: write`) → `verify` (read-only). Story seeds: `prepare` (read-only) uploads an artifact → `open-pr` / `commit` downloads it and pushes.
+- Production deploys are isolated behind dedicated GitHub environments (`firebase-production`, `cloudflare-production`, and `pi-production`), while PR previews use the separate `Preview` environment with `FIREBASE_PREVIEW_SERVICE_ACCOUNT`.
+- Run `./scripts/apply-production-environment-policies.sh` (requires `gh` authenticated as a repo admin) to idempotently enable `custom_branch_policies: true` with a single `main` branch policy on `firebase-production`, `cloudflare-production`, and `pi-production`, retire the unused legacy `Production` environment, and print the verified policies. Do not remove repository-level `FIREBASE_SERVICE_ACCOUNT` or `CLOUDFLARE_API_TOKEN` until `FIREBASE_PREVIEW_SERVICE_ACCOUNT` is stored in `Preview` and the production secrets are verified in their respective production environments.
 - Self-hosted (Pi) jobs never run for pull requests.
-- Local check (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`.
+- Local checks (also part of `npm test`): `node scratch/verify_workflow_permissions.mjs`, `node scratch/verify_pr_preview_opt_in.mjs`, and `npm run lint:workflows`.
 
 ## Dependabot Auto-Rebase
 

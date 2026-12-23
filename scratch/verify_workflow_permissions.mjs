@@ -220,5 +220,31 @@ for (const [f, writer, writes] of [
     /^FROM python:3\.12-slim@sha256:[0-9a-f]{64}\n/.test(agyDockerfile));
 }
 
+// PR preview deploy & cleanup: both jobs bind to the Preview environment and use FIREBASE_PREVIEW_SERVICE_ACCOUNT.
+{
+  const wf = read('pr-preview.yml');
+  const preview = jobBlock(wf, 'preview');
+  const cleanup = jobBlock(wf, 'cleanup');
+  check('pr-preview.yml: preview job binds to the Preview environment',
+    /(?:^|\n)    environment: Preview\n/.test(preview));
+  check('pr-preview.yml: cleanup job binds to the Preview environment',
+    /(?:^|\n)    environment: Preview\n/.test(cleanup));
+  check('pr-preview.yml: preview job reads FIREBASE_PREVIEW_SERVICE_ACCOUNT',
+    preview.includes('secrets.FIREBASE_PREVIEW_SERVICE_ACCOUNT'));
+  check('pr-preview.yml: cleanup job reads FIREBASE_PREVIEW_SERVICE_ACCOUNT',
+    cleanup.includes('secrets.FIREBASE_PREVIEW_SERVICE_ACCOUNT'));
+  check('pr-preview.yml: never references production FIREBASE_SERVICE_ACCOUNT',
+    !/\bFIREBASE_SERVICE_ACCOUNT\b/.test(wf));
+
+  const envPolicyScript = readFileSync(path.join(root, 'scripts/apply-production-environment-policies.sh'), 'utf8').replace(/\r\n/g, '\n');
+  check('scripts/apply-production-environment-policies.sh: enforces custom_branch_policies and main branch on all three production environments and retires Production',
+    envPolicyScript.includes('"firebase-production"')
+    && envPolicyScript.includes('"cloudflare-production"')
+    && envPolicyScript.includes('"pi-production"')
+    && envPolicyScript.includes('"custom_branch_policies": true')
+    && envPolicyScript.includes('ALLOWED_BRANCH="main"')
+    && envPolicyScript.includes('LEGACY_ENVIRONMENT="Production"'));
+}
+
 if (failed) { console.error(`\n${failed} check(s) failed`); process.exit(1); }
 console.log('\nAll workflow permission checks passed.');
