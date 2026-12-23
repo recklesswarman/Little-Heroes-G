@@ -83,8 +83,8 @@ jobs:
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
-          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
-          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
 
   open-pr:
     needs: prepare
@@ -130,5 +130,5 @@ jobs:
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
-          ntfy_topic: ${{ secrets.NTFY_TOPIC }}
-          ntfy_token: ${{ secrets.NTFY_TOKEN }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}

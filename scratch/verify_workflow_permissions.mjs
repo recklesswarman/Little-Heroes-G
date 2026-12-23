@@ -188,7 +188,7 @@ for (const [f, writer, writes] of [
   const dp = permsOf(deploy) || {};
   const sp = permsOf(smoke) || {};
   const hasNtfyFailureAlert = (block) =>
-    /if: failure\(\)\n\s+uses: \.\/\.github\/actions\/notify-ntfy\n\s+with:\n\s+ntfy_url: \$\{\{ secrets\.NTFY_URL \}\}\n\s+ntfy_topic: \$\{\{ secrets\.NTFY_TOPIC \}\}\n\s+ntfy_token: \$\{\{ secrets\.NTFY_TOKEN \}\}/.test(block);
+    /if: failure\(\)\n\s+uses: \.\/\.github\/actions\/notify-ntfy\n\s+with:\n\s+ntfy_url: \$\{\{ secrets\.NTFY_URL \}\}\n\s+ntfy_topic: \$\{\{ secrets\.NTFY_OPS_TOPIC \}\}\n\s+ntfy_token: \$\{\{ secrets\.NTFY_OPS_TOKEN \}\}/.test(block);
   check('deploy-agy-service.yml: verify is read-only, alerts via notify-ntfy on failure, and has explicit timeout',
     JSON.stringify(vp) === JSON.stringify({ contents: 'read' }) && hasNtfyFailureAlert(verify) && timeoutOf(verify) > 0);
   check('deploy-agy-service.yml: deploy waits for verify, gates on firebase-production, grants id-token/attestations write only, and has explicit timeout',

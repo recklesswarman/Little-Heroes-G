@@ -557,20 +557,28 @@ export function createStreamTelemetryService({
       return false;
     }
 
-    alertsSent += 1;
-    pending.alertsSent += 1;
-
     const detail = event.type === 'sync_churn_detected'
       ? `${event.count ?? '?'} snapshots in ${Math.round((event.windowMs || 10_000) / 1000)}s`
       : `circuit open after ${event.retries ?? '?'} retries (${event.errorCode || 'error'})`;
 
     try {
-      await sendNtfyImpl('stream_alert', {
+      const result = await sendNtfyImpl('stream_alert', {
         alertType: event.type,
         stream: event.stream,
         detail
       }, { config });
-      return true;
+      if (result?.sent === true) {
+        alertsSent += 1;
+        pending.alertsSent += 1;
+        return true;
+      }
+      logWarn('ntfy_forward_unsent', {
+        alertType: event.type,
+        stream: event.stream,
+        status: result?.status ?? null,
+        reason: result?.reason ?? null
+      });
+      return false;
     } catch (err) {
       logWarn('ntfy_forward_failed', {
         error: cleanShortString(err?.message || String(err), 120)
@@ -604,12 +612,10 @@ export function createStreamTelemetryService({
           pending.alertsSuppressed += 1;
           continue;
         }
-        alertsSent += 1;
-        pending.alertsSent += 1;
         const roundedPct = Math.round(pct);
         const title = `${roundedPct}% of daily ${metric} (${used}/${limit}, ${dateKey})`;
         try {
-          await sendNtfyImpl('firestore_quota_warning', {
+          const result = await sendNtfyImpl('firestore_quota_warning', {
             title,
             metric,
             threshold,
@@ -618,6 +624,17 @@ export function createStreamTelemetryService({
             limit,
             date: dateKey
           }, { config });
+          if (result?.sent === true) {
+            alertsSent += 1;
+            pending.alertsSent += 1;
+          } else {
+            logWarn('ntfy_quota_warning_unsent', {
+              metric,
+              threshold,
+              status: result?.status ?? null,
+              reason: result?.reason ?? null
+            });
+          }
         } catch (err) {
           logWarn('ntfy_quota_warning_failed', {
             error: cleanShortString(err?.message || String(err), 120)

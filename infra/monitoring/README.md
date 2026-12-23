@@ -10,13 +10,19 @@ Versioned Terraform configuration for GCP Cloud Monitoring and Billing Budgets t
 2. **Uptime Checks & Alert Policies (`uptime.tf`)**
    - App Hosting `GET /api/health/live` (`200` + `"OK"`; Cloud Run answers `/healthz` itself with a 404, so it is not used for the hosted site)
    - App Hosting `GET /api/health/streams` (`200` + `"ok":true`)
+   - App Hosting `GET /readyz` (`200` + `"checks"`)
    - Cloudflare Worker `GET /health` (`200` + `"status":"ok"`)
-3. **App Hosting SLOs & Burn-Rate Alerts (`slo.tf`)**
-   - 28-day Availability SLO (`99.5%` non-5xx requests) with fast (1h) and slow (6h) burn-rate alerts.
-   - 28-day Latency SLO (`95%` under `1500ms`) with burn-rate alerts.
+   - AGY Cloud Run (`little-heroes-rex-agy`) `GET /health` (`200` + `"status":"ok"`) and `GET /ready` (`200` + `"status":"ok"`; read-only, no Gemini calls or Firestore writes)
+3. **SLOs & Burn-Rate Alerts (`slo.tf`)**
+   - App Hosting 28-day Availability (`99.5%`) and Latency (`95%` under `1500ms`) SLOs with burn-rate alerts.
+   - AGY Cloud Run (`little-heroes-rex-agy`, `us-central1`) 28-day Availability (`99%`) and Latency (`95%` under `5000ms`) SLOs with burn-rate alerts.
+   - Firebase Cloud Functions v2 (`us-central1`) 28-day Availability (`99%`) SLO with burn-rate alerts.
 4. **Log-Based Alert Policies (`log_alerts.tf`)**
    - Repeated App Hosting server errors (`severity>=ERROR` or `httpRequest.status>=500`).
+   - Repeated AGY Cloud Run (`little-heroes-rex-agy`) server errors (`severity>=ERROR` or `httpRequest.status>=500`).
+   - Repeated Firebase Cloud Functions v2 (`us-central1`) errors (`severity>=ERROR` or `httpRequest.status>=500`).
    - Ledger nightly reconciliation drift and mirror errors (replaces manual `gcloud monitoring policies create` of `scripts/ledger/monitoring/ledger-alert-policy.json`).
+   - Critical security events & rejection spikes (replaces standalone `scripts/ledger/monitoring/security-alert-policy.json` and wires it to `local.operator_notification_channels`).
 5. **GCP Billing Budget (`budget.tf`)**
    - Monthly budget for `little-heroes-quest-8842` with staged `50%`, `80%`, `100%` current-spend alerts and `100%` forecasted-spend alert routed to the operator notification channels.
 
