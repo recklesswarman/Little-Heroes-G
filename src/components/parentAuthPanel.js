@@ -8,7 +8,7 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 let cachedFirebaseAuth = null;
 let firebaseAuthLoadPromise = null;
 
-function getLoadedFirebaseAuthSync() {
+export function getLoadedFirebaseAuthSync() {
   if (cachedFirebaseAuth) return cachedFirebaseAuth;
   // Vite statically defines import.meta.env in browser builds, so this
   // Node-only fallback is dead-code eliminated during `vite build`.
