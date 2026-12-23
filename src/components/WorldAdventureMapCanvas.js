@@ -371,7 +371,10 @@ export class WorldAdventureMapCanvas {
   triggerQuickLandmark() {
     const rendered = (this.renderedHitTargets || []).find((t) => t.type === 'custom_landmark');
     const mapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
-    const customLandmarks = mapState.customLandmarks || [];
+    const activeHeroId = store.getState?.()?.selectedHero?.id || null;
+    const customLandmarks = typeof store.getVisibleCustomLandmarks === 'function'
+      ? store.getVisibleCustomLandmarks()
+      : (mapState.customLandmarks || []).filter((l) => !l?.targetChildProfile || l.targetChildProfile === 'all' || String(l.targetChildProfile) === String(activeHeroId));
     const landmark = rendered?.data || customLandmarks[0] || null;
     if (landmark) {
       const sx = rendered?.screenX ?? (this.width * 0.5 || 320);
@@ -1451,7 +1454,10 @@ export class WorldAdventureMapCanvas {
   drawParentStashes() {
     const ctx = this.ctx;
     const mapState = store.getWorldAdventureMapState();
-    const chests = mapState.parentHiddenChests || [];
+    const activeHeroId = store.getState?.()?.selectedHero?.id || null;
+    const chests = typeof store.getVisibleParentWorldChests === 'function'
+      ? store.getVisibleParentWorldChests()
+      : (mapState.parentHiddenChests || []).filter((c) => !c?.targetChildProfile || c.targetChildProfile === 'all' || String(c.targetChildProfile) === String(activeHeroId));
 
     chests.forEach((chest) => {
       const p = this.project3D(chest.coordinates.x, chest.coordinates.y + 0.8, chest.coordinates.z);
@@ -1494,7 +1500,10 @@ export class WorldAdventureMapCanvas {
   drawCustomLandmarks() {
     const ctx = this.ctx;
     const mapState = store.getWorldAdventureMapState();
-    const landmarks = mapState.customLandmarks || [];
+    const activeHeroId = store.getState?.()?.selectedHero?.id || null;
+    const landmarks = typeof store.getVisibleCustomLandmarks === 'function'
+      ? store.getVisibleCustomLandmarks()
+      : (mapState.customLandmarks || []).filter((l) => !l?.targetChildProfile || l.targetChildProfile === 'all' || String(l.targetChildProfile) === String(activeHeroId));
 
     landmarks.forEach((landmark) => {
       const coords = landmark.coordinates || { x: 0, y: 2, z: 0 };

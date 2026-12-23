@@ -7,6 +7,7 @@ const { Timestamp } = require("firebase-admin/firestore");
 const loggerMod = require("firebase-functions/logger");
 
 const { dispatchLedgerAction } = require("../lib/handler");
+const { PIN_SESSION_TTL_MS } = require("../lib/auth");
 const { isSecurityAudited, recordSecurityEvent } = require("../lib/securityAudit");
 const { parseLedgerTraceContext, runWithLedgerTraceContext } = require("../lib/logging");
 
@@ -589,7 +590,13 @@ describe("functions-ledger security guard instrumentation", () => {
       { nowMs: NOW }
     );
 
-    assert.deepEqual(res, { created: true, code: targetCode });
+    const expectedExpiresAtMs = NOW + PIN_SESSION_TTL_MS;
+    assert.deepEqual(res, {
+      created: true,
+      code: targetCode,
+      expiresAt: new Date(expectedExpiresAtMs).toISOString(),
+      expiresAtMs: expectedExpiresAtMs
+    });
 
     const hSnap = await db.doc(`households/${targetCode}`).get();
     assert.equal(hSnap.exists, true, "household document must be created");
@@ -600,5 +607,10 @@ describe("functions-ledger security guard instrumentation", () => {
     assert.equal(memSnap.exists, true, "parent member document must be created");
     assert.equal(memSnap.data().role, "parent");
     assert.equal(memSnap.data().uid, OWNER.uid);
+
+    const sessSnap = await db.doc(`households/${targetCode}/parent_sessions/${OWNER.uid}`).get();
+    assert.equal(sessSnap.exists, true, "creator parent session must be minted atomically");
+    assert.equal(sessSnap.data().uid, OWNER.uid);
+    assert.equal(sessSnap.data().expiresAt.toMillis(), expectedExpiresAtMs);
   });
 });

@@ -150,7 +150,7 @@ function _isNetworkError(err) {
   return msg.includes('network') || msg.includes('offline') || msg.includes('failed to fetch') || msg.includes('unavailable');
 }
 
-async function _invokeCallable(payload) {
+async function _invokeCallableOnce(payload, opts = {}) {
   const tracedPayload = payload && typeof payload === 'object'
     ? { ...payload, _trace: payload._trace || createCallableTracePayload() }
     : payload;
@@ -175,9 +175,35 @@ async function _invokeCallable(payload) {
     throw err;
   }
   await fb.ensureAuthReady();
-  const fn = functionsMod.httpsCallable(fnInstance, 'ledger');
+  const timeoutMs = Number(opts?.timeoutMs);
+  const fn = Number.isFinite(timeoutMs) && timeoutMs > 0
+    ? functionsMod.httpsCallable(fnInstance, 'ledger', { timeout: timeoutMs })
+    : functionsMod.httpsCallable(fnInstance, 'ledger');
   const res = await fn(tracedPayload);
   return res?.data;
+}
+
+async function _invokeCallable(payload, opts = {}) {
+  const timeoutMs = Number(opts?.timeoutMs);
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    return _invokeCallableOnce(payload, opts);
+  }
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error(`Ledger callable timed out after ${timeoutMs}ms`);
+      err.code = 'deadline-exceeded';
+      reject(err);
+    }, timeoutMs);
+  });
+  try {
+    return await Promise.race([
+      _invokeCallableOnce(payload, opts),
+      timeoutPromise
+    ]);
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
 }
 
 /**
@@ -188,6 +214,7 @@ async function _invokeCallable(payload) {
  * - idemId: deterministic idempotency key (enables persistent outbox retry on network error)
  * - queueOnNetworkError: boolean (default true when idemId is provided)
  * - optimistic: { heroId, deltas, txnId } (auto-applied before call, cleared on non-network rejection)
+ * - timeoutMs: optional upper bound in milliseconds before rejecting with deadline-exceeded
  */
 export async function run(action, args = {}, opts = {}) {
   const code = String(opts.code || args.code || _activeHouseholdCode || '').trim().toUpperCase();
@@ -205,7 +232,7 @@ export async function run(action, args = {}, opts = {}) {
   const payload = { action, code, args };
 
   try {
-    const data = await _invokeCallable(payload);
+    const data = await _invokeCallable(payload, { timeoutMs: opts.timeoutMs });
     return data;
   } catch (err) {
     if (queueOnNetworkError && idemId && _isNetworkError(err)) {
