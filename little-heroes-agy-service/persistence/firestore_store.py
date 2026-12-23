@@ -115,17 +115,52 @@ def _get_firestore_client():
         return _firestore_client
 
 
+_HOUSEHOLD_REVOCATION_FIELD_PATHS = ["revokedUids"]
+
+
 def verify_household_membership(household_id: str, uid: str) -> bool:
     """Return True iff households/{household_id}/members/{uid} exists and uid is not revoked."""
     household_id = validate_household_id(household_id)
     uid = validate_uid(uid)
     db = _get_firestore_client()
     household_ref = db.collection("households").document(household_id)
-    member_doc = household_ref.collection("members").document(uid).get()
-    if not bool(getattr(member_doc, "exists", False)):
-        return False
-    household_doc = household_ref.get()
-    if bool(getattr(household_doc, "exists", False)):
+    member_ref = household_ref.collection("members").document(uid)
+    get_all = getattr(db, "get_all", None)
+    if callable(get_all):
+        docs = list(
+            get_all(
+                [member_ref, household_ref],
+                field_paths=list(_HOUSEHOLD_REVOCATION_FIELD_PATHS),
+            )
+        )
+        member_doc = None
+        household_doc = None
+        member_path = getattr(member_ref, "path", None)
+        household_path = getattr(household_ref, "path", None)
+        for doc in docs:
+            doc_ref = getattr(doc, "reference", None)
+            doc_path = getattr(doc_ref, "path", None)
+            if doc_ref is member_ref or (member_path and doc_path == member_path):
+                member_doc = doc
+            elif doc_ref is household_ref or (
+                household_path and doc_path == household_path
+            ):
+                household_doc = doc
+        # get_all returns snapshots in no fixed order, so never guess by position:
+        # fail closed unless both were matched by reference.
+        if household_doc is None or not bool(getattr(member_doc, "exists", False)):
+            return False
+    else:
+        member_doc = member_ref.get()
+        if not bool(getattr(member_doc, "exists", False)):
+            return False
+        try:
+            household_doc = household_ref.get(
+                field_paths=list(_HOUSEHOLD_REVOCATION_FIELD_PATHS)
+            )
+        except TypeError:
+            household_doc = household_ref.get()
+    if household_doc is not None and bool(getattr(household_doc, "exists", False)):
         data = household_doc.to_dict() or {}
         revoked_uids = data.get("revokedUids")
         if isinstance(revoked_uids, list) and uid in revoked_uids:

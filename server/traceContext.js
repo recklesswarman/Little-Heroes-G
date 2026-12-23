@@ -141,33 +141,9 @@ export function runWithTraceContext(ctx, fn) {
 }
 
 /**
- * Wraps a raw Node http.Server `upgrade` handler in AsyncLocalStorage trace context
- * before URL parsing or authorization. Reuses an already-active store or request.traceContext
- * if present so nested callers (e.g. server.js -> handleGeminiLiveUpgrade) share one context.
- */
-export function runUpgradeWithTraceContext(request, fn, env = process.env) {
-  const existing = traceStorage.getStore();
-  if (existing) {
-    if (request && typeof request === 'object') {
-      if (!request.traceContext) request.traceContext = existing;
-      if (!request.requestId) request.requestId = existing.requestId;
-    }
-    return fn(existing);
-  }
-  const ctx = (request && request.traceContext && request.traceContext.traceId)
-    ? request.traceContext
-    : parseTraceContext(request?.headers || {}, env);
-  if (request && typeof request === 'object') {
-    request.traceContext = ctx;
-    request.requestId = ctx.requestId;
-  }
-  return traceStorage.run(ctx, () => fn(ctx));
-}
-
-/**
- * Derives a child trace context for a WebSocket session redeemed from a live ticket,
- * preserving the issuing ticket's traceId and gcpTrace, generating a new spanId, and
- * recording ticketRequestId so session logs correlate to POST /api/gemini/live-ticket.
+ * Derives a child trace context for background work started on behalf of a request,
+ * preserving the parent's traceId and gcpTrace, generating a new spanId, and recording
+ * the parent's requestId as ticketRequestId.
  */
 export function deriveChildTraceContext(parentCtx, baseCtx = null, env = process.env) {
   const traceId = (typeof parentCtx?.traceId === 'string' && parentCtx.traceId)

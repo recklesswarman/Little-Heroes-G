@@ -1,6 +1,6 @@
 import { Sound } from '../audio/soundFacade.js';
 import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -9547,7 +9547,13 @@ class Store {
 
   getScreenTimeLockMessage(hero = null) {
     const h = hero || this.state.selectedHero;
-    return h?.screenTimeLockMessage || DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+    const customMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    if (customMsg && customMsg !== DEFAULT_SCREEN_TIME_LOCK_MESSAGE) {
+      return customMsg;
+    }
+    const pet = typeof this.getActivePet === 'function' ? this.getActivePet() : null;
+    const companion = getCompanionCopy(pet);
+    return `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`;
   }
 
   // Record `minutes` of play: adds to today's usage and spends banked minutes.
