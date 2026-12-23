@@ -670,13 +670,11 @@ export default defineConfig({
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
       },
       output: {
+        strictExecutionOrder: true,
         codeSplitting: {
+          // Lets the store group take store.js alone.
+          includeDependenciesRecursively: false,
           groups: [
-            {
-              name: 'serverApi',
-              priority: 40,
-              test: /[\\/]src[\\/]services[\\/]serverApi\.js$/
-            },
             {
               name: 'firebase-firestore',
               priority: 30,
@@ -707,6 +705,8 @@ export default defineConfig({
               priority: 30,
               test: /node_modules.*(?:@firebase[\\/]app|[\\/]firebase[\\/]app[\\/]|@firebase[\\/]util|@firebase[\\/]component|@firebase[\\/]logger)/
             },
+            // Separate chunk: scripts/verify_entry_bundle_budget.mjs holds it to its own budget.
+            { name: 'store', priority: 22, test: /[\\/]src[\\/]state[\\/]store\.js$/ },
             {
               name: 'app-shared',
               priority: 20,
