@@ -38,11 +38,47 @@ jobs:
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
       head_sha: ${{ steps.commit.outputs.head_sha }}
+      used_app_token: ${{ steps.app-token.outputs.token != '' }}
     steps:
+      # Mint a short-lived GitHub App installation token scoped to this repository so
+      # pushing bot/nightly-security-fix and opening/updating the PR triggers normal
+      # pull_request workflow scheduling (avoiding 0-job failure runs on merge).
+      # If BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY are absent or rotated, fall back
+      # to github.token with a warning and rely on the merge job's force-cancel loop.
+      - name: Check GitHub App secrets
+        id: app-secrets
+        env:
+          BOT_APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID }}
+          BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$BOT_APP_CLIENT_ID" ] && [ -n "$BOT_APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint GitHub App token
+        id: app-token
+        if: steps.app-secrets.outputs.configured == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Warn if falling back to github.token
+        if: steps.app-token.outputs.token == ''
+        run: echo "::warning::GitHub App token unavailable (configure BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY secrets); falling back to github.token for bot PR push."
+
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          token: ${{ steps.app-token.outputs.token || github.token }}
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -80,7 +116,8 @@ jobs:
       - name: Commit and open / update the PR
         id: commit
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          FALLBACK_GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if git diff --quiet; then
@@ -93,7 +130,7 @@ jobs:
           git switch -C "$FIX_BRANCH"
           git commit -am "Nightly security fix: patch vulnerable dependencies ($(date -u +%Y-%m-%d))"
           git push --force origin "$FIX_BRANCH"
-          gh label create "$FIX_LABEL" --color B60205 --description "Opened by the nightly security fix workflow" --force
+          GH_TOKEN="$FALLBACK_GH_TOKEN" gh label create "$FIX_LABEL" --color B60205 --description "Opened by the nightly security fix workflow" --force || true
           if [ -n "$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[].number')" ]; then
             gh pr edit "$FIX_BRANCH" --body-file "${RUNNER_TEMP}/report.md"
           else
@@ -153,6 +190,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+          USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
         run: |
           set -euo pipefail
           pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
@@ -165,6 +203,7 @@ jobs:
             echo "main advanced by ${behind_by} commit(s) during CI; updating $FIX_BRANCH and re-running CI..."
             gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/update-branch" \
               -f expected_head_sha="$HEAD_SHA" >/dev/null
+            USED_APP_TOKEN="false"
             new_sha=""
             for _ in $(seq 1 15); do
               candidate=$(gh pr view "$pr_number" --json headRefOid -q '.headRefOid')
@@ -189,13 +228,21 @@ jobs:
             timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
           fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
-          # Cancel any queued or in-progress pull_request runs for HEAD_SHA before merging.
+          # Cancel any non-completed pull_request runs for HEAD_SHA before merging.
+          # When falling back to github.token, use force-cancel so unscheduled 0-job runs
+          # do not transition to failure immediately after merge.
           pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
-            -q '.workflow_runs[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "pending") | .id' || true)
+            -q '.workflow_runs[] | select(.status != "completed") | .id' || true)
           while IFS= read -r run_id; do
             [ -n "$run_id" ] || continue
-            echo "Cancelling pull_request run $run_id"
-            gh run cancel "$run_id" || true
+            if [ "$USED_APP_TOKEN" != "true" ]; then
+              echo "Force-cancelling fallback pull_request run $run_id"
+              gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/force-cancel" >/dev/null 2>&1 \
+                || gh run cancel "$run_id" || true
+            else
+              echo "Cancelling pull_request run $run_id"
+              gh run cancel "$run_id" || true
+            fi
           done <<< "$pending_runs"
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
           # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).

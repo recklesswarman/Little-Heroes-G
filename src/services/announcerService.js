@@ -267,7 +267,12 @@ export function speakHype(trigger, nowMs = Date.now()) {
   clearSilentHypeEndTimer();
   const playedKokoro = playHypeAudio(line, {
     onStart: () => dispatchHypeEvent('battle-hype-start', { line, muted: false }),
-    onEnded: () => dispatchHypeEvent('battle-hype-end', { line, muted: false })
+    onEnded: () => dispatchHypeEvent('battle-hype-end', { line, muted: false }),
+    // Offline or the clip is gone (remembered clips survive reloads): use the browser voice.
+    onFail: () => {
+      if (speechAvailable) speakWithBrowserVoice(line);
+      else emitSilentHypeCaption(line, false);
+    }
   });
   if (!playedKokoro) {
     if (speechAvailable) {
@@ -278,24 +283,60 @@ export function speakHype(trigger, nowMs = Date.now()) {
   }
 
   const nextLine = peekNextUncachedLine(trigger);
-  if (nextLine) prewarmHypeLines([nextLine]);
+  if (nextLine) prewarmHypeLines([nextLine], { priority: true });
 }
 
-// Battle start queues up to this many not-yet-cached lines from the whole
-// pool (readyHypeAudio lines are skipped for free and don't count against
-// the cap). This is well under the Kokoro endpoint's ~60 req/min limit even
-// if a battle starts right after a cold deploy, so one battle never risks a
-// 429 on its own. Each cached line is reused by every future battle (server
-// cache keyed by text+voice), so across a handful of battles the whole ~96
-// line pool ends up warm and plays in the natural Kokoro voice instead of
-// falling back to window.speechSynthesis.
+// Battle start queues up to this many not-yet-cached lines sampled in balanced
+// round-robin order across all 6 triggers via peekUpcomingLines() so every
+// trigger pool has Kokoro coverage from the first battle. When persistent
+// client storage already holds >= BATTLE_START_PREWARM_CAP ready clips with
+// balanced coverage across every trigger, battle start skips prewarming (0
+// POST requests) and relies on lazy priority prewarming in speakHype().
 const BATTLE_START_PREWARM_CAP = 40;
+
+function getBalancedUpcomingLines() {
+  const triggers = Object.keys(HYPE_LINES);
+  const maxPoolLen = Math.max(...triggers.map((t) => HYPE_LINES[t].length));
+  const flat = peekUpcomingLines(maxPoolLen);
+  const perTriggerLists = [];
+  let offset = 0;
+  for (const trigger of triggers) {
+    const bag = bags.get(trigger);
+    const len = bag ? Math.min(maxPoolLen, bag.length) : 0;
+    perTriggerLists.push(flat.slice(offset, offset + len));
+    offset += len;
+  }
+  const balanced = [];
+  for (let round = 0; round < maxPoolLen; round++) {
+    for (const list of perTriggerLists) {
+      if (round < list.length) balanced.push(list[round]);
+    }
+  }
+  return balanced;
+}
+
+function hasWarmBattleStartCoverage() {
+  const triggers = Object.keys(HYPE_LINES);
+  const minPerTrigger = Math.floor(BATTLE_START_PREWARM_CAP / triggers.length);
+  let totalReady = 0;
+  for (const trigger of triggers) {
+    let triggerReady = 0;
+    for (const line of HYPE_LINES[trigger]) {
+      if (readyHypeAudio(line)) triggerReady += 1;
+    }
+    if (triggerReady < minPerTrigger) return false;
+    totalReady += triggerReady;
+  }
+  return totalReady >= BATTLE_START_PREWARM_CAP;
+}
 
 /** Call once per battle so idle encouragement can't fire the instant it starts. */
 export function resetAnnouncerHitCounter(nowMs = Date.now()) {
   hitSinceLastHype = 0;
   nextIdleAt = nowMs + IDLE_MIN_GAP_MS + Math.random() * (IDLE_MAX_GAP_MS - IDLE_MIN_GAP_MS);
-  prewarmHypeLines(getAllHypeLines(), { maxLines: BATTLE_START_PREWARM_CAP });
+  if (!hasWarmBattleStartCoverage()) {
+    prewarmHypeLines(getBalancedUpcomingLines(), { maxLines: BATTLE_START_PREWARM_CAP });
+  }
 }
 
 /**
