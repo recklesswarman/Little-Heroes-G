@@ -518,6 +518,11 @@ async def _compute_ready():
         )
         checks["firestore"] = {"ok": True}
     except asyncio.TimeoutError:
+        log_json(
+            "WARNING",
+            "readiness_firestore_timeout",
+            timeoutSeconds=READINESS_TIMEOUT_SECONDS,
+        )
         checks["firestore"] = {"ok": False, "error": "timeout"}
     except Exception as exc:
         log_json(
