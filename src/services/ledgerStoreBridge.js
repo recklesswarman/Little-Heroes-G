@@ -21,6 +21,7 @@ import { reportError, ignoreExpectedError } from './telemetryService.js';
 import {
   mergeHeroProfile,
   LEDGER_HERO_KEY_SET,
+  HERO_PROFILE_STAMPED_FIELD_SET,
   sanitizeProfileFieldStamps
 } from '../utils/heroProfileMerge.js';
 
@@ -306,6 +307,18 @@ function _projectBalances(store) {
 /**
  * Attach authoritative-mode ledger wrappers to the singleton store instance.
  */
+// Unstamped fields this device has not edited since the last server snapshot take
+// the server's value. Stamped fields are decided by their timestamps instead.
+function takeUneditedFromServer(local, remote, lastSeen) {
+  const out = { ...local };
+  for (const [key, value] of Object.entries(remote)) {
+    if (value === undefined || HERO_PROFILE_STAMPED_FIELD_SET.has(key)) continue;
+    if (key === 'profileFieldStamps' || key === 'storyProfile') continue;
+    if (JSON.stringify(local[key]) === JSON.stringify(lastSeen[key])) out[key] = value;
+  }
+  return out;
+}
+
 export function attachLedgerBridge(store) {
   if (!store || store.__ledgerBridgeAttached) return store;
   store.__ledgerBridgeAttached = true;
@@ -361,6 +374,9 @@ export function attachLedgerBridge(store) {
 
   // Keep UI and store state in sync whenever authoritative walletService listeners update
   let _notifyingFromWallet = false;
+  // Last server profile seen per kid: a field that still equals it has no unsaved
+  // edit on this device, so a change made on another device must win.
+  const _lastSeenProfiles = new Map();
   walletService.subscribe(() => {
     if (_notifyingFromWallet || isLegacyLedger()) return;
     _notifyingFromWallet = true;
@@ -383,11 +399,17 @@ export function attachLedgerBridge(store) {
           if (!prof || !prof.id) continue;
           const existing = byId.get(prof.id);
           if (existing) {
-            const { merged, localRetainedNewer } = mergeHeroProfile(existing, prof, {
-              preferLocal: hasPendingProfileSync,
-              excludeLedgerKeys: true
-            });
+            const lastSeen = _lastSeenProfiles.get(prof.id);
+            const preferLocal = hasPendingProfileSync && Boolean(lastSeen);
+            const { merged, localRetainedNewer } = mergeHeroProfile(
+              preferLocal ? takeUneditedFromServer(existing, prof, lastSeen) : existing,
+              prof,
+              { preferLocal, excludeLedgerKeys: true }
+            );
             Object.assign(existing, merged);
+            // Banked minutes change by server-side increment only; timestamps
+            // must never put this device's older balance back.
+            if (prof.screenTimeMinutes !== undefined) existing.screenTimeMinutes = prof.screenTimeMinutes;
             if (localRetainedNewer) {
               repairProfileSyncNeeded = true;
             }
@@ -415,6 +437,9 @@ export function attachLedgerBridge(store) {
             store.state.heroes.push(copy);
             byId.set(prof.id, store.state.heroes[store.state.heroes.length - 1]);
           }
+        }
+        for (const prof of profiles) {
+          if (prof?.id) _lastSeenProfiles.set(prof.id, JSON.parse(JSON.stringify(prof)));
         }
         if (store.state.selectedHero?.id && byId.has(store.state.selectedHero.id)) {
           const mergedSelected = byId.get(store.state.selectedHero.id);

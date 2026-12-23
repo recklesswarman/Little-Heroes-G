@@ -436,12 +436,6 @@ export function profilePatchesFromState(store) {
       }
       if (!same(value, profile[key])) patch[key] = clone(value);
     }
-    if (!patch.profileFieldStamps && hero.profileFieldStamps && Object.keys(patch).length > 0) {
-      const cleanLocal = sanitizeProfileFieldStamps(hero.profileFieldStamps);
-      if (Object.keys(cleanLocal).length > 0) {
-        patch.profileFieldStamps = cleanLocal;
-      }
-    }
     const hqSource = (hero.id === _hqOwnerId && hero.id === selected?.id && state.heroHQ)
       ? state.heroHQ
       : (hero.heroHQ && typeof hero.heroHQ === 'object' ? hero.heroHQ : null);

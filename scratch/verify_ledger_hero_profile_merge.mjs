@@ -578,5 +578,28 @@ function createMockHeroFirestore(initialDocs = {}) {
   console.log('  ✅ firestore.rules profileFieldStamps & ledgerHeroFields() invariants verified');
 }
 
+// ---------------------------------------------------------------------------
+// 7. Bridge: a pending local save must not revert another device's change
+// ---------------------------------------------------------------------------
+{
+  const { walletService } = await import('../src/services/walletService.js');
+  const { store } = await import('../src/state/store.js');
+  const id = 'hero_bridge_dirty';
+  const profile = { id, name: 'Kai', petNames: { 1: 'Old' }, screenTimeMinutes: 40 };
+  store.state.heroes = [{ ...profile, petNames: { 1: 'Old' } }];
+  store.state.selectedHero = { ...store.state.heroes[0] };
+  walletService._injectSnapshotForTest({ heroes: [{ ...profile }] });
+
+  store.saveState(); // a profile sync is now pending
+  store.state.heroes[0].screenTimeMinutes = 55;
+  store.state.selectedHero.screenTimeMinutes = 55;
+  walletService._injectSnapshotForTest({
+    heroes: [{ ...profile, name: 'Kai Renamed', screenTimeMinutes: 30 }]
+  });
+  assert.equal(store.state.heroes[0].name, 'Kai Renamed', 'unedited field takes the other device\'s change');
+  assert.equal(store.state.heroes[0].screenTimeMinutes, 30, 'increment-only screen time follows the server');
+  console.log('  ✅ pending local save keeps other devices\' changes');
+}
+
 console.log('🎉 All authoritative hero profile merge, transactional write, and stamp tests passed!');
 process.exit(0);
