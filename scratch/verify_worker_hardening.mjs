@@ -106,6 +106,7 @@ await test('the Worker deploys from GitHub Actions on main, after a build, unit 
   assert.ok(!checkJob.includes('secrets.CLOUDFLARE_API_TOKEN'), 'check job does not reference secrets.CLOUDFLARE_API_TOKEN');
   assert.ok(!checkJob.includes('tokens/verify'), 'check job does not run tokens/verify');
   assert.ok(deployJob.includes("if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')"), 'only main deploys');
+  assert.ok(deployJob.includes('environment: cloudflare-production'), 'deploy job uses cloudflare-production environment');
   assert.ok(deployJob.includes('needs: check'), 'deploy job waits for check');
   const tokenVerifyAt = deployJob.indexOf('tokens/verify');
   const wranglerDeployAt = deployJob.indexOf('npx wrangler deploy');
