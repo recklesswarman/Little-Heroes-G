@@ -525,28 +525,18 @@ service cloud.firestore {
 
       // email_* docs say which household an email was invited to, and sign-in follows them:
       // only the ledger Function writes them, so nobody can point another parent's email elsewhere.
-      allow create: if isAuthenticated()
+      // Client writes are strictly bound to the caller's own UID key (isOwner(linkId)).
+      allow create: if isOwner(linkId)
         && !linkId.matches('^email_.*')
-        && isValidUserHouseholdPayload()
-        && (
-          isOwner(linkId) ||
-          (request.auth.token.email_verified == true && request.auth.token.email != null && request.resource.data.email == request.auth.token.email)
-        );
+        && isValidUserHouseholdPayload();
 
-      allow update: if isAuthenticated()
+      allow update: if isOwner(linkId)
         && !linkId.matches('^email_.*')
         && isValidUserHouseholdPayload()
-        && (
-          isOwner(linkId) ||
-          (resource != null && resource.data.userId == request.auth.uid) ||
-          (request.auth.token.email_verified == true && request.auth.token.email != null && resource != null && resource.data.email == request.auth.token.email)
-        )
         && request.resource.data.userId == resource.data.userId; // Immutable UID
 
-      allow delete: if isAuthenticated() && (
-        isOwner(linkId) ||
-        (resource != null && resource.data.userId == request.auth.uid)
-      );
+      allow delete: if isOwner(linkId)
+        && !linkId.matches('^email_.*');
 
       match /{allChildren=**} {
         allow read, write: if false;
