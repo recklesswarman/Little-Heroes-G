@@ -83,7 +83,7 @@ const streamTelemetryService = {
   handleIngest: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleIngest'),
   handleHealth: lazyMethod('./server/streamTelemetryService.js', 'streamTelemetryService', 'handleHealth'),
   stop: () => {
-    loadStreamTelemetryService()
+    return loadStreamTelemetryService()
       .then((mod) => {
         mod.streamTelemetryService.stop();
         return mod.streamTelemetryService.flush();
@@ -433,7 +433,7 @@ registerProcessHandlers({
   server,
   onShutdown: () => {
     netGuardService.stop();
-    streamTelemetryService.stop();
+    return streamTelemetryService.stop();
   },
   logger
 });
