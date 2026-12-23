@@ -8,10 +8,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: "verify-apphosting"
-  cancel-in-progress: false
-
 jobs:
   verify:
     if: >-
@@ -21,6 +17,9 @@ jobs:
        github.event.check_run.check_suite.head_branch == 'main' &&
        github.event.check_run.conclusion != 'cancelled' &&
        github.event.check_run.conclusion != 'skipped')
+    concurrency:
+      group: "verify-apphosting"
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
