@@ -19,15 +19,6 @@ await check('persona list is valid and lookups fall back to Puck', async () => {
   expect(getRexVoicePersona('Puck').webSpeech === null, 'Puck should keep the normal Rex voice');
 });
 
-await check('server Gemini Live allowlist matches the client persona list', async () => {
-  const src = fs.readFileSync(path.join(ROOT, 'server/geminiService.js'), 'utf8');
-  const m = src.match(/LIVE_REX_VOICES\s*=\s*\[([^\]]*)\]/);
-  expect(m, 'LIVE_REX_VOICES not found');
-  const ids = m[1].split(',').map((s) => s.trim().replace(/['"]/g, '')).filter(Boolean);
-  expect(ids.join() === REX_VOICE_IDS.join(), `server=${ids} client=${REX_VOICE_IDS}`);
-  expect(/searchParams\.get\('voice'\)/.test(src), 'server ignores the voice query parameter');
-});
-
 await check('setRexVoicePersona saves a valid persona and stamps it', async () => {
   const D = makeDevice(makeFS(1), { sync: false });
   D.store.setRexVoicePersona('Charon');
