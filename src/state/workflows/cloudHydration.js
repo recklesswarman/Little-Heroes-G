@@ -13,8 +13,8 @@ import { getDigitalRewardsCatalog } from '../petFallbacks.js';
 import { DEFAULT_COMPANION_PHRASES } from '../../data/companionPhrasesData.js';
 import { getCatalog } from '../storeCatalogs.js';
 import {
-  normalizePictureBookLibrary,
-  mergePictureBookLibrary
+  mergePictureBookLibrary,
+  withStoredBookPrefs
 } from '../../../shared/storyweaver/library.js';
 import {
   mergeStoryMemoryProfile,
@@ -772,8 +772,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
       };
       let mergedPictureBookLibrary = mergePictureBookLibrary(localH?.pictureBookLibrary, cloudH.pictureBookLibrary, mergedTierHint);
       if (localTierWins && localH.pictureBookLibrary) {
-        const localLib = normalizePictureBookLibrary(localH.pictureBookLibrary, mergedTierHint);
-        mergedPictureBookLibrary = { ...mergedPictureBookLibrary, preferredLevel: localLib.preferredLevel, readAlongOnly: localLib.readAlongOnly };
+        mergedPictureBookLibrary = withStoredBookPrefs(mergedPictureBookLibrary, localH.pictureBookLibrary);
       }
       return {
         ...defaultState.selectedHero,

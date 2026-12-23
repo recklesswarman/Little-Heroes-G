@@ -129,7 +129,7 @@ export function completeMovementRoutine(store, routineId, durationMinutes = 2, p
     colors: ['#f39c12', '#e74c3c', '#9b59b6', '#2ecc71', '#00bcd4']
   });
 
-  store.saveState();
+  store.saveState(false, false, ['dance_party', 'workouts', 'analytics', 'taskCompletionLogs', 'approvals', 'heroes', 'wallet', 'header']);
 
   return {
     coins: rewards.coins,

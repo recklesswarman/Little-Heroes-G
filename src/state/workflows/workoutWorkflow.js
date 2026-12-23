@@ -127,6 +127,6 @@ export function recordWorkoutCompletion(store, workoutId, xpAwarded = 50, coinsA
   }
   store.markDomainDirty('task_logs');
 
-  store.saveState();
+  store.saveState(false, false, ['dino_workout', 'workouts', 'analytics', 'taskCompletionLogs', 'heroes', 'wallet', 'header']);
   return streakData;
 }

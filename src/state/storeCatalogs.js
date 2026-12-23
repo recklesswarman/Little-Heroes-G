@@ -115,6 +115,10 @@ function tryLoadSyncInNode(key) {
   return null;
 }
 
+export function hasCatalog(key) {
+  return registry.has(key);
+}
+
 export function getCatalog(key) {
   const existing = registry.get(key);
   if (existing) return existing;

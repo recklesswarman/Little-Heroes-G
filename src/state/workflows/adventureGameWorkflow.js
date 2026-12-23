@@ -109,7 +109,7 @@ export function completeAdventureGame(store, gameId, score = 3, maxScore = 3, de
     colors: ['#f1c40f', '#2ecc71', '#3498db', '#e67e22', '#9b59b6']
   });
 
-  store.saveState();
+  store.saveState(false, false, ['world_map', 'adventure_games', 'adaptive_mastery', 'analytics', 'approvals', 'wallet', 'header']);
 
   return {
     stars: starsEarned,
