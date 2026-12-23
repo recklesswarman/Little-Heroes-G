@@ -201,7 +201,6 @@ export function renderMathLabView() {
     abandonSession();
   }
   const autoAdaptive = store.isHeroAutoAdaptive(hero?.id);
-  const mathTier = store.getEffectiveDifficulty(hero?.id, 'math');
   const sim = PHET_SIMS.find((s) => s.id === lab.open);
   const url = sim ? phetSimUrl(sim.id, { localIds: lab.localIds, base: getServerApiBase() }) : '';
   const sims = orderedSims(hero);
@@ -218,9 +217,6 @@ export function renderMathLabView() {
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <h1 class="font-headline text-2xl sm:text-3xl font-black text-white tracking-tight">Math Lab</h1>
-              <span data-math-lab-tier class="text-[10px] font-black uppercase px-2.5 py-0.5 rounded-full border bg-amber-500/15 text-amber-300 border-amber-400/40">
-                MATH TIER: ${escapeHtml(mathTier.toUpperCase())}
-              </span>
             </div>
             <p class="text-xs sm:text-sm font-bold text-slate-300">Play with numbers, then race in ${getCompanionCopy(store.getActivePet?.()).possessiveHtml} Number Dash!</p>
           </div>
@@ -268,10 +264,10 @@ export function renderMathLabView() {
             <span class="flex flex-wrap items-center gap-2">
               <span class="kid-read font-headline text-lg font-black text-white">${escapeHtml(s.title)}</span>
               ${s._recommended && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-[#052e16] bg-[#34d399] px-2 py-0.5 rounded-full">Recommended</span>` : ''}
-              ${s._isDue && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-amber-300 bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 rounded-full">Due Review</span>` : ''}
+              ${s._isDue && autoAdaptive ? `<span class="text-[10px] font-black uppercase text-amber-300 bg-amber-500/15 border border-amber-400/40 px-2 py-0.5 rounded-full">Practice Again</span>` : ''}
             </span>
             <span class="block text-xs font-bold text-slate-300 mt-0.5">${escapeHtml(s.blurb)}</span>
-            ${s._focusStandard ? `<span class="block text-[10px] font-bold text-cyan-300 mt-1">Focus: ${escapeHtml(s._focusStandard)}</span>` : ''}
+            ${s._focusDescription && s._focusDescription !== s.blurb ? `<span class="block text-[10px] font-bold text-cyan-300 mt-1">${escapeHtml(s._focusDescription)}</span>` : ''}
           </span>
           <span class="text-[10px] font-black text-[#34d399] bg-[#34d399]/15 px-2 py-0.5 rounded-full shrink-0">${escapeHtml(s.grade)}</span>
         </button>`).join('')}
