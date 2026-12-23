@@ -2528,7 +2528,7 @@ export function renderParentPortalView() {
                         : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       ${lastAuthorizedParent.autoDiscoveryEnabled === false
                         ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
-                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google or sign up with Email &amp; Password (after verifying their email) to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -3611,7 +3611,7 @@ function renderAddParentModal() {
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
     const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
     const signInInstructions = autoDiscoveryEnabled
-      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" or sign up with Email & Password using ${addParentSuccess.email} (and verify your email) to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
       : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
@@ -3628,7 +3628,7 @@ function renderAddParentModal() {
 
           ${autoDiscoveryEnabled ? `
             <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> or sign up with <strong class="text-white">Email &amp; Password</strong> (then verify their email) on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
             </div>
           ` : `
             <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
