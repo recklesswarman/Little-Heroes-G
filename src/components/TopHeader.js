@@ -696,8 +696,6 @@ export function attachTopHeaderListeners() {
     const onBreakpointChange = () => store.notify(['header']);
     if (typeof mql.addEventListener === 'function') {
       mql.addEventListener('change', onBreakpointChange);
-    } else if (typeof mql.addListener === 'function') {
-      mql.addListener(onBreakpointChange);
     }
     window.__lhCompanionViewportMql = mql;
   }
