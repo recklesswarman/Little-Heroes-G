@@ -11855,9 +11855,7 @@ class Store {
    * starts cloud sync.
    */
   async _provisionHousehold(options = {}) {
-    if (!this.syncService && typeof this._cloudBootstrapHandler === 'function') {
-      await this._cloudBootstrapHandler();
-    }
+    // No bootstrap wait here: the household must be saved locally before any download.
     const { provisionHousehold } = await import('./householdProvisioner.js');
     return provisionHousehold(this, options);
   }

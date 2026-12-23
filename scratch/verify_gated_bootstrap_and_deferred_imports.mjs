@@ -288,5 +288,25 @@ await test('6. parentAuthPanel.js awaits on-demand cloud bootstrap before Google
   assert.ok(matches.length >= 2, `parentAuthPanel.js must trigger store.ensureCloudServicesBootstrapped() in both email and Google sign-in handlers (found ${matches.length})`);
 });
 
+await test('7. household setup saves locally without waiting for cloud services to download', async () => {
+  const { store } = await import('../src/state/store.js');
+  const origSync = store.syncService;
+  const origHandler = store._cloudBootstrapHandler;
+  let calls = 0;
+  try {
+    store.setSyncService(null);
+    store.setCloudBootstrapHandler(() => {
+      calls += 1;
+      return new Promise(() => {}); // a download that never finishes
+    });
+    const res = await store.createNewHousehold('Stalled Network Family');
+    assert.equal(res.success, true, 'household is created while the download is still pending');
+    assert.equal(calls, 1, 'cloud services are still requested in the background');
+  } finally {
+    store.setSyncService(origSync);
+    store.setCloudBootstrapHandler(origHandler);
+  }
+});
+
 console.log(`\nGATED BOOTSTRAP & DEFERRED IMPORTS RESULTS: ${passed} PASSED, ${failed} FAILED\n`);
 process.exit(failed > 0 ? 1 : 0);

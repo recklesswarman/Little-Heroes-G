@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { ignoreExpectedError } from '../services/telemetryService.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
@@ -403,6 +404,13 @@ export function attachParentAuthPanelListeners({
   };
 
   const googleBtn = document.getElementById(googleBtnId);
+  if (googleBtn || (emailFormId && document.getElementById(emailFormId))) {
+    // Load sign-in services while the panel is on screen: a download between the tap
+    // and signInWithPopup would let the browser block the popup.
+    Promise.resolve(store.ensureCloudServicesBootstrapped?.()).catch((err) => {
+      ignoreExpectedError('Cloud services preload failed; the sign-in tap retries', err);
+    });
+  }
   if (googleBtn) {
     googleBtn.addEventListener('click', runGoogleSignIn);
   }
