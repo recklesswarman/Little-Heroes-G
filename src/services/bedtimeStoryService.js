@@ -438,6 +438,10 @@ class BedtimeStoryService {
       clearTimeout(this.speechWatchdogTimer);
       this.speechWatchdogTimer = null;
     }
+    if (this.sceneSwitchTimer) {
+      clearTimeout(this.sceneSwitchTimer);
+      this.sceneSwitchTimer = null;
+    }
     if (this.autoAdvanceTimer) {
       if (typeof this.autoAdvanceTimer.cancel === 'function') {
         this.autoAdvanceTimer.cancel();
@@ -456,6 +460,7 @@ class BedtimeStoryService {
     }
     stopCompanionAudio();
     stopStoryAudio();
+    Sound.duckLullaby(false);
     const defaultSec = this._defaultAutoAdvanceSeconds();
     const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
     const scaledMs = resolveTimerDurationMs(defaultSec * 1000, timerMode);
@@ -559,8 +564,9 @@ class BedtimeStoryService {
         });
       },
       onExpire: () => {
+        if (currentGeneration !== this.narrationGeneration) return;
         this.cancelAutoAdvance();
-        if (currentGeneration === this.narrationGeneration && typeof onAdvance === 'function') {
+        if (typeof onAdvance === 'function') {
           onAdvance();
         }
       }
