@@ -671,6 +671,15 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
     rolldownOptions: {
+      onwarn(warning, defaultHandler) {
+        const message = String(warning?.message || '');
+        if (warning?.code === 'INEFFECTIVE_CHUNK_OPTIMIZATION' || message.includes('[INEFFECTIVE_CHUNK_OPTIMIZATION]')) {
+          throw new Error(`Build failed due to cross-chunk import cycle (${warning?.code || 'INEFFECTIVE_CHUNK_OPTIMIZATION'}): ${message || String(warning)}`);
+        }
+        if (typeof defaultHandler === 'function') {
+          defaultHandler(warning);
+        }
+      },
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
@@ -717,9 +726,15 @@ export default defineConfig({
               name: 'app-shared',
               priority: 20,
               tags: ['$initial'],
-              minShareCount: 2,
+              // Keep non-entry initial modules in app-shared so avoidRedundantChunkLoads
+              // does not fold lazy-imported modules into the entry chunk (which with
+              // strictExecutionOrder would split index into a tiny facade + dir-named CSS/JS).
+              minShareCount: 1,
               test: (id) => {
-                if (/[\\/]src[\\/](?:voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                if (/[\\/]index\.html$/.test(id)) {
+                  return false;
+                }
+                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
                 return /[\\/](?:src|shared)[\\/]/.test(id) || /modulepreload-polyfill|preload-helper/.test(id);
