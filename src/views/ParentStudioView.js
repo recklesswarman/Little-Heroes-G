@@ -4,6 +4,7 @@ import { sensorPermissionService } from '../services/sensorPermissionService.js'
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { formatSavedLabel } from '../utils/userFacingCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
@@ -15,6 +16,7 @@ import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 import {
   LANDMARK_ARCHETYPES,
   BIOME_PLACEMENT_PRESETS
@@ -43,12 +45,7 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 
 function savedLabel() {
   const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
-  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
-  const code = health.lastErrorCode || health.error;
-  return code
-    ? `Saved on this device only. Cloud sync is failing (${code}).`
-    : 'Saved on this device only. Cloud sync is failing.';
+  return formatSavedLabel(health);
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -220,7 +217,7 @@ let studioLandmarkCoins = 40;
 let studioLandmarkSparks = 15;
 
 let activeStudioCanvasInstance = null;
-let activeStudioAnimFrame = null;
+let activeStudioAnimLoop = null;
 
 
 /** Renders the inner 3D Studio workspace section (also used by legacy studio tab tests). */
@@ -1883,10 +1880,10 @@ export function renderParentStudioView() {
 export function attachParentStudioListeners() {
   // MULTI-CATEGORY 3D STUDIO & AI CRAFTING LISTENERS
   const studioCanvasEl = document.getElementById('parent-ai-preview-canvas');
-    // 1. Cancel any active animation frame
-    if (activeStudioAnimFrame) {
-      cancelAnimationFrame(activeStudioAnimFrame);
-      activeStudioAnimFrame = null;
+    // 1. Cancel any active animation loop
+    if (activeStudioAnimLoop) {
+      activeStudioAnimLoop.stop();
+      activeStudioAnimLoop = null;
     }
 
     // 2. Destroy prior skeletal canvas instance if present
@@ -1925,6 +1922,12 @@ export function attachParentStudioListeners() {
         if (ctx) {
           let animAngle = 0;
           const drawIsometricStage = () => {
+            if (studioCanvasEl.isConnected === false) {
+              if (activeStudioAnimLoop) {
+                activeStudioAnimLoop.stop();
+              }
+              return;
+            }
             animAngle += 0.025;
             const w = studioCanvasEl.width;
             const h = studioCanvasEl.height;
@@ -2032,16 +2035,22 @@ export function attachParentStudioListeners() {
             }
 
             ctx.restore();
-
-            activeStudioAnimFrame = requestAnimationFrame(drawIsometricStage);
           };
 
-          drawIsometricStage();
+          activeStudioAnimLoop = createCanvasAnimationLoop({
+            maxDt: 32,
+            unit: 'ms',
+            onFrame: drawIsometricStage
+          });
+          if (typeof document === 'undefined' || !document.hidden) {
+            activeStudioAnimLoop.renderFrame();
+          }
+          activeStudioAnimLoop.start();
           registerActiveCanvas({
             destroy: () => {
-              if (activeStudioAnimFrame) {
-                cancelAnimationFrame(activeStudioAnimFrame);
-                activeStudioAnimFrame = null;
+              if (activeStudioAnimLoop) {
+                activeStudioAnimLoop.stop();
+                activeStudioAnimLoop = null;
               }
             }
           });
@@ -3643,9 +3652,9 @@ export function update(_state, changedSlices, root, ctx) {
 }
 
 export function unmount() {
-  if (activeStudioAnimFrame) {
-    cancelAnimationFrame(activeStudioAnimFrame);
-    activeStudioAnimFrame = null;
+  if (activeStudioAnimLoop) {
+    activeStudioAnimLoop.stop();
+    activeStudioAnimLoop = null;
   }
   if (activeStudioCanvasInstance) {
     if (typeof activeStudioCanvasInstance.destroy === 'function') {

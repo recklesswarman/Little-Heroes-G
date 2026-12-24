@@ -1093,19 +1093,24 @@ export function hasEquippedPetGear(state, hero) {
   return false;
 }
 
+export function ensureDashboardPetGearCatalog(state = store.getState()) {
+  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
+  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
+  if (state?.isAuthReady && hasEquippedPetGear(state, state.selectedHero)) {
+    return ensureCatalog('petGearStudio').catch((err) => {
+      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
+    });
+  }
+  return null;
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
   const dashState = store.getState();
   const isEasy = store.isEasyMode();
   const currentHeroId = dashState.selectedHero?.id;
 
-  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
-  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
-  if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
-    ensureCatalog('petGearStudio').catch((err) => {
-      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
-    });
-  }
+  ensureDashboardPetGearCatalog(dashState);
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;

@@ -10,11 +10,11 @@
  * - Responsive ResizeObserver lifecycle with safe disposeAnalyticsCharts()
  */
 
-import { store, KID_AVATARS } from '../state/store.js';
+import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
-import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
+import { renderInsightsFilterBar } from './parentInsightsFilterBar.js';
 import {
   isControlBusy,
   setControlBusy,
@@ -294,48 +294,9 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
   const routineAriaLabel = buildRoutineConsistencyDescription(metrics.routine);
   const screenTimeAriaLabel = buildScreenTimeBalanceDescription(metrics.screenTime);
 
-  const kidPillsHtml = `
-    <button type="button" data-analytics-kid="all" class="analytics-kid-pill shrink-0 px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
-      selectedKidId === 'all'
-        ? 'bg-secondary text-on-secondary shadow-xs'
-        : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-    }">
-      👨‍👩‍👧‍👦 All Kids (${heroes.length})
-    </button>
-    ${heroes.map(h => `
-      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" class="analytics-kid-pill shrink-0 px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-        selectedKidId === h.id
-          ? 'bg-secondary text-on-secondary shadow-xs'
-          : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-      }">
-        ${renderAccessibleImage({
-          src: h.avatar,
-          fallbackSrc: KID_AVATARS[0].url,
-          decorative: true,
-          className: 'w-4 h-4 rounded-full object-cover border border-white/40'
-        })}
-        <span>${escapeHtml(h.name)}</span>
-      </button>
-    `).join('')}
-  `;
-
   return `
     <div class="flex flex-col gap-6" id="analytics-charts-wrapper">
-      ${showFilterBar ? `
-      <!-- Multi-Kid & Timeframe Filter Bar -->
-      <div class="bg-surface-container rounded-3xl p-4 sm:p-5 border-2 border-surface-container-highest card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-        <!-- Kid Selector Pills -->
-        <div class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto" id="analytics-kid-pill-bar">
-          ${kidPillsHtml}
-        </div>
-
-        <!-- 7d vs 30d Timeframe Switcher -->
-        <div class="flex items-center gap-1.5 bg-surface-container-low p-1.5 rounded-2xl border border-surface-container-highest self-end sm:self-auto shrink-0" id="analytics-timeframe-bar">
-          <button type="button" data-analytics-timeframe="7d" class="analytics-timeframe-btn px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '7d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">7-Day View</button>
-          <button type="button" data-analytics-timeframe="30d" class="analytics-timeframe-btn px-4 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '30d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">30-Day View</button>
-        </div>
-      </div>
-      ` : ''}
+      ${showFilterBar ? renderInsightsFilterBar({ heroes, selectedKidId, timeframe, showTimeframe: true }) : ''}
 
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <!-- Chart 1: Routine Consistency & Streak Milestones -->

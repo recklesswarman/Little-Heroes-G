@@ -46,6 +46,8 @@ export class BaseArcadeGame {
     this.animId = null;
     this.lastTime = 0;
     this.maxDt = typeof config.maxDt === 'number' ? config.maxDt : 0.1;
+    this._pausedByVisibility = false;
+    this._visibilityListenerAttached = false;
 
     // Shared visual state
     this.particles = [];
@@ -55,6 +57,7 @@ export class BaseArcadeGame {
     this._keydownCleanup = null;
 
     this.loop = this.loop.bind(this);
+    this._handleVisibilityChange = this._handleVisibilityChange.bind(this);
     this.configureCanvasAccessibility(this.ariaLabel);
     this.loadPetImage();
   }
@@ -123,58 +126,139 @@ export class BaseArcadeGame {
     };
   }
 
+  _now() {
+    if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+      return performance.now();
+    }
+    return Date.now();
+  }
+
+  _cancelPendingFrame() {
+    if (this.animId !== null) {
+      if (typeof cancelAnimationFrame !== 'undefined') {
+        cancelAnimationFrame(this.animId);
+      }
+      this.animId = null;
+    }
+  }
+
+  _attachVisibilityListener() {
+    if (this._visibilityListenerAttached) return;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this._handleVisibilityChange);
+      this._visibilityListenerAttached = true;
+    }
+  }
+
+  _detachVisibilityListener() {
+    if (!this._visibilityListenerAttached) return;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this._handleVisibilityChange);
+    }
+    this._visibilityListenerAttached = false;
+  }
+
+  _handleVisibilityChange() {
+    if (!this.running || this.destroyed || typeof document === 'undefined') return;
+    if (document.hidden) {
+      if (!this.paused) {
+        this._pausedByVisibility = true;
+        this.paused = true;
+      }
+      this._cancelPendingFrame();
+    } else if (this._pausedByVisibility) {
+      this._pausedByVisibility = false;
+      this.resume();
+    }
+  }
+
   start() {
     this.running = true;
     this.paused = false;
-    this.lastTime = performance.now();
-    this.animId = requestAnimationFrame(this.loop);
+    this._pausedByVisibility = false;
+    this._cancelPendingFrame();
+    this._attachVisibilityListener();
+    if (typeof document !== 'undefined' && document.hidden) {
+      this._pausedByVisibility = true;
+      this.paused = true;
+      return;
+    }
+    this.lastTime = this._now();
+    if (typeof requestAnimationFrame !== 'undefined') {
+      this.animId = requestAnimationFrame(this.loop);
+    }
   }
 
   pause() {
     this.paused = true;
+    this._pausedByVisibility = false;
+    this._cancelPendingFrame();
   }
 
   resume() {
-    if (this.paused && this.running) {
+    if (this.paused && this.running && !this.destroyed) {
+      if (typeof document !== 'undefined' && document.hidden) {
+        this._pausedByVisibility = true;
+        return;
+      }
       this.paused = false;
-      this.lastTime = performance.now();
-      this.animId = requestAnimationFrame(this.loop);
+      this._pausedByVisibility = false;
+      this.lastTime = this._now();
+      if (this.animId === null && typeof requestAnimationFrame !== 'undefined') {
+        this.animId = requestAnimationFrame(this.loop);
+      }
     }
   }
 
   resetLoop() {
     this.running = true;
     this.paused = false;
-    this.lastTime = performance.now();
-    if (this.animId) cancelAnimationFrame(this.animId);
+    this._pausedByVisibility = false;
+    this._cancelPendingFrame();
+    this._attachVisibilityListener();
     if (typeof this.options?.onScoreUpdate === 'function') {
       this.options.onScoreUpdate(0);
     }
-    this.animId = requestAnimationFrame(this.loop);
+    if (typeof document !== 'undefined' && document.hidden) {
+      this._pausedByVisibility = true;
+      this.paused = true;
+      return;
+    }
+    this.lastTime = this._now();
+    if (typeof requestAnimationFrame !== 'undefined') {
+      this.animId = requestAnimationFrame(this.loop);
+    }
   }
 
   destroy() {
     this.running = false;
     this.destroyed = true;
-    if (this.animId) {
-      cancelAnimationFrame(this.animId);
-      this.animId = null;
-    }
+    this._pausedByVisibility = false;
+    this._cancelPendingFrame();
+    this._detachVisibilityListener();
     this.unbindEvents();
     this.unbindKeyboard();
   }
 
   loop(timestamp) {
+    this.animId = null;
     if (!this.running || this.destroyed) return;
     if (this.paused) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      this._pausedByVisibility = true;
+      this.paused = true;
+      return;
+    }
 
-    const dt = Math.min((timestamp - this.lastTime) / 1000, this.maxDt);
+    const dt = Math.max(0, Math.min((timestamp - this.lastTime) / 1000, this.maxDt));
     this.lastTime = timestamp;
 
     this.update(dt);
     this.render();
 
-    this.animId = requestAnimationFrame(this.loop);
+    if (this.running && !this.destroyed && !this.paused && typeof requestAnimationFrame !== 'undefined') {
+      this.animId = requestAnimationFrame(this.loop);
+    }
   }
 
   updateParticles(dt) {

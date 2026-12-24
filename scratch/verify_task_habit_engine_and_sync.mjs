@@ -50,7 +50,7 @@ export const onSnapshot = (ref, cb) => globalThis.__FS__.listen(ref.path, cb);`,
   'photouploader.js': `export const processProfilePhoto = async () => ''; export const processPhotoFitWithinBounds = async () => '';`,
   'heroagentservice.js': `export const checkProactiveTriggerAGY = async () => {};`,
   'photomodal.js': `export const chorePhotoProofModal = { open: () => {} };`,
-  'liverex.js': `export const renderRexAvatarSvg = () => '';`,
+  'liverex.js': ``,
   'voiceprompts.js': `export const voicePrompts = {};`,
   'entry.js': `
 import { registerCatalog } from '${REPO}/src/state/storeCatalogs.js';
