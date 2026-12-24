@@ -32,24 +32,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node
+      - name: Set up Node (Functions)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
           cache-dependency-path: |
-            package-lock.json
             functions/package-lock.json
             functions-ledger/package-lock.json
-
-      - name: Set up Java 25 (for Firestore emulator)
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: '25'
-
-      - name: Install root dependencies
-        run: npm ci
 
       - name: Install function dependencies
         working-directory: functions
@@ -83,6 +73,22 @@ jobs:
         working-directory: functions-ledger
         run: npm test
 
+      - name: Set up Node (root)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Set up Java 25 (for Firestore emulator)
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Install root dependencies
+        run: npm ci
+
       - name: Run ledger rules, handler, rollback & Phase 5 emulator tests
         run: npx --no-install firebase emulators:exec --only firestore --project little-heroes-quest-8842 "node scripts/run-firestore-emulator-tests.mjs"
 
@@ -101,18 +107,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Set up Node
+      - name: Set up Node (Functions)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
           cache-dependency-path: |
-            package-lock.json
             functions/package-lock.json
             functions-ledger/package-lock.json
-
-      - name: Install root dependencies
-        run: npm ci
 
       - name: Install function dependencies
         working-directory: functions
@@ -120,6 +122,16 @@ jobs:
 
       - name: Install ledger function dependencies
         working-directory: functions-ledger
+        run: npm ci
+
+      - name: Set up Node (root)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
+
+      - name: Install root dependencies
         run: npm ci
 
       - name: Authenticate to Google Cloud

@@ -11,6 +11,7 @@ import { getBedtimeRealm, BEDTIME_MORALS } from '../src/data/bedtimeStoryData.js
 
 const { store } = await import('../src/state/store.js');
 const { renderStoryControlsTab } = await import('../src/views/StoryControlsPanel.js');
+const { bedtimeStoryService } = await import('../src/services/bedtimeStoryService.js');
 
 let failed = 0;
 async function check(desc, fn) {
@@ -130,7 +131,7 @@ function resetTwoKids() {
   store.state.heroes = [mkHero('hero_a', 'Ada'), mkHero('hero_b', 'Ben')];
   store.state.selectedHero = { ...store.state.selectedHero, ...mkHero('hero_a', 'Ada'), storyProfile: undefined };
   store.state.selectedKidId = 'hero_a';
-  store.state.parentSettings = { ...store.state.parentSettings, storyControls: undefined, storySafetyLog: undefined };
+  store.state.parentSettings = { ...store.state.parentSettings, storyControls: undefined, restrictedTopics: undefined, storySafetyLog: undefined };
 }
 
 await check('store: profiles are per child, survive switching, and garbage is neutralized', () => {
@@ -192,6 +193,117 @@ await check('the tab shows every child and the household controls, and escapes a
   assert.ok(html.includes('data-story-field="petPronouns"') && html.includes('bees') && html.includes('missing-hero'));
   const portal = readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
   assert.ok(portal.includes("id: 'story'") && portal.includes('bindStoryControlsTab()') && portal.includes('renderStoryControlsTab()'));
+});
+await check('store: getStoryRequestFields merges restrictedTopics with storyControls.avoidTopics and caps at AVOID_MAX', () => {
+  resetTwoKids();
+  store.updateStoryControls({ avoidTopics: ['Spiders'] });
+  store.state.parentSettings = {
+    ...store.state.parentSettings,
+    restrictedTopics: ['spiders', 'Clowns', 'thunderstorms']
+  };
+  const fields = store.getStoryRequestFields('hero_a');
+  assert.deepStrictEqual(fields.avoidTopics, ['spiders', 'clowns', 'thunderstorms']);
+  assert.deepStrictEqual(store.getStoryControls().avoidTopics, ['spiders'], 'getStoryControls keeps only storyControls fields');
+
+  const manyStory = Array.from({ length: 15 }, (_, i) => `storytopic${i}`);
+  const manyRestricted = Array.from({ length: 15 }, (_, i) => `rextopic${i}`);
+  store.updateStoryControls({ avoidTopics: manyStory });
+  store.state.parentSettings = {
+    ...store.state.parentSettings,
+    restrictedTopics: manyRestricted
+  };
+  const capped = store.getStoryRequestFields('hero_a');
+  assert.strictEqual(capped.avoidTopics.length, AVOID_MAX);
+  assert.deepStrictEqual(capped.avoidTopics.slice(0, 15), manyStory);
+  assert.deepStrictEqual(capped.avoidTopics.slice(15), manyRestricted.slice(0, AVOID_MAX - 15));
+});
+await check('bedtimeStoryService: startStory and generateBedtimeStory enforce topics stored only in parentSettings.restrictedTopics', async () => {
+  resetTwoKids();
+  store.state.parentSettings = {
+    ...store.state.parentSettings,
+    restrictedTopics: ['clowns', 'storms']
+  };
+  const origGenerateAct = bedtimeStoryService.generateAct.bind(bedtimeStoryService);
+  const origNarrateAct = bedtimeStoryService.narrateAct.bind(bedtimeStoryService);
+  const origFetch = globalThis.fetch;
+  let capturedRequestBody = null;
+  try {
+    bedtimeStoryService.generateAct = async (actNumber) => {
+      capturedRequestBody = bedtimeStoryService.buildStoryRequestBody(
+        bedtimeStoryService.activeSession,
+        actNumber,
+        null,
+        { realm, moral }
+      );
+      return {
+        actNumber,
+        chapterNumber: actNumber,
+        chapterIndex: actNumber - 1,
+        title: 'Chapter 1',
+        text: 'A calm bedtime chapter.',
+        chapterText: 'A calm bedtime chapter.',
+        choices: []
+      };
+    };
+    bedtimeStoryService.narrateAct = () => {};
+
+    await bedtimeStoryService.startStory('space', moral.id, 'A funny parade of clowns', 'rex', {
+      heroId: 'hero_a',
+      selectedFriends: [
+        { name: 'Clowns Helper', role: 'guide', trait: 'kind' },
+        { name: 'Pip', role: 'storm watcher', trait: 'storms' }
+      ],
+      sequelContext: {
+        storyId: 'prev_1',
+        title: 'The clowns carnival',
+        realmId: 'space',
+        realmName: 'Starlight',
+        summary: 'A trip with storms'
+      }
+    });
+
+    const session = bedtimeStoryService.getActiveSession();
+    assert.strictEqual(session.customWish, '', 'wish containing restrictedTopic is filtered');
+    assert.strictEqual(session.selectedFriends.length, 1);
+    assert.strictEqual(session.selectedFriends[0].name, 'Pip');
+    assert.strictEqual(session.selectedFriends[0].trait, '', 'friend trait containing restrictedTopic is filtered');
+    assert.strictEqual(session.sequelContext, null, 'sequelContext with restrictedTopic title is filtered');
+    assert.deepStrictEqual(capturedRequestBody.avoidTopics, ['clowns', 'storms']);
+    assert.ok(store.getStorySafetyLog().some((e) => e.kind === 'wish-blocked' && e.heroId === 'hero_a'));
+
+    let oneShotPayload = null;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes('/api/gemini/bedtime-story')) {
+        oneShotPayload = JSON.parse(init.body);
+        return {
+          ok: true,
+          json: async () => ({ chapters: [{ title: 'Ch 1', text: 'Calm night.' }] })
+        };
+      }
+      throw new Error(`Unexpected fetch in test: ${url}`);
+    };
+    const origTestServerUrl = process.env.TEST_SERVER_URL;
+    process.env.TEST_SERVER_URL = 'http://127.0.0.1:1';
+    try {
+      await bedtimeStoryService.generateBedtimeStory({
+        heroId: 'hero_a',
+        realmId: 'space',
+        moralId: moral.id,
+        customWish: 'Dancing with clowns'
+      });
+    } finally {
+      if (origTestServerUrl === undefined) delete process.env.TEST_SERVER_URL;
+      else process.env.TEST_SERVER_URL = origTestServerUrl;
+    }
+    assert.ok(oneShotPayload, 'generateBedtimeStory posted payload to bedtime-story endpoint');
+    assert.strictEqual(oneShotPayload.customWish, '', 'one-shot customWish is sanitized against restrictedTopics');
+    assert.deepStrictEqual(oneShotPayload.avoidTopics, ['clowns', 'storms']);
+  } finally {
+    bedtimeStoryService.generateAct = origGenerateAct;
+    bedtimeStoryService.narrateAct = origNarrateAct;
+    bedtimeStoryService.clearSession();
+    globalThis.fetch = origFetch;
+  }
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
