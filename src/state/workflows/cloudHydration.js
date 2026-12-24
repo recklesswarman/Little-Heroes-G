@@ -39,6 +39,26 @@ const _normalizeTimestamp = (val) => {
   const n = Number(val);
   return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
 };
+const _parseLogTimestampMs = (raw) => {
+  if (!raw) return 0;
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'string') return Date.parse(raw);
+  if (raw instanceof Date) return raw.getTime();
+  return new Date(raw).getTime();
+};
+const _sortLogsByTimestampDesc = (iterable, getRawTimestamp, limit = 300) => {
+  const entries = [];
+  for (const log of iterable) {
+    entries.push({ log, ts: _parseLogTimestampMs(getRawTimestamp(log)) });
+  }
+  entries.sort((a, b) => b.ts - a.ts);
+  const count = Math.min(entries.length, limit);
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) {
+    result[i] = entries[i].log;
+  }
+  return result;
+};
 const _fallbackNormalizeHeroProgress = (raw) => {
   const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
   const rawTierStamps = raw?.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
@@ -1328,9 +1348,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
     });
     store.state.digitalGear = [...mergedGear, ...extraCloudItems];
   } else if (Array.isArray(store.state.digitalGear)) {
-    store.state.digitalGear = store.state.digitalGear.filter(d => d && !deletedCustomItemIdsSet.has(d.id));
+    const existingGearIds = new Set();
+    store.state.digitalGear = store.state.digitalGear.filter((d) => {
+      if (!d || deletedCustomItemIdsSet.has(d.id)) return false;
+      if (d.id) existingGearIds.add(d.id);
+      return true;
+    });
     getDigitalRewardsCatalog().forEach((catItem) => {
-      if (catItem && catItem.id && !deletedCustomItemIdsSet.has(catItem.id) && !store.state.digitalGear.some(d => d.id === catItem.id)) {
+      if (catItem && catItem.id && !deletedCustomItemIdsSet.has(catItem.id) && !existingGearIds.has(catItem.id)) {
+        existingGearIds.add(catItem.id);
         store.state.digitalGear.push({ ...catItem });
       }
     });
@@ -1659,9 +1685,11 @@ export function hydrateFromCloud(store, cloudData, deps) {
         }
       }
     });
-    store.state.taskCompletionLogs = Array.from(logMap.values())
-      .sort((a, b) => (new Date(b.completedAt || b.timestamp || 0).getTime()) - (new Date(a.completedAt || a.timestamp || 0).getTime()))
-      .slice(0, 300);
+    store.state.taskCompletionLogs = _sortLogsByTimestampDesc(
+      logMap.values(),
+      (log) => log.completedAt || log.timestamp || 0,
+      300
+    );
   }
   if (cloudData.taskLedgerLogs && Array.isArray(cloudData.taskLedgerLogs)) {
     const ledgerMap = new Map();
@@ -1676,9 +1704,11 @@ export function hydrateFromCloud(store, cloudData, deps) {
         ledgerMap.set(log.id, { ...(existing || {}), ...log });
       }
     });
-    store.state.taskLedgerLogs = Array.from(ledgerMap.values())
-      .sort((a, b) => (new Date(b.timestamp || b.date || 0).getTime()) - (new Date(a.timestamp || a.date || 0).getTime()))
-      .slice(0, 300);
+    store.state.taskLedgerLogs = _sortLogsByTimestampDesc(
+      ledgerMap.values(),
+      (log) => log.timestamp || log.date || 0,
+      300
+    );
   }
 
   // 9. Approvals Queue (Authoritative Cloud with In-Flight Local Preservation)
@@ -1728,24 +1758,40 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
   // Ensure rejected / needs-redo tasks across habitIslands and taskForest are uncompleted
   const currentHeroId = store.state.selectedHero?.id || 'hero_1';
-  (store.state.taskCompletionLogs || []).forEach(log => {
-    if (log && log.status === 'rejected' && log.heroId === currentHeroId && log.taskId && !store.isTaskPendingApproval(log.taskId, currentHeroId)) {
-      const aliases = store.getTaskAliasGroup(log.taskId);
-      const isBrushTask = aliases.includes('morning_brush') || aliases.includes('bedtime_brush');
-      (store.state.habitIslands || []).forEach(h => {
-        if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
-          h.completed = false;
-          h.pointsApproved = false;
+  let pendingTaskAliasIds = null;
+  const rejectedAliasIds = new Set();
+  for (const log of (store.state.taskCompletionLogs || [])) {
+    if (!log || log.status !== 'rejected' || log.heroId !== currentHeroId || !log.taskId) continue;
+    if (pendingTaskAliasIds === null) {
+      pendingTaskAliasIds = new Set();
+      for (const r of (store.state.pendingApprovals || [])) {
+        if (r && r.status === 'pending' && r.taskId && (r.kidId === currentHeroId || r.heroId === currentHeroId)) {
+          for (const alias of store.getTaskAliasGroup(r.taskId)) {
+            pendingTaskAliasIds.add(alias);
+          }
         }
-      });
-      (store.state.taskForest || []).forEach(t => {
-        if (aliases.includes(t.id)) {
-          t.completed = false;
-          t.pointsApproved = false;
-        }
-      });
+      }
     }
-  });
+    if (pendingTaskAliasIds.has(log.taskId)) continue;
+    for (const alias of store.getTaskAliasGroup(log.taskId)) {
+      rejectedAliasIds.add(alias);
+    }
+  }
+  if (rejectedAliasIds.size > 0) {
+    const hasRejectedBrushTask = rejectedAliasIds.has('morning_brush') || rejectedAliasIds.has('bedtime_brush');
+    (store.state.habitIslands || []).forEach((h) => {
+      if (h && (rejectedAliasIds.has(h.id) || (hasRejectedBrushTask && h.id === 'toothbrush_adventure_battle'))) {
+        h.completed = false;
+        h.pointsApproved = false;
+      }
+    });
+    (store.state.taskForest || []).forEach((t) => {
+      if (t && rejectedAliasIds.has(t.id)) {
+        t.completed = false;
+        t.pointsApproved = false;
+      }
+    });
+  }
 
   // 10. Linked Devices Presence Tracking & Revocations
   if (cloudData.devices && typeof cloudData.devices === 'object') {
