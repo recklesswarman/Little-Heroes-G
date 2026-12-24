@@ -158,10 +158,6 @@ def parse_trace_context(headers: Any) -> dict[str, str]:
     }
 
 
-def get_trace_context() -> dict[str, str]:
-    return _TRACE_CTX.get()
-
-
 def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     ctx = _TRACE_CTX.get()
     level = severity.upper()
