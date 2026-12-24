@@ -533,6 +533,85 @@ function cloneJourneyValue(val) {
   }
 }
 
+function createDefaultPetSanctuaryState() {
+  return {
+    activeDrawer: null,
+    petBondMap: {
+      '1': { level: 3, xp: 180, pearlyGleamUntil: 0 },
+      '2': { level: 4, xp: 240, pearlyGleamUntil: 0 },
+      'rex': { level: 4, xp: 240, pearlyGleamUntil: 0 },
+      'sparky': { level: 3, xp: 180, pearlyGleamUntil: 0 }
+    },
+    petNeedsMap: {
+      '1': { hunger: 85, hygiene: 80, joy: 90, energy: 90 },
+      '2': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
+      'rex': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
+      'sparky': { hunger: 85, hygiene: 80, joy: 90, energy: 90 }
+    },
+    needsLastTendedAt: {},
+    unhatchedEggs: [],
+    hatchingEggModal: null,
+    activeBathLather: 0,
+    activePicnicSnack: null
+  };
+}
+
+function cloneNestedRecordMap(map) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  return Object.fromEntries(
+    Object.entries(map).map(([k, v]) => [k, (v && typeof v === 'object' && !Array.isArray(v)) ? { ...v } : v])
+  );
+}
+
+function clonePetSanctuaryState(source, { includeDefaults = false, resetTransientUi = false } = {}) {
+  const base = includeDefaults ? createDefaultPetSanctuaryState() : {};
+  const src = (source && typeof source === 'object' && !Array.isArray(source)) ? source : {};
+
+  const cloned = {
+    ...base,
+    ...src,
+    petBondMap: {
+      ...(base.petBondMap || {}),
+      ...cloneNestedRecordMap(src.petBondMap)
+    },
+    petNeedsMap: {
+      ...(base.petNeedsMap || {}),
+      ...cloneNestedRecordMap(src.petNeedsMap)
+    },
+    needsLastTendedAt: {
+      ...(base.needsLastTendedAt || {}),
+      ...(src.needsLastTendedAt && typeof src.needsLastTendedAt === 'object' && !Array.isArray(src.needsLastTendedAt)
+        ? { ...src.needsLastTendedAt }
+        : {})
+    },
+    unhatchedEggs: Array.isArray(src.unhatchedEggs)
+      ? src.unhatchedEggs.map((egg) => (egg && typeof egg === 'object' ? { ...egg } : egg))
+      : (Array.isArray(base.unhatchedEggs)
+        ? base.unhatchedEggs.map((egg) => (egg && typeof egg === 'object' ? { ...egg } : egg))
+        : [])
+  };
+
+  if (src.expedition && typeof src.expedition === 'object') {
+    cloned.expedition = { ...src.expedition };
+  }
+
+  if (resetTransientUi) {
+    cloned.activeDrawer = null;
+    cloned.hatchingEggModal = null;
+    cloned.activeBathLather = 0;
+    cloned.activePicnicSnack = null;
+  } else {
+    if (cloned.hatchingEggModal && typeof cloned.hatchingEggModal === 'object') {
+      cloned.hatchingEggModal = { ...cloned.hatchingEggModal };
+    }
+    if (cloned.activePicnicSnack && typeof cloned.activePicnicSnack === 'object') {
+      cloned.activePicnicSnack = { ...cloned.activePicnicSnack };
+    }
+  }
+
+  return cloned;
+}
+
 function createDefaultHeroWorldMapProgress() {
   return {
     discoveredSecrets: [],
@@ -2811,8 +2890,8 @@ class Store {
         ? { petStatsMap: Object.fromEntries(Object.entries(sHero.petStatsMap).map(([k, v]) => [k, (v && typeof v === 'object') ? { ...v } : v])) }
         : (idx !== -1 && this.state.heroes[idx].petStatsMap ? { petStatsMap: Object.fromEntries(Object.entries(this.state.heroes[idx].petStatsMap).map(([k, v]) => [k, (v && typeof v === 'object') ? { ...v } : v])) } : {})),
       ...(sHero.petSanctuary
-        ? { petSanctuary: { ...sHero.petSanctuary } }
-        : (idx !== -1 && this.state.heroes[idx].petSanctuary ? { petSanctuary: { ...this.state.heroes[idx].petSanctuary } } : {})),
+        ? { petSanctuary: clonePetSanctuaryState(sHero.petSanctuary) }
+        : (idx !== -1 && this.state.heroes[idx].petSanctuary ? { petSanctuary: clonePetSanctuaryState(this.state.heroes[idx].petSanctuary) } : {})),
       sparks: Math.max(0, Number(sHero.sparks) || 0),
       evolutionSparks: Math.max(0, Number(sHero.evolutionSparks ?? sHero.sparks) || 0),
       petSparkMap: sHero.petSparkMap
@@ -9153,7 +9232,7 @@ class Store {
         delete this.state.selectedHero.petStatsMap;
       }
       if (hero.petSanctuary) {
-        this.state.selectedHero.petSanctuary = { ...hero.petSanctuary };
+        this.state.selectedHero.petSanctuary = clonePetSanctuaryState(hero.petSanctuary, { resetTransientUi: true });
       } else {
         delete this.state.selectedHero.petSanctuary;
       }
@@ -11514,6 +11593,10 @@ class Store {
   // 3D PET SANCTUARY & LIVING COMPANION PLAYPARK METHODS
   // =========================================================================
 
+  _clonePetSanctuaryState(source, options) {
+    return clonePetSanctuaryState(source, options);
+  }
+
   getPetSanctuaryState() {
     // petSanctuary (pet bond levels, hunger/hygiene/joy/energy needs, eggs,
     // bath/picnic state) used to live ONLY in the single shared, household-
@@ -11522,35 +11605,19 @@ class Store {
     // needs bars. It's now tracked per-hero; this getter is the only place
     // that should ever touch petSanctuary, so every call site above reads
     // and writes through the currently selected hero's own copy.
-    const defaults = () => ({
-      activeDrawer: null,
-      petBondMap: {
-        '1': { level: 3, xp: 180, pearlyGleamUntil: 0 },
-        '2': { level: 4, xp: 240, pearlyGleamUntil: 0 },
-        'rex': { level: 4, xp: 240, pearlyGleamUntil: 0 },
-        'sparky': { level: 3, xp: 180, pearlyGleamUntil: 0 }
-      },
-      petNeedsMap: {
-        '1': { hunger: 85, hygiene: 80, joy: 90, energy: 90 },
-        '2': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
-        'rex': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
-        'sparky': { hunger: 85, hygiene: 80, joy: 90, energy: 90 }
-      },
-      unhatchedEggs: [],
-      hatchingEggModal: null,
-      activeBathLather: 0,
-      activePicnicSnack: null
-    });
     const hero = this.state.selectedHero;
     if (!hero) {
-      if (!this.state.petSanctuary) this.state.petSanctuary = defaults();
+      if (!this.state.petSanctuary) this.state.petSanctuary = createDefaultPetSanctuaryState();
       return this.state.petSanctuary;
     }
     if (!hero.petSanctuary) {
       // Legacy data saved before per-hero tracking existed: migrate the
-      // shared copy in once, then never again -- each hero's own copy
-      // evolves independently from here on.
-      hero.petSanctuary = this.state.petSanctuary ? { ...defaults(), ...this.state.petSanctuary } : defaults();
+      // shared copy in once via a deep clone (treating global
+      // this.state.petSanctuary strictly as a read-only template), then
+      // never again -- each hero's own copy evolves independently.
+      hero.petSanctuary = this.state.petSanctuary
+        ? clonePetSanctuaryState(this.state.petSanctuary, { includeDefaults: true, resetTransientUi: true })
+        : createDefaultPetSanctuaryState();
     }
     return hero.petSanctuary;
   }
@@ -11979,12 +12046,21 @@ class Store {
     const stats = this.ensurePetStats(id);
     stats.joy = 100;
     stats.energy = Math.max(20, (stats.energy || 80) - 10);
-    const hero = this.state.selectedHero;
-    if (hero) {
-      if (!hero.petNeedsMap) hero.petNeedsMap = {};
-      if (!hero.petNeedsMap[id]) hero.petNeedsMap[id] = {};
-      hero.petNeedsMap[id].joy = 100;
-      hero.petNeedsMap[id].energy = stats.energy;
+    const sanct = this.getPetSanctuaryState();
+    if (sanct) {
+      if (!sanct.petNeedsMap) sanct.petNeedsMap = {};
+      if (!sanct.petNeedsMap[id]) {
+        sanct.petNeedsMap[id] = {
+          hunger: stats.hunger ?? 75,
+          hygiene: stats.hygiene ?? 80,
+          joy: 100,
+          energy: stats.energy
+        };
+      } else {
+        sanct.petNeedsMap[id].joy = 100;
+        sanct.petNeedsMap[id].energy = stats.energy;
+      }
+      this.touchPetNeeds(sanct, id);
     }
     this.saveState(false, false, ['pets', 'pet_sanctuary']);
     this.notify(['pets', 'pet_sanctuary']);

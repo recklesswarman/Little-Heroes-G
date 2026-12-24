@@ -981,7 +981,10 @@ export function hydrateFromCloud(store, cloudData, deps) {
       const existingHeroQuests = store.state.selectedHero?.aiQuests || [];
       store.state.selectedHero = {
         ...defaultState.selectedHero,
-        ...matchedHero
+        ...matchedHero,
+        ...(matchedHero.petSanctuary && typeof store._clonePetSanctuaryState === 'function'
+          ? { petSanctuary: store._clonePetSanctuaryState(matchedHero.petSanctuary) }
+          : {})
       };
       if ((!store.state.selectedHero.aiQuests || store.state.selectedHero.aiQuests.length === 0) && existingHeroQuests.length > 0) {
         store.state.selectedHero.aiQuests = existingHeroQuests;
@@ -1067,7 +1070,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
   // 5. Living Pet Sanctuary, Hero HQ, and Hero Forge
   if (cloudData.petSanctuary && typeof cloudData.petSanctuary === 'object') {
-    store.state.petSanctuary = {
+    const mergedGlobalSanctuary = {
       ...(store.state.petSanctuary || {}),
       ...cloudData.petSanctuary,
       petBondMap: {
@@ -1077,8 +1080,19 @@ export function hydrateFromCloud(store, cloudData, deps) {
       petNeedsMap: {
         ...(store.state.petSanctuary?.petNeedsMap || {}),
         ...(cloudData.petSanctuary.petNeedsMap || {})
-      }
+      },
+      ...(store.state.petSanctuary?.needsLastTendedAt || cloudData.petSanctuary.needsLastTendedAt
+        ? {
+            needsLastTendedAt: {
+              ...(store.state.petSanctuary?.needsLastTendedAt || {}),
+              ...(cloudData.petSanctuary.needsLastTendedAt || {})
+            }
+          }
+        : {})
     };
+    store.state.petSanctuary = typeof store._clonePetSanctuaryState === 'function'
+      ? store._clonePetSanctuaryState(mergedGlobalSanctuary)
+      : mergedGlobalSanctuary;
   }
   // Legacy top-level cloud journey fields (pre-per-hero schema): migrate ONLY to
   // heroes[0] when the incoming cloud hero_0 did not already carry per-hero journey fields,
