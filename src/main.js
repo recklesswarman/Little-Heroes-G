@@ -951,7 +951,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
     const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
     const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
-    const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
+    const householdLinkHtml = isParentView ? '' : (loadedModal('household_link')?.renderHouseholdLinkModal() || '');
     const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
     const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(resolvedView);
     const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
@@ -1017,7 +1017,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       loadedModal('reward')?.attachRewardModalListeners();
       if (!isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       loadedModal('parent_lock')?.attachParentLockListeners();
-      loadedModal('household_link')?.attachHouseholdLinkModalListeners();
+      if (!isParentView) loadedModal('household_link')?.attachHouseholdLinkModalListeners();
       loadedModal('pet_selection')?.attachPetSelectionModalListeners();
       if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
       loadedModal('pet_locker')?.attachPetLockerModalListeners();
@@ -1476,6 +1476,22 @@ function initDeferredBackgroundServices() {
     .then(({ registerServiceWorker }) => registerServiceWorker())
     .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 }
+window.addEventListener('open-household-modal', (ev) => {
+  if (!store.isParentUnlocked()) return;
+  ev.stopImmediatePropagation?.();
+  if (store.getState().activeView !== 'admin') {
+    store.navigate('admin');
+  }
+  import('./views/ParentPortalView.js')
+    .then(({ focusHouseholdDevicesHub }) => {
+      if (typeof focusHouseholdDevicesHub === 'function') {
+        focusHouseholdDevicesHub();
+      }
+    })
+    .catch((err) => {
+      reportError(err, { service: 'main', op: 'focusHouseholdDevicesHub' });
+    });
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'header'])));

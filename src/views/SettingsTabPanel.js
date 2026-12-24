@@ -376,24 +376,26 @@ export function renderSecuritySection({
               if (typeof walletService.ensureMembers === 'function') {
                 walletService.ensureMembers();
               }
-              const members = walletService.getMembers();
-              if (!members || members.length === 0) return '';
+              const members = typeof walletService.getMembers === 'function' ? walletService.getMembers() : [];
+              const devicesMap = store.getState()?.devices || {};
+              const activeDeviceCount = members.length
+                || Object.values(devicesMap).filter((d) => d && !d.revoked).length
+                || 1;
               return `
-                <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
-                  <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
-                  <div class="flex flex-col gap-2">
-                    ${members.map((m) => `
-                      <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
-                        <div class="min-w-0">
-                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
-                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
-                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
-                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
-                        </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn touch-target-min px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
-                      </div>
-                    `).join('')}
+                <div id="security-household-devices-summary" class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/30 flex items-center justify-center shrink-0">
+                      ${renderIcon('devices', { className: 'text-lg', filled: true })}
+                    </div>
+                    <div class="min-w-0">
+                      <h4 class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">Household Devices</h4>
+                      <p class="text-xs text-on-surface-variant font-bold">${activeDeviceCount} active ${activeDeviceCount === 1 ? 'device' : 'devices'} connected to this household</p>
+                    </div>
                   </div>
+                  <button id="security-manage-devices-btn" type="button" class="touch-target-min shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95 transition-colors">
+                    ${renderIcon('devices', { className: 'text-sm text-primary' })}
+                    <span>Manage Household Devices</span>
+                  </button>
                 </div>
               `;
             })()}

@@ -152,8 +152,14 @@ for (const match of passkeyMatches) {
 }
 assert.match(
   settingsPanelSrc,
+  /id="security-manage-devices-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'SettingsTabPanel.js must apply .touch-target-min to #security-manage-devices-btn'
+);
+const parentPortalSrc = read('src/views/ParentPortalView.js');
+assert.match(
+  parentPortalSrc,
   /class="[^"]*\brevoke-ledger-member-btn\b[^"]*\btouch-target-min\b/,
-  'SettingsTabPanel.js must apply .touch-target-min to .revoke-ledger-member-btn'
+  'ParentPortalView.js must apply .touch-target-min to .revoke-ledger-member-btn'
 );
 assert.match(
   settingsPanelSrc,
