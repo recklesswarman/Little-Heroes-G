@@ -20,6 +20,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parseEntryAssetsFromHtml } from '../scripts/check-bundle-budgets.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
@@ -119,7 +120,7 @@ if (fs.existsSync(distIndexPath)) {
     'dist/index.html must not statically link landingAuthModal CSS'
   );
 
-  const assetRefs = [...indexHtml.matchAll(/(?:src|href)="(\/assets\/[^"]+\.js)"/g)].map(m => m[1]);
+  const assetRefs = parseEntryAssetsFromHtml(indexHtml).filter((asset) => asset.endsWith('.js'));
   assert.ok(assetRefs.length > 0, 'dist/index.html should reference at least one entry/modulepreload JS asset');
 
   const FORBIDDEN_CRITICAL_MARKERS = [
@@ -136,7 +137,7 @@ if (fs.existsSync(distIndexPath)) {
       !/LandingAuthModal|HeroPersonalizationPanel|installPrompt|landingCreateWizardSteps/.test(ref),
       `Critical-path asset ${ref} must not be a deferred onboarding chunk`
     );
-    const chunkPath = path.join(rootDir, 'dist', ref.replace(/^\//, ''));
+    const chunkPath = path.join(rootDir, 'dist', ref);
     const chunkCode = fs.readFileSync(chunkPath, 'utf8');
     for (const marker of FORBIDDEN_CRITICAL_MARKERS) {
       assert.ok(
