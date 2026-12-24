@@ -191,6 +191,55 @@ const extractEventPaths = (workflow, eventName) => {
       testJob.includes('WORKER_RESULT: ${{ needs.worker.result }}') &&
       testJob.includes('check_result "worker" "${WORKER_RESULT}"')
   );
+
+  // Workflows scope path filter, workflow-lint shell script step, and required test aggregator wiring
+  const workflowLintJob = extractJobBlock(ci, 'workflow-lint');
+  const workflowPatterns = extractScopeCasePatterns(ci, 'workflows');
+  const workflowRegexes = workflowPatterns.map(shellGlobToRegExp);
+  const matchesWorkflows = (filePath) => workflowRegexes.some((re) => re.test(filePath));
+
+  check('ci.yml: extracted workflows=true case patterns from changes job', workflowPatterns.length > 0);
+
+  const expectedWorkflowFiles = [
+    '.github/workflows/ci.yml',
+    '.github/actions/notify-ntfy/action.yml',
+    'scripts/verify-workflow-action-pins.mjs',
+    'scripts/pi/update-little-heroes.sh',
+    'scripts/apply-main-merge-queue-ruleset.sh',
+    'scripts/pi/screens/run-screens.sh',
+    'scripts/pi/setup-netguard.sh',
+  ];
+  for (const filePath of expectedWorkflowFiles) {
+    check(`ci.yml: workflows=true case matches "${filePath}"`, matchesWorkflows(filePath));
+  }
+
+  const unexpectedWorkflowFiles = [
+    'src/app.js',
+    'functions/src/index.ts',
+    'AGENTS.md',
+  ];
+  for (const filePath of unexpectedWorkflowFiles) {
+    check(`ci.yml: workflows=true case skips unrelated "${filePath}"`, !matchesWorkflows(filePath));
+  }
+
+  check(
+    'ci.yml: workflow-lint job is gated on needs.changes.outputs.workflows == \'true\'',
+    /workflow-lint:\n\s+needs: changes\n\s+if: github\.head_ref != 'bot\/nightly-security-fix' && needs\.changes\.outputs\.workflows == 'true'/.test(ci)
+  );
+  check(
+    'ci.yml: workflow-lint enumerates tracked *.sh files outside .agents/ and runs bash -n and shellcheck',
+    workflowLintJob.includes('git ls-files') &&
+      workflowLintJob.includes("'*.sh'") &&
+      workflowLintJob.includes("':(exclude).agents/'") &&
+      workflowLintJob.includes('bash -n') &&
+      workflowLintJob.includes('shellcheck --severity=style')
+  );
+  check(
+    'ci.yml: test aggregator depends on workflow-lint and validates WORKFLOW_LINT_RESULT',
+    /\n\s+- workflow-lint\n/.test(testJob) &&
+      testJob.includes('WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}') &&
+      testJob.includes('check_result "workflow-lint" "${WORKFLOW_LINT_RESULT}"')
+  );
 }
 
 // 2. Verify .github/workflows/deploy-worker.yml path filters
