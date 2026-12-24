@@ -177,7 +177,19 @@ const extractEventPaths = (workflow, eventName) => {
 
   check(
     'ci.yml: worker job is gated on needs.changes.outputs.worker == \'true\'',
-    /worker:\n\s+needs: changes\n\s+if: github\.head_ref != 'bot\/nightly-security-fix' && needs\.changes\.outputs\.worker == 'true'/.test(ci)
+    /worker:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.worker == 'true'\n/.test(ci)
+  );
+  const ciNoComments = ci
+    .split('\n')
+    .map((line) => line.replace(/#.*$/, ''))
+    .join('\n');
+  check(
+    'ci.yml: no job skips on github.head_ref or bot/nightly-security-fix',
+    !/\bgithub\.head_ref\b/.test(ciNoComments) && !ciNoComments.includes('bot/nightly-security-fix')
+  );
+  check(
+    'ci.yml: test aggregator uses unconditional if: always()',
+    /(?:^|\n)    if: always\(\)\n/.test(testJob)
   );
   check(
     'ci.yml: worker job runs npm run lint:worker and npx wrangler deploy --dry-run --outdir dist without secrets',

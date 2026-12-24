@@ -1,9 +1,11 @@
 // Verifies that the bot PR push workflow (nightly-security-fix.yml)
 // authenticates pushes and PR mutations with a SHA-pinned, repo-scoped, least-privilege
-// GitHub App installation token, falls back safely to github.token with a warning when
-// App secrets are absent, broadens the nightly pre-merge cancel loop to all non-completed
-// pull_request runs with force-cancel, and preserves job-level branch guards and
-// pull_request_target prohibitions.
+// GitHub App installation token, watches the triggered pull_request CI run when the App
+// token is used, falls back safely to github.token + workflow_dispatch with a warning
+// when App secrets are absent, broadens the nightly pre-merge cancel loop to all
+// non-completed pull_request runs with force-cancel, ensures ci.yml never skips jobs on
+// github.head_ref, and preserves auxiliary workflow guards and pull_request_target
+// prohibitions.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -42,6 +44,7 @@ function check(name, fn) {
 {
   const wf = readWorkflow('nightly-security-fix.yml');
   const remediate = jobBlock(wf, 'remediate');
+  const ciJob = jobBlock(wf, 'ci');
   const merge = jobBlock(wf, 'merge');
 
   check('nightly-security-fix.yml: remediate mints a SHA-pinned GitHub App token with continue-on-error fallback', () => {
@@ -75,6 +78,24 @@ function check(name, fn) {
     assert.match(remediate, /::warning::[^\n]*github\.token/);
   });
 
+  check('nightly-security-fix.yml: ci job watches pull_request CI when App token is used and falls back to workflow_dispatch', () => {
+    assert.match(
+      ciJob,
+      /USED_APP_TOKEN:\s*\$\{\{\s*needs\.remediate\.outputs\.used_app_token\s*\}\}/,
+      'ci job must receive USED_APP_TOKEN from remediate'
+    );
+    assert.match(
+      ciJob,
+      /if \[ "\$USED_APP_TOKEN" = "true" \]; then[\s\S]*?ci_event="pull_request"[\s\S]*?else[\s\S]*?ci_event="workflow_dispatch"[\s\S]*?gh workflow run ci\.yml --ref "\$FIX_BRANCH"/,
+      'ci job must watch pull_request when USED_APP_TOKEN is true and dispatch workflow_dispatch otherwise'
+    );
+    assert.match(
+      ciJob,
+      /gh run list --workflow ci\.yml --branch "\$FIX_BRANCH" --event "\$ci_event"/,
+      'ci job must poll ci.yml runs for the selected event'
+    );
+  });
+
   check('nightly-security-fix.yml: merge job broadens cancel loop to all non-completed pull_request runs and uses force-cancel', () => {
     assert.match(
       merge,
@@ -104,10 +125,30 @@ function check(name, fn) {
   });
 }
 
-// 2. Preserved job-level branch guards and no pull_request_target
+// 2. ci.yml must never skip jobs on github.head_ref; auxiliary workflows preserve branch guards; no pull_request_target
 {
+  check('ci.yml: no job skips on github.head_ref or bot/nightly-security-fix and test uses if: always()', () => {
+    const ci = readWorkflow('ci.yml');
+    const ciNoComments = stripComments(ci);
+    assert.doesNotMatch(
+      ciNoComments,
+      /\bgithub\.head_ref\b/,
+      'ci.yml must not reference github.head_ref in any job condition'
+    );
+    assert.doesNotMatch(
+      ciNoComments,
+      /bot\/nightly-security-fix/,
+      'ci.yml must not exclude bot/nightly-security-fix'
+    );
+    const testJob = jobBlock(ci, 'test');
+    assert.match(
+      testJob,
+      /(?:^|\n)    if: always\(\)\n/,
+      'ci.yml test aggregator must use unconditional if: always()'
+    );
+  });
+
   for (const [file, jobName] of [
-    ['ci.yml', 'changes'],
     ['label.yml', 'label'],
     ['pr-preview.yml', 'preview'],
     ['pr-preview.yml', 'cleanup'],

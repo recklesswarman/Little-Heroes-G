@@ -7,9 +7,11 @@ name: Nightly security fix
 # reported. A failure at any step leaves the PR open and fails this run, which GitHub
 # emails to the repository owner.
 #
-# Pushes and merges made with GITHUB_TOKEN do not trigger other workflows, so CI (on the
-# fix branch) and the deploy workflows (on main) are started with workflow_dispatch, the
-# one event GITHUB_TOKEN is allowed to trigger, and this run waits for each of them.
+# When BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY are configured, pushing the fix branch
+# with the GitHub App token triggers ci.yml via pull_request and this run watches that
+# run directly. When falling back to GITHUB_TOKEN (or after an in-place branch update),
+# pushes do not trigger other workflows, so CI (on the fix branch) and the deploy
+# workflows (on main) are started with workflow_dispatch and waited on.
 
 on:
   schedule:
@@ -150,25 +152,33 @@ jobs:
       actions: write # dispatch and watch ci.yml
       contents: read
     steps:
-      - name: Run CI on the fix branch and wait for it
+      - name: Run or watch CI on the fix branch
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
+          USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
         run: |
           set -euo pipefail
-          # Dispatched on the fix branch itself, so it checks out and caches in that branch's
-          # own context; its checks also show on the PR's head commit.
-          gh workflow run ci.yml --ref "$FIX_BRANCH"
+          if [ "$USED_APP_TOKEN" = "true" ]; then
+            # The GitHub App token push / PR update triggers ci.yml on pull_request;
+            # watch that run directly instead of dispatching a duplicate workflow_dispatch run.
+            ci_event="pull_request"
+          else
+            # Dispatched on the fix branch itself when falling back to github.token, so it
+            # checks out and caches in that branch's context and reports on the PR head commit.
+            ci_event="workflow_dispatch"
+            gh workflow run ci.yml --ref "$FIX_BRANCH"
+          fi
           id=""
           for _ in $(seq 1 30); do
-            id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event workflow_dispatch --limit 10 \
+            id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event "$ci_event" --limit 10 \
               --json databaseId,headSha -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
             [ -n "$id" ] && break
             sleep 10
           done
-          [ -n "$id" ] || { echo "::error::CI did not start"; exit 1; }
-          echo "Watching CI run $id"
+          [ -n "$id" ] || { echo "::error::CI (${ci_event}) did not start"; exit 1; }
+          echo "Watching CI (${ci_event}) run $id"
           timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
 
   merge:
@@ -229,8 +239,10 @@ jobs:
           fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
           # Cancel any non-completed pull_request runs for HEAD_SHA before merging.
-          # When falling back to github.token, use force-cancel so unscheduled 0-job runs
-          # do not transition to failure immediately after merge.
+          # When USED_APP_TOKEN is true (without update-branch), the pull_request ci.yml run
+          # already completed in the ci job; when falling back to github.token (or after an
+          # in-place branch update), use force-cancel so unscheduled 0-job runs do not
+          # transition to failure immediately after merge.
           pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
             -q '.workflow_runs[] | select(.status != "completed") | .id' || true)
           while IFS= read -r run_id; do

@@ -56,13 +56,16 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregates all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
+All pull requests targeting `main` run `.github/workflows/ci.yml` without branch-name exclusions (no job skips on `github.head_ref`, and `test` uses `if: always()`), executing `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregating all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
 ### 0. Workflow Lint (`workflow-lint`)
 ```bash
 npm run lint:workflows
+node scratch/verify_bot_pr_app_token.mjs
+node scratch/verify_ci_path_filters.mjs
+npm test
 ```
 Runs `node scripts/verify-workflow-action-pins.mjs` (scanning both `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}`) and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
 - CI uses actionlint `1.7.12` and shellcheck `0.12.0`, downloaded from their GitHub releases and checked against the SHA-256s pinned in the `workflow-lint` job (`ACTIONLINT_*` / `SHELLCHECK_*` env). Use the same versions locally so results match:
@@ -245,8 +248,8 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## GitHub Actions Pinning & Linting Policy
 
 - Every remote `uses:` reference in `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}` **must** be pinned to an exact 40-character lowercase hexadecimal commit SHA with a trailing version comment (for example, `uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0`).
-- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and a pinned, checksum-verified `actionlint` (with a pinned `shellcheck` and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main`, and is required by the `test` aggregator check.
-- Run `npm run lint:workflows` locally before pushing any workflow edits.
+- The `workflow-lint` job in `.github/workflows/ci.yml` runs `node scripts/verify-workflow-action-pins.mjs` and a pinned, checksum-verified `actionlint` (with a pinned `shellcheck` and `.github/actionlint.yaml` for the self-hosted `pi` runner label) on every pull request targeting `main` (without branch-name exclusions), and is required by the `test` aggregator check.
+- Run `npm run lint:workflows`, `node scratch/verify_bot_pr_app_token.mjs`, `node scratch/verify_ci_path_filters.mjs`, and `npm test` locally before pushing any workflow edits.
 - Weekly dependency and GitHub Actions SHA updates are automated via `.github/dependabot.yml`.
 
 ## GitHub Actions Token Permissions

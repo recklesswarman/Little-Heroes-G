@@ -18,7 +18,6 @@ concurrency:
 
 jobs:
   changes:
-    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -145,7 +144,7 @@ jobs:
 
   workflow-lint:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.workflows == 'true'
+    if: needs.changes.outputs.workflows == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -194,7 +193,7 @@ jobs:
 
   root-tests:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
+    if: needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -225,7 +224,7 @@ jobs:
 
   root-lint-build:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
+    if: needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -250,7 +249,7 @@ jobs:
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.
   functions:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions == 'true'
+    if: needs.changes.outputs.functions == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -281,7 +280,7 @@ jobs:
   # or wrangler.toml changes fail the required `test` status check before merge.
   worker:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.worker == 'true'
+    if: needs.changes.outputs.worker == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -323,7 +322,7 @@ jobs:
       - worker
       - ledger-emulator
       - agy-service
-    if: always() && github.head_ref != 'bot/nightly-security-fix'
+    if: always()
     steps:
       - name: Verify required CI jobs succeeded or were intentionally skipped
         env:
@@ -380,7 +379,7 @@ jobs:
 
   ledger-emulator:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.ledger_emulator == 'true'
+    if: needs.changes.outputs.ledger_emulator == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -422,7 +421,7 @@ jobs:
 
   agy-service:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.agy_service == 'true'
+    if: needs.changes.outputs.agy_service == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
