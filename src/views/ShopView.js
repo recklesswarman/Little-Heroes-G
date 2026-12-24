@@ -110,6 +110,18 @@ export function resetShopViewState() {
   inspectingShopItem = null;
 }
 
+export const abandonSession = resetShopViewState;
+
+export function resetSession() {
+  resetShopViewState();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
+
 // Prices, balances and servings come from the cloud-synced household document
 // (parent-crafted items, hero balances), so they can arrive as strings or junk.
 // Coerce them to finite numbers before they reach text, attributes or maths.

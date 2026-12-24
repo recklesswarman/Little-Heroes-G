@@ -79,7 +79,9 @@ const LEGACY_ABANDON_FN = Object.freeze({
   dance_party: 'abandonDancePartyIfRunning',
   dino_workout: 'abandonDinoWorkoutIfRunning',
   pet_sanctuary: 'abandonPetSanctuaryExpeditionIfRunning',
-  hero_hq: 'teardownHeroHQView'
+  hero_hq: 'teardownHeroHQView',
+  shop: 'resetShopViewState',
+  profile: 'resetProfileViewState'
 });
 
 /** The screen's module if it has been loaded, otherwise null. */
