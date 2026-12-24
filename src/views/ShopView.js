@@ -237,7 +237,9 @@ export function renderShopView() {
         : (hero.sparks || hero.evolutionSparks)
     )
   );
-  const recentlyUnlocked = state.recentlyUnlocked || [];
+  const recentlyUnlocked = Array.isArray(hero.recentlyUnlocked)
+    ? hero.recentlyUnlocked
+    : (state.recentlyUnlocked || []);
   const digitalGear = typeof store.getShopCatalog === 'function'
     ? store.getShopCatalog({ hero, visibleOnly: true })
     : [...(state.digitalGear || [])];
