@@ -927,7 +927,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
     if (mergedHeroes.length === 0) {
       // Guarantee at least 1 hero
       const freshHero = createDefaultHero({
-        id: 'hero_' + Date.now(),
+        id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
         avatar: KID_AVATARS[0]?.url || defaultState.selectedHero.avatar,
         habitatSlots: 1,
         equippedWeapon: null,

@@ -9524,7 +9524,7 @@ class Store {
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
       const freshHero = createDefaultHero({
-        id: 'hero_' + Date.now(),
+        id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
         avatar: KID_AVATARS[0].url,
         habitatSlots: 1,
         equippedWeapon: null,
@@ -9563,7 +9563,7 @@ class Store {
   // Remove test kids and reset to clean state
   removeTestKids() {
     const cleanHero = createDefaultHero({
-      id: 'hero_' + Date.now(),
+      id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       avatar: KID_AVATARS[0].url,
       habitatSlots: 1,
       equippedWeapon: null,
