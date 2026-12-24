@@ -40,41 +40,32 @@ jobs:
     outputs:
       changed: ${{ steps.commit.outputs.changed }}
       head_sha: ${{ steps.commit.outputs.head_sha }}
-      used_app_token: ${{ steps.app-token.outputs.token != '' }}
+      used_app_token: ${{ steps.app-token.outputs.used_app_token }}
     steps:
       # Mint a short-lived GitHub App installation token scoped to this repository so
       # pushing bot/nightly-security-fix and opening/updating the PR triggers normal
       # pull_request workflow scheduling (avoiding 0-job failure runs on merge).
       # If BOT_APP_CLIENT_ID / BOT_APP_PRIVATE_KEY are absent or rotated, fall back
-      # to github.token with a warning and rely on the merge job's force-cancel loop.
-      - name: Check GitHub App secrets
-        id: app-secrets
-        env:
-          BOT_APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID }}
-          BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-        run: |
-          if [ -n "$BOT_APP_CLIENT_ID" ] && [ -n "$BOT_APP_PRIVATE_KEY" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          fi
+      # to github.token with a warning, step summary, and ops alert, and rely on the
+      # merge job's multi-SHA force-cancel loop.
+      - name: Checkout local actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
 
       - name: Mint GitHub App token
         id: app-token
-        if: steps.app-secrets.outputs.configured == 'true'
-        continue-on-error: true
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: ./.github/actions/mint-bot-app-token
         with:
-          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-pull-requests: write
-
-      - name: Warn if falling back to github.token
-        if: steps.app-token.outputs.token == ''
-        run: echo "::warning::GitHub App token unavailable (configure BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY secrets); falling back to github.token for bot PR push."
+          client_id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private_key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission_contents: write
+          permission_pull_requests: write
+          notify_on_missing: 'true'
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
 
       - name: Checkout main
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -85,7 +76,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -194,26 +185,54 @@ jobs:
       merge_sha: ${{ steps.merge.outputs.merge_sha }}
       changed_files: ${{ steps.merge.outputs.changed_files }}
     steps:
+      - name: Checkout local actions
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Mint GitHub App token
+        id: app-token
+        uses: ./.github/actions/mint-bot-app-token
+        with:
+          client_id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private_key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission_contents: write
+          permission_pull_requests: write
+          notify_on_missing: 'true'
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+
       - name: Squash-merge the tested commit
         id: merge
         env:
           GH_TOKEN: ${{ github.token }}
+          APP_GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
           GH_REPO: ${{ github.repository }}
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
-          USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
+          REMEDIATE_USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
+          MERGE_USED_APP_TOKEN: ${{ steps.app-token.outputs.used_app_token }}
         run: |
           set -euo pipefail
+          tracked_shas=("$HEAD_SHA")
+          used_app_token_for_all="true"
+          if [ "$REMEDIATE_USED_APP_TOKEN" != "true" ]; then
+            used_app_token_for_all="false"
+          fi
           pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
           [ -n "$pr_number" ] || { echo "::error::No open PR found for $FIX_BRANCH"; exit 1; }
           # With strict_required_status_checks_policy: true on main, the fix branch must be
           # up to date with main before merging. If main advanced while CI ran, update the
-          # branch onto main and re-run ci.yml on the updated head commit.
+          # branch onto main with the App token and re-run ci.yml on the updated head commit.
           behind_by=$(gh api "repos/${GITHUB_REPOSITORY}/compare/main...${HEAD_SHA}" -q '.behind_by')
           if [ "$behind_by" -gt 0 ]; then
             echo "main advanced by ${behind_by} commit(s) during CI; updating $FIX_BRANCH and re-running CI..."
-            gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/update-branch" \
+            GH_TOKEN="$APP_GH_TOKEN" gh api --method PUT "repos/${GITHUB_REPOSITORY}/pulls/${pr_number}/update-branch" \
               -f expected_head_sha="$HEAD_SHA" >/dev/null
-            USED_APP_TOKEN="false"
+            if [ "$MERGE_USED_APP_TOKEN" != "true" ]; then
+              used_app_token_for_all="false"
+            fi
             new_sha=""
             for _ in $(seq 1 15); do
               candidate=$(gh pr view "$pr_number" --json headRefOid -q '.headRefOid')
@@ -225,10 +244,19 @@ jobs:
             done
             [ -n "$new_sha" ] || { echo "::error::Timed out waiting for $FIX_BRANCH head commit to update"; exit 1; }
             HEAD_SHA="$new_sha"
-            gh workflow run ci.yml --ref "$FIX_BRANCH"
+            tracked_shas+=("$HEAD_SHA")
+            # An App-token update-branch triggers ci.yml on pull_request: watch that run.
+            # Dispatching a second one would leave it to be cancelled below, and the
+            # always() `test` job of a cancelled run reports failure on the head commit.
+            if [ "$MERGE_USED_APP_TOKEN" = "true" ]; then
+              ci_event="pull_request"
+            else
+              ci_event="workflow_dispatch"
+              gh workflow run ci.yml --ref "$FIX_BRANCH"
+            fi
             id=""
             for _ in $(seq 1 30); do
-              id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event workflow_dispatch --limit 10 \
+              id=$(gh run list --workflow ci.yml --branch "$FIX_BRANCH" --event "$ci_event" --limit 10 \
                 --json databaseId,headSha -q "[.[] | select(.headSha == \"$HEAD_SHA\")] | first | .databaseId // empty")
               [ -n "$id" ] && break
               sleep 10
@@ -238,26 +266,30 @@ jobs:
             timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
           fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
-          # Cancel any non-completed pull_request runs for HEAD_SHA before merging.
-          # When USED_APP_TOKEN is true (without update-branch), the pull_request ci.yml run
-          # already completed in the ci job; when falling back to github.token (or after an
-          # in-place branch update), use force-cancel so unscheduled 0-job runs do not
-          # transition to failure immediately after merge.
-          pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${HEAD_SHA}&event=pull_request&per_page=100" \
-            -q '.workflow_runs[] | select(.status != "completed") | .id' || true)
-          while IFS= read -r run_id; do
-            [ -n "$run_id" ] || continue
-            if [ "$USED_APP_TOKEN" != "true" ]; then
-              echo "Force-cancelling fallback pull_request run $run_id"
-              gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/force-cancel" >/dev/null 2>&1 \
-                || gh run cancel "$run_id" || true
-            else
-              echo "Cancelling pull_request run $run_id"
-              gh run cancel "$run_id" || true
-            fi
-          done <<< "$pending_runs"
+          # Cancel any non-completed pull_request runs across every head SHA produced during
+          # this run (both pre-rebase and post-update-branch) before merging.
+          # When falling back to github.token, use force-cancel so unscheduled 0-job runs
+          # do not transition to failure immediately after merge.
+          for sha in "${tracked_shas[@]}"; do
+            [ -n "$sha" ] || continue
+            pending_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100" \
+              -q '.workflow_runs[] | select(.status != "completed") | .id' || true)
+            while IFS= read -r run_id; do
+              [ -n "$run_id" ] || continue
+              if [ "$used_app_token_for_all" != "true" ]; then
+                echo "Force-cancelling fallback pull_request run $run_id (sha: $sha)"
+                gh api --method POST "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/force-cancel" >/dev/null 2>&1 \
+                  || gh run cancel "$run_id" || true
+              else
+                echo "Cancelling pull_request run $run_id (sha: $sha)"
+                gh run cancel "$run_id" || true
+              fi
+            done <<< "$pending_runs"
+          done
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
           # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).
+          # Merge with github.token (GH_TOKEN): an App-token merge would fire the push deploy
+          # workflows while the deploy job below also dispatches them, deploying twice.
           gh pr merge "$pr_number" --squash --match-head-commit "$HEAD_SHA"
           merge_sha=$(gh pr view "$pr_number" --json mergeCommit -q .mergeCommit.oid)
           echo "Merged as $merge_sha"
@@ -366,6 +398,15 @@ jobs:
           done
           echo "::error::App Hosting rollout did not finish within 30 minutes"
           exit 1
+
+      - name: Dispatch App Hosting live verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Merges made with GITHUB_TOKEN do not trigger push workflows, so dispatch verify-apphosting.yml explicitly.
+          gh workflow run verify-apphosting.yml --ref main
 
   report-failure:
     needs: [remediate, ci, merge, deploy]

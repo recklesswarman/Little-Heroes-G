@@ -11,7 +11,8 @@ fi
 # Pi-hole's CLI password file (/etc/pihole/cli_pw) is readable by the "pihole" group. The app's
 # server reads it to call the Pi-hole API (lists, groups and clients only). Until the Pi restarts
 # the app falls back to "sudo -n cat" for that one file.
-if ! id -nG "$USER" | tr ' ' '\n' | grep -qx pihole; then
+user_groups="$(id -nG "$USER")"
+if ! grep -qx pihole <<< "${user_groups// /$'\n'}"; then
   if sudo -n usermod -aG pihole "$USER" 2>/dev/null; then
     echo "Tablet internet: added $USER to the pihole group (takes full effect after the next restart)."
   else

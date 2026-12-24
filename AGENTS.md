@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 ## Prerequisites
 
-- **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Node.js 24** (`>=24.12.0 <25`, as in the root `package.json` `engines`, which App Hosting also reads; required for the root app and `cloudflare-worker/`. The family Pi runs `/usr/bin/node`, which is upgraded separately) and **Node.js 22** (required for `functions/` and `functions-ledger/` Cloud Functions Gen 2)
 - **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
   python -m pip install --quiet -r scratch/requirements-test.txt
@@ -17,18 +17,19 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 Running `npm install` / `npm ci` at the repository root installs the Git hook via Husky (`prepare` runs `scripts/install-git-hooks.mjs`). That script does nothing, and never fails the install, in CI (`CI` set), with `HUSKY=0`, without a `.git` directory (Firebase App Hosting's Cloud Build) or without husky (`npm ci --omit=dev`). On every `git commit`, `.husky/pre-commit` runs `npx --no -- lint-staged` (any non-zero exit code aborts the commit) with path-scoped checks defined in `lint-staged.config.js`.
 
-- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, root ESLint (`npx --no -- eslint`) on staged files covered by `eslint.config.js` (`src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, `server.js`), plus all six offline root lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scripts/check_aria_controls.mjs`, `scratch/verify_user_copy_hygiene.mjs`)
+- **Root JavaScript files (`*.{js,mjs,cjs}`, excluding sub-packages and `.agents/`)**: `node --check <file>` on each staged file, root ESLint (`npx --no -- eslint`) on staged files covered by `eslint.config.js` (`src/**/*.js`, `server/**/*.js`, `shared/**/*.js`, `server.js`, `redirect/**/*.js`, `scripts/**/*.{js,mjs}`, `.github/scripts/**/*.{js,mjs}`), plus all six offline root lint scripts (`scripts/check_silent_catches.mjs`, `scripts/check_reduced_motion.mjs`, `scripts/check_tailwind_sources.mjs`, `scripts/check_file_inputs.mjs`, `scripts/check_aria_controls.mjs`, `scratch/verify_user_copy_hygiene.mjs`)
 - **Root CSS files (`src/styles/**/*.css`)**: `node scripts/check_tailwind_sources.mjs`
 - **Root HTML files (`index.html`, `voice-lab.html`)**: `node scripts/check_file_inputs.mjs`
 - **GitHub Actions workflows and composite actions (`.github/workflows/*.{yml,yaml}`, `.github/actions/**/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
 - **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing). For staged files under `little-heroes-agy-service/`, also runs `ruff check`, `ruff format --check`, and `mypy` using `little-heroes-agy-service/pyproject.toml` when those binaries are on `PATH`; if either tool is missing locally, the hook prints a warning with `python -m pip install -r little-heroes-agy-service/requirements-dev.txt` while still enforcing `py_compile`.
+- **Shell scripts (`*.sh`, excluding `.agents/`)**: `bash -n <file>` on each staged file (verifies `bash` is on `PATH` and fails closed if missing), plus `shellcheck --severity=style` when `shellcheck` is on `PATH`; if `shellcheck` is missing locally, the hook prints a warning with the ShellCheck `0.12.0` install instructions below (`npm run lint:shell`) while still enforcing `bash -n`.
 - **`functions/**/*.{js,mjs,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions/src/`
 - **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions-ledger/src/`
 - **`cloudflare-worker/**/*`**: runs Worker ESLint (`npm run lint:worker`), the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`), and `node scripts/check_silent_catches.mjs`
 
-If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, stage Python files without `python3` on `PATH`, or stage shell scripts without `bash` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`), Python 3.12, or Bash first.
 
-To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
+To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `bash -n <file>`, `npm run lint:shell`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
@@ -36,7 +37,7 @@ The pre-commit hook intentionally stays fast by running only staged lint/syntax/
 
 All root and Cloudflare Worker linting is configured in the shared ESLint flat config at `eslint.config.js` and fails with a non-zero exit code on any static error.
 
-- **Root app (`src/`, `server/`, `shared/`, `server.js`)** — matches `.github/workflows/ci.yml`:
+- **Root app (`src/`, `server/`, `shared/`, `server.js`, `redirect/`, `scripts/`, `.github/scripts/`)** — matches `.github/workflows/ci.yml`:
   ```bash
   npm run lint
   ```
@@ -56,18 +57,20 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-All pull requests targeting `main` run `.github/workflows/ci.yml` without branch-name exclusions (no job skips on `github.head_ref`, and `test` uses `if: always()`), executing `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `ledger-emulator`, and `agy-service` in parallel and aggregating all of them (including path-filtered `worker` and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
+All pull requests targeting `main` run `.github/workflows/ci.yml` without branch-name exclusions (no job skips on `github.head_ref`, and `test` uses `if: always()`), executing `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `terraform-monitoring`, `ledger-emulator`, and `agy-service` in parallel and aggregating all of them (including path-filtered `worker`, `terraform-monitoring`, and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
-### 0. Workflow Lint (`workflow-lint`)
+### 0. Workflow & Shell Lint (`workflow-lint`)
 ```bash
 npm run lint:workflows
+npm run lint:shell
 node scratch/verify_bot_pr_app_token.mjs
 node scratch/verify_ci_path_filters.mjs
 npm test
 ```
-Runs `node scripts/verify-workflow-action-pins.mjs` (scanning both `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}`) and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- `npm run lint:workflows` runs `node scripts/verify-workflow-action-pins.mjs` (scanning both `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}`) and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- `npm run lint:shell` runs `bash -n` and `shellcheck --severity=style` across all tracked `*.sh` files outside `.agents/`, matching the shell-script lint step in `workflow-lint` (which triggers on `.github/*`, `scripts/verify-workflow-action-pins.mjs`, and `*.sh` changes).
 - CI uses actionlint `1.7.12` and shellcheck `0.12.0`, downloaded from their GitHub releases and checked against the SHA-256s pinned in the `workflow-lint` job (`ACTIONLINT_*` / `SHELLCHECK_*` env). Use the same versions locally so results match:
   - Prebuilt binary: download `v1.7.12` from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) and check it against that release's `actionlint_1.7.12_checksums.txt`; shellcheck `v0.12.0` from [koalaman/shellcheck releases](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
   - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
@@ -97,8 +100,8 @@ npm ci
 npm run lint
 npm run build
 ```
-`npm run lint` runs `eslint src server shared server.js` followed by six offline static guardrail scripts:
-- `node scripts/check_silent_catches.mjs`: fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
+`npm run lint` runs `eslint src server shared server.js redirect scripts .github/scripts` followed by six offline static guardrail scripts:
+- `node scripts/check_silent_catches.mjs`: fails on empty `catch` blocks (comment-only included), `.catch(() => {})`, and `ignoreExpectedError(...)` calls without a specific string-literal reason across `src/`, `server/`, `server.js`, `redirect/`, `cloudflare-worker/`, `functions-ledger/src/`, and `functions/src/`. Report real failures with `reportError(err, { service, op })` (client), `logger.warn(...)` (server), or `logEvent('warn', ...)` (worker), and mark benign expected fallbacks with `ignoreExpectedError('why this failure is expected', err)`.
 - `node scripts/check_reduced_motion.mjs`: flags direct `canvas-confetti` imports outside `src/utils/safeConfetti.js` and `src/utils/itemConfetti.js`, `window.confetti` / `globalThis.confetti` usage, and hardcoded `behavior: 'smooth'` scroll options under `src/`.
 - `node scripts/check_tailwind_sources.mjs`: verifies strict Tailwind v4 `source(none)` stylesheets under `src/styles/` declare `@source` directives for every transitively imported UI module.
 - `node scripts/check_file_inputs.mjs`: checks `src/`, `index.html`, and `voice-lab.html` for hidden `<input type="file">` elements missing a `data-file-trigger-for` button and prohibited `<label aria-label=...>` attributes.
@@ -109,11 +112,13 @@ npm run build
 ```bash
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
-Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally.
+Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally. Pull requests editing `firestore.rules` also trigger `functions` (so `functions/test/petCompanion.test.mjs` verifies rule expectations) in addition to `ledger-emulator`.
 
 `npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+Pull requests editing `functions-ledger/`, `shared/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `scripts/ledger/`, Admin SDK readers (`server/householdReader.js`, `server/adminFirestore.js`), client ledger services (`src/services/walletService.js`, `src/services/ledgerClient.js`, `src/services/domainSyncService.js`, `src/state/store.js`), `src/data/worldMapData.js`, `scratch/setup_mock_env.js`, or any module transitively imported by the emulator test suite trigger `ledger-emulator` in `.github/workflows/ci.yml` (enforced by `scratch/verify_ci_path_filters.mjs`) and require running the local emulator suite below before pushing.
+
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger` (pull requests editing `functions-ledger/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally):
 ```bash
 (cd functions-ledger && npm ci && npm run lint && npm run build && npm test)
@@ -241,6 +246,13 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Post-Deploy Live Checks (strict)
 
 - After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
+- `.github/workflows/verify-apphosting.yml` triggers only on pushes to `main` and `workflow_dispatch` (never on pull requests or global `check_run` events), and is dispatched explicitly on `main` by `.github/workflows/nightly-security-fix.yml` after `GITHUB_TOKEN` merges (which do not fire `push` events). It keeps workflow-level read-only permissions (`contents: read`, `checks: read`) and `concurrency.group: verify-apphosting` (`cancel-in-progress: true`), polls `repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100` for `app.slug == "firebase-app-hosting"` until `completed success` (failing on non-success conclusions or timeout), then probes `/api/health/live` for HTTP 200 `OK`, runs `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs`, and alerts via `./.github/actions/notify-ntfy` on failure.
+- Local workflow verification commands (also run in CI):
+  ```bash
+  npm run lint:workflows
+  node scratch/verify_workflow_permissions.mjs
+  node scratch/verify_cicd_alerts_and_verify_jobs.mjs
+  ```
 - `PARITY_LIVE_HOSTS` picks the hosts each workflow answers for (`pages,app-hosting` and `classic,rex,app-hosting`; ids: `app-hosting`, `rex`, `pages`, `classic`). Every failure (HTTP error, wrong content, timeout, no route) is retried with backoff until `PARITY_LIVE_DEADLINE_SECONDS` (300), which must fit inside the job's `timeout-minutes` with the initial `sleep`.
 - The checks compare content (redirect target, title, bundle), not which commit is live, so App Hosting rollout lag or a newer push being live never fails them.
 - Local check against the live sites (read-only GETs): `PARITY_LIVE=1 PARITY_LIVE_HOSTS=pages,app-hosting node scratch/verify_multi_host_parity.mjs`. Without `PARITY_LIVE=1` (as in `npm test`) only the offline workflow checks run.

@@ -2,9 +2,10 @@
 // Ensures edits to root lint/budget configuration files (eslint.config.js and
 // bundle-budgets.json) always trigger root CI checks and that eslint.config.js
 // triggers Cloudflare Worker lint checks in deploy-worker.yml.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { FIRESTORE_EMULATOR_SCRIPTS } from '../scripts/run-firestore-emulator-tests.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readWorkflow = (name) =>
@@ -24,14 +25,104 @@ const shellGlobToRegExp = (pattern) => {
 };
 
 const extractScopeCasePatterns = (ciWorkflow, scopeVar) => {
-  const match = ciWorkflow.match(
-    new RegExp(`case "\\$\\{file\\}" in\\n\\s+([^\\n]+)\\)\\n\\s+${scopeVar}=true\\n\\s+;;\\n\\s+esac`)
+  const caseBlockRe = /case "\$\{file\}" in\n([\s\S]*?)\n\s+esac/g;
+  const targetRe = new RegExp(`\\)\\n\\s+${scopeVar}=true\\n\\s+;;`);
+  for (const match of ciWorkflow.matchAll(caseBlockRe)) {
+    const body = match[1];
+    const targetMatch = body.match(targetRe);
+    if (!targetMatch) continue;
+    const rawPatterns = body.slice(0, targetMatch.index);
+    return rawPatterns
+      .replace(/\\\n/g, '')
+      .split('|')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+// Strip JS line and block comments without corrupting string/template literals.
+const stripJsComments = (source) =>
+  source.replace(
+    /(["'`])(?:\\.|(?!\1)[^\\])*\1|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (match, quote) => (quote ? match : '')
   );
-  if (!match) return [];
-  return match[1]
-    .split('|')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+
+const resolveLocalImport = (fromAbsPath, specifier) => {
+  const basePath = specifier.startsWith('/')
+    ? path.join(root, specifier.slice(1))
+    : path.resolve(path.dirname(fromAbsPath), specifier);
+  const candidates = [
+    basePath,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.ts`,
+    `${basePath}.json`,
+    path.join(basePath, 'index.js'),
+    path.join(basePath, 'index.mjs'),
+    path.join(basePath, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      return path.relative(root, candidate).replace(/\\/g, '/');
+    }
+  }
+  return null;
+};
+
+const traceLocalImports = (entryScripts) => {
+  const importersByFile = new Map();
+  const unresolved = [];
+  const nonLiteralDynamicImports = [];
+  const queue = [];
+
+  for (const script of entryScripts) {
+    const normalized = script.replace(/\\/g, '/');
+    if (!importersByFile.has(normalized)) {
+      importersByFile.set(normalized, new Set(['<entrypoint>']));
+      queue.push(normalized);
+    }
+  }
+
+  const staticImportRe =
+    /(?:import|export)\s+(?:[^"'`;]*?\s+from\s+)?["']([^"']+)["']|(?<!\.)\bimport\s*\(\s*["']([^"']+)["']\s*\)|\brequire\s*\(\s*["']([^"']+)["']\s*\)/g;
+  const dynamicImportRe = /(?<!\.)\bimport\s*\(([^)]+)\)/g;
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const absPath = path.join(root, current);
+    if (!existsSync(absPath)) {
+      unresolved.push({ from: '<entrypoint>', specifier: current });
+      continue;
+    }
+    const stripped = stripJsComments(readFileSync(absPath, 'utf8'));
+
+    for (const match of stripped.matchAll(staticImportRe)) {
+      const specifier = match[1] || match[2] || match[3];
+      if (!specifier || (!specifier.startsWith('.') && !specifier.startsWith('/'))) continue;
+      const resolved = resolveLocalImport(absPath, specifier);
+      if (!resolved) {
+        unresolved.push({ from: current, specifier });
+        continue;
+      }
+      if (!importersByFile.has(resolved)) {
+        importersByFile.set(resolved, new Set([current]));
+        queue.push(resolved);
+      } else {
+        importersByFile.get(resolved).add(current);
+      }
+    }
+
+    for (const match of stripped.matchAll(dynamicImportRe)) {
+      const arg = match[1].trim();
+      if (!/^["'][^"']+["']$/.test(arg)) {
+        nonLiteralDynamicImports.push({ file: current, expr: match[0] });
+      }
+    }
+  }
+
+  return { importersByFile, unresolved, nonLiteralDynamicImports };
 };
 
 const extractJobBlock = (workflow, jobName) => {
@@ -130,6 +221,105 @@ const extractEventPaths = (workflow, eventName) => {
     }
   }
 
+  // firestore.rules is read by functions/test/petCompanion.test.mjs as well as the emulator suite.
+  check(
+    'ci.yml: functions=true matches "firestore.rules"',
+    scopeMatchers.functions('firestore.rules')
+  );
+  check(
+    'ci.yml: ledger_emulator=true matches "firestore.rules"',
+    scopeMatchers.ledger_emulator('firestore.rules')
+  );
+
+  // Explicit ledger_emulator coverage for scripts/ledger/*, Admin SDK readers, client ledger
+  // services, store, worldMapData, and mock env helper.
+  const expectedLedgerEmulatorFiles = [
+    'scripts/ledger/backfill.mjs',
+    'scripts/ledger/cleanup_snapshot.mjs',
+    'scripts/ledger/copy_household.mjs',
+    'scripts/ledger/householdLists.mjs',
+    'scripts/ledger/restore_from_snapshot.mjs',
+    'scripts/ledger/rollback.mjs',
+    'scripts/ledger/seed_ledger.mjs',
+    'scripts/ledger/split_domains.mjs',
+    'scripts/ledger/strip_legacy_fields.mjs',
+    'server/householdReader.js',
+    'server/adminFirestore.js',
+    'src/services/walletService.js',
+    'src/services/ledgerClient.js',
+    'src/services/domainSyncService.js',
+    'src/state/store.js',
+    'src/data/worldMapData.js',
+    'scratch/setup_mock_env.js',
+  ];
+  for (const filePath of expectedLedgerEmulatorFiles) {
+    check(
+      `ci.yml: ledger_emulator=true matches "${filePath}"`,
+      scopeMatchers.ledger_emulator(filePath)
+    );
+  }
+
+  // Unrelated PRs touching only docs, UI views, unrelated services/server files, or other
+  // sub-packages must continue to skip ledger_emulator.
+  const unexpectedLedgerEmulatorFiles = [
+    'README.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'docs/architecture.md',
+    'src/views/HomeView.js',
+    'src/views/ShopView.js',
+    'src/styles/main.css',
+    'src/components/Header.js',
+    'src/services/weatherService.js',
+    'server/weatherService.js',
+    'cloudflare-worker/worker.js',
+    'little-heroes-agy-service/main.py',
+    'functions/src/index.ts',
+  ];
+  for (const filePath of unexpectedLedgerEmulatorFiles) {
+    check(
+      `ci.yml: ledger_emulator=true skips unrelated "${filePath}"`,
+      !scopeMatchers.ledger_emulator(filePath)
+    );
+  }
+
+  // Automated import-coverage check: trace direct and transitive local imports of all 17
+  // emulator test scripts and fail if any resolved file is missing from ledger_emulator.
+  const emulatorEntryScripts = [
+    ...FIRESTORE_EMULATOR_SCRIPTS,
+    'scratch/verify_storage_rules_emulator.mjs',
+  ];
+  const { importersByFile, unresolved, nonLiteralDynamicImports } =
+    traceLocalImports(emulatorEntryScripts);
+
+  check(
+    `ci.yml: traced ${importersByFile.size} local files across ${emulatorEntryScripts.length} emulator test scripts with zero unresolved imports`,
+    unresolved.length === 0
+  );
+  for (const item of unresolved) {
+    console.error(`  Unresolved local import in ${item.from}: ${item.specifier}`);
+  }
+
+  for (const item of nonLiteralDynamicImports) {
+    console.warn(
+      `WARN non-literal dynamic import in ${item.file} (${item.expr}) — ensure any dynamically loaded local modules are explicitly listed in ci.yml ledger_emulator`
+    );
+  }
+
+  const uncoveredImports = [...importersByFile.keys()]
+    .filter((filePath) => !scopeMatchers.ledger_emulator(filePath))
+    .sort();
+  check(
+    `ci.yml: ledger_emulator=true covers all ${importersByFile.size} direct and transitive local imports of the ${emulatorEntryScripts.length} emulator tests`,
+    uncoveredImports.length === 0
+  );
+  for (const missingPath of uncoveredImports) {
+    const importers = [...importersByFile.get(missingPath)].sort().join(', ');
+    console.error(
+      `  Missing from ci.yml ledger_emulator filter: ${missingPath} (imported by: ${importers})`
+    );
+  }
+
   check(
     'ci.yml: root-tests is gated on needs.changes.outputs.root == \'true\'',
     /root-tests:\n\s+needs: changes\n\s+if: [^\n]*needs\.changes\.outputs\.root == 'true'/.test(ci)
@@ -202,6 +392,132 @@ const extractEventPaths = (workflow, eventName) => {
     /\n\s+- worker\n/.test(testJob) &&
       testJob.includes('WORKER_RESULT: ${{ needs.worker.result }}') &&
       testJob.includes('check_result "worker" "${WORKER_RESULT}"')
+  );
+
+  // Terraform monitoring scope path filter, job definition, and required test aggregator wiring
+  const terraformMonitoringJob = extractJobBlock(ci, 'terraform-monitoring');
+
+  check(
+    'ci.yml: changes job exposes terraform_monitoring output',
+    /outputs:[\s\S]*?\n\s+terraform_monitoring:\s*\$\{\{\s*steps\.filter\.outputs\.terraform_monitoring\s*\}\}/.test(
+      changesJob
+    )
+  );
+  check(
+    'ci.yml: changes job full-suite triggers enable all 7 scopes including terraform_monitoring',
+    (changesJob.match(/emit_outputs true true true true true true true\b/g) || []).length === 4
+  );
+
+  const tfMonitoringPatterns = extractScopeCasePatterns(ci, 'terraform_monitoring');
+  const tfMonitoringRegexes = tfMonitoringPatterns.map(shellGlobToRegExp);
+  const matchesTfMonitoring = (filePath) => tfMonitoringRegexes.some((re) => re.test(filePath));
+
+  check(
+    'ci.yml: extracted terraform_monitoring=true case patterns from changes job',
+    tfMonitoringPatterns.length > 0
+  );
+
+  const expectedTfMonitoringFiles = [
+    'infra/monitoring/slo.tf',
+    'infra/monitoring/uptime.tf',
+    'infra/monitoring/tests/monitoring_plan.tftest.hcl',
+  ];
+  for (const filePath of expectedTfMonitoringFiles) {
+    check(
+      `ci.yml: terraform_monitoring=true case matches "${filePath}"`,
+      matchesTfMonitoring(filePath)
+    );
+  }
+
+  const unexpectedTfMonitoringFiles = [
+    'src/app.js',
+    'functions/src/index.ts',
+    'AGENTS.md',
+  ];
+  for (const filePath of unexpectedTfMonitoringFiles) {
+    check(
+      `ci.yml: terraform_monitoring=true case skips unrelated "${filePath}"`,
+      !matchesTfMonitoring(filePath)
+    );
+  }
+
+  check(
+    'ci.yml: terraform-monitoring job is gated on needs.changes.outputs.terraform_monitoring == \'true\'',
+    /terraform-monitoring:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.terraform_monitoring == 'true'/.test(
+      ci
+    )
+  );
+  check(
+    'ci.yml: terraform-monitoring job installs pinned Terraform 1.11.4 with SHA-256 verification and runs offline checks without GCP credentials',
+    terraformMonitoringJob.includes('TERRAFORM_VERSION: 1.11.4') &&
+      terraformMonitoringJob.includes('sha256sum -c -') &&
+      terraformMonitoringJob.includes('working-directory: infra/monitoring') &&
+      terraformMonitoringJob.includes('terraform fmt -check -recursive') &&
+      terraformMonitoringJob.includes('terraform init -backend=false -input=false') &&
+      terraformMonitoringJob.includes('terraform validate') &&
+      terraformMonitoringJob.includes('terraform test') &&
+      !terraformMonitoringJob.includes('GOOGLE_APPLICATION_CREDENTIALS') &&
+      !terraformMonitoringJob.includes('FIREBASE_SERVICE_ACCOUNT') &&
+      !terraformMonitoringJob.includes('secrets.')
+  );
+  check(
+    'ci.yml: test aggregator depends on terraform-monitoring and validates TERRAFORM_MONITORING_RESULT',
+    /\n\s+- terraform-monitoring\n/.test(testJob) &&
+      testJob.includes('TERRAFORM_MONITORING_RESULT: ${{ needs.terraform-monitoring.result }}') &&
+      testJob.includes('check_result "terraform-monitoring" "${TERRAFORM_MONITORING_RESULT}"')
+  );
+  check(
+    'ci.yml: redundant standalone .github/workflows/terraform-monitoring.yml workflow is removed',
+    !existsSync(path.join(root, '.github/workflows/terraform-monitoring.yml'))
+  );
+
+  // Workflows scope path filter, workflow-lint shell script step, and required test aggregator wiring
+  const workflowLintJob = extractJobBlock(ci, 'workflow-lint');
+  const workflowPatterns = extractScopeCasePatterns(ci, 'workflows');
+  const workflowRegexes = workflowPatterns.map(shellGlobToRegExp);
+  const matchesWorkflows = (filePath) => workflowRegexes.some((re) => re.test(filePath));
+
+  check('ci.yml: extracted workflows=true case patterns from changes job', workflowPatterns.length > 0);
+
+  const expectedWorkflowFiles = [
+    '.github/workflows/ci.yml',
+    '.github/actions/notify-ntfy/action.yml',
+    'scripts/verify-workflow-action-pins.mjs',
+    'scripts/pi/update-little-heroes.sh',
+    'scripts/apply-main-merge-queue-ruleset.sh',
+    'scripts/pi/screens/run-screens.sh',
+    'scripts/pi/setup-netguard.sh',
+  ];
+  for (const filePath of expectedWorkflowFiles) {
+    check(`ci.yml: workflows=true case matches "${filePath}"`, matchesWorkflows(filePath));
+  }
+
+  const unexpectedWorkflowFiles = [
+    'src/app.js',
+    'functions/src/index.ts',
+    'AGENTS.md',
+  ];
+  for (const filePath of unexpectedWorkflowFiles) {
+    check(`ci.yml: workflows=true case skips unrelated "${filePath}"`, !matchesWorkflows(filePath));
+  }
+
+  check(
+    'ci.yml: workflow-lint job is gated on needs.changes.outputs.workflows == \'true\'',
+    /workflow-lint:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.workflows == 'true'/.test(ci)
+  );
+  check(
+    'ci.yml: workflow-lint enumerates tracked *.sh files outside .agents/ and runs bash -n and shellcheck',
+    workflowLintJob.includes('git ls-files') &&
+      workflowLintJob.includes("'*.sh'") &&
+      workflowLintJob.includes("':(exclude).agents/'") &&
+      workflowLintJob.includes('bash -n') &&
+      workflowLintJob.includes('shellcheck --severity=style')
+  );
+  check(
+    'ci.yml: test aggregator depends on workflow-lint and validates WORKFLOW_LINT_RESULT',
+    /\n\s+- workflow-lint\n/.test(testJob) &&
+      testJob.includes('WORKFLOW_LINT_RESULT: ${{ needs.workflow-lint.result }}') &&
+      testJob.includes('check_result "workflow-lint" "${WORKFLOW_LINT_RESULT}"')
   );
 }
 
