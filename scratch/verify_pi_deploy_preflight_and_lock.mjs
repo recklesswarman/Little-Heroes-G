@@ -76,26 +76,194 @@ function runCmd(cmd, args, opts = {}) {
 
 console.log('Checking Pi deploy preflight, watchdog, downstream handling, and update lock...');
 
-await test('deploy-pi.yml coalesces queued runs with cancel-in-progress: false and gates self-hosted jobs behind hosted preflight', async () => {
+await test('deploy-pi.yml coalesces queued runs with cancel-in-progress: false, gates self-hosted jobs behind hosted preflight, and runs parallel queue-guard', async () => {
   const wf = read('.github/workflows/deploy-pi.yml');
   assert.match(wf, /concurrency:\n\s+group: deploy-pi\n\s+cancel-in-progress: false/);
   assert.match(wf, /preflight:\n[\s\S]*?runs-on: ubuntu-latest[\s\S]*?timeout-minutes: 5/);
   assert.match(wf, /secrets\.PI_RUNNER_STATUS_TOKEN/);
   assert.match(wf, /actions\/runners\?per_page=100/);
+  assert.match(wf, /Notify missing PI_RUNNER_STATUS_TOKEN via ntfy/);
+  assert.match(wf, /queue-guard:\n\s+needs: preflight\n\s+if: github\.repository == 'recklesswarman\/Little-Heroes-G' && needs\.preflight\.outputs\.runner_online == 'true' && github\.ref == 'refs\/heads\/main'\n\s+runs-on: ubuntu-latest\n\s+timeout-minutes: 25/);
+  assert.match(wf, /queue-guard:[\s\S]*?permissions:\n\s+actions: write\n\s+issues: write\n\s+contents: read/);
+  assert.match(wf, /queue-guard:[\s\S]*?STALE_THRESHOLD_SECONDS:\s*"1200"/);
+  assert.match(wf, /queue-guard:[\s\S]*?POLL_INTERVAL_SECONDS:\s*"30"/);
+  assert.match(wf, /queue-guard:[\s\S]*?\.\/\.github\/actions\/notify-ntfy/);
+  assert.match(wf, /queue-guard:[\s\S]*?actions\/runs\/\$\{RUN_ID\}\/cancel/);
   assert.match(wf, /deploy:\n\s+needs: preflight\n\s+if: github\.repository == 'recklesswarman\/Little-Heroes-G' && needs\.preflight\.outputs\.runner_online == 'true'/);
   assert.match(wf, /screens:\n\s+needs: deploy/);
   assert.doesNotMatch(wf, /pull_request/, 'deploy-pi.yml must never trigger on pull requests');
 });
 
-await test('deploy-pi-watchdog.yml cancels stale queued deploy-pi.yml runs (>20m) and deduplicates alerts', async () => {
+await test('deploy-pi-watchdog.yml triggers on workflow_run and schedule, cancels stale queued runs (>20m), and deduplicates alerts', async () => {
   const wf = read('.github/workflows/deploy-pi-watchdog.yml');
-  assert.match(wf, /schedule:\n\s+- cron:/);
+  assert.match(wf, /workflow_run:\n\s+workflows:\s*\["Deploy to family Pi"\]\n\s+types:\s*\[requested,\s*completed\]/);
+  assert.match(wf, /schedule:\n\s+- cron:\s*"\*\/15 \* \* \* \*"/);
   assert.match(wf, /runs-on: ubuntu-latest/);
   assert.match(wf, /STALE_THRESHOLD_SECONDS:\s*"1200"/);
   assert.match(wf, /actions\/workflows\/deploy-pi\.yml\/runs\?status=queued/);
   assert.match(wf, /actions\/runs\/\$\{run_id\}\/cancel/);
   assert.match(wf, /gh issue list --state open --label "\$ALERT_LABEL"/);
   assert.match(wf, /gh issue create/);
+});
+
+function extractStepScript(wf, stepId) {
+  const re = new RegExp(`id: ${stepId}\\n[\\s\\S]*?\\n( +)run: \\|\\n((?:\\1  .*\\n?|\\s*\\n)+)`);
+  const match = wf.match(re);
+  assert.ok(match, `expected to find run: | block for step id "${stepId}"`);
+  const indent = `${match[1]}  `;
+  return match[2]
+    .split('\n')
+    .map((line) => (line.startsWith(indent) ? line.slice(indent.length) : line))
+    .join('\n');
+}
+
+await test('queue-guard exits 0 immediately when deploy is in_progress, and opens or reuses one pi-deploy-watchdog issue when stalled', async () => {
+  const wf = read('.github/workflows/deploy-pi.yml');
+  const script = extractStepScript(wf, 'watch_deploy');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-queue-guard-test-'));
+  try {
+    const fakeBin = path.join(tmp, 'bin');
+    const scriptFile = path.join(tmp, 'watch_deploy.sh');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(scriptFile, script, { mode: 0o755 });
+
+    const runScenario = async ({ deployStatus, createdAt, existingIssue }) => {
+      const ghLog = path.join(tmp, `gh-${deployStatus}-${existingIssue ? 'dup' : 'new'}.log`);
+      const outFile = path.join(tmp, `out-${deployStatus}-${existingIssue ? 'dup' : 'new'}`);
+      const summaryFile = path.join(tmp, `summary-${deployStatus}-${existingIssue ? 'dup' : 'new'}`);
+      fs.writeFileSync(outFile, '');
+      fs.writeFileSync(summaryFile, '');
+
+      writeExecutable(path.join(fakeBin, 'gh'), `#!/usr/bin/env bash
+echo "$*" >> "${ghLog}"
+if [ "$1" = "api" ]; then
+  printf '{"jobs":[{"name":"deploy","status":"%s","created_at":"%s"}]}\n' "${deployStatus}" "${createdAt}"
+  exit 0
+fi
+if [ "$1" = "issue" ] && [ "$2" = "list" ]; then
+  ${existingIssue ? `echo '{"number":730,"url":"https://github.com/recklesswarman/Little-Heroes-G/issues/730"}'` : 'true'}
+  exit 0
+fi
+exit 0
+`);
+
+      const res = await runCmd('bash', [scriptFile], {
+        env: {
+          ...process.env,
+          PATH: `${fakeBin}:${process.env.PATH}`,
+          GH_TOKEN: 'test-token',
+          GH_REPO: 'recklesswarman/Little-Heroes-G',
+          RUN_ID: '51371191009',
+          DEPLOY_SHA: '250603f411111111111111111111111111111111',
+          RUN_URL: 'https://github.com/recklesswarman/Little-Heroes-G/actions/runs/51371191009',
+          STALE_THRESHOLD_SECONDS: '1200',
+          POLL_INTERVAL_SECONDS: '0',
+          ALERT_LABEL: 'pi-deploy-watchdog',
+          GITHUB_OUTPUT: outFile,
+          GITHUB_STEP_SUMMARY: summaryFile,
+        },
+      });
+      return {
+        res,
+        ghCalls: fs.existsSync(ghLog) ? fs.readFileSync(ghLog, 'utf8') : '',
+        outputs: fs.readFileSync(outFile, 'utf8'),
+        summary: fs.readFileSync(summaryFile, 'utf8'),
+      };
+    };
+
+    const nowIso = new Date().toISOString();
+    const staleIso = new Date(Date.now() - 1260 * 1000).toISOString();
+
+    // 1. Healthy deploy already in_progress -> exits 0 cleanly without issue creation.
+    const healthy = await runScenario({ deployStatus: 'in_progress', createdAt: nowIso, existingIssue: false });
+    assert.equal(healthy.res.status, 0, `healthy deploy must exit 0 (stderr: ${healthy.res.stderr})`);
+    assert.match(healthy.outputs, /stalled=false/);
+    assert.doesNotMatch(healthy.ghCalls, /issue create/);
+
+    // 2. Stalled deploy (>20m) with no existing issue -> sets stalled=true, creates label + issue, writes summary.
+    const stalledNew = await runScenario({ deployStatus: 'queued', createdAt: staleIso, existingIssue: false });
+    assert.equal(stalledNew.res.status, 0, `stalled deploy must exit 0 so notify/cancel steps run (stderr: ${stalledNew.res.stderr})`);
+    assert.match(stalledNew.outputs, /stalled=true/);
+    assert.match(stalledNew.ghCalls, /label create pi-deploy-watchdog/);
+    assert.match(stalledNew.ghCalls, /issue create --title/);
+    assert.match(stalledNew.summary, /Pi Deploy Queue Guard: Stalled Run Cancelled/);
+
+    // 3. Stalled deploy (>20m) with existing open issue -> reuses existing issue (deduplicated).
+    const stalledDup = await runScenario({ deployStatus: 'queued', createdAt: staleIso, existingIssue: true });
+    assert.equal(stalledDup.res.status, 0);
+    assert.match(stalledDup.outputs, /stalled=true/);
+    assert.doesNotMatch(stalledDup.ghCalls, /issue create/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+await test('preflight writes remediation summary and deduplicates ops warning when PI_RUNNER_STATUS_TOKEN is unset', async () => {
+  const wf = read('.github/workflows/deploy-pi.yml');
+  const script = extractStepScript(wf, 'check_runner');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'lh-preflight-test-'));
+  try {
+    const fakeBin = path.join(tmp, 'bin');
+    const scriptFile = path.join(tmp, 'check_runner.sh');
+    fs.mkdirSync(fakeBin, { recursive: true });
+    fs.writeFileSync(scriptFile, script, { mode: 0o755 });
+
+    const runPreflight = async ({ priorAlertWithin24h }) => {
+      const outFile = path.join(tmp, `out-${priorAlertWithin24h ? 'dup' : 'first'}`);
+      const summaryFile = path.join(tmp, `summary-${priorAlertWithin24h ? 'dup' : 'first'}`);
+      fs.writeFileSync(outFile, '');
+      fs.writeFileSync(summaryFile, '');
+      const recentIso = new Date(Date.now() - 3600 * 1000).toISOString();
+
+      writeExecutable(path.join(fakeBin, 'gh'), `#!/usr/bin/env bash
+if [[ "$*" == *"workflows/deploy-pi.yml/runs"* ]]; then
+  printf '999001\t%s\n' "${recentIso}"
+  exit 0
+fi
+if [[ "$*" == *"runs/999001/jobs"* ]]; then
+  ${priorAlertWithin24h
+    ? `echo '{"jobs":[{"name":"preflight","steps":[{"name":"Notify missing PI_RUNNER_STATUS_TOKEN via ntfy","conclusion":"success"}]}]}'`
+    : `echo '{"jobs":[{"name":"preflight","steps":[{"name":"Check whether a [self-hosted, pi] runner is online","conclusion":"success"}]}]}'`}
+  exit 0
+fi
+exit 0
+`);
+
+      const res = await runCmd('bash', [scriptFile], {
+        env: {
+          ...process.env,
+          PATH: `${fakeBin}:${process.env.PATH}`,
+          RUNNER_STATUS_TOKEN: '',
+          GH_TOKEN: 'test-token',
+          GITHUB_REPOSITORY: 'recklesswarman/Little-Heroes-G',
+          RUN_ID: '999002',
+          MISSING_TOKEN_DEDUP_SECONDS: '86400',
+          GITHUB_OUTPUT: outFile,
+          GITHUB_STEP_SUMMARY: summaryFile,
+        },
+      });
+      return {
+        res,
+        outputs: fs.readFileSync(outFile, 'utf8'),
+        summary: fs.readFileSync(summaryFile, 'utf8'),
+      };
+    };
+
+    const first = await runPreflight({ priorAlertWithin24h: false });
+    assert.equal(first.res.status, 0, `preflight must exit 0 (stderr: ${first.res.stderr})`);
+    assert.match(first.outputs, /runner_online=true/);
+    assert.match(first.outputs, /runner_status=unconfigured/);
+    assert.match(first.outputs, /should_alert_missing_token=true/);
+    assert.match(first.summary, /PI_RUNNER_STATUS_TOKEN/);
+    assert.match(first.summary, /Administration/);
+
+    const dedup = await runPreflight({ priorAlertWithin24h: true });
+    assert.equal(dedup.res.status, 0);
+    assert.match(dedup.outputs, /should_alert_missing_token=false/);
+    assert.match(dedup.summary, /PI_RUNNER_STATUS_TOKEN/);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
 });
 
 await test('nightly-security-fix.yml treats offline/cancelled Pi deploys as degraded', async () => {
