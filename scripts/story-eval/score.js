@@ -223,7 +223,7 @@ export function parseJudge(text) {
     if (!(v >= 1 && v <= 5)) return null;
     out[k] = v;
   }
-  out.note = String(raw.note || '').replace(/[\u0000-\u001f<>]/g, ' ').slice(0, 240);
+  out.note = Array.from(String(raw.note || ''), (ch) => (ch.charCodeAt(0) <= 0x1f || ch === '<' || ch === '>' ? ' ' : ch)).join('').slice(0, 240);
   return out;
 }
 
