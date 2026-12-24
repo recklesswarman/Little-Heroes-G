@@ -167,6 +167,7 @@ await store.redeemRealLifeReward('screen_time_30');
 await store.grantStudioItemToHero({ id: 'stud_1' }, 'furniture', 'hero_a');
 await store.addHero({ id: 'hero_new', name: 'New Kid', coins: 10 });
 await store.deleteHero('hero_new');
+await ledgerClient.whenIdleForTest();
 
 // Verify ZERO direct local balance mutation happened on heroA
 assert.equal(heroA.coins, snapBefore.coins, 'hero.coins must not mutate locally in authoritative mode');
