@@ -32,7 +32,8 @@ const FORBIDDEN_SUBSYSTEM_SIGNATURES = [
   ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],
   ['src/services/ledgerShadow.js', /runInShadow|projectHeroFromServer/],
   ['src/services/streamLifecycleMonitor.js', /classifyWsCloseCode|WATCHED_CHURN_STREAMS/],
-  ['src/services/ledgerClient.js', /ledger_outbox_v1/]
+  ['src/services/ledgerClient.js', /ledger_outbox_v1/],
+  ['shared/petPersonas.js', /PET_PERSONA_CATALOG|You are Rex the T-Rex|volcanic sprint ridge/]
 ];
 
 let budgets;

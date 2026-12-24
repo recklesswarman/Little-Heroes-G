@@ -1,11 +1,11 @@
 {
   "ratchetPolicy": "Calibrated to current production build baselines (~5-7% headroom). Tighten these limits downward as bundle reductions land; never raise them without explicit justification.",
-  "justification": "Precache limits cover every boot asset in index.html (the shared startup chunk was not precached before, so offline cold starts depended on the runtime cache). Critical path measured 203.3 kB gzip on the combined build (224.0 kB on main). Sign-in closure tightened after the sign-in UI was decoupled from Firebase.",
+  "justification": "Precache limits cover every boot asset in index.html (the shared startup chunk was not precached before, so offline cold starts depended on the runtime cache). Critical path measured 193.9 kB gzip after extracting lazy companion greetings out of app-shared (down from 203.3 kB). Sign-in closure tightened after the sign-in UI was decoupled from Firebase.",
   "entryJsMaxBytes": 172000,
   "entryJsMaxGzipBytes": 48500,
   "maxChunkBytes": 1090000,
   "maxPrecacheFileBytes": 592000,
   "precacheTotalMaxBytes": 845000,
-  "criticalPathMaxGzipBytes": 218000,
+  "criticalPathMaxGzipBytes": 207000,
   "authModalClosureMaxGzipBytes": 32000
 }

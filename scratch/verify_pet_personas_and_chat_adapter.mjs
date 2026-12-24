@@ -7,10 +7,17 @@ import {
   CANONICAL_PET_IDS,
   PET_PERSONAS,
   PET_VOICE_MAP,
+  LEGACY_PET_ALIASES,
   resolvePetPersona,
   normalizePetId,
   resolvePetVoice
 } from '../shared/petPersonas.js';
+import {
+  BUILT_IN_PET_GREETINGS,
+  PET_KEY_TO_ID,
+  LEGACY_PET_GREETINGS,
+  resolveBuiltInPetGreeting
+} from '../shared/petGreetings.js';
 import * as functionsPetPersonas from '../functions/src/petPersonas.js';
 import { PET_PERSONAS as SERVER_PET_PERSONAS, PET_VOICE_MAP as SERVER_PET_VOICE_MAP } from '../server/geminiService.js';
 import { createRexAgentHandler } from '../server/rexAgentService.js';
@@ -91,6 +98,63 @@ await check('resolvePetPersona handles keys, legacy aliases, case-insensitivity,
   assert.strictEqual(resolvePetVoice('23'), 'Fenrir');
   assert.strictEqual(PET_VOICE_MAP.aqua_drake, 'Charon');
   assert.strictEqual(PET_PERSONAS['9'].name, 'Sparky the Dragon');
+});
+
+// 3b. Lightweight greeting map parity with shared/petPersonas.js
+await check('shared/petGreetings.js matches every built-in, key, and legacy greeting in shared/petPersonas.js', () => {
+  assert.deepStrictEqual(
+    Object.keys(BUILT_IN_PET_GREETINGS),
+    [...CANONICAL_PET_IDS],
+    'BUILT_IN_PET_GREETINGS keys must match CANONICAL_PET_IDS'
+  );
+
+  for (const pet of PET_PERSONA_CATALOG) {
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(pet.id),
+      pet.greeting,
+      `greeting parity for ID ${pet.id}`
+    );
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(Number(pet.id)),
+      pet.greeting,
+      `greeting parity for numeric ID ${pet.id}`
+    );
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(pet.key),
+      pet.greeting,
+      `greeting parity for key ${pet.key}`
+    );
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(pet.key.toUpperCase()),
+      pet.greeting,
+      `case-insensitive greeting parity for key ${pet.key}`
+    );
+  }
+
+  // Friendly shadow alias and legacy aliases
+  assert.strictEqual(PET_KEY_TO_ID.shadow, '22');
+  assert.strictEqual(resolveBuiltInPetGreeting('shadow'), resolvePetPersona('shadow').greeting);
+  for (const [alias, persona] of Object.entries(LEGACY_PET_ALIASES)) {
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(alias),
+      persona.greeting,
+      `greeting parity for legacy alias ${alias}`
+    );
+    assert.strictEqual(
+      resolveBuiltInPetGreeting(alias.toUpperCase()),
+      persona.greeting,
+      `case-insensitive greeting parity for legacy alias ${alias}`
+    );
+  }
+  assert.deepStrictEqual(
+    Object.keys(LEGACY_PET_GREETINGS).sort(),
+    ['aqua', 'aqua_drake', 'bella', 'pip']
+  );
+
+  // Unknown and empty inputs return null instead of falling back to Rex
+  for (const unknown of [null, undefined, '', '   ', 'unknown_pet_xyz', 'parent_pet_123', NaN, Infinity, {}]) {
+    assert.strictEqual(resolveBuiltInPetGreeting(unknown), null, `expected null for ${String(unknown)}`);
+  }
 });
 
 // 4. Express server rexAgentService resolves all 24 pets (no collapse to Rex)
