@@ -17,6 +17,7 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { attachTwoTapConfirm } from '../utils/twoTapConfirm.js';
 import {
   renderParentAuthPanel,
   attachParentAuthPanelListeners
@@ -465,12 +466,12 @@ export function renderHouseholdLinkModal() {
 
             ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Code Generator -->
             <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
                   ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
                   Pair New Device (15m Invite)
                 </span>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex flex-wrap items-center gap-2">
                   <button id="household-generate-invite-btn" type="button" class="touch-target-min bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
                     Generate Invite
                   </button>
@@ -942,7 +943,7 @@ export function attachHouseholdLinkModalListeners() {
 
   const revokeInvitesBtn = document.getElementById('household-revoke-invites-btn');
   if (revokeInvitesBtn) {
-    revokeInvitesBtn.addEventListener('click', async () => {
+    attachTwoTapConfirm(revokeInvitesBtn, async () => {
       const code = store.getState().household.syncCode;
       if (!code) return;
       revokeInvitesBtn.disabled = true;
@@ -966,6 +967,11 @@ export function attachHouseholdLinkModalListeners() {
       } finally {
         store.notify();
       }
+    }, {
+      armedLabel: 'Confirm revoke all invites',
+      armedTitle: 'Tap again to revoke all active invite codes',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Revoke all active household invites armed. Activate again to confirm, or press Cancel or Escape.'
     });
   }
 

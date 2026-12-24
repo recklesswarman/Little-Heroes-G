@@ -266,17 +266,19 @@ export function renderSecuritySection({
                                       const dateText = _formatPasskeyDate(pk.createdAt);
                                       const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
                                       return `
-                                        <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                          <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="passkey-row flex flex-wrap items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                          <div class="flex items-center gap-2.5 min-w-0 flex-1">
                                             ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
                                             <div class="min-w-0">
                                               <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
                                               <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                             </div>
                                           </div>
-                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                            Remove
-                                          </button>
+                                          <div class="flex flex-wrap items-center gap-2">
+                                            <button type="button" data-passkey-id="${escapeHtml(pk.id)}" aria-label="Remove passkey ${escapeHtml(pk.label || 'Parent Device')}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                              Remove
+                                            </button>
+                                          </div>
                                         </div>
                                       `;
                                     }).join('')
@@ -290,17 +292,19 @@ export function renderSecuritySection({
                                     const dateText = _formatPasskeyDate(pk.createdAt);
                                     const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
                                     return `
-                                      <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                        <div class="flex items-center gap-2.5 min-w-0">
+                                      <div class="passkey-row flex flex-wrap items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
                                           ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
                                           <div class="min-w-0">
                                             <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
                                             <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                           </div>
                                         </div>
-                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                          Remove
-                                        </button>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" aria-label="Remove passkey ${escapeHtml(pk.label || 'Parent Device')}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                            Remove
+                                          </button>
+                                        </div>
                                       </div>
                                     `;
                                   }).join('')
