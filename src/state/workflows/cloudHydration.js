@@ -12,6 +12,17 @@ import { mergeCustomPets, buildPetList } from '../customPets.js';
 import { getDigitalRewardsCatalog } from '../petFallbacks.js';
 import { DEFAULT_COMPANION_PHRASES } from '../../data/companionPhrasesData.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { createDefaultHero } from '../heroDefaults.js';
+import {
+  VALID_ADAPTIVE_DOMAINS,
+  normalizeTimestamp,
+  normalizeHeroProgress,
+  getHygieneBosses,
+  getFurnitureItems,
+  getPetGearCatalog,
+  normalizeStoryProfile,
+  normalizeStoryControls
+} from '../storeFallbacks.js';
 import {
   mergePictureBookLibrary,
   withStoredBookPrefs
@@ -24,6 +35,7 @@ import {
   mergeExpeditionHistory,
   mergeActiveExpeditions,
   mergeUnlockedArtifacts,
+  mergeRecentlyUnlocked,
   mergeDentalBattleHistory,
   mergeCleanseAlbum,
   mergeBrushStreakData,
@@ -31,63 +43,28 @@ import {
   mergeArcadeSessionHistory
 } from '../../utils/heroProfileMerge.js';
 
-const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
-const _VALID_ADAPTIVE_TIERS = ['easy', 'medium', 'hard'];
-const _VALID_ADAPTIVE_DOMAINS = ['math', 'reading', 'general'];
-const _normalizeAdaptiveTier = (tier) => (_VALID_ADAPTIVE_TIERS.includes(tier) ? tier : null);
-const _normalizeTimestamp = (val) => {
-  const n = Number(val);
-  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+const _parseLogTimestampMs = (raw) => {
+  if (!raw) return 0;
+  if (typeof raw === 'number') return raw;
+  if (typeof raw === 'string') return Date.parse(raw);
+  if (raw instanceof Date) return raw.getTime();
+  return new Date(raw).getTime();
 };
-const _fallbackNormalizeHeroProgress = (raw) => {
-  const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
-  const rawTierStamps = raw?.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
-  return {
-    autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
-    autoAdaptiveUpdatedAt: _normalizeTimestamp(raw?.autoAdaptiveUpdatedAt),
-    tiers: {
-      math: _normalizeAdaptiveTier(rawTiers.math),
-      reading: _normalizeAdaptiveTier(rawTiers.reading),
-      general: _normalizeAdaptiveTier(rawTiers.general)
-    },
-    tierStamps: {
-      math: _normalizeTimestamp(rawTierStamps.math),
-      reading: _normalizeTimestamp(rawTierStamps.reading),
-      general: _normalizeTimestamp(rawTierStamps.general)
-    },
-    tiersResetAt: _normalizeTimestamp(raw?.tiersResetAt),
-    skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
-    games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
-    labs: {
-      mathSims: raw?.labs?.mathSims && typeof raw.labs.mathSims === 'object' ? { ...raw.labs.mathSims } : {},
-      letters: raw?.labs?.letters && typeof raw.labs.letters === 'object' ? { ...raw.labs.letters } : {}
-    }
-  };
+const _sortLogsByTimestampDesc = (iterable, getRawTimestamp, limit = 300) => {
+  const entries = [];
+  for (const log of iterable) {
+    entries.push({ log, ts: _parseLogTimestampMs(getRawTimestamp(log)) });
+  }
+  entries.sort((a, b) => b.ts - a.ts);
+  const count = Math.min(entries.length, limit);
+  const result = new Array(count);
+  for (let i = 0; i < count; i++) {
+    result[i] = entries[i].log;
+  }
+  return result;
 };
-const normalizeHeroProgress = (raw) => {
-  const fn = _getAdaptiveMastery()?.normalizeHeroProgress;
-  return fn ? fn(raw) : _fallbackNormalizeHeroProgress(raw);
-};
-
-const _getHygieneBosses = () => getCatalog('hygieneBosses')?.HYGIENE_BOSSES || [];
-const _getFurnitureItems = () => getCatalog('heroHQ')?.FURNITURE_ITEMS || [];
-const _getPetGearCatalog = () => getCatalog('petGearStudio')?.PET_GEAR_CATALOG || {};
 const mergeMealPlans = (a, b) =>
   getCatalog('mealPlan')?.mergeMealPlans?.(a, b) || (b && typeof b === 'object' ? b : a);
-const normalizeStoryProfile = (raw) => {
-  const fn = getCatalog('storyControls')?.normalizeStoryProfile;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? { ageBand: raw.ageBand || '5-6', tone: raw.tone || 'calm', pronouns: raw.pronouns || 'they', petPronouns: raw.petPronouns || 'they' }
-    : { ageBand: '5-6', tone: 'calm', pronouns: 'they', petPronouns: 'they' };
-};
-const normalizeStoryControls = (raw) => {
-  const fn = getCatalog('storyControls')?.normalizeStoryControls;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? { avoidTopics: Array.isArray(raw.avoidTopics) ? raw.avoidTopics : [], researchEnabled: raw.researchEnabled !== false, parentIdeas: Array.isArray(raw.parentIdeas) ? raw.parentIdeas : [] }
-    : { avoidTopics: [], researchEnabled: true, parentIdeas: [] };
-};
 const mergeSafetyLogs = (a, b) => {
   const fn = getCatalog('storyControls')?.mergeSafetyLogs;
   return fn ? fn(a, b) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
@@ -125,7 +102,7 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
 
   const mergedTiers = { math: null, reading: null, general: null };
   const mergedTierStamps = { math: 0, reading: 0, general: 0 };
-  for (const domain of _VALID_ADAPTIVE_DOMAINS) {
+  for (const domain of VALID_ADAPTIVE_DOMAINS) {
     const lTier = local.tiers[domain];
     const rTier = remote.tiers[domain];
     const lStamp = local.tierStamps[domain];
@@ -195,8 +172,8 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
     } else if (!lRec && rRec) {
       mergedSkills[key] = { ...rRec };
     } else if (lRec && rRec) {
-      const lLp = _normalizeTimestamp(lRec.lp);
-      const rLp = _normalizeTimestamp(rRec.lp);
+      const lLp = normalizeTimestamp(lRec.lp);
+      const rLp = normalizeTimestamp(rRec.lp);
       const lA = Math.max(0, Math.trunc(Number(lRec.a) || 0));
       const rA = Math.max(0, Math.trunc(Number(rRec.a) || 0));
       const lM = Math.max(0, Math.round(Number(lRec.m) || 0));
@@ -288,8 +265,8 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
     } else if (lSim && rSim) {
       const lCount = Math.max(0, Math.trunc(Number(lSim.count) || 0));
       const rCount = Math.max(0, Math.trunc(Number(rSim.count) || 0));
-      const lLp = _normalizeTimestamp(lSim.lp);
-      const rLp = _normalizeTimestamp(rSim.lp);
+      const lLp = normalizeTimestamp(lSim.lp);
+      const rLp = normalizeTimestamp(rSim.lp);
       const count = Math.max(lCount, rCount);
       const lp = Math.max(lLp, rLp);
       mergedMathSims[simId] = { count, lp };
@@ -316,8 +293,8 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
       if ((typeof lVal === 'object' && lVal !== null) || (typeof rVal === 'object' && rVal !== null)) {
         const lCount = Math.max(0, Math.trunc(Number(typeof lVal === 'object' ? lVal.count : lVal) || 0));
         const rCount = Math.max(0, Math.trunc(Number(typeof rVal === 'object' ? rVal.count : rVal) || 0));
-        const lLp = _normalizeTimestamp(typeof lVal === 'object' ? lVal.lp : 0);
-        const rLp = _normalizeTimestamp(typeof rVal === 'object' ? rVal.lp : 0);
+        const lLp = normalizeTimestamp(typeof lVal === 'object' ? lVal.lp : 0);
+        const rLp = normalizeTimestamp(typeof rVal === 'object' ? rVal.lp : 0);
         const count = Math.max(lCount, rCount);
         const lp = Math.max(lLp, rLp);
         mergedLetters[letterKey] = { count, lp };
@@ -502,6 +479,8 @@ export function hydrateFromCloud(store, cloudData, deps) {
       'activeExpeditions',
       'expeditionHistory',
       'unlockedArtifacts',
+      'recentlyUnlocked',
+      'heroForge',
       'gameMasteryMap',
       'movementSessionHistory',
       // Custom pets are unioned by id further down (section 4), so another
@@ -857,6 +836,9 @@ export function hydrateFromCloud(store, cloudData, deps) {
         arcadeCoinsEarnedToday: cloudH.arcadeCoinsEarnedToday !== undefined ? Number(cloudH.arcadeCoinsEarnedToday) : (localH?.arcadeCoinsEarnedToday ?? 0),
         arcadeCoinsLastDate: cloudH.arcadeCoinsLastDate || localH?.arcadeCoinsLastDate || '',
         inventory: Array.from(new Set([...(localH?.inventory || []), ...(cloudH.inventory || [])])).filter(id => !deletedCustomItemIdsSet.has(id)),
+        ...(Array.isArray(localH?.recentlyUnlocked) || Array.isArray(cloudH.recentlyUnlocked)
+          ? { recentlyUnlocked: mergeRecentlyUnlocked(localH?.recentlyUnlocked, cloudH.recentlyUnlocked) }
+          : {}),
         dentalBadges: Array.from(new Set(['enamel_guardian', ...(localH?.dentalBadges || []), ...(cloudH.dentalBadges || [])])),
         unlockedTrophyIds: Array.from(new Set(['rookie_hero_crest', ...(localH?.unlockedTrophyIds || []), ...(cloudH.unlockedTrophyIds || [])])),
         colosseumBossesDefeated: Array.from(new Set([...(localH?.colosseumBossesDefeated || []), ...(cloudH.colosseumBossesDefeated || [])])),
@@ -868,7 +850,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
         brushStreakData: mergeBrushStreakData(localH?.brushStreakData, cloudH.brushStreakData, localH?.brushStreak, cloudH.brushStreak),
         weeklyChallenges: mergeWeeklyChallenges(localH?.weeklyChallenges, cloudH.weeklyChallenges),
         bossRotationQueue: (() => {
-          const validBossIds = new Set(_getHygieneBosses().map((b) => b.id));
+          const validBossIds = new Set(getHygieneBosses().map((b) => b.id));
           const rawQ = (Array.isArray(localH?.bossRotationQueue) && localH.bossRotationQueue.length > 0)
             ? localH.bossRotationQueue
             : (Array.isArray(cloudH.bossRotationQueue) ? cloudH.bossRotationQueue : []);
@@ -944,28 +926,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
     if (mergedHeroes.length === 0) {
       // Guarantee at least 1 hero
-      const freshHero = {
+      const freshHero = createDefaultHero({
         id: 'hero_' + Date.now(),
-        name: 'Little Hero',
-        role: 'Brave Adventurer',
         avatar: KID_AVATARS[0]?.url || defaultState.selectedHero.avatar,
-        level: 1,
-        points: 0,
-        coins: 0,
-        tokens: 0,
-        activePetId: null,
-        unlockedPetIds: [],
-        hasChosenStarterPet: false,
-        onboardingStage: 'first_quest',
         habitatSlots: 1,
-        streak: 1,
-        completionRate: 100,
-        gameDifficulty: 'medium',
-        equippedProfileTheme: 'theme_dragon_emerald',
-        unlockedThemes: ['theme_dragon_emerald'],
-        equippedGear: {},
-        inventory: []
-      };
+        equippedWeapon: null,
+        equippedPetGear: null,
+        inventory: [],
+        consumables: {}
+      });
       mergedHeroes.push(freshHero);
     }
 
@@ -981,7 +950,10 @@ export function hydrateFromCloud(store, cloudData, deps) {
       const existingHeroQuests = store.state.selectedHero?.aiQuests || [];
       store.state.selectedHero = {
         ...defaultState.selectedHero,
-        ...matchedHero
+        ...matchedHero,
+        ...(matchedHero.petSanctuary && typeof store._clonePetSanctuaryState === 'function'
+          ? { petSanctuary: store._clonePetSanctuaryState(matchedHero.petSanctuary) }
+          : {})
       };
       if ((!store.state.selectedHero.aiQuests || store.state.selectedHero.aiQuests.length === 0) && existingHeroQuests.length > 0) {
         store.state.selectedHero.aiQuests = existingHeroQuests;
@@ -1067,7 +1039,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
   // 5. Living Pet Sanctuary, Hero HQ, and Hero Forge
   if (cloudData.petSanctuary && typeof cloudData.petSanctuary === 'object') {
-    store.state.petSanctuary = {
+    const mergedGlobalSanctuary = {
       ...(store.state.petSanctuary || {}),
       ...cloudData.petSanctuary,
       petBondMap: {
@@ -1077,8 +1049,19 @@ export function hydrateFromCloud(store, cloudData, deps) {
       petNeedsMap: {
         ...(store.state.petSanctuary?.petNeedsMap || {}),
         ...(cloudData.petSanctuary.petNeedsMap || {})
-      }
+      },
+      ...(store.state.petSanctuary?.needsLastTendedAt || cloudData.petSanctuary.needsLastTendedAt
+        ? {
+            needsLastTendedAt: {
+              ...(store.state.petSanctuary?.needsLastTendedAt || {}),
+              ...(cloudData.petSanctuary.needsLastTendedAt || {})
+            }
+          }
+        : {})
     };
+    store.state.petSanctuary = typeof store._clonePetSanctuaryState === 'function'
+      ? store._clonePetSanctuaryState(mergedGlobalSanctuary)
+      : mergedGlobalSanctuary;
   }
   // Legacy top-level cloud journey fields (pre-per-hero schema): migrate ONLY to
   // heroes[0] when the incoming cloud hero_0 did not already carry per-hero journey fields,
@@ -1166,6 +1149,10 @@ export function hydrateFromCloud(store, cloudData, deps) {
       });
       primaryHero.unlockedArtifacts = Array.from(byId.values());
     }
+    if (Array.isArray(cloudData.recentlyUnlocked) && cloudData.recentlyUnlocked.length > 0 && !Array.isArray(cloudHero0?.recentlyUnlocked)) {
+      migratedLegacyFlat = true;
+      primaryHero.recentlyUnlocked = mergeRecentlyUnlocked(cloudData.recentlyUnlocked, primaryHero.recentlyUnlocked);
+    }
     if (cloudData.gameMasteryMap && typeof cloudData.gameMasteryMap === 'object' && !cloudHero0?.gameMasteryMap) {
       migratedLegacyFlat = true;
       const curMap = primaryHero.gameMasteryMap || {};
@@ -1199,6 +1186,9 @@ export function hydrateFromCloud(store, cloudData, deps) {
       store.state.selectedHero.expeditionHistory = cloneJourneyValue(primaryHero.expeditionHistory);
       store.state.selectedHero.unlockedArtifacts = cloneJourneyValue(primaryHero.unlockedArtifacts);
       store.state.selectedHero.gameMasteryMap = cloneJourneyValue(primaryHero.gameMasteryMap);
+      if (Array.isArray(primaryHero.recentlyUnlocked)) {
+        store.state.selectedHero.recentlyUnlocked = cloneJourneyValue(primaryHero.recentlyUnlocked);
+      }
     }
   }
   // Brothers and sisters keep the furniture they bought out of the old shared HQ
@@ -1223,20 +1213,6 @@ export function hydrateFromCloud(store, cloudData, deps) {
     store.state.heroHQ.furnitureOwners = {
       ...cloudData.heroHQ.furnitureOwners,
       ...(store.state.heroHQ.furnitureOwners || {})
-    };
-  }
-  if (cloudData.heroForge && typeof cloudData.heroForge === 'object') {
-    store.state.heroForge = {
-      ...(store.state.heroForge || {}),
-      ...cloudData.heroForge,
-      customDyes: {
-        ...(store.state.heroForge?.customDyes || {}),
-        ...(cloudData.heroForge.customDyes || {})
-      },
-      craftedHistory: Array.from(new Set([
-        ...(store.state.heroForge?.craftedHistory || []),
-        ...(cloudData.heroForge.craftedHistory || [])
-      ]))
     };
   }
 
@@ -1282,8 +1258,8 @@ export function hydrateFromCloud(store, cloudData, deps) {
       store.state.selectedHero.aiQuests = activeQuests;
     }
   }
-  if (cloudData.recentlyUnlocked && Array.isArray(cloudData.recentlyUnlocked)) {
-    store.state.recentlyUnlocked = cloudData.recentlyUnlocked;
+  if (cloudData.recentlyUnlocked && Array.isArray(cloudData.recentlyUnlocked) && (!Array.isArray(store.state.heroes) || store.state.heroes.length === 0)) {
+    store.state.recentlyUnlocked = mergeRecentlyUnlocked(cloudData.recentlyUnlocked, store.state.recentlyUnlocked);
   }
 
   // 7. Chores, Habits, Rewards, Inventory, Rex Guardrails & Progress
@@ -1328,9 +1304,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
     });
     store.state.digitalGear = [...mergedGear, ...extraCloudItems];
   } else if (Array.isArray(store.state.digitalGear)) {
-    store.state.digitalGear = store.state.digitalGear.filter(d => d && !deletedCustomItemIdsSet.has(d.id));
+    const existingGearIds = new Set();
+    store.state.digitalGear = store.state.digitalGear.filter((d) => {
+      if (!d || deletedCustomItemIdsSet.has(d.id)) return false;
+      if (d.id) existingGearIds.add(d.id);
+      return true;
+    });
     getDigitalRewardsCatalog().forEach((catItem) => {
-      if (catItem && catItem.id && !deletedCustomItemIdsSet.has(catItem.id) && !store.state.digitalGear.some(d => d.id === catItem.id)) {
+      if (catItem && catItem.id && !deletedCustomItemIdsSet.has(catItem.id) && !existingGearIds.has(catItem.id)) {
+        existingGearIds.add(catItem.id);
         store.state.digitalGear.push({ ...catItem });
       }
     });
@@ -1361,7 +1343,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
   }
   if (cloudData.parentCustomGear && Array.isArray(cloudData.parentCustomGear)) {
     store.state.parentCustomGear = cloudData.parentCustomGear.filter(g => g && !deletedCustomItemIdsSet.has(g.id));
-    const _petGearCat = _getPetGearCatalog();
+    const _petGearCat = getPetGearCatalog();
     store.state.parentCustomGear.forEach(g => {
       if (Array.isArray(loadedDigitalCatalog) && g && g.id && !loadedDigitalCatalog.some(cat => cat.id === g.id)) {
         loadedDigitalCatalog.unshift(g);
@@ -1391,7 +1373,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
   }
   if (cloudData.parentCustomFurniture && Array.isArray(cloudData.parentCustomFurniture)) {
     store.state.parentCustomFurniture = cloudData.parentCustomFurniture.filter(f => f && !deletedCustomItemIdsSet.has(f.id));
-    const _furnItems = _getFurnitureItems();
+    const _furnItems = getFurnitureItems();
     store.state.parentCustomFurniture.forEach(f => {
       if (f && f.id && _furnItems.length > 0 && !_furnItems.some(cat => cat.id === f.id)) {
         _furnItems.unshift(f);
@@ -1414,7 +1396,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
   }
   if (cloudData.parentCustomBosses && Array.isArray(cloudData.parentCustomBosses)) {
     store.state.parentCustomBosses = cloudData.parentCustomBosses.filter(b => b && !deletedCustomItemIdsSet.has(b.id));
-    const _bosses = _getHygieneBosses();
+    const _bosses = getHygieneBosses();
     store.state.parentCustomBosses.forEach(b => {
       if (b && b.id && _bosses.length > 0 && !_bosses.some(cat => cat.id === b.id)) {
         _bosses.unshift(b);
@@ -1426,19 +1408,19 @@ export function hydrateFromCloud(store, cloudData, deps) {
     store.state.parentCustomBosses = [];
   }
   if (deletedCustomItemIdsSet.size > 0) {
-    const _petGearCat = _getPetGearCatalog();
+    const _petGearCat = getPetGearCatalog();
     Object.keys(_petGearCat || {}).forEach((socketKey) => {
       if (Array.isArray(_petGearCat[socketKey])) {
         _petGearCat[socketKey] = _petGearCat[socketKey].filter(g => g && !deletedCustomItemIdsSet.has(g.id));
       }
     });
-    const _bosses = _getHygieneBosses();
+    const _bosses = getHygieneBosses();
     for (let i = _bosses.length - 1; i >= 0; i--) {
       if (deletedCustomItemIdsSet.has(_bosses[i]?.id)) {
         _bosses.splice(i, 1);
       }
     }
-    const _furnItems = _getFurnitureItems();
+    const _furnItems = getFurnitureItems();
     for (let i = _furnItems.length - 1; i >= 0; i--) {
       if (deletedCustomItemIdsSet.has(_furnItems[i]?.id)) {
         _furnItems.splice(i, 1);
@@ -1659,9 +1641,11 @@ export function hydrateFromCloud(store, cloudData, deps) {
         }
       }
     });
-    store.state.taskCompletionLogs = Array.from(logMap.values())
-      .sort((a, b) => (new Date(b.completedAt || b.timestamp || 0).getTime()) - (new Date(a.completedAt || a.timestamp || 0).getTime()))
-      .slice(0, 300);
+    store.state.taskCompletionLogs = _sortLogsByTimestampDesc(
+      logMap.values(),
+      (log) => log.completedAt || log.timestamp || 0,
+      300
+    );
   }
   if (cloudData.taskLedgerLogs && Array.isArray(cloudData.taskLedgerLogs)) {
     const ledgerMap = new Map();
@@ -1676,9 +1660,11 @@ export function hydrateFromCloud(store, cloudData, deps) {
         ledgerMap.set(log.id, { ...(existing || {}), ...log });
       }
     });
-    store.state.taskLedgerLogs = Array.from(ledgerMap.values())
-      .sort((a, b) => (new Date(b.timestamp || b.date || 0).getTime()) - (new Date(a.timestamp || a.date || 0).getTime()))
-      .slice(0, 300);
+    store.state.taskLedgerLogs = _sortLogsByTimestampDesc(
+      ledgerMap.values(),
+      (log) => log.timestamp || log.date || 0,
+      300
+    );
   }
 
   // 9. Approvals Queue (Authoritative Cloud with In-Flight Local Preservation)
@@ -1728,24 +1714,40 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
   // Ensure rejected / needs-redo tasks across habitIslands and taskForest are uncompleted
   const currentHeroId = store.state.selectedHero?.id || 'hero_1';
-  (store.state.taskCompletionLogs || []).forEach(log => {
-    if (log && log.status === 'rejected' && log.heroId === currentHeroId && log.taskId && !store.isTaskPendingApproval(log.taskId, currentHeroId)) {
-      const aliases = store.getTaskAliasGroup(log.taskId);
-      const isBrushTask = aliases.includes('morning_brush') || aliases.includes('bedtime_brush');
-      (store.state.habitIslands || []).forEach(h => {
-        if (aliases.includes(h.id) || (isBrushTask && h.id === 'toothbrush_adventure_battle')) {
-          h.completed = false;
-          h.pointsApproved = false;
+  let pendingTaskAliasIds = null;
+  const rejectedAliasIds = new Set();
+  for (const log of (store.state.taskCompletionLogs || [])) {
+    if (!log || log.status !== 'rejected' || log.heroId !== currentHeroId || !log.taskId) continue;
+    if (pendingTaskAliasIds === null) {
+      pendingTaskAliasIds = new Set();
+      for (const r of (store.state.pendingApprovals || [])) {
+        if (r && r.status === 'pending' && r.taskId && (r.kidId === currentHeroId || r.heroId === currentHeroId)) {
+          for (const alias of store.getTaskAliasGroup(r.taskId)) {
+            pendingTaskAliasIds.add(alias);
+          }
         }
-      });
-      (store.state.taskForest || []).forEach(t => {
-        if (aliases.includes(t.id)) {
-          t.completed = false;
-          t.pointsApproved = false;
-        }
-      });
+      }
     }
-  });
+    if (pendingTaskAliasIds.has(log.taskId)) continue;
+    for (const alias of store.getTaskAliasGroup(log.taskId)) {
+      rejectedAliasIds.add(alias);
+    }
+  }
+  if (rejectedAliasIds.size > 0) {
+    const hasRejectedBrushTask = rejectedAliasIds.has('morning_brush') || rejectedAliasIds.has('bedtime_brush');
+    (store.state.habitIslands || []).forEach((h) => {
+      if (h && (rejectedAliasIds.has(h.id) || (hasRejectedBrushTask && h.id === 'toothbrush_adventure_battle'))) {
+        h.completed = false;
+        h.pointsApproved = false;
+      }
+    });
+    (store.state.taskForest || []).forEach((t) => {
+      if (t && rejectedAliasIds.has(t.id)) {
+        t.completed = false;
+        t.pointsApproved = false;
+      }
+    });
+  }
 
   // 10. Linked Devices Presence Tracking & Revocations
   if (cloudData.devices && typeof cloudData.devices === 'object') {
