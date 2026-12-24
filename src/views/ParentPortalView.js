@@ -30,6 +30,13 @@ import {
   renderAsyncErrorBanner,
   createRetryableCache
 } from '../utils/parentPortalAsyncHelpers.js';
+import {
+  bindDirtyFormFields,
+  clearAllParentPortalDirtyForms,
+  clearParentPortalFormDirty,
+  hasDirtyParentPortalForms,
+  markParentPortalFormDirty
+} from '../utils/parentPortalDirtyState.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import {
   renderAsyncControlAttrs,
@@ -193,7 +200,7 @@ function checkStoryLooksOnce() {
           .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
         return Promise.all(jobs).then((checks) => {
           if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
-            store.notify();
+            store.notify(['stories']);
           }
         });
       })
@@ -618,6 +625,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     editingKid = null;
     editKidPhotoError = '';
     editKidReturnView = null;
+    editKidInterestDraft = '';
+    clearAllPortalDraftsAndDeferral();
   });
 }
 
@@ -818,6 +827,116 @@ let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
 let editKidReturnView = null;
+let editKidInterestDraft = '';
+let deferredBackgroundRender = false;
+
+const TRANSIENT_TAB_DIRTY_FORM_IDS = [
+  'add-task',
+  'add-reward',
+  'meal-add',
+  'meal-school',
+  'story-avoid',
+  'story-idea',
+  'steering-interest'
+];
+
+function createEditingKidDraft(kid) {
+  if (!kid) return null;
+  return {
+    ...kid,
+    focusHabits: Array.isArray(kid.focusHabits) ? [...kid.focusHabits] : [],
+    interests: Array.isArray(kid.interests) ? [...kid.interests] : []
+  };
+}
+
+function syncEditKidDraftFromDom() {
+  if (!editingKid || typeof document === 'undefined') return;
+  const nameInput = document.getElementById('edit-kid-name');
+  if (nameInput && typeof nameInput.value === 'string') editingKid.name = nameInput.value;
+  const roleInput = document.getElementById('edit-kid-role');
+  if (roleInput && typeof roleInput.value === 'string') editingKid.role = roleInput.value;
+  const avatarInput = document.getElementById('edit-kid-avatar-val');
+  if (avatarInput && avatarInput.value) editingKid.avatar = avatarInput.value;
+  const diffInput = document.querySelector('input[name="edit-kid-diff"]:checked');
+  if (diffInput?.value) editingKid.gameDifficulty = diffInput.value;
+  const readingInput = document.querySelector('input[name="edit-kid-reading"]:checked');
+  if (readingInput?.value) editingKid.readingLevel = sanitizeReadingLevel(readingInput.value);
+  const levelInput = document.getElementById('edit-kid-level');
+  if (levelInput && levelInput.value !== undefined) editingKid.level = levelInput.value;
+  const coinsInput = document.getElementById('edit-kid-coins');
+  if (coinsInput && coinsInput.value !== undefined) editingKid.coins = coinsInput.value;
+  const pointsInput = document.getElementById('edit-kid-points');
+  if (pointsInput && pointsInput.value !== undefined) editingKid.points = pointsInput.value;
+  const interestInput = document.getElementById('edit-kid-add-interest-input');
+  if (interestInput && typeof interestInput.value === 'string') {
+    editKidInterestDraft = interestInput.value;
+  }
+}
+
+function hasActivePortalModal() {
+  return Boolean(
+    editingKid ||
+    isAddKidModalOpen ||
+    isAddParentModalOpen ||
+    deletingKid ||
+    isNewHouseholdModalOpen ||
+    zoomedProofPhotoUrl
+  );
+}
+
+function hasFocusedPortalFormControl(root) {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  const isEditable =
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    Boolean(active.isContentEditable);
+  if (!isEditable) return false;
+  if (root && typeof root.contains === 'function') {
+    return root.contains(active);
+  }
+  return true;
+}
+
+function hasPortalDirtyFormState(root) {
+  return (
+    hasActivePortalModal() ||
+    hasDirtyParentPortalForms() ||
+    hasFocusedPortalFormControl(root)
+  );
+}
+
+function syncDeferredBannerDom() {
+  if (typeof document === 'undefined') return;
+  const banner = document.getElementById('parent-portal-deferred-banner');
+  if (!banner?.classList) return;
+  banner.classList.toggle('hidden', !deferredBackgroundRender);
+}
+
+function clearTransientTabDirtyForms() {
+  for (const id of TRANSIENT_TAB_DIRTY_FORM_IDS) {
+    clearParentPortalFormDirty(id);
+  }
+}
+
+function clearAllPortalDraftsAndDeferral() {
+  deferredBackgroundRender = false;
+  clearAllParentPortalDirtyForms();
+  steeringDraftsByHeroId.clear();
+  steeringSaveFeedback = '';
+  editingKid = null;
+  editKidPhotoError = '';
+  editKidReturnView = null;
+  editKidInterestDraft = '';
+  isAddKidModalOpen = false;
+  isAddParentModalOpen = false;
+  deletingKid = null;
+  isNewHouseholdModalOpen = false;
+  zoomedProofPhotoUrl = null;
+}
 
 function applyPendingParentIntent(state) {
   const intent = typeof store.consumePendingParentIntent === 'function' ? store.consumePendingParentIntent() : null;
@@ -830,8 +949,9 @@ function applyPendingParentIntent(state) {
     null;
   if (!targetHero) return;
   setActiveAdminTab('kids');
-  editingKid = { ...targetHero };
+  editingKid = createEditingKidDraft(targetHero);
   editKidPhotoError = '';
+  editKidInterestDraft = '';
   editKidReturnView = intent.returnView === 'profile' ? 'profile' : null;
 }
 
@@ -840,6 +960,8 @@ function closeEditKidModal({ returnToOrigin = true } = {}) {
   editingKid = null;
   editKidPhotoError = '';
   editKidReturnView = null;
+  editKidInterestDraft = '';
+  clearParentPortalFormDirty('edit-kid');
   if (returnView) {
     store.navigate(returnView);
   } else {
@@ -1019,8 +1141,7 @@ let currentDevelopmentalReport = null;
 let isLoadingReport = false;
 let reportRegenerationError = '';
 let zoomedProofPhotoUrl = null;
-let steeringDraftHeroId = null;
-let steeringDraft = null;
+const steeringDraftsByHeroId = new Map();
 let steeringSaveFeedback = '';
 
 export function setSelectedReportKidIdForTest(kidId) {
@@ -1029,8 +1150,7 @@ export function setSelectedReportKidIdForTest(kidId) {
   selectedAnalyticsKidId = normalized;
   currentDevelopmentalReport = null;
   reportRegenerationError = '';
-  steeringDraftHeroId = null;
-  steeringDraft = null;
+  steeringDraftsByHeroId.clear();
 }
 
 export function setSelectedReportWeekOffsetForTest(offset) {
@@ -1041,18 +1161,21 @@ export function setSelectedReportWeekOffsetForTest(offset) {
 
 function getOrInitSteeringDraft(hero, parentSettings) {
   if (!hero || !hero.id) return null;
-  if (steeringDraftHeroId !== hero.id || !steeringDraft) {
-    steeringDraftHeroId = hero.id;
-    const heroHabits = sanitizeFocusHabits(hero.focusHabits);
-    steeringDraft = {
-      focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
-      gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
-      readingLevel: sanitizeReadingLevel(hero.readingLevel),
-      interests: sanitizeInterests(hero.interests),
-      hasExplicitFocusHabits: heroHabits.length > 0
-    };
+  const existing = steeringDraftsByHeroId.get(hero.id);
+  if (existing && existing.dirty) {
+    return existing;
   }
-  return steeringDraft;
+  const heroHabits = sanitizeFocusHabits(hero.focusHabits);
+  const fresh = {
+    focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
+    gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
+    readingLevel: sanitizeReadingLevel(hero.readingLevel),
+    interests: sanitizeInterests(hero.interests),
+    hasExplicitFocusHabits: heroHabits.length > 0,
+    dirty: false
+  };
+  steeringDraftsByHeroId.set(hero.id, fresh);
+  return fresh;
 }
 
 function isRewardInHeroShop(title, realLifeRewards = [], heroId = null) {
@@ -1290,6 +1413,16 @@ export function renderParentPortalView() {
             })
           : ''
       }
+
+      <div id="parent-portal-deferred-banner" role="status" aria-live="polite" class="${deferredBackgroundRender ? '' : 'hidden '}rounded-2xl bg-secondary/15 border-2 border-secondary/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          ${renderIcon('sync', { className: 'text-secondary text-lg shrink-0' })}
+          <span class="text-xs font-bold text-inverse-surface">New family updates are ready. Finish your edits or refresh now.</span>
+        </div>
+        <button id="parent-portal-deferred-refresh-btn" type="button" class="px-3.5 py-1.5 min-h-[44px] rounded-xl bg-secondary text-on-secondary font-headline text-xs font-black active:scale-95 shrink-0">
+          Refresh Now
+        </button>
+      </div>
 
       <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="${currentSubTabs.length > 0 && activeAdminTab !== 'studio' ? `admin-tab-${escapeHtml(activeAdminTab)}` : `admin-domain-${escapeHtml(activeAdminDomain)}`}">
 
@@ -4340,19 +4473,19 @@ function renderEditKidModal() {
               id: 'edit-kid-level',
               label: 'Level ★',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-level" value="${escapeHtml(editingKid.level)}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-level" value="${escapeHtml(editingKid.level ?? 1)}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
               label: `${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins ?? 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-points',
               label: 'Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-points" value="${escapeHtml(editingKid.points || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="edit-kid-points" value="${escapeHtml(editingKid.points ?? 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
 
@@ -4422,6 +4555,7 @@ function renderEditKidModal() {
                 type="text"
                 id="edit-kid-add-interest-input"
                 maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                value="${escapeHtml(editKidInterestDraft)}"
                 placeholder="e.g. Dinosaurs, Space, Soccer"
                 class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary"
               />
@@ -4989,10 +5123,22 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const deferredRefreshBtn = document.getElementById('parent-portal-deferred-refresh-btn');
+  if (deferredRefreshBtn) {
+    deferredRefreshBtn.addEventListener('click', () => {
+      Sound.click();
+      deferredBackgroundRender = false;
+      clearAllParentPortalDirtyForms();
+      syncDeferredBannerDom();
+      store.notify(['parent_portal']);
+    });
+  }
+
   document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const domain = btn.getAttribute('data-admin-domain');
       const tab = btn.getAttribute('data-admin-tab');
+      clearTransientTabDirtyForms();
       if (domain) {
         activeAdminDomain = domain;
         activeAdminTab = tab || (LEGACY_TAB_MAP[domain]?.subTab || 'approvals');
@@ -5015,6 +5161,7 @@ export function attachParentPortalListeners() {
 
   const selectSubTab = (subTab) => {
     if (!subTab) return;
+    clearTransientTabDirtyForms();
     setActiveAdminTab(subTab);
     Sound.click();
     store.notify();
@@ -5229,8 +5376,6 @@ export function attachParentPortalListeners() {
       selectedAnalyticsKidId = nextKidId;
       currentDevelopmentalReport = null;
       reportRegenerationError = '';
-      steeringDraftHeroId = null;
-      steeringDraft = null;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5351,6 +5496,7 @@ export function attachParentPortalListeners() {
         draft.focusHabits = sanitizeFocusHabits([...draft.focusHabits, slug]);
       }
       draft.hasExplicitFocusHabits = true;
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5365,6 +5511,7 @@ export function attachParentPortalListeners() {
       if (!diff || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.gameDifficulty = diff;
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5379,6 +5526,7 @@ export function attachParentPortalListeners() {
       if (!lvl || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.readingLevel = sanitizeReadingLevel(lvl);
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5393,6 +5541,7 @@ export function attachParentPortalListeners() {
       if (!targetTag || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.interests = draft.interests.filter((t) => t !== targetTag);
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5408,7 +5557,9 @@ export function attachParentPortalListeners() {
     if (!clean) return;
     const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
     draft.interests = sanitizeInterests([...draft.interests, clean]);
+    draft.dirty = true;
     input.value = '';
+    clearParentPortalFormDirty('steering-interest');
     steeringSaveFeedback = '';
     Sound.click();
     store.notify();
@@ -5416,6 +5567,9 @@ export function attachParentPortalListeners() {
 
   const steeringAddInterestInput = document.getElementById('steering-add-interest-input');
   if (steeringAddInterestInput) {
+    steeringAddInterestInput.addEventListener('input', () => {
+      markParentPortalFormDirty('steering-interest', Boolean(steeringAddInterestInput.value.trim()));
+    });
     steeringAddInterestInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -5442,6 +5596,8 @@ export function attachParentPortalListeners() {
         readingLevel: sanitizeReadingLevel(draft.readingLevel),
         interests: sanitizeInterests(draft.interests)
       };
+      steeringDraftsByHeroId.delete(reportHero.id);
+      clearParentPortalFormDirty('steering-interest');
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
       const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
@@ -5555,6 +5711,7 @@ export function attachParentPortalListeners() {
       const clickedId = chip.getAttribute('data-new-task-hero-id');
       const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
       newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      markParentPortalFormDirty('add-task', true);
       syncNewTaskHeroChipUI();
     });
   });
@@ -5563,6 +5720,16 @@ export function attachParentPortalListeners() {
   const createTaskBtn = document.getElementById('admin-create-task-btn');
   const newTaskTitleInput = document.getElementById('new-task-title');
   const newTaskTitleError = document.getElementById('new-task-title-error');
+  bindDirtyFormFields('add-task', [
+    newTaskTitleInput,
+    document.getElementById('new-task-zone'),
+    document.getElementById('new-task-time'),
+    document.getElementById('new-task-school-days'),
+    document.getElementById('new-task-tokens'),
+    document.getElementById('new-task-points'),
+    document.getElementById('new-task-desc'),
+    document.getElementById('new-task-icon')
+  ]);
   if (newTaskTitleInput && newTaskTitleError) {
     newTaskTitleInput.addEventListener('input', () => {
       setFieldError(newTaskTitleInput, newTaskTitleError, '');
@@ -5590,6 +5757,7 @@ export function attachParentPortalListeners() {
       setFieldError(titleInput, titleError, '');
       const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
       newTaskHeroIds = [];
+      clearParentPortalFormDirty('add-task');
       store.addNewTask({
         title: title.trim(),
         zone: zone || 'Task Forest',
@@ -5862,6 +6030,7 @@ export function attachParentPortalListeners() {
       const clickedId = chip.getAttribute('data-new-reward-hero-id');
       const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
       newRewardHeroIds = computeNextTaskHeroSelection(newRewardHeroIds, clickedId, allHeroIds);
+      markParentPortalFormDirty('add-reward', true);
       syncNewRewardHeroChipUI();
     });
   });
@@ -5870,6 +6039,13 @@ export function attachParentPortalListeners() {
   const createRewardBtn = document.getElementById('admin-create-reward-btn');
   const newRewardTitleInput = document.getElementById('new-reward-title');
   const newRewardTitleError = document.getElementById('new-reward-title-error');
+  bindDirtyFormFields('add-reward', [
+    newRewardTitleInput,
+    document.getElementById('new-reward-cost'),
+    document.getElementById('new-reward-category'),
+    document.getElementById('new-reward-desc'),
+    document.getElementById('new-reward-icon')
+  ]);
   if (newRewardTitleInput && newRewardTitleError) {
     newRewardTitleInput.addEventListener('input', () => {
       setFieldError(newRewardTitleInput, newRewardTitleError, '');
@@ -5894,6 +6070,7 @@ export function attachParentPortalListeners() {
       setFieldError(titleInput, titleError, '');
       const selectedHeroIds = newRewardHeroIds.length > 0 ? [...newRewardHeroIds] : undefined;
       newRewardHeroIds = [];
+      clearParentPortalFormDirty('add-reward');
       store.addNewRealLifeReward({
         title: title.trim(),
         costPoints: cost || 50,
@@ -6535,9 +6712,10 @@ export function attachParentPortalListeners() {
       const kidId = btn.getAttribute('data-kid-id');
       const kid = store.getState().heroes.find((h) => h.id === kidId);
       if (kid) {
-        editingKid = { ...kid };
+        editingKid = createEditingKidDraft(kid);
         editKidPhotoError = '';
         editKidReturnView = null;
+        editKidInterestDraft = '';
         Sound.click();
         store.notify();
       }
@@ -6621,10 +6799,7 @@ export function attachParentPortalListeners() {
         Sound.fanfare();
         if (hadError) store.notify();
       } catch (err) {
-        const nameInput = document.getElementById('edit-kid-name');
-        const roleInput = document.getElementById('edit-kid-role');
-        if (nameInput) editingKid.name = nameInput.value;
-        if (roleInput) editingKid.role = roleInput.value;
+        syncEditKidDraftFromDom();
         editKidPhotoError = err?.message || 'Unable to upload photo.';
         if (e.target) e.target.value = '';
         Sound.hit();
@@ -6634,9 +6809,30 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const bindEditKidField = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el || !editingKid) return;
+    const syncField = () => {
+      if (!editingKid) return;
+      editingKid[key] = el.value;
+      markParentPortalFormDirty('edit-kid', true);
+    };
+    el.addEventListener('input', syncField);
+    el.addEventListener('change', syncField);
+  };
+  bindEditKidField('edit-kid-name', 'name');
+  bindEditKidField('edit-kid-role', 'role');
+  bindEditKidField('edit-kid-level', 'level');
+  bindEditKidField('edit-kid-coins', 'coins');
+  bindEditKidField('edit-kid-points', 'points');
+
   document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
     input.addEventListener('change', () => {
       if (!input.checked) return;
+      if (editingKid) {
+        editingKid.gameDifficulty = input.value;
+        markParentPortalFormDirty('edit-kid', true);
+      }
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
@@ -6660,7 +6856,10 @@ export function attachParentPortalListeners() {
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
       const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
-      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (editingKid) {
+        editingKid.readingLevel = sanitizeReadingLevel(input.value);
+        markParentPortalFormDirty('edit-kid', true);
+      }
       if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
@@ -6672,6 +6871,7 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.edit-kid-habit-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       if (!editingKid) return;
+      syncEditKidDraftFromDom();
       const slug = chip.getAttribute('data-edit-habit');
       if (!slug) return;
       const cur = sanitizeFocusHabits(editingKid.focusHabits);
@@ -6680,6 +6880,7 @@ export function attachParentPortalListeners() {
       } else if (cur.length < MAX_HERO_FOCUS_HABITS) {
         editingKid.focusHabits = sanitizeFocusHabits([...cur, slug]);
       }
+      markParentPortalFormDirty('edit-kid', true);
       Sound.click();
       store.notify();
     });
@@ -6688,8 +6889,10 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.edit-kid-remove-interest-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!editingKid) return;
+      syncEditKidDraftFromDom();
       const tag = btn.getAttribute('data-interest');
       editingKid.interests = sanitizeInterests(editingKid.interests).filter((t) => t !== tag);
+      markParentPortalFormDirty('edit-kid', true);
       Sound.click();
       store.notify();
     });
@@ -6697,18 +6900,27 @@ export function attachParentPortalListeners() {
 
   const addEditKidInterestFromInput = () => {
     if (!editingKid) return;
+    syncEditKidDraftFromDom();
     const input = document.getElementById('edit-kid-add-interest-input');
     if (!input) return;
     const clean = sanitizeInterestTag(input.value);
     if (!clean) return;
     editingKid.interests = sanitizeInterests([...sanitizeInterests(editingKid.interests), clean]);
     input.value = '';
+    editKidInterestDraft = '';
+    markParentPortalFormDirty('edit-kid', true);
     Sound.click();
     store.notify();
   };
 
   const editKidAddInterestInput = document.getElementById('edit-kid-add-interest-input');
   if (editKidAddInterestInput) {
+    const syncInterestDraft = () => {
+      editKidInterestDraft = editKidAddInterestInput.value;
+      markParentPortalFormDirty('edit-kid', true);
+    };
+    editKidAddInterestInput.addEventListener('input', syncInterestDraft);
+    editKidAddInterestInput.addEventListener('change', syncInterestDraft);
     editKidAddInterestInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -6724,6 +6936,7 @@ export function attachParentPortalListeners() {
   const submitEditKidBtn = document.getElementById('edit-kid-submit-btn');
   if (submitEditKidBtn && editingKid) {
     submitEditKidBtn.addEventListener('click', () => {
+      syncEditKidDraftFromDom();
       const name = document.getElementById('edit-kid-name')?.value;
       const role = document.getElementById('edit-kid-role')?.value;
       const avatar = safeImageUrl(document.getElementById('edit-kid-avatar-val')?.value || editingKid.avatar, KID_AVATARS[0].url);
@@ -6752,10 +6965,7 @@ export function attachParentPortalListeners() {
       });
       store.updateHeroProfile(targetHeroId, { readingLevel, focusHabits, interests });
       syncHeroCompanionRules(targetHeroId);
-      if (steeringDraftHeroId === targetHeroId) {
-        steeringDraftHeroId = null;
-        steeringDraft = null;
-      }
+      steeringDraftsByHeroId.delete(targetHeroId);
 
       closeEditKidModal();
     });
@@ -7547,10 +7757,7 @@ export function attachParentPortalListeners() {
       store.editHero(targetHero.id, { focusHabits: next });
       store.updateHeroProfile(targetHero.id, { focusHabits: next });
       await syncHeroCompanionRules(targetHero.id);
-      if (steeringDraftHeroId === targetHero.id) {
-        steeringDraftHeroId = null;
-        steeringDraft = null;
-      }
+      steeringDraftsByHeroId.delete(targetHero.id);
       store.notify();
     });
   });
@@ -7579,8 +7786,6 @@ export function attachParentPortalListeners() {
           selectedReportKidId = nextKidId;
           currentDevelopmentalReport = null;
           reportRegenerationError = '';
-          steeringDraftHeroId = null;
-          steeringDraft = null;
           steeringSaveFeedback = '';
         }
         Sound.click();
@@ -7885,11 +8090,16 @@ export function parseRestrictedTopics(raw) {
 }
 
 export function abandonSession() {
+  clearAllPortalDraftsAndDeferral();
   disposeLoadedAnalyticsCharts();
 }
 
 export function resetSession() {
   abandonSession();
+}
+
+export function isBackgroundRenderDeferredForTest() {
+  return deferredBackgroundRender;
 }
 
 // Kept importable from here for older tests.
@@ -7928,6 +8138,7 @@ const ANALYTICS_IN_PLACE_SLICES = new Set([
 ]);
 
 export function mount(root, { setMainContent } = {}) {
+  deferredBackgroundRender = false;
   if (typeof setMainContent === 'function') {
     setMainContent(renderParentPortalView());
   } else if (root) {
@@ -7960,7 +8171,17 @@ export function update(_state, changedSlices, root, ctx) {
       });
       return;
     }
+
+    // Defer background sync renders while a modal is open or a parent form is
+    // focused/dirty so in-progress input and cursor position are never wiped.
+    const isBackgroundUpdate = !changedSlices.has('parent_portal');
+    if (isBackgroundUpdate && hasPortalDirtyFormState(root)) {
+      deferredBackgroundRender = true;
+      syncDeferredBannerDom();
+      return;
+    }
   }
+  deferredBackgroundRender = false;
   mount(root, ctx);
 }
 
@@ -7969,5 +8190,6 @@ export function unmount() {
     clearTimeout(storyLooksCheckTimer);
     storyLooksCheckTimer = null;
   }
+  clearAllPortalDraftsAndDeferral();
   disposeLoadedAnalyticsCharts();
 }
