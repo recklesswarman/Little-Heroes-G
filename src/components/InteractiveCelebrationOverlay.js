@@ -9,6 +9,7 @@ import {
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, renderTimingControls, syncTimingControls } from '../utils/ariaControls.js';
 import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
+import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 import {
   initModalDialogA11y,
   captureOpenerForExternalModal,
@@ -18,7 +19,7 @@ import {
 } from '../utils/modalDialogA11y.js';
 
 let activeParticles = [];
-let animFrameId = null;
+let celebrationAnimLoop = null;
 let canvas = null;
 let ctx = null;
 let isOverlayActive = false;
@@ -369,22 +370,32 @@ export function triggerInteractiveCelebration(particleCount = 50) {
 }
 
 function startAnimationLoop() {
-  if (animFrameId) cancelAnimationFrame(animFrameId);
-
-  function loop() {
-    if (!isOverlayActive || !canvas || !ctx) return;
-
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    for (const p of activeParticles) {
-      p.update(canvas.width, canvas.height);
-      p.draw(ctx);
-    }
-
-    animFrameId = requestAnimationFrame(loop);
+  if (celebrationAnimLoop) {
+    celebrationAnimLoop.stop();
+    celebrationAnimLoop = null;
   }
 
-  animFrameId = requestAnimationFrame(loop);
+  celebrationAnimLoop = createCanvasAnimationLoop({
+    maxDt: 32,
+    unit: 'ms',
+    onFrame: () => {
+      if (!isOverlayActive || !canvas || !ctx) {
+        if (celebrationAnimLoop) {
+          celebrationAnimLoop.stop();
+        }
+        return;
+      }
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      for (const p of activeParticles) {
+        p.update(canvas.width, canvas.height);
+        p.draw(ctx);
+      }
+    }
+  });
+
+  celebrationAnimLoop.start();
 }
 
 function attachParticleInteractionListeners() {
@@ -547,9 +558,9 @@ export function closeInteractiveCelebration() {
     celebrationTimer.cancel();
     celebrationTimer = null;
   }
-  if (animFrameId) {
-    cancelAnimationFrame(animFrameId);
-    animFrameId = null;
+  if (celebrationAnimLoop) {
+    celebrationAnimLoop.stop();
+    celebrationAnimLoop = null;
   }
   if (keydownCleanup) {
     keydownCleanup();

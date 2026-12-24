@@ -44,65 +44,6 @@ export function playEmotionSFX(emotion) {
   }
 }
 
-// Preserved no-op export for backward compatibility with any external caller
-export function addChatMessage() {}
-
-/**
- * Generates dynamic Explorer-Palette SVG for Rex the Dino
- */
-export function renderRexAvatarSvg({ isListening = false, isThinking = false, isSpeaking = false } = {}) {
-  const pupilRadius = isListening ? '4.5' : isThinking ? '2.5' : '3.5';
-  const eyeOuterRadius = isListening ? '8' : '7';
-
-  return `
-    <svg class="w-full h-full select-none" viewBox="0 0 100 100" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <circle cx="50" cy="50" r="46" fill="#10B981" />
-      <path d="M50 8C26.8 8 8 26.8 8 50C8 73.2 26.8 92 50 92C73.2 92 92 73.2 92 50C92 26.8 73.2 8 50 8Z" fill="url(#rex-grad-toddler)" />
-
-      <!-- Spikes -->
-      <path d="M28 20L34 10L40 20Z" fill="#F59E0B" />
-      <path d="M44 16L50 6L56 16Z" fill="#F59E0B" />
-      <path d="M60 20L66 10L72 20Z" fill="#F59E0B" />
-
-      <!-- Snout -->
-      <ellipse cx="50" cy="58" rx="26" ry="20" fill="#34D399" />
-
-      <!-- Eyes Left -->
-      <circle cx="38" cy="42" r="${eyeOuterRadius}" fill="#FFFFFF" />
-      <circle cx="39" cy="42" r="${pupilRadius}" fill="#0F172A" />
-      <circle cx="40" cy="40" r="1.8" fill="#FFFFFF" />
-
-      <!-- Eyes Right -->
-      <circle cx="62" cy="42" r="${eyeOuterRadius}" fill="#FFFFFF" />
-      <circle cx="61" cy="42" r="${pupilRadius}" fill="#0F172A" />
-      <circle cx="60" cy="40" r="1.8" fill="#FFFFFF" />
-
-      <!-- Nostrils -->
-      <circle cx="46" cy="54" r="2" fill="#059669" />
-      <circle cx="54" cy="54" r="2" fill="#059669" />
-
-      <!-- Dino Mouth -->
-      ${
-        isSpeaking
-          ? `<ellipse cx="50" cy="65" rx="9" ry="6" fill="#065F46" />
-             <path d="M45 62Q50 66 55 62" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" />`
-          : `<path d="M40 64C45 70 55 70 60 64" stroke="#065F46" stroke-width="4" stroke-linecap="round" />`
-      }
-
-      <!-- Warm Solar Amber Cheeks (strictly Explorer Palette) -->
-      <ellipse cx="30" cy="54" rx="4.5" ry="3" fill="#FFB961" opacity="0.8" />
-      <ellipse cx="70" cy="54" rx="4.5" ry="3" fill="#FFB961" opacity="0.8" />
-
-      <defs>
-        <linearGradient id="rex-grad-toddler" x1="8" y1="8" x2="92" y2="92" gradientUnits="userSpaceOnUse">
-          <stop stop-color="#10B981" />
-          <stop offset="1" stop-color="#059669" />
-        </linearGradient>
-      </defs>
-    </svg>
-  `;
-}
-
 export { COMPANION_DOCK_HIDDEN_VIEWS, shouldShowDockedCompanion };
 
 // Always docked now (in TopHeader, or in the first-quest dashboard): there is no

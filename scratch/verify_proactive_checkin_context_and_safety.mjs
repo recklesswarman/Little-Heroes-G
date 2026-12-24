@@ -35,17 +35,9 @@ console.log('🧪 Proactive Check-In Hero Context, Trigger Selection & Safety Ve
 // ── 1. Cold-start guardrail: DashboardView does not statically import heroContextPayload or companionSafety
 await runCheck('DashboardView keeps heroContextPayload and companionSafety out of static imports', () => {
   const dashSrc = readFileSync('src/views/DashboardView.js', 'utf8');
-  const staticImportSpecs = [
-    ...dashSrc.matchAll(/^\s*import\s+(?:[^;(]*?\s+from\s+)?['"]([^'"]+)['"]/gm)
-  ].map((m) => m[1]);
-  assert.ok(
-    !staticImportSpecs.some((spec) => spec.includes('heroContextPayload.js')),
-    'DashboardView.js must not statically import heroContextPayload.js'
-  );
-  assert.ok(
-    !staticImportSpecs.some((spec) => spec.includes('companionSafety.js')),
-    'DashboardView.js must not statically import companionSafety.js'
-  );
+  assert.ok(!dashSrc.includes('heroContextPayload.js'), 'DashboardView.js must not statically import heroContextPayload.js');
+  // Deferred import() is allowed (the chore photo check loads the guard on tap).
+  assert.ok(!/^\s*(?:import|export)\s[^(;]*?['"][^'"]*companionSafety\.js['"]/m.test(dashSrc), 'DashboardView.js must not statically import companionSafety.js');
 });
 
 // ── 2. Deterministic local-time trigger selector ─────────────────────────────

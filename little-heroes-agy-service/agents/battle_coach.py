@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Optional
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -165,8 +165,8 @@ def _sanitize_untrusted_text(raw: Any, max_len: int, fallback: str = "") -> str:
 
 
 def resolve_battle_boss(
-    boss_id: Optional[str],
-    boss_meta: Optional[dict[str, Any]] = None,
+    boss_id: str | None,
+    boss_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve a built-in boss by ID or sanitize untrusted custom boss metadata."""
     norm_id = str(boss_id or "").strip().lower()
@@ -237,8 +237,8 @@ def resolve_battle_boss(
 
 
 def resolve_battle_companion(
-    pet_id: Optional[str] = None,
-    active_pet: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    active_pet: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve one of the 24 canonical companions or a sanitized custom pet."""
     if isinstance(active_pet, dict) and active_pet.get("isCustom") is True:
@@ -308,12 +308,12 @@ def _format_boss_line(boss: dict[str, Any]) -> str:
 
 
 def build_battle_coach_system_prompt(
-    pet_id: Optional[str] = None,
-    active_pet: Optional[dict[str, Any]] = None,
-    hero_context: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    active_pet: dict[str, Any] | None = None,
+    hero_context: dict[str, Any] | None = None,
     hero_name: str = "Little Hero",
-    boss_id: Optional[str] = None,
-    boss_meta: Optional[dict[str, Any]] = None,
+    boss_id: str | None = None,
+    boss_meta: dict[str, Any] | None = None,
 ) -> str:
     """Build a dynamic, companion-voiced, age-tiered Battle Coach system prompt."""
     companion = resolve_battle_companion(pet_id=pet_id, active_pet=active_pet)
@@ -416,7 +416,7 @@ class BattleCoachResponse(BaseModel):
         default="scrub",
         description="Tactical recommendation: 'scrub' | 'foam_blast' | 'bubble_shield' | 'switch_quadrant'",
     )
-    target_quadrant: Optional[int] = Field(
+    target_quadrant: int | None = Field(
         default=None,
         description="Target dental quadrant (1=Upper Right, 2=Upper Left, 3=Lower Right, 4=Lower Left)",
     )
@@ -447,10 +447,10 @@ async def get_battle_coach_advice(
     cadence_score: float,
     equipped_weapon: str = "laser_toothbrush",
     hero_name: str = "Little Hero",
-    pet_id: Optional[str] = None,
-    active_pet: Optional[dict[str, Any]] = None,
-    hero_context: Optional[dict[str, Any]] = None,
-    boss_meta: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    active_pet: dict[str, Any] | None = None,
+    hero_context: dict[str, Any] | None = None,
+    boss_meta: dict[str, Any] | None = None,
 ) -> BattleCoachResponse:
     """Standalone helper to generate dynamic battle coaching."""
     _, model_name, auth_kwargs = resolve_gemini_config()

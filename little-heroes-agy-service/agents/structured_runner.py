@@ -16,7 +16,8 @@ import importlib.util
 import logging
 from pathlib import Path
 import sys
-from typing import Any, Callable, Generic, Literal, Optional, TypeVar
+from typing import Any, Generic, Literal, TypeVar
+from collections.abc import Callable
 
 try:
     from agents.telemetry import (
@@ -55,10 +56,10 @@ StructuredAgentOutcome = Literal[
 class StructuredAgentResult(Generic[T]):
     """Typed outcome of a single-turn structured-output AGY invocation."""
 
-    output: Optional[T]
+    output: T | None
     outcome: StructuredAgentOutcome
-    fallback_reason: Optional[str] = None
-    exception: Optional[Exception] = None
+    fallback_reason: str | None = None
+    exception: Exception | None = None
 
     @property
     def ok(self) -> bool:

@@ -33,7 +33,8 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, TypeVar
+from collections.abc import Callable
 
 import firebase_admin
 from firebase_admin import credentials, firestore
@@ -49,7 +50,7 @@ _backfills_lock = threading.Lock()
 _pending_backfills: set[Any] = set()
 _admin_initialised = False
 _firestore_client = None
-_PERSISTENCE_EXECUTOR: Optional[ThreadPoolExecutor] = None
+_PERSISTENCE_EXECUTOR: ThreadPoolExecutor | None = None
 PERSISTENCE_MAX_WORKERS = max(1, int(os.environ.get("PERSISTENCE_MAX_WORKERS", "16")))
 REX_MEMORY_MAX_FACTS = max(1, int(os.environ.get("REX_MEMORY_MAX_FACTS", "30")))
 REX_MEMORY_SCHEMA_VERSION = 1
@@ -171,7 +172,7 @@ def verify_household_membership(household_id: str, uid: str) -> bool:
     return True
 
 
-def _hero_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[str]):
+def _hero_doc_ref(db, hero_id: str, household_id: str | None, uid: str | None):
     """Resolve the hero document reference scoped to household or authenticated uid."""
     if household_id is not None:
         household_id = validate_household_id(household_id)
@@ -195,7 +196,7 @@ def _resolve_safe_subpath(base_dir: str, *parts: str) -> Path:
 
 
 def _local_hero_dir(
-    save_dir_base: str, hero_id: str, household_id: Optional[str], uid: Optional[str]
+    save_dir_base: str, hero_id: str, household_id: str | None, uid: str | None
 ) -> Path:
     hero_id = validate_hero_id(hero_id)
     if household_id is not None:
@@ -233,7 +234,7 @@ def _acquire_path_lock(target_path: Path):
 def _atomic_write_text(target_path: Path, content: str) -> None:
     """Atomically replace target_path using a sibling temp file."""
     target_path.parent.mkdir(parents=True, exist_ok=True)
-    tmp_path: Optional[str] = None
+    tmp_path: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
@@ -300,10 +301,10 @@ async def run_in_persistence_executor(
 
 def load_conversation_id(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     save_dir_base: str,
-    uid: Optional[str] = None,
-) -> Optional[str]:
+    uid: str | None = None,
+) -> str | None:
     """Return the persisted AGY conversation_id for this hero, or None."""
     hero_id = validate_hero_id(hero_id)
     if household_id is not None:
@@ -344,11 +345,11 @@ def load_conversation_id(
 
 def save_conversation_id(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     conversation_id: str,
     save_dir_base: str,
     total_turns: int = 0,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     """Persist the AGY conversation_id for this hero."""
     hero_id = validate_hero_id(hero_id)
@@ -390,7 +391,7 @@ def save_conversation_id(
         _atomic_write_text(local_file, conversation_id)
 
 
-def _state_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[str]):
+def _state_doc_ref(db, hero_id: str, household_id: str | None, uid: str | None):
     """Resolve the rexAgent/state document reference scoped to household or uid."""
     return (
         _hero_doc_ref(db, hero_id, household_id, uid)
@@ -400,7 +401,7 @@ def _state_doc_ref(db, hero_id: str, household_id: Optional[str], uid: Optional[
 
 
 def _hero_state_lock_key(
-    hero_id: str, household_id: Optional[str], uid: Optional[str]
+    hero_id: str, household_id: str | None, uid: str | None
 ) -> Path:
     """Return a synthetic lock key for serializing in-process non-transactional writes per hero."""
     scope = f"households/{household_id}" if household_id is not None else f"users/{uid}"
@@ -410,9 +411,9 @@ def _hero_state_lock_key(
 def _read_local_conversation_id(
     save_dir_base: str,
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
-) -> Optional[str]:
+    household_id: str | None,
+    uid: str | None,
+) -> str | None:
     local_path = (
         _local_hero_dir(save_dir_base, hero_id, household_id, uid)
         / "conversation_id.txt"
@@ -424,10 +425,10 @@ def _read_local_conversation_id(
 
 def _read_local_rex_memory(
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
+    household_id: str | None,
+    uid: str | None,
     max_facts: int,
-    save_dir_base: Optional[str] = None,
+    save_dir_base: str | None = None,
 ) -> dict[str, Any]:
     base_dir = save_dir_base or os.environ.get("AGY_SAVE_DIR", "/tmp/agents")
     local_path = (
@@ -551,8 +552,8 @@ def _extract_memory_values(
 def _load_legacy_rex_memory_entries(
     db,
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
+    household_id: str | None,
+    uid: str | None,
     max_facts: int,
 ) -> dict[str, dict[str, Any]]:
     """Read legacy rexMemory subcollection documents once (ordered, unordered fallback, child_name)."""
@@ -648,8 +649,8 @@ def _write_state_memory_payload(
 def _backfill_rex_memory_state(
     db: Any,
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
+    household_id: str | None,
+    uid: str | None,
     legacy_entries: dict[str, dict[str, Any]],
     max_facts: int,
 ) -> None:
@@ -704,8 +705,8 @@ def _backfill_rex_memory_state(
 def _schedule_memory_backfill(
     db: Any,
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
+    household_id: str | None,
+    uid: str | None,
     legacy_entries: dict[str, dict[str, Any]],
     max_facts: int,
 ) -> None:
@@ -751,9 +752,9 @@ def _wait_for_pending_backfills(timeout: float = 5.0) -> None:
 def _resolve_memory_from_state_doc(
     db: Any,
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str],
-    state_data: Optional[dict[str, Any]],
+    household_id: str | None,
+    uid: str | None,
+    state_data: dict[str, Any] | None,
     max_facts: int,
 ) -> dict[str, Any]:
     """Return bounded {key: value} memory from rexAgent/state, falling back once to legacy rexMemory."""
@@ -780,10 +781,10 @@ def _resolve_memory_from_state_doc(
 
 def load_rex_state(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     save_dir_base: str,
-    uid: Optional[str] = None,
-) -> tuple[Optional[str], dict[str, Any]]:
+    uid: str | None = None,
+) -> tuple[str | None, dict[str, Any]]:
     """Load both conversation_id and bounded Rex memory with a single rexAgent/state read."""
     hero_id = validate_hero_id(hero_id)
     if household_id is not None:
@@ -831,8 +832,8 @@ def load_rex_state(
 
 def load_rex_memory(
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str] = None,
+    household_id: str | None,
+    uid: str | None = None,
 ) -> dict:
     """Load a bounded set of recent long-term Rex facts for this hero from Firestore."""
     hero_id = validate_hero_id(hero_id)
@@ -862,10 +863,10 @@ def load_rex_memory(
 
 def save_rex_fact(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     key: str,
     value: str,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     """Store a single long-term Rex fact in rexAgent/state (bounded) with local fallback."""
     hero_id = validate_hero_id(hero_id)
@@ -965,10 +966,10 @@ def save_rex_fact(
 
 async def load_conversation_id_async(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     save_dir_base: str,
-    uid: Optional[str] = None,
-) -> Optional[str]:
+    uid: str | None = None,
+) -> str | None:
     """Async wrapper for load_conversation_id on the bounded persistence pool."""
     if uid is not None:
         return await run_in_persistence_executor(
@@ -988,11 +989,11 @@ async def load_conversation_id_async(
 
 async def save_conversation_id_async(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     conversation_id: str,
     save_dir_base: str,
     total_turns: int = 0,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     """Async wrapper for save_conversation_id on the bounded persistence pool."""
     if uid is not None:
@@ -1018,10 +1019,10 @@ async def save_conversation_id_async(
 
 async def load_rex_state_async(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     save_dir_base: str,
-    uid: Optional[str] = None,
-) -> tuple[Optional[str], dict[str, Any]]:
+    uid: str | None = None,
+) -> tuple[str | None, dict[str, Any]]:
     """Async wrapper for load_rex_state on the bounded persistence pool."""
     if uid is not None:
         return await run_in_persistence_executor(
@@ -1041,8 +1042,8 @@ async def load_rex_state_async(
 
 async def load_rex_memory_async(
     hero_id: str,
-    household_id: Optional[str],
-    uid: Optional[str] = None,
+    household_id: str | None,
+    uid: str | None = None,
 ) -> dict:
     """Async wrapper for load_rex_memory on the bounded persistence pool."""
     if uid is not None:
@@ -1061,10 +1062,10 @@ async def load_rex_memory_async(
 
 async def save_rex_fact_async(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     key: str,
     value: str,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     """Async wrapper for save_rex_fact on the bounded persistence pool."""
     if uid is not None:

@@ -25,7 +25,7 @@ import sys
 import time
 import traceback
 import uuid
-from typing import Any, Optional
+from typing import Any
 
 import uvicorn
 from dotenv import load_dotenv
@@ -207,9 +207,9 @@ async def rate_limit_middleware(request: Request, call_next):
         return await call_next(request)
 
     authorization = request.headers.get("authorization")
-    token: Optional[str] = None
-    decoded: Optional[dict[str, Any]] = None
-    uid: Optional[str] = None
+    token: str | None = None
+    decoded: dict[str, Any] | None = None
+    uid: str | None = None
     if authorization:
         token, decoded, uid = await run_in_threadpool(
             verify_bearer_token_optional, authorization
@@ -334,18 +334,14 @@ app.add_middleware(
 
 class RexChatRequest(BaseModel):
     message: str = Field(..., description="The child's spoken or typed message.")
-    heroId: Optional[str] = Field(None, description="Unique hero profile ID.")
-    childId: Optional[str] = Field(None, description="Alias for heroId.")
-    hero_id: Optional[str] = Field(None, description="Snake-case alias for heroId.")
-    child_id: Optional[str] = Field(None, description="Snake-case alias for childId.")
-    heroName: Optional[str] = Field(
-        None, description="The child's real name (e.g. Leo)."
-    )
-    childName: Optional[str] = Field(None, description="Alias for heroName.")
-    householdId: Optional[str] = Field(None, description="Firestore household doc ID.")
-    petId: Optional[str] = Field(
-        "rex", description="Active pet ID for voice selection."
-    )
+    heroId: str | None = Field(None, description="Unique hero profile ID.")
+    childId: str | None = Field(None, description="Alias for heroId.")
+    hero_id: str | None = Field(None, description="Snake-case alias for heroId.")
+    child_id: str | None = Field(None, description="Snake-case alias for childId.")
+    heroName: str | None = Field(None, description="The child's real name (e.g. Leo).")
+    childName: str | None = Field(None, description="Alias for heroName.")
+    householdId: str | None = Field(None, description="Firestore household doc ID.")
+    petId: str | None = Field("rex", description="Active pet ID for voice selection.")
     appState: dict[str, Any] = Field(
         default_factory=dict,
         description="Live snapshot of the hero's app state from the JS frontend.",
@@ -356,41 +352,41 @@ class RexChatResponse(BaseModel):
     reply: str
     emotion: str
     voiceTone: str
-    suggestedAction: Optional[str] = None
-    storyChapter: Optional[str] = None
-    parentNote: Optional[str] = None
-    habitAwarded: Optional[str] = None
-    userTranscript: Optional[str] = None
+    suggestedAction: str | None = None
+    storyChapter: str | None = None
+    parentNote: str | None = None
+    habitAwarded: str | None = None
+    userTranscript: str | None = None
 
 
 class BattleCoachBossMeta(BaseModel):
-    name: Optional[str] = None
-    title: Optional[str] = None
-    shieldName: Optional[str] = None
-    attackName: Optional[str] = None
-    weakness: Optional[str] = None
-    description: Optional[str] = None
+    name: str | None = None
+    title: str | None = None
+    shieldName: str | None = None
+    attackName: str | None = None
+    weakness: str | None = None
+    description: str | None = None
     isCustom: bool = False
 
 
 class BattleCoachHeroContext(BaseModel):
-    gameDifficulty: Optional[str] = None
-    readingLevel: Optional[str] = None
-    interests: Optional[list[str]] = None
-    focusHabits: Optional[list[str]] = None
-    tone: Optional[str] = None
-    avoidTopics: Optional[list[str]] = None
+    gameDifficulty: str | None = None
+    readingLevel: str | None = None
+    interests: list[str] | None = None
+    focusHabits: list[str] | None = None
+    tone: str | None = None
+    avoidTopics: list[str] | None = None
 
 
 class BattleCoachActivePet(BaseModel):
-    id: Optional[str] = None
-    name: Optional[str] = None
-    shortName: Optional[str] = None
-    species: Optional[str] = None
-    archetype: Optional[str] = None
-    backstory: Optional[str] = None
-    assignedHabit: Optional[str] = None
-    customVoiceLines: Optional[list[str]] = None
+    id: str | None = None
+    name: str | None = None
+    shortName: str | None = None
+    species: str | None = None
+    archetype: str | None = None
+    backstory: str | None = None
+    assignedHabit: str | None = None
+    customVoiceLines: list[str] | None = None
     isCustom: bool = False
 
 
@@ -400,15 +396,15 @@ class BattleCoachRequest(BaseModel):
     currentQuadrant: int = 1
     cadenceScore: float = 85.0
     equippedWeapon: str = "laser_toothbrush"
-    heroName: Optional[str] = "Little Hero"
-    childName: Optional[str] = None
-    householdId: Optional[str] = Field(
+    heroName: str | None = "Little Hero"
+    childName: str | None = None
+    householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
-    petId: Optional[str] = None
-    activePet: Optional[BattleCoachActivePet] = None
-    heroContext: Optional[BattleCoachHeroContext] = None
-    bossMeta: Optional[BattleCoachBossMeta] = None
+    petId: str | None = None
+    activePet: BattleCoachActivePet | None = None
+    heroContext: BattleCoachHeroContext | None = None
+    bossMeta: BattleCoachBossMeta | None = None
 
 
 class ParentReportHero(BaseModel):
@@ -428,7 +424,7 @@ class ParentReportRequest(BaseModel):
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
     heroes: list[ParentReportHero] = Field(default_factory=list)
-    householdId: Optional[str] = Field(
+    householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
 
@@ -444,13 +440,13 @@ class ProactiveCheckinRequest(BaseModel):
     brushedMorningToday: bool = False
     completedQuestsCount: int = 0
     bossesDefeatedCount: int = 0
-    householdId: Optional[str] = Field(
+    householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
-    petId: Optional[str] = Field(
+    petId: str | None = Field(
         None, description="Optional active pet companion ID or key."
     )
-    heroContext: Optional[dict[str, Any]] = Field(
+    heroContext: dict[str, Any] | None = Field(
         None,
         description="Optional sanitized hero personalization and parent-rules context.",
     )

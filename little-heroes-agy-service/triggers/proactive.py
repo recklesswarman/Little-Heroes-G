@@ -19,7 +19,7 @@ import importlib.util
 import logging
 from pathlib import Path
 import sys
-from typing import Any, Optional
+from typing import Any
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -99,14 +99,14 @@ class ProactiveTriggerResult(BaseModel):
         default=False,
         description="Whether a static fallback message was used instead of AI output.",
     )
-    fallback_reason: Optional[str] = Field(
+    fallback_reason: str | None = Field(
         default=None, description="Short reason code when degraded is True."
     )
 
 
 def _resolve_proactive_context(
-    pet_id: Optional[str] = None,
-    hero_context: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    hero_context: dict[str, Any] | None = None,
     hero_name: str = "Little Hero",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pet = resolve_pet_companion(pet_id)
@@ -122,8 +122,8 @@ def _resolve_proactive_context(
 
 
 def build_proactive_system_prompt(
-    pet_id: Optional[str] = None,
-    hero_context: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    hero_context: dict[str, Any] | None = None,
     hero_name: str = "Little Hero",
 ) -> str:
     """Build pet-specific, age-appropriate, and parent-safe proactive system instructions."""
@@ -253,8 +253,8 @@ async def evaluate_proactive_trigger(
     brushed_morning_today: bool,
     completed_quests_count: int = 0,
     bosses_defeated_count: int = 0,
-    pet_id: Optional[str] = None,
-    hero_context: Optional[dict[str, Any]] = None,
+    pet_id: str | None = None,
+    hero_context: dict[str, Any] | None = None,
 ) -> ProactiveTriggerResult:
     """Evaluates whether to trigger a proactive nudge and generates the companion response."""
 
