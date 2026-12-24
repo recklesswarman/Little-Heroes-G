@@ -34,10 +34,10 @@ export const DEFAULT_HERO_LOOK_DETAILED = 'wearing soft cozy pajamas with tiny s
 /** Longer look for a short look phrase; the short phrase itself when there is no longer version. */
 export function detailedLook(shortLook) {
   const key = String(shortLook || '').trim();
-  return Object.prototype.hasOwnProperty.call(AVATAR_LOOKS_DETAILED, key) ? AVATAR_LOOKS_DETAILED[key] : '';
+  return Object.hasOwn(AVATAR_LOOKS_DETAILED, key) ? AVATAR_LOOKS_DETAILED[key] : '';
 }
 
 /** Look phrase for a built-in avatar id; '' for anything else (custom avatars, unknown ids). */
 export function lookForAvatarId(id) {
-  return Object.prototype.hasOwnProperty.call(AVATAR_LOOKS, id) ? AVATAR_LOOKS[id] : '';
+  return Object.hasOwn(AVATAR_LOOKS, id) ? AVATAR_LOOKS[id] : '';
 }
