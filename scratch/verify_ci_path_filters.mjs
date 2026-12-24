@@ -2,9 +2,10 @@
 // Ensures edits to root lint/budget configuration files (eslint.config.js and
 // bundle-budgets.json) always trigger root CI checks and that eslint.config.js
 // triggers Cloudflare Worker lint checks in deploy-worker.yml.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { FIRESTORE_EMULATOR_SCRIPTS } from '../scripts/run-firestore-emulator-tests.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readWorkflow = (name) =>
@@ -24,14 +25,104 @@ const shellGlobToRegExp = (pattern) => {
 };
 
 const extractScopeCasePatterns = (ciWorkflow, scopeVar) => {
-  const match = ciWorkflow.match(
-    new RegExp(`case "\\$\\{file\\}" in\\n\\s+([^\\n]+)\\)\\n\\s+${scopeVar}=true\\n\\s+;;\\n\\s+esac`)
+  const caseBlockRe = /case "\$\{file\}" in\n([\s\S]*?)\n\s+esac/g;
+  const targetRe = new RegExp(`\\)\\n\\s+${scopeVar}=true\\n\\s+;;`);
+  for (const match of ciWorkflow.matchAll(caseBlockRe)) {
+    const body = match[1];
+    const targetMatch = body.match(targetRe);
+    if (!targetMatch) continue;
+    const rawPatterns = body.slice(0, targetMatch.index);
+    return rawPatterns
+      .replace(/\\\n/g, '')
+      .split('|')
+      .map((entry) => entry.trim())
+      .filter(Boolean);
+  }
+  return [];
+};
+
+// Strip JS line and block comments without corrupting string/template literals.
+const stripJsComments = (source) =>
+  source.replace(
+    /(["'`])(?:\\.|(?!\1)[^\\])*\1|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+    (match, quote) => (quote ? match : '')
   );
-  if (!match) return [];
-  return match[1]
-    .split('|')
-    .map((entry) => entry.trim())
-    .filter(Boolean);
+
+const resolveLocalImport = (fromAbsPath, specifier) => {
+  const basePath = specifier.startsWith('/')
+    ? path.join(root, specifier.slice(1))
+    : path.resolve(path.dirname(fromAbsPath), specifier);
+  const candidates = [
+    basePath,
+    `${basePath}.js`,
+    `${basePath}.mjs`,
+    `${basePath}.cjs`,
+    `${basePath}.ts`,
+    `${basePath}.json`,
+    path.join(basePath, 'index.js'),
+    path.join(basePath, 'index.mjs'),
+    path.join(basePath, 'index.cjs'),
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate) && statSync(candidate).isFile()) {
+      return path.relative(root, candidate).replace(/\\/g, '/');
+    }
+  }
+  return null;
+};
+
+const traceLocalImports = (entryScripts) => {
+  const importersByFile = new Map();
+  const unresolved = [];
+  const nonLiteralDynamicImports = [];
+  const queue = [];
+
+  for (const script of entryScripts) {
+    const normalized = script.replace(/\\/g, '/');
+    if (!importersByFile.has(normalized)) {
+      importersByFile.set(normalized, new Set(['<entrypoint>']));
+      queue.push(normalized);
+    }
+  }
+
+  const staticImportRe =
+    /(?:import|export)\s+(?:[^"'`;]*?\s+from\s+)?["']([^"']+)["']|(?<!\.)\bimport\s*\(\s*["']([^"']+)["']\s*\)|\brequire\s*\(\s*["']([^"']+)["']\s*\)/g;
+  const dynamicImportRe = /(?<!\.)\bimport\s*\(([^)]+)\)/g;
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    const absPath = path.join(root, current);
+    if (!existsSync(absPath)) {
+      unresolved.push({ from: '<entrypoint>', specifier: current });
+      continue;
+    }
+    const stripped = stripJsComments(readFileSync(absPath, 'utf8'));
+
+    for (const match of stripped.matchAll(staticImportRe)) {
+      const specifier = match[1] || match[2] || match[3];
+      if (!specifier || (!specifier.startsWith('.') && !specifier.startsWith('/'))) continue;
+      const resolved = resolveLocalImport(absPath, specifier);
+      if (!resolved) {
+        unresolved.push({ from: current, specifier });
+        continue;
+      }
+      if (!importersByFile.has(resolved)) {
+        importersByFile.set(resolved, new Set([current]));
+        queue.push(resolved);
+      } else {
+        importersByFile.get(resolved).add(current);
+      }
+    }
+
+    for (const match of stripped.matchAll(dynamicImportRe)) {
+      const arg = match[1].trim();
+      if (!/^["'][^"']+["']$/.test(arg)) {
+        nonLiteralDynamicImports.push({ file: current, expr: match[0] });
+      }
+    }
+  }
+
+  return { importersByFile, unresolved, nonLiteralDynamicImports };
 };
 
 const extractJobBlock = (workflow, jobName) => {
@@ -128,6 +219,105 @@ const extractEventPaths = (workflow, eventName) => {
         scopeMatchers[target.scope](sample) === shouldMatch
       );
     }
+  }
+
+  // firestore.rules is read by functions/test/petCompanion.test.mjs as well as the emulator suite.
+  check(
+    'ci.yml: functions=true matches "firestore.rules"',
+    scopeMatchers.functions('firestore.rules')
+  );
+  check(
+    'ci.yml: ledger_emulator=true matches "firestore.rules"',
+    scopeMatchers.ledger_emulator('firestore.rules')
+  );
+
+  // Explicit ledger_emulator coverage for scripts/ledger/*, Admin SDK readers, client ledger
+  // services, store, worldMapData, and mock env helper.
+  const expectedLedgerEmulatorFiles = [
+    'scripts/ledger/backfill.mjs',
+    'scripts/ledger/cleanup_snapshot.mjs',
+    'scripts/ledger/copy_household.mjs',
+    'scripts/ledger/householdLists.mjs',
+    'scripts/ledger/restore_from_snapshot.mjs',
+    'scripts/ledger/rollback.mjs',
+    'scripts/ledger/seed_ledger.mjs',
+    'scripts/ledger/split_domains.mjs',
+    'scripts/ledger/strip_legacy_fields.mjs',
+    'server/householdReader.js',
+    'server/adminFirestore.js',
+    'src/services/walletService.js',
+    'src/services/ledgerClient.js',
+    'src/services/domainSyncService.js',
+    'src/state/store.js',
+    'src/data/worldMapData.js',
+    'scratch/setup_mock_env.js',
+  ];
+  for (const filePath of expectedLedgerEmulatorFiles) {
+    check(
+      `ci.yml: ledger_emulator=true matches "${filePath}"`,
+      scopeMatchers.ledger_emulator(filePath)
+    );
+  }
+
+  // Unrelated PRs touching only docs, UI views, unrelated services/server files, or other
+  // sub-packages must continue to skip ledger_emulator.
+  const unexpectedLedgerEmulatorFiles = [
+    'README.md',
+    'AGENTS.md',
+    'CLAUDE.md',
+    'docs/architecture.md',
+    'src/views/HomeView.js',
+    'src/views/ShopView.js',
+    'src/styles/main.css',
+    'src/components/Header.js',
+    'src/services/weatherService.js',
+    'server/weatherService.js',
+    'cloudflare-worker/worker.js',
+    'little-heroes-agy-service/main.py',
+    'functions/src/index.ts',
+  ];
+  for (const filePath of unexpectedLedgerEmulatorFiles) {
+    check(
+      `ci.yml: ledger_emulator=true skips unrelated "${filePath}"`,
+      !scopeMatchers.ledger_emulator(filePath)
+    );
+  }
+
+  // Automated import-coverage check: trace direct and transitive local imports of all 17
+  // emulator test scripts and fail if any resolved file is missing from ledger_emulator.
+  const emulatorEntryScripts = [
+    ...FIRESTORE_EMULATOR_SCRIPTS,
+    'scratch/verify_storage_rules_emulator.mjs',
+  ];
+  const { importersByFile, unresolved, nonLiteralDynamicImports } =
+    traceLocalImports(emulatorEntryScripts);
+
+  check(
+    `ci.yml: traced ${importersByFile.size} local files across ${emulatorEntryScripts.length} emulator test scripts with zero unresolved imports`,
+    unresolved.length === 0
+  );
+  for (const item of unresolved) {
+    console.error(`  Unresolved local import in ${item.from}: ${item.specifier}`);
+  }
+
+  for (const item of nonLiteralDynamicImports) {
+    console.warn(
+      `WARN non-literal dynamic import in ${item.file} (${item.expr}) — ensure any dynamically loaded local modules are explicitly listed in ci.yml ledger_emulator`
+    );
+  }
+
+  const uncoveredImports = [...importersByFile.keys()]
+    .filter((filePath) => !scopeMatchers.ledger_emulator(filePath))
+    .sort();
+  check(
+    `ci.yml: ledger_emulator=true covers all ${importersByFile.size} direct and transitive local imports of the ${emulatorEntryScripts.length} emulator tests`,
+    uncoveredImports.length === 0
+  );
+  for (const missingPath of uncoveredImports) {
+    const importers = [...importersByFile.get(missingPath)].sort().join(', ');
+    console.error(
+      `  Missing from ci.yml ledger_emulator filter: ${missingPath} (imported by: ${importers})`
+    );
   }
 
   check(

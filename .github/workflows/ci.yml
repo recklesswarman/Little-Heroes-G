@@ -117,7 +117,7 @@ jobs:
             esac
 
             case "${file}" in
-              functions/*|shared/*)
+              functions/*|shared/*|firestore.rules)
                 functions=true
                 ;;
             esac
@@ -129,7 +129,15 @@ jobs:
             esac
 
             case "${file}" in
-              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|scripts/run-firestore-emulator-tests.mjs|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
+              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|\
+              scripts/run-firestore-emulator-tests.mjs|scripts/ledger/*|\
+              server/householdReader.js|server/adminFirestore.js|server/logger.js|server/tracedFetch.js|server/traceContext.js|\
+              src/config/firebase.js|src/constants/routines.js|src/routing/routeManifest.js|\
+              src/audio/sfx.js|src/audio/soundFacade.js|src/components/InteractiveCelebrationOverlay.js|\
+              src/state/*|src/data/*|\
+              src/services/walletService.js|src/services/ledgerClient.js|src/services/domainSyncService.js|src/services/ledgerFacade.js|src/services/telemetryService.js|src/services/streamLifecycleMonitor.js|src/services/serverApi.js|src/services/adaptiveMasteryEngine.js|src/services/analyticsLazy.js|src/services/analyticsService.js|src/services/journeyCoordinator.js|src/services/localVoiceService.js|src/services/sensorPermissionService.js|src/services/voiceFacade.js|src/services/voiceService.js|\
+              src/utils/adjustableTimer.js|src/utils/ariaControls.js|src/utils/assetUrl.js|src/utils/canvasAccessibility.js|src/utils/dynamicWaypoints.js|src/utils/emojiArt.js|src/utils/escapeHtml.js|src/utils/gameIcons.js|src/utils/graphicsGenerator.js|src/utils/heroProfileMerge.js|src/utils/householdHeuristics.js|src/utils/icon.js|src/utils/idGenerator.js|src/utils/itemModel.js|src/utils/liveAnnouncer.js|src/utils/modalDialogA11y.js|src/utils/reducedMotion.js|src/utils/rewardGraphics.js|src/utils/safeConfetti.js|src/utils/safeImageUrl.js|src/utils/safeSplineUrl.js|src/utils/secureRandom.js|src/utils/taskVisuals.js|src/utils/telemetrySchema.js|src/utils/userCopy.js|\
+              scratch/setup_mock_env.js|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
                 ledger_emulator=true
                 ;;
             esac
@@ -220,7 +228,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: package-lock.json
       # The Pi voice service check (scratch/fixtures/check_voice_extras.py) runs the real
@@ -251,7 +259,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: package-lock.json
       - name: Install dependencies
@@ -307,7 +315,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: |
             package-lock.json
@@ -403,14 +411,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Node
+      - name: Set up Node (Functions)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            functions-ledger/package-lock.json
+          cache-dependency-path: functions-ledger/package-lock.json
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -423,6 +429,12 @@ jobs:
       - name: Test ledger functions
         working-directory: functions-ledger
         run: npm test
+      - name: Set up Node (root)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
       - name: Set up Java 25 (for Firestore emulator)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
