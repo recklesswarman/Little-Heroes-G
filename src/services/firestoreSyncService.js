@@ -66,7 +66,9 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'activeBedtimeStory',
   // Bedtime sanctuary draft state (step, moral, wish, realm, narration toggles) is
   // local per hero on each device; daily pajamas completion syncs via taskCompletionLogs.
-  'bedtimeSanctuaryState'
+  'bedtimeSanctuaryState',
+  // Dormant 3D forge state: hero_forge routes redirect to hero_hq with no active readers/writers.
+  'heroForge'
 ]);
 
 // Session-only keys that older builds wrote into stateSnapshot: every push deletes them
@@ -1284,7 +1286,6 @@ class FirestoreSyncService {
         customGearDyesMap: state.customGearDyesMap || {},
         savedHeroCards: state.savedHeroCards || [],
         petSanctuary: state.petSanctuary || {},
-        heroForge: state.heroForge || {},
         petStreakShield: state.petStreakShield || {},
         activeExpeditions: state.activeExpeditions || [],
         expeditionHistory: rawExpeditionHistory.length > 100 ? rawExpeditionHistory.slice(0, 100) : rawExpeditionHistory,
@@ -1292,7 +1293,7 @@ class FirestoreSyncService {
         gameMasteryMap: state.gameMasteryMap || {},
         aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
-        recentlyUnlocked: state.recentlyUnlocked || [],
+        recentlyUnlocked: Array.isArray(state.recentlyUnlocked) ? state.recentlyUnlocked.slice(0, 100) : [],
         realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
         digitalGear: buildSlimDigitalGear(state.digitalGear),
         // Only the setting other devices read back (store merges just this key);
@@ -1500,6 +1501,7 @@ class FirestoreSyncService {
               arcadeCoinsEarnedToday: h.arcadeCoinsEarnedToday !== undefined ? Number(h.arcadeCoinsEarnedToday) : 0,
               arcadeCoinsLastDate: h.arcadeCoinsLastDate || '',
               inventory: h.inventory || [],
+              recentlyUnlocked: Array.isArray(h.recentlyUnlocked) ? h.recentlyUnlocked.slice(0, 100) : [],
               dentalBadges: Array.isArray(h.dentalBadges) ? [...h.dentalBadges] : ['enamel_guardian'],
               dentalBattleHistory: Array.isArray(h.dentalBattleHistory) ? [...h.dentalBattleHistory] : [],
               cleanseAlbum: (h.cleanseAlbum && typeof h.cleanseAlbum === 'object') ? { ...h.cleanseAlbum } : {},

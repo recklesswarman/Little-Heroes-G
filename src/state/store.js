@@ -507,6 +507,7 @@ const HERO_MIRROR_NON_ENUMERABLE_KEYS = [
 ];
 
 const EXPEDITION_HISTORY_CAP = 50;
+const RECENTLY_UNLOCKED_CAP = 100;
 
 const DEFAULT_HERO_HQ_EQUIPPED_FURNITURE = Object.freeze({
   bed: 'dino_leaf_canopy',
@@ -2380,6 +2381,17 @@ class Store {
       .map(([itemId]) => itemId);
   }
 
+  _normalizeRecentlyUnlocked(raw) {
+    if (!Array.isArray(raw)) return [];
+    const byId = new Map();
+    raw.forEach((item, idx) => {
+      if (!item) return;
+      const k = typeof item === 'object' ? (item.id || `recent_${idx}`) : String(item);
+      if (!byId.has(k)) byId.set(k, cloneJourneyValue(item));
+    });
+    return Array.from(byId.values()).slice(0, RECENTLY_UNLOCKED_CAP);
+  }
+
   _ensureHeroJourneyFields(hero, legacyState = null, householdState = null) {
     if (!hero || typeof hero !== 'object') return hero;
 
@@ -2430,6 +2442,15 @@ class Store {
       hero.gameMasteryMap = (legacyState && legacyState.gameMasteryMap && typeof legacyState.gameMasteryMap === 'object' && !Array.isArray(legacyState.gameMasteryMap))
         ? cloneJourneyValue(legacyState.gameMasteryMap)
         : {};
+    }
+
+    if (!Array.isArray(hero.recentlyUnlocked)) {
+      const sourceRecent = (legacyState && Array.isArray(legacyState.recentlyUnlocked))
+        ? legacyState.recentlyUnlocked
+        : defaultState.recentlyUnlocked;
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(sourceRecent);
+    } else {
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked);
     }
 
     return hero;
@@ -2575,11 +2596,12 @@ class Store {
       chimesPlayed: Number(wp.toyBoxInteractions?.chimesPlayed) || 0
     };
 
-    // Mirror active hero's expeditions, artifacts, and game mastery
+    // Mirror active hero's expeditions, artifacts, game mastery, and recently unlocked rewards
     stateObj.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
     stateObj.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
     stateObj.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
     stateObj.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
+    stateObj.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
 
     if (stateObj.bossColosseum && typeof stateObj.bossColosseum === 'object') {
       stateObj.bossColosseum.bossesDefeated = [...hero.colosseumBossesDefeated];
@@ -2724,6 +2746,9 @@ class Store {
       const heroIdx = Array.isArray(stateObj.heroes)
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
+      if (heroIdx >= 0 && !Array.isArray(stateObj.selectedHero.recentlyUnlocked) && Array.isArray(stateObj.heroes[heroIdx]?.recentlyUnlocked)) {
+        stateObj.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(stateObj.heroes[heroIdx].recentlyUnlocked);
+      }
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
       this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
     }
@@ -2918,6 +2943,13 @@ class Store {
           ? sHero.gameMasteryMap
           : (idx !== -1 && this.state.heroes[idx].gameMasteryMap && typeof this.state.heroes[idx].gameMasteryMap === 'object' ? this.state.heroes[idx].gameMasteryMap : {})
       ),
+      recentlyUnlocked: this._normalizeRecentlyUnlocked(
+        Array.isArray(sHero.recentlyUnlocked)
+          ? sHero.recentlyUnlocked
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].recentlyUnlocked)
+            ? this.state.heroes[idx].recentlyUnlocked
+            : defaultState.recentlyUnlocked)
+      ),
       ...(sHero.profileFieldStamps || (idx !== -1 && this.state.heroes[idx].profileFieldStamps)
         ? {
             profileFieldStamps: (() => {
@@ -3023,7 +3055,21 @@ class Store {
   }
 
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
-    const slimmed = alreadySlimmed ? stateObj : slimCatalogsForPersistence(stateObj);
+    const slimmed = alreadySlimmed ? { ...stateObj } : slimCatalogsForPersistence(stateObj);
+    // Avoid triplicating recentlyUnlocked (heroes[i], selectedHero, and top-level mirror) in localStorage;
+    // reconcileCatalogsAndHeroFields restores selectedHero.recentlyUnlocked and the top-level mirror from heroes[].
+    if (Array.isArray(slimmed.heroes) && slimmed.heroes.length > 0 && slimmed.heroes.some((h) => Array.isArray(h?.recentlyUnlocked))) {
+      delete slimmed.recentlyUnlocked;
+      if (
+        slimmed.selectedHero &&
+        typeof slimmed.selectedHero === 'object' &&
+        slimmed.heroes.some((h) => h && h.id === slimmed.selectedHero.id && Array.isArray(h.recentlyUnlocked))
+      ) {
+        const selCopy = { ...slimmed.selectedHero };
+        delete selCopy.recentlyUnlocked;
+        slimmed.selectedHero = selCopy;
+      }
+    }
     if (!isLegacyLedger()) {
       const cleaned = { ...slimmed };
       delete cleaned.pendingApprovals;
@@ -9196,6 +9242,7 @@ class Store {
       this.state.selectedHero.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
       this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
       this.state.selectedHero.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
+      this.state.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
 
       this.state.selectedHero.inventory = Array.isArray(hero.inventory) ? [...hero.inventory] : [];
       this.state.selectedHero.consumables = Array.isArray(hero.consumables) ? [...hero.consumables] : { ...(hero.consumables || {}) };

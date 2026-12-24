@@ -24,6 +24,7 @@ import {
   mergeExpeditionHistory,
   mergeActiveExpeditions,
   mergeUnlockedArtifacts,
+  mergeRecentlyUnlocked,
   mergeDentalBattleHistory,
   mergeCleanseAlbum,
   mergeBrushStreakData,
@@ -502,6 +503,8 @@ export function hydrateFromCloud(store, cloudData, deps) {
       'activeExpeditions',
       'expeditionHistory',
       'unlockedArtifacts',
+      'recentlyUnlocked',
+      'heroForge',
       'gameMasteryMap',
       'movementSessionHistory',
       // Custom pets are unioned by id further down (section 4), so another
@@ -857,6 +860,9 @@ export function hydrateFromCloud(store, cloudData, deps) {
         arcadeCoinsEarnedToday: cloudH.arcadeCoinsEarnedToday !== undefined ? Number(cloudH.arcadeCoinsEarnedToday) : (localH?.arcadeCoinsEarnedToday ?? 0),
         arcadeCoinsLastDate: cloudH.arcadeCoinsLastDate || localH?.arcadeCoinsLastDate || '',
         inventory: Array.from(new Set([...(localH?.inventory || []), ...(cloudH.inventory || [])])).filter(id => !deletedCustomItemIdsSet.has(id)),
+        ...(Array.isArray(localH?.recentlyUnlocked) || Array.isArray(cloudH.recentlyUnlocked)
+          ? { recentlyUnlocked: mergeRecentlyUnlocked(localH?.recentlyUnlocked, cloudH.recentlyUnlocked) }
+          : {}),
         dentalBadges: Array.from(new Set(['enamel_guardian', ...(localH?.dentalBadges || []), ...(cloudH.dentalBadges || [])])),
         unlockedTrophyIds: Array.from(new Set(['rookie_hero_crest', ...(localH?.unlockedTrophyIds || []), ...(cloudH.unlockedTrophyIds || [])])),
         colosseumBossesDefeated: Array.from(new Set([...(localH?.colosseumBossesDefeated || []), ...(cloudH.colosseumBossesDefeated || [])])),
@@ -1166,6 +1172,10 @@ export function hydrateFromCloud(store, cloudData, deps) {
       });
       primaryHero.unlockedArtifacts = Array.from(byId.values());
     }
+    if (Array.isArray(cloudData.recentlyUnlocked) && cloudData.recentlyUnlocked.length > 0 && !Array.isArray(cloudHero0?.recentlyUnlocked)) {
+      migratedLegacyFlat = true;
+      primaryHero.recentlyUnlocked = mergeRecentlyUnlocked(cloudData.recentlyUnlocked, primaryHero.recentlyUnlocked);
+    }
     if (cloudData.gameMasteryMap && typeof cloudData.gameMasteryMap === 'object' && !cloudHero0?.gameMasteryMap) {
       migratedLegacyFlat = true;
       const curMap = primaryHero.gameMasteryMap || {};
@@ -1199,6 +1209,9 @@ export function hydrateFromCloud(store, cloudData, deps) {
       store.state.selectedHero.expeditionHistory = cloneJourneyValue(primaryHero.expeditionHistory);
       store.state.selectedHero.unlockedArtifacts = cloneJourneyValue(primaryHero.unlockedArtifacts);
       store.state.selectedHero.gameMasteryMap = cloneJourneyValue(primaryHero.gameMasteryMap);
+      if (Array.isArray(primaryHero.recentlyUnlocked)) {
+        store.state.selectedHero.recentlyUnlocked = cloneJourneyValue(primaryHero.recentlyUnlocked);
+      }
     }
   }
   // Brothers and sisters keep the furniture they bought out of the old shared HQ
@@ -1223,20 +1236,6 @@ export function hydrateFromCloud(store, cloudData, deps) {
     store.state.heroHQ.furnitureOwners = {
       ...cloudData.heroHQ.furnitureOwners,
       ...(store.state.heroHQ.furnitureOwners || {})
-    };
-  }
-  if (cloudData.heroForge && typeof cloudData.heroForge === 'object') {
-    store.state.heroForge = {
-      ...(store.state.heroForge || {}),
-      ...cloudData.heroForge,
-      customDyes: {
-        ...(store.state.heroForge?.customDyes || {}),
-        ...(cloudData.heroForge.customDyes || {})
-      },
-      craftedHistory: Array.from(new Set([
-        ...(store.state.heroForge?.craftedHistory || []),
-        ...(cloudData.heroForge.craftedHistory || [])
-      ]))
     };
   }
 
@@ -1282,8 +1281,8 @@ export function hydrateFromCloud(store, cloudData, deps) {
       store.state.selectedHero.aiQuests = activeQuests;
     }
   }
-  if (cloudData.recentlyUnlocked && Array.isArray(cloudData.recentlyUnlocked)) {
-    store.state.recentlyUnlocked = cloudData.recentlyUnlocked;
+  if (cloudData.recentlyUnlocked && Array.isArray(cloudData.recentlyUnlocked) && (!Array.isArray(store.state.heroes) || store.state.heroes.length === 0)) {
+    store.state.recentlyUnlocked = mergeRecentlyUnlocked(cloudData.recentlyUnlocked, store.state.recentlyUnlocked);
   }
 
   // 7. Chores, Habits, Rewards, Inventory, Rex Guardrails & Progress
