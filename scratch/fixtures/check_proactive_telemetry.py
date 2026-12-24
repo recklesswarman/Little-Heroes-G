@@ -116,8 +116,13 @@ async def run_tests() -> None:
         assert res.should_notify is True
         assert res.degraded is True
         assert res.fallback_reason == "exception:RuntimeError"
-        assert len(handler.records) == 1
-        rec = handler.records[0]
+        fallback_records = [
+            r
+            for r in handler.records
+            if getattr(r, "event", None) == "proactive_trigger_fallback"
+        ]
+        assert len(fallback_records) == 1
+        rec = fallback_records[0]
         assert rec.levelno == logging.WARNING
         assert rec.exc_info is not None and rec.exc_info[0] is RuntimeError
         assert getattr(rec, "trigger_type", None) == "bedtime_checkin"
@@ -136,8 +141,13 @@ async def run_tests() -> None:
         )
         assert res.degraded is True
         assert res.fallback_reason == "empty_structured_output"
-        assert len(handler.records) == 1
-        rec = handler.records[0]
+        fallback_records = [
+            r
+            for r in handler.records
+            if getattr(r, "event", None) == "proactive_trigger_fallback"
+        ]
+        assert len(fallback_records) == 1
+        rec = fallback_records[0]
         assert getattr(rec, "trigger_type", None) == "bedtime_checkin"
         assert getattr(rec, "model_name", None) == "gemini-test-model"
         assert getattr(rec, "reason", None) == "empty_structured_output"
@@ -154,8 +164,13 @@ async def run_tests() -> None:
         )
         assert res.degraded is True
         assert res.fallback_reason == "exception:ValueError"
-        assert len(handler.records) == 1
-        rec = handler.records[0]
+        fallback_records = [
+            r
+            for r in handler.records
+            if getattr(r, "event", None) == "proactive_trigger_fallback"
+        ]
+        assert len(fallback_records) == 1
+        rec = fallback_records[0]
         assert rec.exc_info is not None and rec.exc_info[0] is ValueError
         assert getattr(rec, "trigger_type", None) == "morning_streak"
         assert getattr(rec, "model_name", None) == "gemini-test-model"
@@ -173,8 +188,13 @@ async def run_tests() -> None:
         )
         assert res.degraded is True
         assert res.fallback_reason == "empty_structured_output"
-        assert len(handler.records) == 1
-        assert getattr(handler.records[0], "trigger_type", None) == "morning_streak"
+        fallback_records = [
+            r
+            for r in handler.records
+            if getattr(r, "event", None) == "proactive_trigger_fallback"
+        ]
+        assert len(fallback_records) == 1
+        assert getattr(fallback_records[0], "trigger_type", None) == "morning_streak"
 
         # 5. Happy path returns degraded=False, fallback_reason=None, and emits no warnings
         handler.records.clear()

@@ -40,7 +40,7 @@ async function check(desc, fn) {
 
 console.log('lint-staged.config.js');
 
-await check('defines all nine expected staged-file patterns', () => {
+await check('defines all ten expected staged-file patterns', () => {
   const keys = Object.keys(config);
   for (const expected of [
     '*.{js,mjs,cjs}',
@@ -49,6 +49,7 @@ await check('defines all nine expected staged-file patterns', () => {
     '.github/workflows/*.{yml,yaml}',
     '.github/actions/**/*.{yml,yaml}',
     '*.py',
+    '*.sh',
     'functions/**/*.{js,mjs,ts}',
     'functions-ledger/**/*.{js,ts}',
     'cloudflare-worker/**/*',
@@ -64,7 +65,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
     path.join(repoRoot, 'server/api with spaces.js'),
     path.join(repoRoot, 'shared/util.js'),
     path.join(repoRoot, 'server.js'),
+    path.join(repoRoot, 'redirect/sw.js'),
     path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+    path.join(repoRoot, '.github/scripts/security-remediate.mjs'),
     path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
     path.join(repoRoot, 'vite.config.js'),
     path.join(repoRoot, 'functions/src/index.js'),
@@ -79,7 +82,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
     `node --check ${JSON.stringify(path.join(repoRoot, 'server/api with spaces.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'shared/util.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'server.js'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'redirect/sw.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, '.github/scripts/security-remediate.mjs'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'vite.config.js'))}`,
     `npx --no -- eslint ${[
@@ -87,6 +92,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
       path.join(repoRoot, 'server/api with spaces.js'),
       path.join(repoRoot, 'shared/util.js'),
       path.join(repoRoot, 'server.js'),
+      path.join(repoRoot, 'redirect/sw.js'),
+      path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+      path.join(repoRoot, '.github/scripts/security-remediate.mjs'),
     ]
       .map((file) => JSON.stringify(file))
       .join(' ')}`,
@@ -99,10 +107,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
   ]);
 });
 
-await check('root JS rule omits root ESLint when only scripts/, scratch/, or root config files are staged', () => {
+await check('root JS rule omits root ESLint when only scratch/ or root config files are staged', () => {
   const rule = config['*.{js,mjs,cjs}'];
   const staged = [
-    path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
     path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
     path.join(repoRoot, 'vite.config.js'),
   ];
@@ -307,6 +314,127 @@ await check('Python rule fails closed when python3 is missing from PATH', () => 
   }
 });
 
+await check('Shell rule returns empty list when only .agents/ shell scripts are staged', () => {
+  const rule = config['*.sh'];
+  const cmds = rule([path.join(repoRoot, '.agents/skills/helper.sh')]);
+  assert.deepEqual(cmds, []);
+});
+
+await check('Shell rule excludes .agents/ and runs bash -n and shellcheck when shellcheck is on PATH', () => {
+  const tmpBin = mkdtempSync(path.join(os.tmpdir(), 'lh-sh-tools-present-'));
+  try {
+    symlinkSync(process.execPath, path.join(tmpBin, 'node'));
+    makeStubBin(tmpBin, 'bash');
+    makeStubBin(tmpBin, 'shellcheck');
+
+    const shA = path.join(repoRoot, 'scripts/pi/update-little-heroes.sh');
+    const shB = path.join(repoRoot, 'scripts/pi/setup with spaces.sh');
+    const agentsSh = path.join(repoRoot, '.agents/skills/helper.sh');
+    const evalScript = [
+      `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
+      `const cmds = cfg['*.sh']([${JSON.stringify(shA)}, ${JSON.stringify(shB)}, ${JSON.stringify(agentsSh)}]);`,
+      'console.log(JSON.stringify(cmds));',
+    ].join('\n');
+
+    const res = spawnSync(process.execPath, ['--input-type=module', '-e', evalScript], {
+      cwd: repoRoot,
+      env: { ...process.env, PATH: tmpBin },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `probe script failed: ${res.stderr}`);
+    assert.equal(res.stderr.trim(), '', 'should not warn when shellcheck is present');
+    const cmds = JSON.parse(res.stdout.trim());
+    assert.deepEqual(cmds, [
+      `bash -n ${JSON.stringify(shA)}`,
+      `bash -n ${JSON.stringify(shB)}`,
+      `shellcheck --severity=style ${JSON.stringify(shA)} ${JSON.stringify(shB)}`,
+    ]);
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
+});
+
+await check('Shell rule warns with ShellCheck 0.12.0 install instructions and still runs bash -n when shellcheck is missing', () => {
+  const tmpBin = mkdtempSync(path.join(os.tmpdir(), 'lh-sh-no-shellcheck-'));
+  try {
+    symlinkSync(process.execPath, path.join(tmpBin, 'node'));
+    makeStubBin(tmpBin, 'bash');
+
+    const shFile = path.join(repoRoot, 'scripts/pi/setup-netguard.sh');
+    const evalScript = [
+      `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
+      `const cmds = cfg['*.sh']([${JSON.stringify(shFile)}]);`,
+      'console.log(JSON.stringify(cmds));',
+    ].join('\n');
+
+    const res = spawnSync(process.execPath, ['--input-type=module', '-e', evalScript], {
+      cwd: repoRoot,
+      env: { ...process.env, PATH: tmpBin },
+      encoding: 'utf8',
+    });
+    assert.equal(res.status, 0, `probe script failed: ${res.stderr}`);
+    const cmds = JSON.parse(res.stdout.trim());
+    assert.deepEqual(cmds, [`bash -n ${JSON.stringify(shFile)}`]);
+    assert.match(res.stderr, /shellcheck/i, 'stderr must mention shellcheck');
+    assert.match(res.stderr, /0\.12\.0/, 'stderr must mention ShellCheck 0.12.0');
+    assert.match(res.stderr, /AGENTS\.md/, 'stderr must reference AGENTS.md');
+    assert.match(res.stderr, /npm run lint:shell/, 'stderr must mention npm run lint:shell');
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
+});
+
+await check('Shell rule fails closed when bash is missing from PATH', () => {
+  const tmpBin = mkdtempSync(path.join(os.tmpdir(), 'lh-no-bash-'));
+  try {
+    const nodeLink = path.join(tmpBin, process.platform === 'win32' ? 'node.exe' : 'node');
+    symlinkSync(process.execPath, nodeLink);
+
+    const evalScript = [
+      `const { default: cfg } = await import(${JSON.stringify(configUrl)});`,
+      `const onlyAgents = cfg['*.sh']([${JSON.stringify(path.join(repoRoot, '.agents/ignore.sh'))}]);`,
+      `const firstParty = cfg['*.sh']([${JSON.stringify(path.join(repoRoot, 'scripts/pi/update-little-heroes.sh'))}]);`,
+      'console.log(JSON.stringify({ onlyAgents, firstParty }));',
+    ].join('\n');
+
+    const res = spawnSync(
+      process.execPath,
+      ['--input-type=module', '-e', evalScript],
+      {
+        cwd: repoRoot,
+        env: { ...process.env, PATH: tmpBin },
+        encoding: 'utf8',
+      }
+    );
+    assert.equal(res.status, 0, `probe script failed: ${res.stderr}`);
+    const parsed = JSON.parse(res.stdout.trim());
+    assert.deepEqual(parsed.onlyAgents, [], 'only .agents/ files should not fail when bash is missing');
+    assert.equal(parsed.firstParty.length, 1, 'missing bash should return a single fail-closed command');
+    assert.match(parsed.firstParty[0], /bash/i, 'error command should mention bash');
+
+    const failRun = spawnSync(parsed.firstParty[0], {
+      cwd: repoRoot,
+      env: { ...process.env, PATH: tmpBin },
+      shell: true,
+      encoding: 'utf8',
+    });
+    assert.equal(failRun.status, 1, 'fail-closed command must exit with status 1');
+    assert.match(failRun.stderr, /bash/i, 'stderr must explain missing bash');
+  } finally {
+    rmSync(tmpBin, { recursive: true, force: true });
+  }
+});
+
+await check('root package.json defines lint:shell running bash -n and shellcheck outside .agents/', () => {
+  const rootPkg = JSON.parse(readFileSync(path.join(repoRoot, 'package.json'), 'utf8'));
+  const lintShell = rootPkg.scripts?.['lint:shell'] || '';
+  assert.ok(lintShell.includes('git ls-files'), 'scripts["lint:shell"] must enumerate tracked files with git ls-files');
+  assert.ok(lintShell.includes('*.sh'), 'scripts["lint:shell"] must target *.sh files');
+  assert.ok(lintShell.includes('.agents/'), 'scripts["lint:shell"] must exclude .agents/');
+  assert.ok(lintShell.includes('bash -n'), 'scripts["lint:shell"] must run bash -n');
+  assert.ok(lintShell.includes('shellcheck'), 'scripts["lint:shell"] must run shellcheck');
+});
+
 await check('Functions rules run lint, typecheck, and check_silent_catches.mjs for src/ edits when node_modules exist', () => {
   const tmpRepo = mkdtempSync(path.join(os.tmpdir(), 'lh-funcs-present-'));
   try {
@@ -417,7 +545,7 @@ await check('functions/package.json and functions-ledger/package.json define typ
   }
 });
 
-await check('AGENTS.md and CLAUDE.md document root ESLint, all root lint scripts, Worker ESLint, composite actions, Python, and TypeScript pre-commit checks', () => {
+await check('AGENTS.md and CLAUDE.md document root ESLint, all root lint scripts, Worker ESLint, composite actions, Python, shell, and TypeScript pre-commit checks', () => {
   const agents = readFileSync(path.join(repoRoot, 'AGENTS.md'), 'utf8');
   const claude = readFileSync(path.join(repoRoot, 'CLAUDE.md'), 'utf8');
 
@@ -437,6 +565,9 @@ await check('AGENTS.md and CLAUDE.md document root ESLint, all root lint scripts
     assert.match(doc, /ruff format --check/);
     assert.match(doc, /mypy/);
     assert.match(doc, /requirements-dev\.txt/);
+    assert.match(doc, /bash -n/);
+    assert.match(doc, /shellcheck/);
+    assert.match(doc, /npm run lint:shell/);
   }
 
   assert.match(agents, /npm --prefix functions run typecheck/);

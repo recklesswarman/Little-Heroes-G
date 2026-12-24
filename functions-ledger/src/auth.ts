@@ -1265,10 +1265,15 @@ export async function handleRevokeDevice(
 
   const prevDevices: string[] = Array.isArray(hSnap.data()?.revokedDeviceIds) ? hSnap.data()?.revokedDeviceIds : [];
   const prevUids: string[] = Array.isArray(hSnap.data()?.revokedUids) ? hSnap.data()?.revokedUids : [];
-  batch.update(hRef, {
+  const householdUpdate: Record<string, unknown> = {
     revokedDeviceIds: targetDeviceId ? Array.from(new Set([...prevDevices, targetDeviceId])).slice(-150) : prevDevices,
     revokedUids: Array.from(new Set([...prevUids, ...uidsToRevoke])).slice(-150)
-  });
+  };
+  if (targetDeviceId && !/[.~*/[\]]/.test(targetDeviceId)) {
+    householdUpdate[`devices.${targetDeviceId}.revoked`] = true;
+    householdUpdate[`devices.${targetDeviceId}.revokedAt`] = new Date(nowMs).toISOString();
+  }
+  batch.update(hRef, householdUpdate);
 
   await batch.commit();
   await recordSecurityEvent(db, code, auth, {

@@ -583,13 +583,13 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
   }
 
   const shouldMerge = (key) => {
-    if (patchOnly) return Object.prototype.hasOwnProperty.call(local, key);
+    if (patchOnly) return Object.hasOwn(local, key);
     return local[key] !== undefined || remote[key] !== undefined;
   };
 
   // 1. Learning/reading tier group resolved atomically by profileFieldStamps.
-  const tierTouched = !patchOnly || HERO_TIER_STAMPED_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(local, f))
-    || Object.prototype.hasOwnProperty.call(local, 'storyProfile');
+  const tierTouched = !patchOnly || HERO_TIER_STAMPED_FIELDS.some((f) => Object.hasOwn(local, f))
+    || Object.hasOwn(local, 'storyProfile');
   let localTierWins = false;
   if (tierTouched) {
     const tierLocalStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(localStamps[f]) || 0));
@@ -611,7 +611,7 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
 
     const remoteStoryProfile = normalizeStoryProfileFallback(remote.storyProfile ?? local.storyProfile);
     const localStoryProfile = normalizeStoryProfileFallback(local.storyProfile ?? remote.storyProfile);
-    const hasStoryProfile = shouldMerge('storyProfile') || (patchOnly && Object.prototype.hasOwnProperty.call(localStamps, 'storyAgeBand'));
+    const hasStoryProfile = shouldMerge('storyProfile') || (patchOnly && Object.hasOwn(localStamps, 'storyAgeBand'));
 
     if (shouldMerge('gameDifficulty')) {
       out.gameDifficulty = localTierWins
@@ -805,7 +805,7 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
   }
 
   // Attach merged profileFieldStamps if any stamps exist (or if local explicitly included profileFieldStamps).
-  if (Object.keys(mergedStamps).length > 0 && (!patchOnly || Object.prototype.hasOwnProperty.call(local, 'profileFieldStamps') || Object.keys(localStamps).length > 0)) {
+  if (Object.keys(mergedStamps).length > 0 && (!patchOnly || Object.hasOwn(local, 'profileFieldStamps') || Object.keys(localStamps).length > 0)) {
     out.profileFieldStamps = mergedStamps;
     if (!sameValue(mergedStamps, remoteStamps)) {
       localRetainedNewer = true;

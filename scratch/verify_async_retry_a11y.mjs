@@ -535,7 +535,7 @@ await test('TabletInternetCard retry preserves focus while busy, hands off to ca
   bindTabletInternetCard();
   await flushAsync(10);
 
-  assert.ok(assertive.textContent.includes('Home hub unreachable'), 'Failure must announce assertively');
+  assert.ok(assertive.textContent.includes('Could not reach your home hub'), 'Failure must announce assertively');
 
   rerenderWithFocusPreservation(app, renderTabletInternetCard, bindTabletInternetCard);
   const retryBtn = document.getElementById('netguard-retry-btn');
