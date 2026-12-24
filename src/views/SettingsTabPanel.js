@@ -22,6 +22,11 @@ import { Sound } from '../audio/sfx.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 import { describeLastSeen } from '../utils/describeLastSeen.js';
+import {
+  VOICE_COPY,
+  formatDeviceReference,
+  renderSupportDetailsDisclosure
+} from '../utils/userFacingCopy.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -374,6 +379,12 @@ export function renderSecuritySection({
               }
               const members = walletService.getMembers();
               if (!members || members.length === 0) return '';
+              const memberSupportItems = members
+                .map((m) => ({
+                  label: m.deviceLabel || 'Hero Device',
+                  value: formatDeviceReference(m.uid)
+                }))
+                .filter((item) => item.value);
               return `
                 <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
                   <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
@@ -383,13 +394,17 @@ export function renderSecuritySection({
                         <div class="min-w-0">
                           <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
                           <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
-                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
                           <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
                         </div>
                         <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn touch-target-min px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
                       </div>
                     `).join('')}
                   </div>
+                  ${renderSupportDetailsDisclosure({
+                    id: 'joined-devices-support-details',
+                    items: memberSupportItems,
+                    className: 'pt-1 border-t border-surface-container-highest/60'
+                  })}
                 </div>
               `;
             })()}
@@ -767,7 +782,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                 }).join('');
               })()}
             </div>
-            <p class="text-[10px] text-on-surface-variant">When offline or on a static mirror, Rex uses the closest voice built into this device. Rex's live companion voice plays on the app server and your home hub.</p>
+            <p class="text-[10px] text-on-surface-variant">${VOICE_COPY.OFFLINE_VOICE_HELP}</p>
           </div>
 
           <!-- Rex the Dino: chat rules, voice check (rules reach the server on their own) -->
@@ -845,9 +860,9 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                     <span class="px-3 py-1 rounded-full text-[11px] font-headline font-black bg-[#10b981]/15 text-[#10b981] border border-[#10b981]/30">
                       ${companionPhrases.length} Active Phrases
                     </span>
-                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      ${renderIcon('bolt', { className: 'text-sm' })}
-                      <span>Pre-Cache Voices</span>
+                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-2 min-h-[44px] rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+                      ${renderIcon('download', { className: 'text-sm' })}
+                      <span>${VOICE_COPY.DOWNLOAD_OFFLINE_VOICES}</span>
                     </button>
                     <button id="parent-reset-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
                       ${renderIcon('restart_alt', { className: 'text-sm' })}

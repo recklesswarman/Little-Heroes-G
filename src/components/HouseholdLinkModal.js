@@ -21,6 +21,7 @@ import {
   renderParentAuthPanel,
   attachParentAuthPanelListeners
 } from './parentAuthPanel.js';
+import { INVITE_COPY } from '../utils/userFacingCopy.js';
 
 const HOUSEHOLD_AUTH_PANEL_IDS = {
   tablistId: 'household-auth-tablist',
@@ -486,7 +487,7 @@ export function renderHouseholdLinkModal() {
                   <div class="flex items-center justify-between gap-2">
                     <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
                     <button id="household-copy-invite-btn" type="button" class="touch-target-min bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
-                      Copy Code
+                      ${INVITE_COPY.COPY_CODE_LABEL}
                     </button>
                   </div>
                   <span class="text-[9px] text-on-surface-variant font-bold">
@@ -953,14 +954,14 @@ export function attachHouseholdLinkModalListeners() {
           token: null,
           expiresAtMs: null,
           error: null,
-          status: 'All active invite tokens have been revoked.'
+          status: INVITE_COPY.INVITES_REVOKED
         };
       } catch (err) {
         Sound.hit();
         activeInviteState = {
           token: null,
           expiresAtMs: null,
-          error: err?.message || 'Could not revoke invite tokens.',
+          error: err?.message || INVITE_COPY.INVITES_REVOKE_FAILED,
           status: null
         };
       } finally {
@@ -978,22 +979,22 @@ export function attachHouseholdLinkModalListeners() {
       if (!clipboard || typeof clipboard.writeText !== 'function') {
         reportError(new Error('Clipboard API unavailable'), { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
         Sound.hit();
-        announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+        announceStatus(INVITE_COPY.INVITE_CODE_COPY_FAILED, { politeness: 'polite' });
         return;
       }
       Promise.resolve(clipboard.writeText(token))
         .then(() => {
           Sound.fanfare();
-          copyInviteBtn.textContent = 'Copied!';
-          announceStatus('Invite token copied', { politeness: 'polite' });
+          copyInviteBtn.textContent = INVITE_COPY.COPIED_LABEL;
+          announceStatus(INVITE_COPY.INVITE_CODE_COPIED, { politeness: 'polite' });
           setTimeout(() => {
-            copyInviteBtn.textContent = 'Copy Token';
+            copyInviteBtn.textContent = INVITE_COPY.COPY_CODE_LABEL;
           }, 1500);
         })
         .catch((err) => {
           reportError(err, { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
           Sound.hit();
-          announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+          announceStatus(INVITE_COPY.INVITE_CODE_COPY_FAILED, { politeness: 'polite' });
         });
     });
   }

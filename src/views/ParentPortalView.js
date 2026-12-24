@@ -3,6 +3,13 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import {
+  VOICE_COPY,
+  formatSavedLabel,
+  formatSyncHealthBadge,
+  formatDeviceReference,
+  renderSupportDetailsDisclosure
+} from '../utils/userFacingCopy.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
@@ -662,12 +669,7 @@ export function studioDeliveryFields() {
 
 export function savedLabel() {
   const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
-  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
-  const code = health.lastErrorCode || health.error;
-  return code
-    ? `Saved on this device only. Cloud sync is failing (${code}).`
-    : 'Saved on this device only. Cloud sync is failing.';
+  return formatSavedLabel(health);
 }
 
 // Show a short confirmation in an element looked up after any re-render.
@@ -2837,7 +2839,26 @@ export function renderParentPortalView() {
                 ? `
             <div class="px-4 pb-5 pt-2 flex flex-col gap-5 border-t border-surface-container-highest/60">
               <!-- Household Management Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+              ${(() => {
+                const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+                const syncBadge = formatSyncHealthBadge(syncHealth, state.household?.lastSync || '');
+                const syncBadgeHtml = !syncBadge
+                  ? ''
+                  : syncBadge.tone === 'error'
+                    ? `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30">${escapeHtml(syncBadge.label)}</span>`
+                    : syncBadge.tone === 'paused'
+                      ? `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">${escapeHtml(syncBadge.label)}</span>`
+                      : `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(syncBadge.label)}</span>`;
+                const syncSupportHtml = syncBadge?.diagnostic
+                  ? renderSupportDetailsDisclosure({
+                      id: 'admin-sync-support-details',
+                      details: syncBadge.diagnostic,
+                      className: 'w-full pt-2 border-t border-surface-container-highest/60'
+                    })
+                  : '';
+                return `
+              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-3">
+                <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                 <div class="flex items-center gap-3.5">
                   <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
                     ${renderIcon('home', { filled: true })}
@@ -2846,20 +2867,7 @@ export function renderParentPortalView() {
                     <div class="flex items-center gap-2 flex-wrap">
                       <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
                       <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
-                      ${(() => {
-                        const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                        if (syncHealth.mode === 'error') {
-                          const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                          return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                        }
-                        if (syncHealth.mode === 'paused') {
-                          return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
-                        }
-                        if (syncHealth.mode === 'ok') {
-                          return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                        }
-                        return '';
-                      })()}
+                      ${syncBadgeHtml}
                     </div>
                     <p class="text-xs text-on-surface-variant font-bold mt-0.5">
                       Sync Code: <span class="text-secondary font-black tracking-wider">${escapeHtml(state.household.syncCode)}</span> • ${escapeHtml(state.household.linkedDevices || 1)} Device(s) Linked
@@ -2894,7 +2902,10 @@ export function renderParentPortalView() {
                     </button>
                   </div>
                 </div>
-              </div>
+                </div>
+                ${syncSupportHtml}
+              </div>`;
+              })()}
 
               ${
                 syncNowError
@@ -3014,92 +3025,105 @@ export function renderParentPortalView() {
                 </div>
 
                 <!-- Devices Grid -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${(() => {
-                    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
-                    const allDevs = { ...(state.devices || {}) };
-                    if (!allDevs[myDeviceId]) {
-                      allDevs[myDeviceId] = {
-                        deviceId: myDeviceId,
-                        name: 'Hero Device (This Device)',
-                        lastSeen: new Date().toISOString(),
-                        revoked: false
-                      };
+                ${(() => {
+                  const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
+                  const allDevs = { ...(state.devices || {}) };
+                  if (!allDevs[myDeviceId]) {
+                    allDevs[myDeviceId] = {
+                      deviceId: myDeviceId,
+                      name: 'Hero Device (This Device)',
+                      lastSeen: new Date().toISOString(),
+                      revoked: false
+                    };
+                  }
+                  const devEntries = Object.entries(allDevs);
+                  const deviceSupportItems = [];
+                  const deviceCardsHtml = devEntries.map(([devId, dev]) => {
+                    const isThisDevice = devId === myDeviceId;
+                    const isRevoked = dev?.revoked === true;
+                    const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
+                    const devName = dev?.name || friendlyFallback;
+                    const devIcon = dev?.icon || getDeviceIcon(devName);
+                    const refId = formatDeviceReference(devId);
+                    if (refId) {
+                      deviceSupportItems.push({ label: devName, value: refId });
                     }
-                    const devEntries = Object.entries(allDevs);
-                    return devEntries.map(([devId, dev]) => {
-                      const isThisDevice = devId === myDeviceId;
-                      const isRevoked = dev?.revoked === true;
-                      const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
-                      const devName = dev?.name || friendlyFallback;
-                      const devIcon = dev?.icon || getDeviceIcon(devName);
-                      let lastSeenStr = 'Just now';
-                      if (dev?.lastSeen) {
-                        const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
-                        if (!isNaN(diffMs) && diffMs > 0) {
-                          const diffSec = Math.floor(diffMs / 1000);
-                          if (diffSec < 60) lastSeenStr = 'Just now';
-                          else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
-                          else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
-                          else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
-                        }
+                    let lastSeenStr = 'Just now';
+                    if (dev?.lastSeen) {
+                      const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
+                      if (!isNaN(diffMs) && diffMs > 0) {
+                        const diffSec = Math.floor(diffMs / 1000);
+                        if (diffSec < 60) lastSeenStr = 'Just now';
+                        else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
+                        else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
+                        else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
                       }
+                    }
 
-                      return `
-                        <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
-                          <div class="flex items-start justify-between gap-2 min-w-0">
-                            <div class="flex items-center gap-3 min-w-0">
-                              <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                ${renderIcon(devIcon)}
-                              </div>
-                              <div class="flex flex-col min-w-0">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
-                                  ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
-                                </div>
-                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${escapeHtml(devId)}">ID: ${escapeHtml(devId.length > 18 ? devId.substring(0, 16) + '…' : devId)}</span>
-                                <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
-                              </div>
+                    return `
+                      <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
+                        <div class="flex items-start justify-between gap-2 min-w-0">
+                          <div class="flex items-center gap-3 min-w-0">
+                            <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
+                              ${renderIcon(devIcon)}
                             </div>
-                          </div>
-
-                          <div class="flex flex-wrap items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
-                            <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
-                              <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
-                              ${isRevoked ? 'Logged Out' : 'Active Session'}
-                            </span>
-
-                            <div class="flex flex-wrap items-center justify-end gap-1.5">
-                              ${!isRevoked ? `
-                                <button 
-                                  type="button"
-                                  data-revoke-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 min-h-[36px] rounded-lg active:scale-95 transition-all flex items-center gap-1"
-                                  title="Log this device out of the household"
-                                >
-                                  ${renderIcon('logout', { className: 'text-xs' })}
-                                  <span>${isThisDevice ? 'Log Out This Device' : 'Log Out'}</span>
-                                </button>
-                              ` : `
-                                <button 
-                                  type="button"
-                                  data-remove-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="remove-device-btn text-[11px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2.5 py-1.5 min-h-[36px] rounded-lg hover:bg-surface-container-highest transition-all"
-                                  title="Remove this device from the list"
-                                >
-                                  ${renderIcon('delete', { className: 'text-xs' })}
-                                  <span>Remove</span>
-                                </button>
-                              `}
+                            <div class="flex flex-col min-w-0">
+                              <div class="flex items-center gap-1.5 flex-wrap">
+                                <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
+                                ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
+                              </div>
+                              <span class="text-[9px] text-on-surface-variant font-bold mt-0.5">Last active: ${lastSeenStr}</span>
                             </div>
                           </div>
                         </div>
-                      `;
-                    }).join('');
-                  })()}
-                </div>
+
+                        <div class="flex flex-wrap items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
+                          <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
+                            <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
+                            ${isRevoked ? 'Logged Out' : 'Active Session'}
+                          </span>
+
+                          <div class="flex flex-wrap items-center justify-end gap-1.5">
+                            ${!isRevoked ? `
+                              <button
+                                type="button"
+                                data-revoke-device="${escapeHtml(devId)}"
+                                data-device-name="${escapeHtml(devName)}"
+                                class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 min-h-[36px] rounded-lg active:scale-95 transition-all flex items-center gap-1"
+                                title="Log this device out of the household"
+                              >
+                                ${renderIcon('logout', { className: 'text-xs' })}
+                                <span>${isThisDevice ? 'Log Out This Device' : 'Log Out'}</span>
+                              </button>
+                            ` : `
+                              <button
+                                type="button"
+                                data-remove-device="${escapeHtml(devId)}"
+                                data-device-name="${escapeHtml(devName)}"
+                                class="remove-device-btn text-[11px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2.5 py-1.5 min-h-[36px] rounded-lg hover:bg-surface-container-highest transition-all"
+                                title="Remove this device from the list"
+                              >
+                                ${renderIcon('delete', { className: 'text-xs' })}
+                                <span>Remove</span>
+                              </button>
+                            `}
+                          </div>
+                        </div>
+                      </div>
+                    `;
+                  }).join('');
+
+                  return `
+                    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                      ${deviceCardsHtml}
+                    </div>
+                    ${renderSupportDetailsDisclosure({
+                      id: 'connected-devices-support-details',
+                      items: deviceSupportItems,
+                      className: 'pt-2 border-t border-surface-container-highest/60'
+                    })}
+                  `;
+                })()}
               </div>
             </div>
             `
@@ -4900,7 +4924,7 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>${escapeHtml(VOICE_COPY.DOWNLOADING_VOICES)}</span>`;
     }
     const show = (icon, label) => {
       if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
@@ -4910,9 +4934,9 @@ export function attachParentPortalListeners() {
       .then((voiceMod) => voiceMod.prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex'))
       .then((count) => {
         if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
-        else show('error', 'Nothing to cache');
+        else show('error', VOICE_COPY.NO_VOICES_TO_DOWNLOAD);
       })
-      .catch(() => show('error', "Couldn't cache voices"));
+      .catch(() => show('error', VOICE_COPY.DOWNLOAD_VOICES_FAILED));
   });
 
   attachTwoTapConfirm(document.getElementById('parent-reset-phrases-btn'), () => {
