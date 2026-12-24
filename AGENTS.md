@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 ## Prerequisites
 
-- **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Node.js 24** (`>=24.12.0 <25`, as in the root `package.json` `engines`, which App Hosting also reads; required for the root app and `cloudflare-worker/`. The family Pi runs `/usr/bin/node`, which is upgraded separately) and **Node.js 22** (required for `functions/` and `functions-ledger/` Cloud Functions Gen 2)
 - **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
   python -m pip install --quiet -r scratch/requirements-test.txt
@@ -22,13 +22,14 @@ Running `npm install` / `npm ci` at the repository root installs the Git hook vi
 - **Root HTML files (`index.html`, `voice-lab.html`)**: `node scripts/check_file_inputs.mjs`
 - **GitHub Actions workflows and composite actions (`.github/workflows/*.{yml,yaml}`, `.github/actions/**/*.{yml,yaml}`)**: `node scripts/verify-workflow-action-pins.mjs` (blocks unpinned remote `uses:` references; run `npm run lint:workflows` locally before pushing to also run `actionlint`/`shellcheck`)
 - **Python files (`*.py`, excluding `.agents/`)**: `python3 -m py_compile <file>` on each staged file (verifies `python3` is on `PATH` and fails closed if missing). For staged files under `little-heroes-agy-service/`, also runs `ruff check`, `ruff format --check`, and `mypy` using `little-heroes-agy-service/pyproject.toml` when those binaries are on `PATH`; if either tool is missing locally, the hook prints a warning with `python -m pip install -r little-heroes-agy-service/requirements-dev.txt` while still enforcing `py_compile`.
+- **Shell scripts (`*.sh`, excluding `.agents/`)**: `bash -n <file>` on each staged file (verifies `bash` is on `PATH` and fails closed if missing), plus `shellcheck --severity=style` when `shellcheck` is on `PATH`; if `shellcheck` is missing locally, the hook prints a warning with the ShellCheck `0.12.0` install instructions below (`npm run lint:shell`) while still enforcing `bash -n`.
 - **`functions/**/*.{js,mjs,ts}`**: `npm --prefix functions run lint` and `npm --prefix functions run typecheck` (`tsc --noEmit`, without emitting files into `functions/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions/src/`
 - **`functions-ledger/**/*.{js,ts}`**: `npm --prefix functions-ledger run lint` and `npm --prefix functions-ledger run typecheck` (`tsc --noEmit`, without emitting files into `functions-ledger/lib/`), plus `node scripts/check_silent_catches.mjs` when staging files under `functions-ledger/src/`
 - **`cloudflare-worker/**/*`**: runs Worker ESLint (`npm run lint:worker`), the three Worker verification scripts (`scratch/verify_worker_hardening.mjs`, `scratch/verify_worker_contract.mjs`, `scratch/verify_cloudflare_worker_origin.mjs`), and `node scripts/check_silent_catches.mjs`
 
-If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, or stage Python files without `python3` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`) or Python 3.12 first.
+If you stage changes in `functions/` or `functions-ledger/` without its `node_modules` installed, stage Python files without `python3` on `PATH`, or stage shell scripts without `bash` on `PATH`, the hook fails closed with an explicit setup error instead of silently skipping checks. Install sub-package dependencies (`npm --prefix functions ci` or `npm --prefix functions-ledger ci`), Python 3.12, or Bash first.
 
-To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
+To run these checks manually before committing: `node scripts/verify-workflow-action-pins.mjs`, `python3 -m py_compile <file>`, `bash -n <file>`, `npm run lint:shell`, `npm --prefix functions run typecheck`, `npm --prefix functions-ledger run typecheck`, or `npx --no -- lint-staged` on staged files.
 
 The pre-commit hook intentionally stays fast by running only staged lint/syntax/typecheck/unit checks. Run the full verification commands below before pushing or opening a PR.
 
@@ -60,11 +61,13 @@ Pull requests targeting `main` run `.github/workflows/ci.yml`, which executes `w
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
-### 0. Workflow Lint (`workflow-lint`)
+### 0. Workflow & Shell Lint (`workflow-lint`)
 ```bash
 npm run lint:workflows
+npm run lint:shell
 ```
-Runs `node scripts/verify-workflow-action-pins.mjs` (scanning both `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}`) and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- `npm run lint:workflows` runs `node scripts/verify-workflow-action-pins.mjs` (scanning both `.github/workflows/*.{yml,yaml}` and `.github/actions/**/*.{yml,yaml}`) and `actionlint` (with `.github/actionlint.yaml` and `shellcheck` integration when `shellcheck` is installed) across all files in `.github/workflows/`.
+- `npm run lint:shell` runs `bash -n` and `shellcheck --severity=style` across all tracked `*.sh` files outside `.agents/`, matching the shell-script lint step in `workflow-lint` (which triggers on `.github/*`, `scripts/verify-workflow-action-pins.mjs`, and `*.sh` changes).
 - CI uses actionlint `1.7.12` and shellcheck `0.12.0`, downloaded from their GitHub releases and checked against the SHA-256s pinned in the `workflow-lint` job (`ACTIONLINT_*` / `SHELLCHECK_*` env). Use the same versions locally so results match:
   - Prebuilt binary: download `v1.7.12` from [rhysd/actionlint releases](https://github.com/rhysd/actionlint/releases/tag/v1.7.12) and check it against that release's `actionlint_1.7.12_checksums.txt`; shellcheck `v0.12.0` from [koalaman/shellcheck releases](https://github.com/koalaman/shellcheck/releases/tag/v0.12.0).
   - Go: `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12`
@@ -106,11 +109,13 @@ npm run build
 ```bash
 (cd functions && npm ci && npm run lint && npm run build && npm run test:unit)
 ```
-Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally.
+Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally. Pull requests editing `firestore.rules` also trigger `functions` (so `functions/test/petCompanion.test.mjs` verifies rule expectations) in addition to `ledger-emulator`.
 
 `npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+Pull requests editing `functions-ledger/`, `shared/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `scripts/ledger/`, Admin SDK readers (`server/householdReader.js`, `server/adminFirestore.js`), client ledger services (`src/services/walletService.js`, `src/services/ledgerClient.js`, `src/services/domainSyncService.js`, `src/state/store.js`), `src/data/worldMapData.js`, `scratch/setup_mock_env.js`, or any module transitively imported by the emulator test suite trigger `ledger-emulator` in `.github/workflows/ci.yml` (enforced by `scratch/verify_ci_path_filters.mjs`) and require running the local emulator suite below before pushing.
+
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger` (pull requests editing `functions-ledger/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally):
 ```bash
 (cd functions-ledger && npm ci && npm run lint && npm run build && npm test)
