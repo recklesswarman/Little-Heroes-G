@@ -1610,9 +1610,10 @@ function onInitialRenderComplete() {
 // The shared live regions (polite + assertive, src/utils/liveAnnouncer.js) go in first, so
 // they are already in the page when the first announcement is written (screen readers ignore
 // text put into a region inserted at the same moment).
-// Signed-out visitors get cloud services once the sign-in UI is on screen, so a
-// Google tap is never held up by a download (which would block the popup).
+// Gate post-paint cloud bootstrap on local session state so cold unauthenticated visits
+// stay free of Firebase/Firestore downloads until sign-in or household sync starts.
 function scheduleCloudBootstrap() {
+  if (!shouldAutoBootstrapCloudServices(store.getState())) return;
   scheduleAfterFirstPaint(ensureCloudBootstrapTriggered);
 }
 
