@@ -8944,7 +8944,8 @@ class Store {
     const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
       (this.state.heroes || []).find((h) => h.id === hid) ||
       this.state.selectedHero || {};
-    const diff = _normalizeAdaptiveTier(resolveHeroPersonalization(hero, this.state.parentSettings)?.gameDifficulty) || 'medium';
+    const personalization = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const diff = _normalizeAdaptiveTier(personalization?.gameDifficulty) || 'medium';
     const progress = this.getHeroGameProgress(hid);
     const anyHeroHasGame = Object.values(this.state.gameProgress || {}).some(
       (p) => p && p.games && Object.keys(p.games).length > 0
@@ -8952,9 +8953,24 @@ class Store {
     const legacyMastery = (hero && hero.gameMasteryMap && typeof hero.gameMasteryMap === 'object')
       ? hero.gameMasteryMap
       : (hid === this.state.heroes?.[0]?.id ? (this.state.gameMasteryMap || {}) : {});
+    const avoidTopics = typeof this.getUnifiedBlockedTopics === 'function'
+      ? this.getUnifiedBlockedTopics()
+      : [];
+    let activePet = null;
+    if (!hid || hid === this.state.selectedHero?.id) {
+      activePet = typeof this.getActivePet === 'function' ? this.getActivePet() : null;
+    } else if (hero?.activePetId && typeof this.getPetById === 'function') {
+      activePet = this.getPetById(hero.activePetId);
+    }
+    if (!activePet && typeof this.getActivePet === 'function') {
+      activePet = this.getActivePet();
+    }
     return getRecommendedNextQuest(_getAdventureGames(), diff, progress, legacyMastery, {
       now,
       anyHeroHasGame,
+      interests: personalization?.interests || [],
+      avoidTopics,
+      activePet,
       resolveDifficulty: (game) => this.getEffectiveDifficulty(hid, _normalizeAdaptiveDomain(game))
     });
   }
