@@ -440,6 +440,8 @@ const HERO_MIRROR_NON_ENUMERABLE_KEYS = [
   'hasCompletedOnboarding'
 ];
 
+const RECENTLY_UNLOCKED_CAP = 100;
+
 const DEFAULT_HERO_HQ_EQUIPPED_FURNITURE = Object.freeze({
   bed: 'dino_leaf_canopy',
   petLounge: 'giant_beanbag',
@@ -1080,6 +1082,7 @@ class Store {
     this._localSavePending = false;
     this._localSaveScheduled = false;
     this._lastKnownStorageRaw = null;
+    this._settledArcadeRounds = new Map();
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -1289,34 +1292,10 @@ class Store {
           parsed.inventory = Array.from(new Set([...existingTopInv, 'laser_toothbrush', 'cowl_hero']));
         }
 
-        // Automatic Schema Sync for Returning Browsers:
-        // Ensure all entries in DIGITAL_REWARDS_CATALOG that are missing from parsed.digitalGear
-        // are merged in upon initialization regardless of digitalRewardsOverhaulApplied flag
-        const loadedDigitalCatalog = getDigitalRewardsCatalog();
-        if (Array.isArray(parsed.digitalGear)) {
-          loadedDigitalCatalog.forEach((catItem) => {
-            const existingIdx = parsed.digitalGear.findIndex((d) => d.id === catItem.id);
-            if (existingIdx === -1) {
-              parsed.digitalGear.push({ ...catItem });
-            } else {
-              // Ensure assetUrl, image, and normalized schema are updated to local SVG assets
-              parsed.digitalGear[existingIdx] = {
-                ...catItem,
-                ...parsed.digitalGear[existingIdx],
-                assetUrl: catItem.assetUrl,
-                image: catItem.image,
-                // The built-in model, or the saved one unless it is the old stand-in astronaut.
-                modelUrl: catItem.modelUrl || (isStandInModel(parsed.digitalGear[existingIdx].modelUrl) ? undefined : parsed.digitalGear[existingIdx].modelUrl),
-                name: catItem.name,
-                title: catItem.title,
-                category: catItem.category,
-                subCategory: catItem.subCategory,
-                rarity: catItem.rarity
-              };
-            }
-          });
-        } else {
-          parsed.digitalGear = loadedDigitalCatalog.map((g) => ({ ...g }));
+        // Ensure digitalGear is an array for custom item hydration below;
+        // built-in catalog reconciliation runs once via reconcileCatalogsAndHeroFields().
+        if (!Array.isArray(parsed.digitalGear)) {
+          parsed.digitalGear = [];
         }
 
         if (Array.isArray(parsed.realLifeRewards)) {
@@ -2335,6 +2314,17 @@ class Store {
       .map(([itemId]) => itemId);
   }
 
+  _normalizeRecentlyUnlocked(raw) {
+    if (!Array.isArray(raw)) return [];
+    const byId = new Map();
+    raw.forEach((item, idx) => {
+      if (!item) return;
+      const k = typeof item === 'object' ? (item.id || `recent_${idx}`) : String(item);
+      if (!byId.has(k)) byId.set(k, cloneValue(item));
+    });
+    return Array.from(byId.values()).slice(0, RECENTLY_UNLOCKED_CAP);
+  }
+
   _ensureHeroJourneyFields(hero, legacyState = null, householdState = null) {
     if (!hero || typeof hero !== 'object') return hero;
 
@@ -2385,6 +2375,15 @@ class Store {
       hero.gameMasteryMap = (legacyState && legacyState.gameMasteryMap && typeof legacyState.gameMasteryMap === 'object' && !Array.isArray(legacyState.gameMasteryMap))
         ? cloneValue(legacyState.gameMasteryMap)
         : {};
+    }
+
+    if (!Array.isArray(hero.recentlyUnlocked)) {
+      const sourceRecent = (legacyState && Array.isArray(legacyState.recentlyUnlocked))
+        ? legacyState.recentlyUnlocked
+        : defaultState.recentlyUnlocked;
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(sourceRecent);
+    } else {
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked);
     }
 
     return hero;
@@ -2535,6 +2534,7 @@ class Store {
     stateObj.expeditionHistory = cloneValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
     stateObj.unlockedArtifacts = cloneValue(hero.unlockedArtifacts || []);
     stateObj.gameMasteryMap = cloneValue(hero.gameMasteryMap || {});
+    stateObj.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
 
     // Mirror active hero's pet wardrobe, custom gear dyes, and saved hero cards
     // onto existing top-level keys (preserving the strict 78-key store.state invariant).
@@ -2581,11 +2581,22 @@ class Store {
     if (!Array.isArray(stateObj.digitalGear)) {
       stateObj.digitalGear = [];
     }
-    stateObj.digitalGear = stateObj.digitalGear.filter((d) => d && d.id && !deletedSet.has(d.id));
+    const filteredGear = [];
+    const gearIndexById = new Map();
+    for (const d of stateObj.digitalGear) {
+      if (!d || !d.id || deletedSet.has(d.id)) continue;
+      const idx = filteredGear.length;
+      filteredGear.push(d);
+      if (!gearIndexById.has(d.id)) {
+        gearIndexById.set(d.id, idx);
+      }
+    }
+    stateObj.digitalGear = filteredGear;
     getDigitalRewardsCatalog().forEach((catItem) => {
       if (!catItem || !catItem.id || deletedSet.has(catItem.id)) return;
-      const existingIdx = stateObj.digitalGear.findIndex((d) => d.id === catItem.id);
-      if (existingIdx === -1) {
+      const existingIdx = gearIndexById.get(catItem.id);
+      if (existingIdx === undefined) {
+        gearIndexById.set(catItem.id, stateObj.digitalGear.length);
         stateObj.digitalGear.push({ ...catItem });
       } else {
         const existing = stateObj.digitalGear[existingIdx];
@@ -2594,6 +2605,8 @@ class Store {
           ...existing,
           assetUrl: catItem.assetUrl,
           image: catItem.image,
+          // The built-in model, or the saved one unless it is the old stand-in astronaut.
+          modelUrl: catItem.modelUrl || (isStandInModel(existing.modelUrl) ? undefined : existing.modelUrl),
           name: catItem.name,
           title: catItem.title,
           category: catItem.category,
@@ -2614,9 +2627,12 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      const habitDefaultsById = new Map(HABIT_ISLANDS.map((d) => [d.id, d]));
+      const existingHabitIds = new Set();
       stateObj.habitIslands.forEach((h) => {
         if (!h) return;
-        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.id) existingHabitIds.add(h.id);
+        const def = habitDefaultsById.get(h.id);
         if (h.xp === undefined && def?.xp !== undefined) {
           h.xp = def.xp;
         }
@@ -2626,7 +2642,8 @@ class Store {
         this.normalizeHabitIsland(h);
       });
       HABIT_ISLANDS.forEach((def) => {
-        if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
+        if (!existingHabitIds.has(def.id)) {
+          existingHabitIds.add(def.id);
           stateObj.habitIslands.push({ ...def });
         }
       });
@@ -2634,8 +2651,13 @@ class Store {
     if (!Array.isArray(stateObj.taskForest)) {
       stateObj.taskForest = ROUTINES.map((r) => ({ ...r }));
     } else {
+      const existingTaskIds = new Set();
+      stateObj.taskForest.forEach((t) => {
+        if (t && t.id) existingTaskIds.add(t.id);
+      });
       ROUTINES.forEach((def) => {
-        if (!stateObj.taskForest.some((t) => t && t.id === def.id)) {
+        if (!existingTaskIds.has(def.id)) {
+          existingTaskIds.add(def.id);
           stateObj.taskForest.push({ ...def });
         }
       });
@@ -2683,6 +2705,9 @@ class Store {
       const heroIdx = Array.isArray(stateObj.heroes)
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
+      if (heroIdx >= 0 && !Array.isArray(stateObj.selectedHero.recentlyUnlocked) && Array.isArray(stateObj.heroes[heroIdx]?.recentlyUnlocked)) {
+        stateObj.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(stateObj.heroes[heroIdx].recentlyUnlocked);
+      }
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
       this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
     }
@@ -2878,6 +2903,13 @@ class Store {
           ? sHero.gameMasteryMap
           : (idx !== -1 && this.state.heroes[idx].gameMasteryMap && typeof this.state.heroes[idx].gameMasteryMap === 'object' ? this.state.heroes[idx].gameMasteryMap : {})
       ),
+      recentlyUnlocked: this._normalizeRecentlyUnlocked(
+        Array.isArray(sHero.recentlyUnlocked)
+          ? sHero.recentlyUnlocked
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].recentlyUnlocked)
+            ? this.state.heroes[idx].recentlyUnlocked
+            : defaultState.recentlyUnlocked)
+      ),
       ...(sHero.profileFieldStamps || (idx !== -1 && this.state.heroes[idx].profileFieldStamps)
         ? {
             profileFieldStamps: (() => {
@@ -2983,7 +3015,21 @@ class Store {
   }
 
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
-    const slimmed = alreadySlimmed ? stateObj : slimCatalogsForPersistence(stateObj);
+    const slimmed = alreadySlimmed ? { ...stateObj } : slimCatalogsForPersistence(stateObj);
+    // Avoid triplicating recentlyUnlocked (heroes[i], selectedHero, and top-level mirror) in localStorage;
+    // reconcileCatalogsAndHeroFields restores selectedHero.recentlyUnlocked and the top-level mirror from heroes[].
+    if (Array.isArray(slimmed.heroes) && slimmed.heroes.length > 0 && slimmed.heroes.some((h) => Array.isArray(h?.recentlyUnlocked))) {
+      delete slimmed.recentlyUnlocked;
+      if (
+        slimmed.selectedHero &&
+        typeof slimmed.selectedHero === 'object' &&
+        slimmed.heroes.some((h) => h && h.id === slimmed.selectedHero.id && Array.isArray(h.recentlyUnlocked))
+      ) {
+        const selCopy = { ...slimmed.selectedHero };
+        delete selCopy.recentlyUnlocked;
+        slimmed.selectedHero = selCopy;
+      }
+    }
     if (!isLegacyLedger()) {
       const cleaned = { ...slimmed };
       delete cleaned.pendingApprovals;
@@ -8525,6 +8571,13 @@ class Store {
     const h = this.state.selectedHero;
     if (!h) return { success: false, reason: 'no_hero' };
 
+    const roundId = typeof options?.roundId === 'string' && options.roundId.trim()
+      ? options.roundId.trim()
+      : null;
+    if (roundId && this._settledArcadeRounds instanceof Map && this._settledArcadeRounds.has(roundId)) {
+      return { ...this._settledArcadeRounds.get(roundId) };
+    }
+
     if (this.isScreenTimeLocked(h)) {
       return { success: false, locked: true, lockMessage: this.getScreenTimeLockMessage(h) };
     }
@@ -8659,7 +8712,7 @@ class Store {
       reportError(e, { service: 'store', op: 'speakArcadeScore' });
     }
 
-    return {
+    const result = {
       success: true,
       coinsWon: actualCoins,
       coinsCapped: actualCoins < requestedCoins,
@@ -8669,6 +8722,21 @@ class Store {
       tierShift,
       effectiveDifficulty: this.getEffectiveDifficulty(h.id, 'general')
     };
+
+    if (roundId) {
+      if (!(this._settledArcadeRounds instanceof Map)) {
+        this._settledArcadeRounds = new Map();
+      }
+      if (this._settledArcadeRounds.size >= 100) {
+        const oldestKey = this._settledArcadeRounds.keys().next().value;
+        if (oldestKey !== undefined) {
+          this._settledArcadeRounds.delete(oldestKey);
+        }
+      }
+      this._settledArcadeRounds.set(roundId, { ...result });
+    }
+
+    return result;
   }
 
   getHeroGameProgress(heroId = null) {
@@ -9213,6 +9281,7 @@ class Store {
       this.state.selectedHero.expeditionHistory = cloneValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
       this.state.selectedHero.unlockedArtifacts = cloneValue(hero.unlockedArtifacts || []);
       this.state.selectedHero.gameMasteryMap = cloneValue(hero.gameMasteryMap || {});
+      this.state.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
 
       this.state.selectedHero.inventory = Array.isArray(hero.inventory) ? [...hero.inventory] : [];
       this.state.selectedHero.consumables = Array.isArray(hero.consumables) ? [...hero.consumables] : { ...(hero.consumables || {}) };
