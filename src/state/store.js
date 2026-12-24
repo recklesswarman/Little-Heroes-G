@@ -1131,7 +1131,7 @@ class Store {
         // stamp sitting next to this device's stale value.
         stamps[k] = 0;
       }
-      if (Object.prototype.hasOwnProperty.call(ps, k)) {
+      if (Object.hasOwn(ps, k)) {
         nextBaseline[k] = serialized;
       }
     });
@@ -9750,7 +9750,7 @@ class Store {
   // hygieneReminders[kidId].{type}Date, which is still read when there's no new entry.
   getHygieneReminderDate(kidId, type) {
     const byKid = this.state.parentSettings?.hygieneReminderDates?.[kidId];
-    if (byKid && Object.prototype.hasOwnProperty.call(byKid, type)) return byKid[type] || null;
+    if (byKid && Object.hasOwn(byKid, type)) return byKid[type] || null;
     return this.state.hygieneReminders?.[kidId]?.[`${type}Date`] || null;
   }
 
@@ -9784,11 +9784,11 @@ class Store {
       targetHeroId &&
       byHero &&
       typeof byHero === 'object' &&
-      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+      Object.hasOwn(byHero, targetHeroId)
     ) {
       return byHero[targetHeroId] || null;
     }
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+    if (Object.hasOwn(ps, 'bedtimeNarratorPetId')) {
       return ps.bedtimeNarratorPetId || null;
     }
     const sanctuary = targetHeroId

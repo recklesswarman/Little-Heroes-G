@@ -6,6 +6,7 @@
 // (including the CC BY 4.0 attribution fields) and cached in memory.
 import { buildStoryWeaverSearchUrl, normalizeStoryWeaverBook } from '../shared/storyweaver/normalize.js';
 import { filterSafeBooks, normalizeBlockedBookTopics } from '../shared/storyweaver/safety.js';
+import { createSingleFlight } from './singleFlight.js';
 import { tracedFetch } from './tracedFetch.js';
 
 const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
@@ -13,6 +14,7 @@ const MAX_CACHE_ENTRIES = 100;
 const MAX_EXTRA_UPSTREAM_PAGES = 2;
 const MAX_STORYWEAVER_PAGE = 50;
 const cache = new Map();
+const inFlight = createSingleFlight();
 
 function isAudioOnlyEnabled(flag) {
   return flag === true || flag === 1 || flag === '1' || flag === 'true';
@@ -25,24 +27,31 @@ async function fetchRawStoryWeaverPage({ level, page = 1, perPage = 12 } = {}, f
     return hit.value;
   }
 
-  const resp = await tracedFetch(
-    url,
-    { headers: { Accept: 'application/json', 'User-Agent': 'LittleHeroes-family-app/1.0' } },
-    { fetchImpl, timeoutMs: 10_000, target: 'storyweaver:books' }
-  );
-  if (!resp.ok) throw new Error(`StoryWeaver responded ${resp.status}`);
-  const json = await resp.json();
-  const books = (Array.isArray(json?.data) ? json.data : [])
-    .map(normalizeStoryWeaverBook)
-    .filter(Boolean);
-  const value = {
-    books,
-    page: Number(json?.metadata?.page) || Number(page) || 1,
-    totalPages: Number(json?.metadata?.totalPages) || null
-  };
-  if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
-  cache.set(url, { at: Date.now(), value });
-  return value;
+  return inFlight.run(url, async () => {
+    const freshHit = cache.get(url);
+    if (freshHit && Date.now() - freshHit.at < CACHE_TTL_MS) {
+      return freshHit.value;
+    }
+
+    const resp = await tracedFetch(
+      url,
+      { headers: { Accept: 'application/json', 'User-Agent': 'LittleHeroes-family-app/1.0' } },
+      { fetchImpl, timeoutMs: 10_000, target: 'storyweaver:books' }
+    );
+    if (!resp.ok) throw new Error(`StoryWeaver responded ${resp.status}`);
+    const json = await resp.json();
+    const books = (Array.isArray(json?.data) ? json.data : [])
+      .map(normalizeStoryWeaverBook)
+      .filter(Boolean);
+    const value = {
+      books,
+      page: Number(json?.metadata?.page) || Number(page) || 1,
+      totalPages: Number(json?.metadata?.totalPages) || null
+    };
+    if (cache.size >= MAX_CACHE_ENTRIES) cache.delete(cache.keys().next().value);
+    cache.set(url, { at: Date.now(), value });
+    return value;
+  });
 }
 
 export async function searchStoryWeaverBooks(
@@ -136,4 +145,5 @@ export async function handleStoryWeaverBooksRequest(req, res) {
 
 export function __clearStoryWeaverCacheForTests() {
   cache.clear();
+  inFlight.clear();
 }

@@ -158,10 +158,6 @@ def parse_trace_context(headers: Any) -> dict[str, str]:
     }
 
 
-def get_trace_context() -> dict[str, str]:
-    return _TRACE_CTX.get()
-
-
 def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     ctx = _TRACE_CTX.get()
     level = severity.upper()
@@ -367,6 +363,37 @@ class RexChatResponse(BaseModel):
     userTranscript: Optional[str] = None
 
 
+class BattleCoachBossMeta(BaseModel):
+    name: Optional[str] = None
+    title: Optional[str] = None
+    shieldName: Optional[str] = None
+    attackName: Optional[str] = None
+    weakness: Optional[str] = None
+    description: Optional[str] = None
+    isCustom: bool = False
+
+
+class BattleCoachHeroContext(BaseModel):
+    gameDifficulty: Optional[str] = None
+    readingLevel: Optional[str] = None
+    interests: Optional[list[str]] = None
+    focusHabits: Optional[list[str]] = None
+    tone: Optional[str] = None
+    avoidTopics: Optional[list[str]] = None
+
+
+class BattleCoachActivePet(BaseModel):
+    id: Optional[str] = None
+    name: Optional[str] = None
+    shortName: Optional[str] = None
+    species: Optional[str] = None
+    archetype: Optional[str] = None
+    backstory: Optional[str] = None
+    assignedHabit: Optional[str] = None
+    customVoiceLines: Optional[list[str]] = None
+    isCustom: bool = False
+
+
 class BattleCoachRequest(BaseModel):
     bossId: str
     bossHpPercent: float = 100.0
@@ -378,6 +405,10 @@ class BattleCoachRequest(BaseModel):
     householdId: Optional[str] = Field(
         None, description="Firestore household doc ID (required)."
     )
+    petId: Optional[str] = None
+    activePet: Optional[BattleCoachActivePet] = None
+    heroContext: Optional[BattleCoachHeroContext] = None
+    bossMeta: Optional[BattleCoachBossMeta] = None
 
 
 class ParentReportHero(BaseModel):
@@ -633,6 +664,16 @@ async def battle_coach(
         cadence_score=req.cadenceScore,
         equipped_weapon=req.equippedWeapon,
         hero_name=hero_name,
+        pet_id=req.petId,
+        active_pet=(
+            req.activePet.model_dump(exclude_none=True) if req.activePet else None
+        ),
+        hero_context=(
+            req.heroContext.model_dump(exclude_none=True) if req.heroContext else None
+        ),
+        boss_meta=(
+            req.bossMeta.model_dump(exclude_none=True) if req.bossMeta else None
+        ),
     )
 
 
