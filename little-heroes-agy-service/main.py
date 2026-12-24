@@ -158,10 +158,6 @@ def parse_trace_context(headers: Any) -> dict[str, str]:
     }
 
 
-def get_trace_context() -> dict[str, str]:
-    return _TRACE_CTX.get()
-
-
 def log_json(severity: str, event: str, **fields: Any) -> dict[str, Any]:
     ctx = _TRACE_CTX.get()
     level = severity.upper()
@@ -363,6 +359,37 @@ class RexChatResponse(BaseModel):
     userTranscript: str | None = None
 
 
+class BattleCoachBossMeta(BaseModel):
+    name: str | None = None
+    title: str | None = None
+    shieldName: str | None = None
+    attackName: str | None = None
+    weakness: str | None = None
+    description: str | None = None
+    isCustom: bool = False
+
+
+class BattleCoachHeroContext(BaseModel):
+    gameDifficulty: str | None = None
+    readingLevel: str | None = None
+    interests: list[str] | None = None
+    focusHabits: list[str] | None = None
+    tone: str | None = None
+    avoidTopics: list[str] | None = None
+
+
+class BattleCoachActivePet(BaseModel):
+    id: str | None = None
+    name: str | None = None
+    shortName: str | None = None
+    species: str | None = None
+    archetype: str | None = None
+    backstory: str | None = None
+    assignedHabit: str | None = None
+    customVoiceLines: list[str] | None = None
+    isCustom: bool = False
+
+
 class BattleCoachRequest(BaseModel):
     bossId: str
     bossHpPercent: float = 100.0
@@ -374,6 +401,10 @@ class BattleCoachRequest(BaseModel):
     householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
+    petId: str | None = None
+    activePet: BattleCoachActivePet | None = None
+    heroContext: BattleCoachHeroContext | None = None
+    bossMeta: BattleCoachBossMeta | None = None
 
 
 class ParentReportHero(BaseModel):
@@ -411,6 +442,13 @@ class ProactiveCheckinRequest(BaseModel):
     bossesDefeatedCount: int = 0
     householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
+    )
+    petId: str | None = Field(
+        None, description="Optional active pet companion ID or key."
+    )
+    heroContext: dict[str, Any] | None = Field(
+        None,
+        description="Optional sanitized hero personalization and parent-rules context.",
     )
 
 
@@ -629,6 +667,16 @@ async def battle_coach(
         cadence_score=req.cadenceScore,
         equipped_weapon=req.equippedWeapon,
         hero_name=hero_name,
+        pet_id=req.petId,
+        active_pet=(
+            req.activePet.model_dump(exclude_none=True) if req.activePet else None
+        ),
+        hero_context=(
+            req.heroContext.model_dump(exclude_none=True) if req.heroContext else None
+        ),
+        boss_meta=(
+            req.bossMeta.model_dump(exclude_none=True) if req.bossMeta else None
+        ),
     )
 
 
@@ -662,6 +710,8 @@ async def proactive_checkin(
         brushed_morning_today=req.brushedMorningToday,
         completed_quests_count=req.completedQuestsCount,
         bosses_defeated_count=req.bossesDefeatedCount,
+        pet_id=req.petId,
+        hero_context=req.heroContext,
     )
 
 
