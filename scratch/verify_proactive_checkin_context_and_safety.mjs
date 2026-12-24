@@ -36,7 +36,8 @@ console.log('🧪 Proactive Check-In Hero Context, Trigger Selection & Safety Ve
 await runCheck('DashboardView keeps heroContextPayload and companionSafety inside deferred proactiveCheckinService path', () => {
   const dashSrc = readFileSync('src/views/DashboardView.js', 'utf8');
   assert.ok(!dashSrc.includes('heroContextPayload.js'), 'DashboardView.js must not statically import heroContextPayload.js');
-  assert.ok(!dashSrc.includes('companionSafety.js'), 'DashboardView.js must not statically import companionSafety.js');
+  // Deferred import() is allowed (the chore photo check loads the guard on tap).
+  assert.ok(!/^\s*(?:import|export)\s[^(;]*?['"][^'"]*companionSafety\.js['"]/m.test(dashSrc), 'DashboardView.js must not statically import companionSafety.js');
 });
 
 // ── 2. Deterministic local-time trigger selector ─────────────────────────────
