@@ -87,10 +87,26 @@ export function teardownHeroHQView() {
     clearTimeout(greetingTimeout);
     greetingTimeout = null;
   }
+  selectedTrophyForModal = null;
+  isWeaponModalOpen = false;
+  isAllTrophiesShowcaseOpen = false;
+  isHologramActive = false;
   isNapping = false;
   isBouncing = false;
   targetPinSlot = null;
   selectedArtifactId = null;
+}
+
+export const abandonSession = teardownHeroHQView;
+
+export function resetSession() {
+  teardownHeroHQView();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
 }
 
 export function resolveHeroHQViewModel(state = store.getState()) {

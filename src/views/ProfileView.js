@@ -45,6 +45,18 @@ export function resetProfileViewState() {
   uploadError = '';
 }
 
+export const abandonSession = resetProfileViewState;
+
+export function resetSession() {
+  resetProfileViewState();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
+
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
   window.addEventListener('hero-switched', () => {
     resetProfileViewState();
