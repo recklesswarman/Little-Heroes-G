@@ -11,7 +11,14 @@ const SUBPACKAGE_PREFIXES = [
 ];
 
 const ROOT_HTML_FILES = new Set(['index.html', 'voice-lab.html']);
-const ROOT_ESLINT_PREFIXES = ['src/', 'server/', 'shared/'];
+const ROOT_ESLINT_PREFIXES = [
+  'src/',
+  'server/',
+  'shared/',
+  'redirect/',
+  'scripts/',
+  '.github/scripts/',
+];
 const AGY_SERVICE_PREFIX = 'little-heroes-agy-service/';
 const AGY_PYPROJECT = 'little-heroes-agy-service/pyproject.toml';
 const AGY_DEV_INSTALL_CMD =
@@ -29,7 +36,7 @@ function isRootEslintFile(file) {
   const rel = toRepoRelative(file);
   if (rel === 'server.js') return true;
   return (
-    rel.endsWith('.js') &&
+    (rel.endsWith('.js') || rel.endsWith('.mjs')) &&
     ROOT_ESLINT_PREFIXES.some((prefix) => rel.startsWith(prefix))
   );
 }

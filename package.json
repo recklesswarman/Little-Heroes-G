@@ -18,7 +18,7 @@
     "check:budgets": "node scripts/check-bundle-budgets.mjs",
     "verify:bundle-budget": "node scripts/verify_entry_bundle_budget.mjs",
     "start": "node server.js",
-    "lint": "eslint src server shared server.js && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs && node scripts/check_aria_controls.mjs && node scratch/verify_user_copy_hygiene.mjs",
+    "lint": "eslint src server shared server.js redirect scripts .github/scripts && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs && node scripts/check_aria_controls.mjs && node scratch/verify_user_copy_hygiene.mjs",
     "lint:worker": "eslint cloudflare-worker/worker.js",
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",
     "preview": "vite preview --host 0.0.0.0 --port 3000",

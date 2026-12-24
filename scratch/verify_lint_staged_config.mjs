@@ -64,7 +64,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
     path.join(repoRoot, 'server/api with spaces.js'),
     path.join(repoRoot, 'shared/util.js'),
     path.join(repoRoot, 'server.js'),
+    path.join(repoRoot, 'redirect/sw.js'),
     path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+    path.join(repoRoot, '.github/scripts/security-remediate.mjs'),
     path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
     path.join(repoRoot, 'vite.config.js'),
     path.join(repoRoot, 'functions/src/index.js'),
@@ -79,7 +81,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
     `node --check ${JSON.stringify(path.join(repoRoot, 'server/api with spaces.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'shared/util.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'server.js'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, 'redirect/sw.js'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'))}`,
+    `node --check ${JSON.stringify(path.join(repoRoot, '.github/scripts/security-remediate.mjs'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'))}`,
     `node --check ${JSON.stringify(path.join(repoRoot, 'vite.config.js'))}`,
     `npx --no -- eslint ${[
@@ -87,6 +91,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
       path.join(repoRoot, 'server/api with spaces.js'),
       path.join(repoRoot, 'shared/util.js'),
       path.join(repoRoot, 'server.js'),
+      path.join(repoRoot, 'redirect/sw.js'),
+      path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
+      path.join(repoRoot, '.github/scripts/security-remediate.mjs'),
     ]
       .map((file) => JSON.stringify(file))
       .join(' ')}`,
@@ -99,10 +106,9 @@ await check('root JS rule runs node --check, filtered root ESLint, and all root 
   ]);
 });
 
-await check('root JS rule omits root ESLint when only scripts/, scratch/, or root config files are staged', () => {
+await check('root JS rule omits root ESLint when only scratch/ or root config files are staged', () => {
   const rule = config['*.{js,mjs,cjs}'];
   const staged = [
-    path.join(repoRoot, 'scripts/verify-workflow-action-pins.mjs'),
     path.join(repoRoot, 'scratch/verify_lint_staged_config.mjs'),
     path.join(repoRoot, 'vite.config.js'),
   ];
