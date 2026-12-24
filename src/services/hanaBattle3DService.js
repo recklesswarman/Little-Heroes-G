@@ -31,6 +31,7 @@ class HanaBattle3DService {
     this.splineApp = null;
     this.isSplineActive = false;
     this.isDestroyed = false;
+    this.isRenderLoopPaused = false;
     this.animId = null;
 
     // Viewport dimensions
@@ -279,15 +280,20 @@ class HanaBattle3DService {
         if (options.equippedWeapon !== undefined) this.equippedWeapon = options.equippedWeapon;
         if (options.weaponMultiplier !== undefined) this.weaponMultiplier = options.weaponMultiplier;
       }
-      if (!this.animId && this.ctx && !this.isSplineActive) {
-        const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
-        this.animId = raf(this.renderLoop);
+      if (!this.animId && !this.isRenderLoopPaused && this.ctx && !this.isSplineActive) {
+        if (typeof document !== 'undefined' && document.hidden) {
+          this.isRenderLoopPaused = true;
+        } else {
+          const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
+          this.animId = raf(this.renderLoop);
+        }
       }
       return true;
     }
 
     this.canvas = canvasElement;
     this.isDestroyed = false;
+    this.isRenderLoopPaused = false;
     this.isInitialized = true;
     if (options.isVictory || (options.preserveBattleState && this.isVictory)) {
       this.isVictory = true;
@@ -450,8 +456,16 @@ class HanaBattle3DService {
     this.lastTime = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
     const caf = (typeof cancelAnimationFrame !== 'undefined') ? cancelAnimationFrame : clearTimeout;
-    if (this.animId) caf(this.animId);
-    this.animId = raf(this.renderLoop);
+    if (this.animId) {
+      caf(this.animId);
+      this.animId = null;
+    }
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.isRenderLoopPaused = true;
+    } else {
+      this.isRenderLoopPaused = false;
+      this.animId = raf(this.renderLoop);
+    }
   }
 
   setEquippedWeapon(combatWeapon) {
@@ -1341,8 +1355,35 @@ class HanaBattle3DService {
     }
   }
 
+  pauseRenderLoop() {
+    this.isRenderLoopPaused = true;
+    if (this.animId !== null) {
+      const caf = (typeof cancelAnimationFrame !== 'undefined') ? cancelAnimationFrame : clearTimeout;
+      caf(this.animId);
+      this.animId = null;
+    }
+  }
+
+  resumeRenderLoop() {
+    if (this.isDestroyed || !this.isInitialized) return;
+    if (!this.isRenderLoopPaused && this.animId !== null) return;
+    this.isRenderLoopPaused = false;
+    this.lastTime = (typeof performance !== 'undefined' && typeof performance.now === 'function')
+      ? performance.now()
+      : Date.now();
+    if (this.animId === null) {
+      const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
+      this.animId = raf(this.renderLoop);
+    }
+  }
+
   renderLoop(timestamp) {
-    if (this.isDestroyed) return;
+    this.animId = null;
+    if (this.isDestroyed || this.isRenderLoopPaused) return;
+    if (typeof document !== 'undefined' && document.hidden) {
+      this.isRenderLoopPaused = true;
+      return;
+    }
 
     // Clamped to [0, 0.1]: the upper bound avoids a huge catch-up jump after
     // the tab was backgrounded; the lower bound guards against a stray stale
@@ -1358,8 +1399,10 @@ class HanaBattle3DService {
       this.renderProceduralScene(dt);
     }
 
-    const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
-    this.animId = raf(this.renderLoop);
+    if (!this.isDestroyed && !this.isRenderLoopPaused) {
+      const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
+      this.animId = raf(this.renderLoop);
+    }
   }
 
   renderProceduralScene(dt) {
@@ -3700,6 +3743,7 @@ class HanaBattle3DService {
 
   destroy() {
     this.isDestroyed = true;
+    this.isRenderLoopPaused = false;
     this.isInitialized = false;
     if (this.animId) {
       const caf = (typeof cancelAnimationFrame !== 'undefined') ? cancelAnimationFrame : clearTimeout;
