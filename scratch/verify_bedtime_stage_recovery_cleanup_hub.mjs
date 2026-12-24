@@ -44,6 +44,13 @@ function mountView() {
   return mainEl.innerHTML;
 }
 
+async function flushAsyncAndFrame() {
+  // Let async click handlers settle and queue any requestAnimationFrame announcements first.
+  await new Promise(r => setTimeout(r, 0));
+  // Queue a frame after any rAF scheduled by announceStatus() so live-region writes have committed.
+  await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+}
+
 const origGenerateIllustration = bedtimeIllustrationService.generateChapterIllustration.bind(bedtimeIllustrationService);
 const origStartStory = bedtimeStoryService.startStory.bind(bedtimeStoryService);
 const origCancelAutoAdvance = bedtimeStoryService.cancelAutoAdvance.bind(bedtimeStoryService);
@@ -154,7 +161,7 @@ try {
   };
 
   document.getElementById('start-custom-story-btn').click();
-  await new Promise(r => setTimeout(r, 15));
+  await flushAsyncAndFrame();
   mountView();
 
   // Mock Scene 2 returning { imageUrl: null, success: false }
@@ -167,7 +174,7 @@ try {
   const btnB = document.getElementById('toggle-scene-b-btn');
   assert.ok(btnB, '#toggle-scene-b-btn must exist');
   btnB.click();
-  await new Promise(r => setTimeout(r, 20));
+  await flushAsyncAndFrame();
 
   const currentAct = bedtimeStoryService.getActiveSession().acts[1];
   assert.strictEqual(genCalls, 1, 'Should request Scene 2 illustration');
@@ -199,7 +206,7 @@ try {
     throw new Error('Worker offline');
   };
   retryBtn.click();
-  await new Promise(r => setTimeout(r, 20));
+  await flushAsyncAndFrame();
   assert.strictEqual(genCalls, 2, 'Retry button should re-request Scene 2');
   assert.strictEqual(currentAct.activeScene, 'scene_a', 'activeScene must stay scene_a when generation throws');
   assert.ok(document.getElementById('scene-b-error-banner'), 'Recovery banner stays visible after thrown error');
@@ -210,7 +217,7 @@ try {
     return { imageUrl: sceneBUrl, success: true, cacheKey: 'k2', sceneType: 'scene_b' };
   };
   document.getElementById('scene-b-retry-btn').click();
-  await new Promise(r => setTimeout(r, 20));
+  await flushAsyncAndFrame();
 
   assert.strictEqual(genCalls, 3, 'Retry button should invoke generateChapterIllustration again');
   assert.strictEqual(currentAct.activeScene, 'scene_b', 'activeScene must switch to scene_b on valid imageUrl');
