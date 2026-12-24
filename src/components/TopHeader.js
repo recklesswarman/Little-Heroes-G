@@ -382,6 +382,9 @@ export function renderParentTopHeader() {
 
 export function renderTopHeader({ viewportWidth } = {}) {
   const narrow = isNarrowCompanionViewport(viewportWidth);
+  // The kids header has no sync popover; drop one left open in the Parent Portal.
+  syncStatusPopoverOpen = false;
+  syncRetryNotice = '';
   const state = store.getState();
   const hero = state.selectedHero;
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
@@ -655,7 +658,6 @@ export function attachTopHeaderListeners() {
     });
   }
 
-  attachSharedHeaderUtilityListeners();
 
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {

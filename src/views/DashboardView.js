@@ -16,7 +16,6 @@ import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
-import { getGoldPointsDisplay } from '../components/TopHeader.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { reportError } from '../services/telemetryService.js';
 
@@ -122,11 +121,6 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
-            <!-- Phone-only Gold Points chip: TopHeader hides its Points pill below sm to prevent overflow -->
-            <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden inline-flex items-center gap-1 mt-1.5 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-              ${renderIcon('star', { className: 'text-xs', filled: true })}
-              <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
-            </span>
           </div>
         </div>
 
@@ -817,11 +811,6 @@ export function renderDashboardView() {
                 ${renderIcon(hero.isScreenTimePaused ? 'pause_circle' : 'schedule', { className: 'text-xs' })}
                 <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
                 ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
-              </span>
-              <!-- Phone-only Gold Points chip: the header hides its Points pill below sm to fit -->
-              <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden flex items-center gap-1 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                ${renderIcon('star', { className: 'text-xs', filled: true })}
-                <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
               </span>
               ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
             </div>

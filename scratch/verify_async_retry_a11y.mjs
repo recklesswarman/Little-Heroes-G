@@ -60,7 +60,9 @@ import {
   renderTopHeader,
   attachTopHeaderListeners,
   setSyncStatusPopoverOpen,
-  closeSyncStatusPopover
+  closeSyncStatusPopover,
+  renderParentTopHeader,
+  attachParentTopHeaderListeners
 } from '../src/components/TopHeader.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
 import { aiDevelopmentalReportService } from '../src/services/aiDevelopmentalReportService.js';
@@ -820,8 +822,8 @@ await test('TopHeader #shell-sync-retry-btn keeps focus while busy, keeps notice
   });
 
   setSyncStatusPopoverOpen(true, { notify: false });
-  const app = mountAppHtml(`${renderTopHeader()}<main id="main-content">Content</main>`);
-  attachTopHeaderListeners();
+  const app = mountAppHtml(`${renderParentTopHeader()}<main id="main-content">Content</main>`);
+  attachParentTopHeaderListeners();
 
   const retryBtn = document.getElementById('shell-sync-retry-btn');
   assert.ok(retryBtn);
@@ -834,7 +836,7 @@ await test('TopHeader #shell-sync-retry-btn keeps focus while busy, keeps notice
   await flushAsync(4);
   assert.ok(polite.textContent.includes('Retrying cloud sync'), 'Retry start must announce politely');
 
-  rerenderWithFocusPreservation(app, () => `${renderTopHeader()}<main id="main-content">Content</main>`, attachTopHeaderListeners);
+  rerenderWithFocusPreservation(app, () => `${renderParentTopHeader()}<main id="main-content">Content</main>`, attachParentTopHeaderListeners);
   const busyBtn = document.getElementById('shell-sync-retry-btn');
   assert.equal(busyBtn.getAttribute('aria-disabled'), 'true');
   assert.equal(busyBtn.getAttribute('aria-busy'), 'true');
@@ -846,7 +848,7 @@ await test('TopHeader #shell-sync-retry-btn keeps focus while busy, keeps notice
   deferred.resolve();
   await flushAsync(8);
 
-  rerenderWithFocusPreservation(app, () => `${renderTopHeader()}<main id="main-content">Content</main>`, attachTopHeaderListeners);
+  rerenderWithFocusPreservation(app, () => `${renderParentTopHeader()}<main id="main-content">Content</main>`, attachParentTopHeaderListeners);
   const noticeEl = document.getElementById('shell-sync-retry-notice');
   assert.ok(noticeEl, '#shell-sync-retry-notice must render when still waiting');
   assert.equal(noticeEl.tagName, 'P');
@@ -860,7 +862,7 @@ await test('TopHeader #shell-sync-retry-btn keeps focus while busy, keeps notice
   document.getElementById('shell-sync-retry-btn').click();
   await flushAsync(8);
 
-  rerenderWithFocusPreservation(app, () => `${renderTopHeader()}<main id="main-content">Content</main>`, attachTopHeaderListeners);
+  rerenderWithFocusPreservation(app, () => `${renderParentTopHeader()}<main id="main-content">Content</main>`, attachParentTopHeaderListeners);
   assert.equal(document.getElementById('shell-sync-status-popover'), null, 'Popover must close on recovery');
   assert.ok(polite.textContent.includes('Cloud sync recovered'), 'Recovery must announce politely');
   assert.notEqual(document.activeElement, document.body, 'Focus must never drop to document.body after popover closes');
@@ -868,10 +870,10 @@ await test('TopHeader #shell-sync-retry-btn keeps focus while busy, keeps notice
   // Verify focus restoration to #header-sync-status-pill when pill remains present
   currentMode = 'error';
   setSyncStatusPopoverOpen(true, { notify: false });
-  rerenderWithFocusPreservation(app, () => `${renderTopHeader()}<main id="main-content">Content</main>`, attachTopHeaderListeners);
+  rerenderWithFocusPreservation(app, () => `${renderParentTopHeader()}<main id="main-content">Content</main>`, attachParentTopHeaderListeners);
   document.getElementById('shell-sync-retry-btn').focus();
   closeSyncStatusPopover({ notify: false, restoreFocus: true });
-  rerenderWithFocusPreservation(app, () => `${renderTopHeader()}<main id="main-content">Content</main>`, attachTopHeaderListeners);
+  rerenderWithFocusPreservation(app, () => `${renderParentTopHeader()}<main id="main-content">Content</main>`, attachParentTopHeaderListeners);
   assert.equal(document.activeElement?.id, 'header-sync-status-pill', 'Focus must restore to #header-sync-status-pill when popover closes');
 });
 
