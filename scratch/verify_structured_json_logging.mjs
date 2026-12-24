@@ -515,15 +515,19 @@ await test('functions/lib/logging.js middleware emits Cloud Logging JSON and red
   assert.equal(red.pin, '[REDACTED]');
 });
 
-await test('Python AGY logging_config + FastAPI middleware emits single-line JSON with requestId, trace, and redaction', () => {
+await test('Python AGY logging_config + main.py trace_middleware emits single-line JSON with requestId, trace, and redaction', () => {
   const pyScript = `
-import asyncio, io, json, logging, sys
+import asyncio, contextlib, io, json, logging, sys, types
+from pathlib import Path
 sys.path.insert(0, 'little-heroes-agy-service')
 from logging_config import (
     CloudLoggingJsonFormatter,
     build_uvicorn_log_config,
-    install_request_logging,
     redact_fields,
+    request_id_var,
+    span_id_var,
+    trace_id_var,
+    trace_var,
 )
 
 # 1. Verify Uvicorn log config wires CloudLoggingJsonFormatter
@@ -532,36 +536,89 @@ assert cfg['formatters']['json']['()'] == 'logging_config.CloudLoggingJsonFormat
 for name in ('uvicorn', 'uvicorn.error', 'uvicorn.access'):
     assert name in cfg['loggers']
 
-# 2. Verify HTTP middleware correlates X-Request-Id & X-Cloud-Trace-Context and logs single-line JSON
-stream = io.StringIO()
-handler = logging.StreamHandler(stream)
-handler.setFormatter(CloudLoggingJsonFormatter())
-http_logger = logging.getLogger('little_heroes.test_http')
-http_logger.handlers = [handler]
-http_logger.setLevel(logging.INFO)
-http_logger.propagate = False
+TRACE_ID = 'deadbeef0123456789abcdef01234567'
+SPAN_ID = '0000000000000001'
 
 try:
-    from fastapi import FastAPI
+    from fastapi import FastAPI  # noqa: F401
     HAS_FASTAPI = True
 except ImportError:
     HAS_FASTAPI = False
 
+stream = io.StringIO()
+
 if HAS_FASTAPI:
-    app = FastAPI()
-    install_request_logging(app, logger_name='little_heroes.test_http')
-
-    @app.get('/api/rex/health')
-    async def health():
-        return {'status': 'ok'}
-
-    @app.post('/api/rex/chat')
-    async def chat_err():
+    # Stub optional runtime deps when not installed so main.py can be imported cleanly.
+    if 'dotenv' not in sys.modules:
         try:
-            raise RuntimeError('upstream timeout')
-        except Exception:
-            http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
-        return {'error': 'unavailable'}
+            __import__('dotenv')
+        except ModuleNotFoundError:
+            dotenv_mod = types.ModuleType('dotenv')
+            dotenv_mod.load_dotenv = lambda *a, **kw: None
+            sys.modules['dotenv'] = dotenv_mod
+    if 'uvicorn' not in sys.modules:
+        try:
+            __import__('uvicorn')
+        except ModuleNotFoundError:
+            uvicorn_mod = types.ModuleType('uvicorn')
+            uvicorn_mod.run = lambda *a, **kw: None
+            sys.modules['uvicorn'] = uvicorn_mod
+    if 'firebase_admin' not in sys.modules:
+        try:
+            __import__('firebase_admin')
+        except ModuleNotFoundError:
+            fb_mod = types.ModuleType('firebase_admin')
+            fb_mod._apps = {}
+            fb_mod.initialize_app = lambda *a, **kw: None
+            fb_auth = types.ModuleType('firebase_admin.auth')
+            fb_auth.verify_id_token = lambda token: {'uid': 'test_uid'}
+            fb_creds = types.ModuleType('firebase_admin.credentials')
+            fb_creds.Certificate = lambda path: path
+            fb_fs = types.ModuleType('firebase_admin.firestore')
+            fb_fs.client = lambda: None
+            fb_mod.auth = fb_auth
+            fb_mod.credentials = fb_creds
+            fb_mod.firestore = fb_fs
+            sys.modules['firebase_admin'] = fb_mod
+            sys.modules['firebase_admin.auth'] = fb_auth
+            sys.modules['firebase_admin.credentials'] = fb_creds
+            sys.modules['firebase_admin.firestore'] = fb_fs
+    if 'google.antigravity' not in sys.modules:
+        try:
+            __import__('google.antigravity')
+        except ModuleNotFoundError:
+            google_mod = sys.modules.setdefault('google', types.ModuleType('google'))
+            agy_mod = types.ModuleType('google.antigravity')
+            agy_types = types.ModuleType('google.antigravity.types')
+            class _StubObj:
+                def __init__(self, *a, **kw):
+                    pass
+            class _AgentBehavior:
+                AUTONOMOUS = 'AUTONOMOUS'
+            agy_types.SubagentConfig = _StubObj
+            agy_types.SubagentCapabilities = _StubObj
+            agy_types.AgentBehavior = _AgentBehavior
+            agy_types.BudgetConfig = _StubObj
+            agy_types.CapabilitiesConfig = _StubObj
+            agy_types.CompactionConfig = _StubObj
+            agy_types.__getattr__ = lambda _name: _StubObj
+            agy_mod.Agent = _StubObj
+            agy_mod.LocalAgentConfig = _StubObj
+            agy_mod.ToolContext = _StubObj
+            agy_mod.types = agy_types
+            agy_mod.__getattr__ = lambda _name: _StubObj
+            google_mod.antigravity = agy_mod
+            sys.modules['google.antigravity'] = agy_mod
+            sys.modules['google.antigravity.types'] = agy_types
+
+    import main as agy_main
+
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(CloudLoggingJsonFormatter())
+    http_logger = logging.getLogger('little_heroes.test_http')
+    http_logger.handlers = [handler]
+    http_logger.setLevel(logging.INFO)
+    http_logger.propagate = False
 
     async def call_asgi(method, path, headers):
         sent = []
@@ -582,29 +639,8 @@ if HAS_FASTAPI:
             return {'type': 'http.request', 'body': b'', 'more_body': False}
         async def send(msg):
             sent.append(msg)
-        await app(scope, receive, send)
+        await agy_main.app(scope, receive, send)
         return sent
-
-    async def main():
-        sent1 = await call_asgi('GET', '/api/rex/health', {'X-Request-Id': 'req-trace-12345', 'X-Cloud-Trace-Context': 'deadbeef01234567/1;o=1'})
-        start1 = next(m for m in sent1 if m['type'] == 'http.response.start')
-        hdrs1 = {k.decode().lower(): v.decode() for k, v in start1['headers']}
-        assert hdrs1.get('x-request-id') == 'req-trace-12345'
-
-        await call_asgi('POST', '/api/rex/chat', {'X-Request-Id': 'req-err-999'})
-
-    asyncio.run(main())
-else:
-    # Stdlib-only fallback (e.g. CI without fastapi installed): exercise the real install_request_logging middleware directly.
-    class FakeApp:
-        def __init__(self):
-            self.mw = None
-        def middleware(self, kind):
-            assert kind == 'http'
-            def dec(fn):
-                self.mw = fn
-                return fn
-            return dec
 
     class FakeUrl:
         def __init__(self, path):
@@ -615,53 +651,130 @@ else:
             self.method = method
             self.url = FakeUrl(path)
             self.headers = {k.lower(): v for k, v in headers.items()}
+            self.client = None
 
     class FakeRes:
         def __init__(self, status_code=200):
             self.status_code = status_code
             self.headers = {}
 
-    fake_app = FakeApp()
-    install_request_logging(fake_app, logger_name='little_heroes.test_http')
+    captured_stdout = io.StringIO()
+    captured_stderr = io.StringIO()
 
-    async def main():
-        async def ok_next(req):
-            return FakeRes(200)
-        res1 = await fake_app.mw(FakeReq('GET', '/api/rex/health', {'X-Request-Id': 'req-trace-12345', 'X-Cloud-Trace-Context': 'deadbeef01234567/1;o=1'}), ok_next)
-        assert res1.headers.get('X-Request-Id') == 'req-trace-12345'
+    async def run_live():
+        with contextlib.redirect_stdout(captured_stdout), contextlib.redirect_stderr(captured_stderr):
+            sent1 = await call_asgi('GET', '/health', {'X-Request-Id': 'req-trace-12345', 'X-Cloud-Trace-Context': f'{TRACE_ID}/1;o=1'})
+            start1 = next(m for m in sent1 if m['type'] == 'http.response.start')
+            hdrs1 = {k.decode().lower(): v.decode() for k, v in start1['headers']}
+            assert hdrs1.get('x-request-id') == 'req-trace-12345'
+            assert TRACE_ID in (hdrs1.get('traceparent') or '')
 
-        async def err_next(req):
-            try:
-                raise RuntimeError('upstream timeout')
-            except Exception:
-                http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
-            return FakeRes(200)
-        await fake_app.mw(FakeReq('POST', '/api/rex/chat', {'X-Request-Id': 'req-err-999'}), err_next)
+            async def err_next(req):
+                try:
+                    raise RuntimeError('upstream timeout')
+                except Exception:
+                    http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
+                return FakeRes(503)
 
-    asyncio.run(main())
+            res2 = await agy_main.trace_middleware(FakeReq('POST', '/api/rex/chat', {'X-Request-Id': 'req-err-999', 'X-Cloud-Trace-Context': f'{TRACE_ID}/1;o=1'}), err_next)
+            assert res2.headers.get('X-Request-Id') == 'req-err-999'
 
-lines = [l for l in stream.getvalue().splitlines() if l.strip()]
-assert len(lines) == 3, f'Expected 3 single-line JSON logs, got {len(lines)}: {lines}'
-parsed = [json.loads(l) for l in lines]
+    asyncio.run(run_live())
 
-# Health log
-assert parsed[0]['severity'] == 'INFO'
-assert parsed[0]['service'] == 'little-heroes-agy-service'
-assert parsed[0]['event'] == 'http_request'
-assert parsed[0]['requestId'] == 'req-trace-12345'
-assert parsed[0]['status'] == 200
-assert isinstance(parsed[0]['latencyMs'], (int, float))
-assert 'deadbeef01234567' in parsed[0]['logging.googleapis.com/trace']
+    # Verify contextvars were reset after trace_middleware completed
+    assert request_id_var.get() is None
+    assert trace_var.get() is None
+    assert trace_id_var.get() is None
+    assert span_id_var.get() is None
+
+    stdout_lines = [l for l in captured_stdout.getvalue().splitlines() if l.strip()]
+    health_log = next(json.loads(l) for l in stdout_lines if json.loads(l).get('event') == 'http_request' and json.loads(l).get('path') == '/health')
+    assert health_log['severity'] == 'INFO'
+    assert health_log['service'] == 'little-heroes-agy-service'
+    assert health_log['requestId'] == 'req-trace-12345'
+    assert health_log['status'] == 200
+    assert isinstance(health_log['latencyMs'], (int, float))
+    assert health_log['traceId'] == TRACE_ID
+    assert TRACE_ID in health_log['logging.googleapis.com/trace']
+
+    err_lines = [l for l in stream.getvalue().splitlines() if l.strip()]
+    assert len(err_lines) == 1, f'Expected 1 formatted error log, got {len(err_lines)}: {err_lines}'
+    err_log = json.loads(err_lines[0])
+    err_raw = err_lines[0]
+else:
+    # Stdlib-only fallback (e.g. CI without fastapi installed): verify main.py wires active trace_middleware
+    # and exercise CloudLoggingJsonFormatter with the logging_config ContextVars directly.
+    main_src = Path('little-heroes-agy-service/main.py').read_text(encoding='utf-8')
+    assert '@app.middleware("http")' in main_src and 'async def trace_middleware' in main_src
+    for var_name in ('request_id_var', 'trace_var', 'trace_id_var', 'span_id_var'):
+        assert var_name in main_src, f'Expected {var_name} in main.py trace_middleware'
+
+    handler = logging.StreamHandler(stream)
+    handler.setFormatter(CloudLoggingJsonFormatter())
+    http_logger = logging.getLogger('little_heroes.test_http')
+    http_logger.handlers = [handler]
+    http_logger.setLevel(logging.INFO)
+    http_logger.propagate = False
+
+    req_tok = request_id_var.set('req-trace-12345')
+    tr_tok = trace_var.set(TRACE_ID)
+    tid_tok = trace_id_var.set(TRACE_ID)
+    sid_tok = span_id_var.set(SPAN_ID)
+    try:
+        http_logger.info('GET /health 200', extra={'event': 'http_request', 'status': 200, 'latencyMs': 1.25})
+    finally:
+        span_id_var.reset(sid_tok)
+        trace_id_var.reset(tid_tok)
+        trace_var.reset(tr_tok)
+        request_id_var.reset(req_tok)
+
+    req_tok = request_id_var.set('req-err-999')
+    tr_tok = trace_var.set(TRACE_ID)
+    tid_tok = trace_id_var.set(TRACE_ID)
+    sid_tok = span_id_var.set(SPAN_ID)
+    try:
+        try:
+            raise RuntimeError('upstream timeout')
+        except Exception:
+            http_logger.error('Rex chat unhandled error', exc_info=True, extra={'event': 'rex_chat_error', 'status': 503, 'childMessage': 'secret kid text', 'authorization': 'Bearer xyz'})
+    finally:
+        span_id_var.reset(sid_tok)
+        trace_id_var.reset(tid_tok)
+        trace_var.reset(tr_tok)
+        request_id_var.reset(req_tok)
+
+    assert request_id_var.get() is None
+    assert trace_var.get() is None
+    assert trace_id_var.get() is None
+    assert span_id_var.get() is None
+
+    lines = [l for l in stream.getvalue().splitlines() if l.strip()]
+    assert len(lines) == 2, f'Expected 2 single-line JSON logs, got {len(lines)}: {lines}'
+    parsed = [json.loads(l) for l in lines]
+    health_log = parsed[0]
+    assert health_log['severity'] == 'INFO'
+    assert health_log['service'] == 'little-heroes-agy-service'
+    assert health_log['event'] == 'http_request'
+    assert health_log['requestId'] == 'req-trace-12345'
+    assert health_log['status'] == 200
+    assert isinstance(health_log['latencyMs'], (int, float))
+    assert health_log['traceId'] == TRACE_ID
+    assert health_log['spanId'] == SPAN_ID
+    assert TRACE_ID in health_log['logging.googleapis.com/trace']
+
+    err_log = parsed[1]
+    err_raw = lines[1]
 
 # Error log inside /api/rex/chat
-err_log = parsed[1]
 assert err_log['severity'] == 'ERROR'
 assert err_log['event'] == 'rex_chat_error'
 assert err_log['requestId'] == 'req-err-999'
+assert err_log['traceId'] == TRACE_ID
+assert TRACE_ID in err_log['logging.googleapis.com/trace']
 assert err_log['errorType'] == 'RuntimeError'
 assert 'upstream timeout' in err_log['errorMessage']
-assert 'secret kid text' not in lines[1]
-assert 'Bearer xyz' not in lines[1]
+assert 'secret kid text' not in err_raw
+assert 'Bearer xyz' not in err_raw
 assert err_log['childMessage'] == '[REDACTED]'
 assert err_log['authorization'] == '[REDACTED]'
 
