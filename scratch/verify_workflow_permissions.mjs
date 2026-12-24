@@ -92,8 +92,8 @@ for (const f of files) {
     /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy));
   check('firebase-hosting-deploy.yml: deploy uses the firebase-production environment',
     /(?:^|\n)    environment: firebase-production\n/.test(deploy));
-  check('firebase-hosting-deploy.yml: deploy sets up Node 22 before action-hosting-deploy runs firebase-tools',
-    nodeAt !== -1 && deployAt > nodeAt && /node-version: 22/.test(deploy.slice(nodeAt, deployAt)));
+  check('firebase-hosting-deploy.yml: deploy sets up Node 24 before action-hosting-deploy runs firebase-tools',
+    nodeAt !== -1 && deployAt > nodeAt && /node-version: 24/.test(deploy.slice(nodeAt, deployAt)));
   check('firebase-hosting-deploy.yml: deploy publishes to the live channel', /channelId: live/.test(deploy));
   check('firebase-hosting-deploy.yml: deploy has no write access (checks are only made for pull requests)',
     !Object.values(permsOf(deploy) || {}).includes('write'));
