@@ -18,7 +18,7 @@ from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
-from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
+from agents.structured_runner import run_structured_agent
 from gemini_config import resolve_gemini_config
 from tools import get_dental_streaks, get_battle_history
 
@@ -103,62 +103,28 @@ async def get_battle_coach_advice(
         f"Cadence score: {cadence_score}. Give quick tactical advice directly to {hero_name}!"
     )
 
-    elapsed = start_timer()
-    usage_logged = False
-    try:
-        async with Agent(config) as agent:
-            resp = await agent.chat(prompt)
-            latency_ms = elapsed()
-            budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
-            data = await resp.structured_output() if not budget_exceeded else None
-            if data and not budget_exceeded:
-                log_agy_usage(
-                    resp,
-                    feature="battle_coach_agy",
-                    model_name=model_name,
-                    latency_ms=latency_ms,
-                    budget_exceeded=False,
-                    fallback_used=False,
-                    outcome="ok",
-                    target_logger=logger,
-                )
-                usage_logged = True
-                return BattleCoachResponse(**data)
-            log_agy_usage(
-                resp,
-                feature="battle_coach_agy",
-                model_name=model_name,
-                latency_ms=latency_ms,
-                budget_exceeded=budget_exceeded,
-                fallback_used=True,
-                outcome="budget_exceeded"
-                if budget_exceeded
-                else "empty_structured_output",
-                target_logger=logger,
-            )
-            usage_logged = True
-            raise RuntimeError(
-                "BattleCoach agent exceeded token budget"
-                if budget_exceeded
-                else "BattleCoach agent returned empty structured output"
-            )
-    except Exception as exc:
-        if not usage_logged:
-            log_agy_usage(
-                None,
-                feature="battle_coach_agy",
-                model_name=model_name,
-                latency_ms=elapsed(),
-                budget_exceeded=False,
-                fallback_used=True,
-                outcome="error",
-                error_code=type(exc).__name__,
-                target_logger=logger,
-            )
-        logger.warning(
-            "BattleCoach fallback triggered",
-            extra={"event": "battle_coach_fallback", "error": str(exc)[:300]},
-        )
+    result = await run_structured_agent(
+        config,
+        prompt,
+        BattleCoachResponse,
+        feature="battle_coach_agy",
+        model_name=model_name,
+        target_logger=logger,
+        agent_cls=Agent,
+    )
+    if result.output is not None:
+        return result.output
+
+    if result.exception is not None:
+        error_detail = str(result.exception)
+    elif result.outcome == "budget_exceeded":
+        error_detail = "BattleCoach agent exceeded token budget"
+    else:
+        error_detail = "BattleCoach agent returned empty structured output"
+    logger.warning(
+        "BattleCoach fallback triggered",
+        extra={"event": "battle_coach_fallback", "error": error_detail[:300]},
+    )
 
     return BattleCoachResponse(
         coach_text=f"ENAMEL POWER SURGE! Keep those circles moving, {hero_name}!",
