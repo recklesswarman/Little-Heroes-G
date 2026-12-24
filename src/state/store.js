@@ -13121,7 +13121,10 @@ class Store {
 
   /** The parent-controlled fields a child's story request carries. */
   getStoryRequestFields(heroId = null) {
-    return requestFromControls(this.getStoryProfile(heroId), this.getStoryControls());
+    return requestFromControls(this.getStoryProfile(heroId), {
+      ...this.getStoryControls(),
+      avoidTopics: this.getUnifiedBlockedTopics()
+    });
   }
 
   /** This child's story memory (plot ledger + friends met), always a valid bounded object. */

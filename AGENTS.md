@@ -6,7 +6,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
 
 ## Prerequisites
 
-- **Node.js 22** (22.22.1 or later for the `lint-staged` pre-commit hook; required for root app, `functions/`, `functions-ledger/`, and `cloudflare-worker/`)
+- **Node.js 24** (`>=24.12.0 <25`, as in the root `package.json` `engines`, which App Hosting also reads; required for the root app and `cloudflare-worker/`. The family Pi runs `/usr/bin/node`, which is upgraded separately) and **Node.js 22** (required for `functions/` and `functions-ledger/` Cloud Functions Gen 2)
 - **Python 3.12 with `numpy`** (required by `scratch/fixtures/check_voice_extras.py`, executed during `npm test`, and for `little-heroes-agy-service/`):
   ```bash
   python -m pip install --quiet -r scratch/requirements-test.txt

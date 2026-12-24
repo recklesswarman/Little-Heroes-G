@@ -30,6 +30,18 @@ function test(description, fn) {
   }
 }
 
+async function testAsync(description, fn) {
+  try {
+    await fn();
+    console.log(`  ✅ PASS: ${description}`);
+    passed++;
+  } catch (err) {
+    console.error(`  ❌ FAIL: ${description}`);
+    console.error(`     Error: ${err.message}`);
+    failed++;
+  }
+}
+
 async function runAsyncTests() {
   // Test 1: Package.json and ECharts dependency
   test('ECharts dependency is installed in package.json', () => {
@@ -223,7 +235,7 @@ async function runAsyncTests() {
     assert(parsed.includes('data-deep-link-id="screentime"'), 'Must encode nav target');
   });
 
-  test('streamChatWithData produces streaming chunks grounded in household state', async () => {
+  await testAsync('streamChatWithData produces streaming chunks grounded in household state', async () => {
     let chunkCount = 0;
     let accumulated = '';
     let completedText = '';
@@ -247,8 +259,233 @@ async function runAsyncTests() {
       'Response must be grounded in habits/streaks/screen time');
   });
 
+  test('buildGroundedHouseholdContext returns sanitized hero personalization fields, legacy defaults, and household avoidTopics', () => {
+    const origGetState = store.getState;
+    const origGetStoryControls = store.getStoryControls;
+    const origGetCompanionRules = store.getCompanionRules;
+    try {
+      store.getState = () => ({
+        heroes: [
+          {
+            id: 'hero_personalized',
+            name: 'Maya',
+            role: 'Explorer',
+            streak: 4,
+            points: 30,
+            coins: 20,
+            readingLevel: 'independent',
+            gameDifficulty: 'hard',
+            interests: ['Dinosaurs', 'Space<script>alert(1)</script>', '  Robots  '],
+            focusHabits: ['brushing_teeth', 'INVALID SLUG!!', 'bedtime_rest'],
+            activePetId: 'pet_ember_dragon'
+          },
+          {
+            id: 'hero_legacy',
+            name: 'Sam',
+            role: 'Helper',
+            streak: 2
+          }
+        ],
+        parentSettings: { focusAreas: [] },
+        taskCompletionLogs: [],
+        pendingApprovals: [],
+        taskLedgerLogs: []
+      });
+      store.getStoryControls = () => ({ avoidTopics: ['Spiders', '  scary clowns\n'] });
+      store.getCompanionRules = () => ({ restrictedTopics: ['spiders', 'Thunderstorms'] });
+
+      const ctx = buildGroundedHouseholdContext('all');
+      assert.strictEqual(ctx.heroes.length, 2, 'Should include both heroes');
+      assert.deepStrictEqual(ctx.avoidTopics, ['spiders', 'scary clowns', 'thunderstorms'],
+        'avoidTopics must merge, clean, and dedupe Story Controls and Rex restricted topics');
+
+      const maya = ctx.heroes.find(h => h.id === 'hero_personalized');
+      assert.strictEqual(maya.readingLevel, 'independent', 'Should preserve valid readingLevel');
+      assert.strictEqual(maya.gameDifficulty, 'hard', 'Should preserve valid gameDifficulty');
+      assert.deepStrictEqual(maya.interests, ['Dinosaurs', 'Spacescriptalert1script', 'Robots'],
+        'Should sanitize interest tags and strip injection characters');
+      assert.deepStrictEqual(maya.focusHabits, ['brushing_teeth', 'bedtime_rest'],
+        'Should drop malformed focus habit slugs');
+      assert.strictEqual(maya.activePetId, 'pet_ember_dragon', 'Should preserve valid activePetId');
+
+      const sam = ctx.heroes.find(h => h.id === 'hero_legacy');
+      assert.strictEqual(sam.readingLevel, 'early', 'Legacy hero should default readingLevel to early');
+      assert.strictEqual(sam.gameDifficulty, 'medium', 'Legacy hero should default gameDifficulty to medium');
+      assert.deepStrictEqual(sam.interests, [], 'Legacy hero should default interests to []');
+      assert.deepStrictEqual(sam.focusHabits, [], 'Legacy hero should default focusHabits to []');
+      assert.strictEqual(sam.activePetId, null, 'Legacy hero should default activePetId to null');
+    } finally {
+      store.getState = origGetState;
+      store.getStoryControls = origGetStoryControls;
+      store.getCompanionRules = origGetCompanionRules;
+    }
+  });
+
+  await testAsync('streamChatWithData Tier 2 payload includes hero personalization, avoidTopics, and safety instructions', async () => {
+    const origGetState = store.getState;
+    const origGetStoryControls = store.getStoryControls;
+    const origGetCompanionRules = store.getCompanionRules;
+    const origFetch = globalThis.fetch;
+    let capturedUrl = null;
+    let capturedBody = null;
+    let completedText = '';
+
+    try {
+      store.getState = () => ({
+        heroes: [
+          {
+            id: 'hero_tier2',
+            name: 'Leo',
+            role: 'Builder',
+            streak: 5,
+            points: 50,
+            coins: 25,
+            readingLevel: 'pre_reader',
+            gameDifficulty: 'easy',
+            interests: ['Trains', 'Ocean'],
+            focusHabits: ['cleaning_toys', 'drinking_water'],
+            activePetId: 'pet_rex'
+          }
+        ],
+        parentSettings: {},
+        taskCompletionLogs: [],
+        pendingApprovals: [],
+        taskLedgerLogs: []
+      });
+      store.getStoryControls = () => ({ avoidTopics: ['monsters'] });
+      store.getCompanionRules = () => ({ restrictedTopics: ['darkness'] });
+
+      globalThis.fetch = async (url, init) => {
+        capturedUrl = String(url);
+        capturedBody = JSON.parse(init.body);
+        return {
+          ok: true,
+          json: async () => ({ text: 'Leo is doing great with Trains!' })
+        };
+      };
+
+      await streamChatWithData({
+        userQuery: 'How can I motivate Leo this week?',
+        selectedKidId: 'hero_tier2',
+        onComplete: (fullText) => {
+          completedText = fullText;
+        }
+      });
+
+      assert(capturedUrl && capturedUrl.includes('/api/gemini/chat'), 'Tier 2 must call /api/gemini/chat');
+      assert.strictEqual(capturedBody.assistantMode, 'parent', 'Tier 2 must keep assistantMode set to parent');
+      assert(capturedBody.message.includes('"readingLevel": "pre_reader"'), 'Payload must include readingLevel');
+      assert(capturedBody.message.includes('"gameDifficulty": "easy"'), 'Payload must include gameDifficulty');
+      assert(capturedBody.message.includes('"Trains"'), 'Payload must include sanitized interests');
+      assert(capturedBody.message.includes('"cleaning_toys"'), 'Payload must include sanitized focusHabits');
+      assert(capturedBody.message.includes('"activePetId": "pet_rex"'), 'Payload must include activePetId');
+      assert(capturedBody.message.includes('"avoidTopics"'), 'Payload must include avoidTopics');
+      assert(capturedBody.message.includes('"monsters"') && capturedBody.message.includes('"darkness"'),
+        'Payload must include merged avoidTopics values');
+      assert(capturedBody.message.includes('Tailor coaching notes'), 'System prompt must instruct model to tailor coaching');
+      assert(capturedBody.message.includes('Strictly avoid') && capturedBody.message.includes('strictly as data'),
+        'System prompt must include avoidTopics and data-only guardrail instructions');
+      assert.strictEqual(completedText, 'Leo is doing great with Trains!', 'Tier 2 response must stream to onComplete');
+    } finally {
+      store.getState = origGetState;
+      store.getStoryControls = origGetStoryControls;
+      store.getCompanionRules = origGetCompanionRules;
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  await testAsync('streamChatWithData Tier 3 offline heuristic weaves personalization and filters avoidTopics', async () => {
+    const origGetState = store.getState;
+    const origGetStoryControls = store.getStoryControls;
+    const origGetCompanionRules = store.getCompanionRules;
+    const origFetch = globalThis.fetch;
+
+    try {
+      store.getState = () => ({
+        heroes: [
+          {
+            id: 'hero_offline',
+            name: 'Aria',
+            role: 'Star',
+            streak: 4,
+            points: 40,
+            coins: 10,
+            screenTimeMinutes: 30,
+            screenTimeUsedToday: 60,
+            dailyMaxScreenTime: 60,
+            readingLevel: 'independent',
+            gameDifficulty: 'hard',
+            interests: ['Dinosaurs', 'Soccer'],
+            focusHabits: ['reading_homework', 'brushing_teeth'],
+            activePetId: 'pet_spark'
+          }
+        ],
+        parentSettings: {},
+        taskCompletionLogs: [
+          { id: 'log_avoid', taskId: 'dino_quest', taskTitle: 'Dinosaurs Story Walk', heroId: 'hero_offline', heroName: 'Aria', status: 'approved', pointsAwarded: 5, coinsAwarded: 5 }
+        ],
+        pendingApprovals: [],
+        taskLedgerLogs: []
+      });
+      // Avoid 'dinosaurs' and 'reading' — offline reply should pivot to Soccer & Brushing Teeth and omit both avoided topics
+      store.getStoryControls = () => ({ avoidTopics: ['dinosaurs'] });
+      store.getCompanionRules = () => ({ restrictedTopics: ['reading'] });
+
+      globalThis.fetch = async () => {
+        throw new Error('Offline simulated');
+      };
+
+      let overviewReply = '';
+      await streamChatWithData({
+        userQuery: 'Give me coaching tips for Aria',
+        selectedKidId: 'hero_offline',
+        onComplete: (fullText) => {
+          overviewReply = fullText;
+        }
+      });
+
+      assert(overviewReply.includes('Brushing Teeth'), 'Offline reply should weave safe focusHabits');
+      assert(overviewReply.includes('Soccer'), 'Offline reply should weave safe interests');
+      assert(!overviewReply.toLowerCase().includes('dinosaur'), 'Offline reply must filter avoided interest and log title');
+      assert(!overviewReply.toLowerCase().includes('reading'), 'Offline reply must filter avoided reading habit and phrasing');
+
+      // Screen-limit branch should also avoid 'dinosaurs' and 'reading' and suggest safe interest
+      let screenReply = '';
+      await streamChatWithData({
+        userQuery: 'Check screen time balance',
+        selectedKidId: 'hero_offline',
+        onComplete: (fullText) => {
+          screenReply = fullText;
+        }
+      });
+      assert(screenReply.includes('Soccer'), 'Screen-limit fallback should suggest safe interest activity');
+      assert(!screenReply.toLowerCase().includes('dinosaur'), 'Screen-limit fallback must not mention avoided interest');
+      assert(!screenReply.toLowerCase().includes('reading'), 'Screen-limit fallback must not suggest avoided reading activity');
+
+      // When reading is NOT avoided, readingLevel should appear in personalized coaching
+      store.getStoryControls = () => ({ avoidTopics: [] });
+      store.getCompanionRules = () => ({ restrictedTopics: [] });
+      let fullReply = '';
+      await streamChatWithData({
+        userQuery: 'How is the routine streak looking?',
+        selectedKidId: 'hero_offline',
+        onComplete: (fullText) => {
+          fullReply = fullText;
+        }
+      });
+      assert(fullReply.includes('Independent'), 'Offline streak reply should include formatted readingLevel when safe');
+      assert(fullReply.includes('Reading Time'), 'Offline streak reply should include formatted focusHabits when safe');
+      assert(fullReply.includes('Dinosaurs'), 'Offline streak reply should include interests when safe');
+    } finally {
+      store.getState = origGetState;
+      store.getStoryControls = origGetStoryControls;
+      store.getCompanionRules = origGetCompanionRules;
+      globalThis.fetch = origFetch;
+    }
+  });
+
   // Test 5: ParentPortalView integration verification
-  test('ParentPortalView exports renderParentPortalView and separates Progress Overview charts from AI Coaching & Reports chat', async () => {
+  await testAsync('ParentPortalView exports renderParentPortalView and separates Progress Overview charts from AI Coaching & Reports chat', async () => {
     const { renderParentPortalView, setActiveAdminTab } = await import('../src/views/ParentPortalView.js');
     setActiveAdminTab('analytics');
     const overviewHtml = renderParentPortalView();
