@@ -314,7 +314,8 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
     const handlerSrc = readFileSync('functions-ledger/src/handler.ts', 'utf8');
     const indexSrc = readFileSync('functions-ledger/src/index.ts', 'utf8');
     const reconcileSrc = readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8');
-    const loggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+    const loggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8') +
+      '\n' + readFileSync('functions-ledger/src/functionsLogging.ts', 'utf8');
     assert.ok(loggingSrc.includes('firebase-functions/logger'), 'functions-ledger/src/logging.ts must use firebase-functions/logger');
     assert.ok(
       indexSrc.includes('runLedgerCallableWithTrace') && indexSrc.includes('traceCtx.requestId'),
@@ -451,7 +452,8 @@ await test('functions-ledger dispatchLedgerAction & runNightlyReconcile emit str
 
 await test('functions/lib/logging.js middleware emits Cloud Logging JSON and redacts secrets', () => {
   if (!existsSync('functions/lib/logging.js')) {
-    const loggingSrc = readFileSync('functions/src/logging.ts', 'utf8');
+    const loggingSrc = readFileSync('functions/src/logging.ts', 'utf8') +
+      '\n' + readFileSync('functions/src/functionsLogging.ts', 'utf8');
     const voiceSrc = readFileSync('functions/src/voiceApi.ts', 'utf8');
     const petSrc = readFileSync('functions/src/petCompanion.ts', 'utf8');
     assert.ok(loggingSrc.includes('firebase-functions/logger'), 'functions/src/logging.ts must use firebase-functions/logger');
@@ -679,7 +681,8 @@ await test('logs never carry household join codes, child names, emails or chat t
   for (const leaked of ['HERO-1234', 'Ava', 'a@b.example', 'my secret chat', 'hello kid']) assert.ok(!out.includes(leaked), `server logger leaked ${leaked}: ${out}`);
   assert.ok(out.includes('"status":200'), 'non-sensitive fields stay');
 
-  const ledgerLog = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+  const ledgerLog = readFileSync('functions-ledger/src/logging.ts', 'utf8') +
+    '\n' + readFileSync('functions-ledger/src/functionsLogging.ts', 'utf8');
   assert.match(ledgerLog, /HOUSEHOLD_CODE_KEY_RE[\s\S]*householdTag\(val\)/, 'ledger logs tag household codes instead of writing them');
   assert.ok(!/drift detected in \$\{code\}/.test(readFileSync('functions-ledger/src/reconcileNightly.ts', 'utf8')), 'reconcile message must not embed the household code');
 
