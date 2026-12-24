@@ -1,7 +1,6 @@
 // Registers the vite-plugin-pwa (Workbox) service worker that replaced the
-// hand-maintained public/sw.js. `registerType: 'prompt'` in vite.config.js
-// means a new deploy installs in the background and waits until the user
-// confirms via the non-blocking "Update ready" prompt before activating.
+// hand-maintained public/sw.js. `registerType: 'autoUpdate'` in vite.config.js
+// means a new deploy activates as soon as it installs and reloads open tabs.
 import { registerSW } from 'virtual:pwa-register';
 import {
   setPwaUpdateHandler,

@@ -87,7 +87,7 @@ await test('an unknown screen or a failed fetch reports clearly; the loading car
   assert.match(renderViewLoading('shop'), /aria-busy="true"/);
   assert.equal(viewLoadFailed('shop'), false);
   assert.ok(main.includes("'[data-view-retry]'"), 'retry button is wired');
-  assert.ok(main.includes("'vite:preloadError'") && main.includes("sessionStorage.setItem('lh_preload_reload', '1')"), 'a stale build reloads once');
+  assert.ok(main.includes("'vite:preloadError'") && main.includes("sessionStorage.setItem('lh_preload_reload', String(Date.now()))"), 'a stale build reloads, at most once a minute');
   // Cancelling vite:preloadError makes the import resolve to undefined: that must count as a failure, or main.js
   // re-renders forever waiting for a screen that never arrives (seen in the browser before this guard).
   const registry = readFileSync('src/views/viewRegistry.js', 'utf8');

@@ -265,11 +265,10 @@ await test('Tapping Retry Sync in the status popover calls firestoreSync.syncNow
   }
 });
 
-await test('vite.config.js uses prompt mode without skipWaiting/clientsClaim and UpdateReadyPrompt handles Update Now & Later', async () => {
+await test('vite.config.js updates automatically and UpdateReadyPrompt still handles Update Now & Later', async () => {
   const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
-  assert.ok(viteCfg.includes("registerType: 'prompt'"), 'vite.config.js must use registerType: prompt');
-  assert.ok(!viteCfg.includes('skipWaiting: true'), 'vite.config.js must not enable skipWaiting: true');
-  assert.ok(!viteCfg.includes('clientsClaim: true'), 'vite.config.js must not enable clientsClaim: true');
+  assert.ok(viteCfg.includes("registerType: 'autoUpdate'"), 'vite.config.js must use registerType: autoUpdate');
+  assert.ok(viteCfg.includes('skipWaiting: true') && viteCfg.includes('clientsClaim: true'), 'the new worker must not wait for old tabs');
 
   const swRegSrc = fs.readFileSync('src/pwa/registerServiceWorker.js', 'utf8');
   assert.ok(swRegSrc.includes('onNeedRefresh()'), 'registerServiceWorker.js must wire onNeedRefresh');
