@@ -81,8 +81,14 @@ export function guardRexData(data, ctx = {}) {
   const checked = guardReplyText(data.reply, ctx);
   if (!checked.blocked) return { ...data, reply: checked.text };
   const rest = { ...data };
-  for (const key of ['habitAwarded', 'suggestedAction', 'audio', 'audioBase64', 'audio_base64', 'audioUrl']) delete rest[key];
-  return { ...rest, reply: checked.text, emotion: 'calm', voiceTone: 'gentle' };
+  for (const key of ['habitAwarded', 'habit_awarded', 'suggestedAction', 'suggested_action', 'audio', 'audioBase64', 'audio_base64', 'audioUrl']) delete rest[key];
+  return {
+    ...rest,
+    reply: checked.text,
+    emotion: 'calm',
+    voiceTone: 'gentle',
+    ...(Object.prototype.hasOwnProperty.call(rest, 'voice_tone') ? { voice_tone: 'gentle' } : {})
+  };
 }
 
 /** One text field of a coach/guide response (for example coach_text). Replaced when it fails. */

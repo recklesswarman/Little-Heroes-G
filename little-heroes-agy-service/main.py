@@ -416,6 +416,13 @@ class ProactiveCheckinRequest(BaseModel):
     householdId: Optional[str] = Field(
         None, description="Firestore household doc ID (required)."
     )
+    petId: Optional[str] = Field(
+        None, description="Optional active pet companion ID or key."
+    )
+    heroContext: Optional[dict[str, Any]] = Field(
+        None,
+        description="Optional sanitized hero personalization and parent-rules context.",
+    )
 
 
 # ── Global Exception Handlers ────────────────────────────────────────────────
@@ -666,6 +673,8 @@ async def proactive_checkin(
         brushed_morning_today=req.brushedMorningToday,
         completed_quests_count=req.completedQuestsCount,
         bosses_defeated_count=req.bossesDefeatedCount,
+        pet_id=req.petId,
+        hero_context=req.heroContext,
     )
 
 
