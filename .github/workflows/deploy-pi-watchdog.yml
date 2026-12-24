@@ -4,6 +4,9 @@ name: Pi Deploy Queue Watchdog
 # 20 minutes (either at the workflow level or waiting on an offline [self-hosted, pi] runner
 # after preflight) and surfaces a single deduplicated alert issue.
 on:
+  workflow_run:
+    workflows: ["Deploy to family Pi"]
+    types: [requested, completed]
   schedule:
     - cron: "*/15 * * * *"
   workflow_dispatch:
@@ -63,7 +66,7 @@ jobs:
           while IFS=$'\t' read -r run_id head_sha run_url; do
             [ -n "$run_id" ] || continue
             jobs_json=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/jobs?per_page=50")
-            active_jobs=$(jq '[.jobs[] | select(.status == "in_progress")] | length' <<< "$jobs_json")
+            active_jobs=$(jq '[.jobs[] | select(.status == "in_progress" and .name != "queue-guard")] | length' <<< "$jobs_json")
             if [ "$active_jobs" -gt 0 ]; then
               continue
             fi
