@@ -18,6 +18,12 @@ import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPor
 import { isControlBusy } from '../utils/asyncControlA11y.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
+import {
+  bindDirtyFormFields,
+  clearParentPortalFormDirty,
+  markParentPortalFormDirty
+} from '../utils/parentPortalDirtyState.js';
+import { MEAL_PLANNER_COPY } from '../utils/userFacingCopy.js';
 
 let weekOffset = 0;
 const RETRY_MS = 5 * 60 * 1000;
@@ -187,9 +193,12 @@ export function renderMealPlannerTab() {
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-2">
       <h2 class="font-headline text-lg font-black text-secondary">Connect a recipe or meal app</h2>
       <p class="text-xs text-on-surface-variant">Connect another recipe or meal app to view and update this family planner. Meals added by a connected app show up here and on the Fridge Display, labeled with the app's name.</p>
-      <details class="text-xs text-on-surface-variant mt-1">
-        <summary class="cursor-pointer font-bold text-inverse-surface">Developer integration details</summary>
-        <p class="mt-2">Self-hosted setups can connect external recipe apps using the server's Meal Planner API and the meal sync token configured on your home server (see the project's environment example file for setup details).</p>
+      <details class="group text-xs text-on-surface-variant mt-1">
+        <summary class="list-none [&::-webkit-details-marker]:hidden inline-flex items-center gap-1.5 min-h-[44px] py-2 cursor-pointer font-bold text-inverse-surface select-none">
+          ${renderIcon('chevron_right', { className: 'text-base text-on-surface-variant transition-transform duration-200 group-open:rotate-90' })}
+          <span>${MEAL_PLANNER_COPY.ADVANCED_SETUP_SUMMARY}</span>
+        </summary>
+        <p class="mt-1 pl-5">${MEAL_PLANNER_COPY.ADVANCED_SETUP_BODY}</p>
       </details>
     </div>
   </section>`;
@@ -223,7 +232,9 @@ async function fetchWeek(slug, from, { force = false } = {}) {
   } finally {
     schoolCache.end(key);
   }
-  if (document.getElementById('meal-planner-tab')) store.notify();
+  if (document.getElementById('meal-planner-tab')) {
+    store.notify(force ? null : ['meals']);
+  }
 }
 
 /** Wire the tab. Safe to call when the tab is not on screen (it finds nothing). */
@@ -248,7 +259,19 @@ export function bindMealPlannerTab(root = document) {
     refresh();
   }));
 
-  q('#meal-add-form')?.addEventListener('submit', (e) => {
+  const mealAddForm = q('#meal-add-form');
+  bindDirtyFormFields('meal-add', [
+    q('#meal-add-date'),
+    q('#meal-add-type'),
+    q('#meal-add-title'),
+    q('#meal-add-notes'),
+    q('#meal-add-replaces')
+  ]);
+  mealAddForm?.addEventListener('reset', () => {
+    clearParentPortalFormDirty('meal-add');
+  });
+
+  mealAddForm?.addEventListener('submit', (e) => {
     e.preventDefault();
     const msg = q('#meal-add-msg');
     try {
@@ -259,6 +282,7 @@ export function bindMealPlannerTab(root = document) {
         notes: q('#meal-add-notes')?.value || '',
         replacesSchool: Boolean(q('#meal-add-replaces')?.checked)
       });
+      clearParentPortalFormDirty('meal-add');
       Sound.click();
       refresh();
     } catch (err) {
@@ -288,6 +312,13 @@ export function bindMealPlannerTab(root = document) {
   bindToggle('#meal-show-all', 'showAllSchoolItems');
   bindToggle('#meal-lunch-alert', 'tomorrowLunchAlert');
 
+  const mealSchoolInput = q('#meal-school-input');
+  const syncMealSchoolDirty = () => {
+    markParentPortalFormDirty('meal-school', Boolean(mealSchoolInput?.value?.trim()));
+  };
+  mealSchoolInput?.addEventListener('input', syncMealSchoolDirty);
+  mealSchoolInput?.addEventListener('change', syncMealSchoolDirty);
+
   q('#meal-school-save')?.addEventListener('click', () => {
     const slug = schoolSlugFrom(q('#meal-school-input')?.value);
     const msg = q('#meal-school-msg');
@@ -295,6 +326,7 @@ export function bindMealPlannerTab(root = document) {
       if (msg) msg.textContent = 'Paste a link like https://schools.mealviewer.com/school/CanterburyStreetMagnet';
       return;
     }
+    clearParentPortalFormDirty('meal-school');
     store.updateMealSettings({ schoolSlug: slug });
     Sound.click();
     refresh();

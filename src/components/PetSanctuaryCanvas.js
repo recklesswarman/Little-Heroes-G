@@ -68,6 +68,7 @@ export class PetSanctuaryCanvas {
     this.ctx = null;
     this.isDestroyed = false;
     this._keydownCleanup = null;
+    this._tickleIntervalId = null;
 
     // Simulation Timing & Animation Clock
     this.clock = 0;
@@ -328,11 +329,25 @@ export class PetSanctuaryCanvas {
       });
     }
 
+    if (this._tickleIntervalId !== null) {
+      clearInterval(this._tickleIntervalId);
+      this._tickleIntervalId = null;
+    }
     this.renderIfPaused();
-    const interval = setInterval(() => {
+    this._tickleIntervalId = setInterval(() => {
+      if (this.isDestroyed) {
+        if (this._tickleIntervalId !== null) {
+          clearInterval(this._tickleIntervalId);
+          this._tickleIntervalId = null;
+        }
+        return;
+      }
       this.flipProgress += 0.12;
       if (this.flipProgress >= Math.PI * 2) {
-        clearInterval(interval);
+        if (this._tickleIntervalId !== null) {
+          clearInterval(this._tickleIntervalId);
+          this._tickleIntervalId = null;
+        }
         this.flipProgress = 0;
         this.isTickled = false;
         this.renderIfPaused();
@@ -866,6 +881,10 @@ export class PetSanctuaryCanvas {
 
   destroy() {
     this.isDestroyed = true;
+    if (this._tickleIntervalId !== null) {
+      clearInterval(this._tickleIntervalId);
+      this._tickleIntervalId = null;
+    }
     this.stopLoop();
     if (typeof this._keydownCleanup === 'function') {
       this._keydownCleanup();

@@ -1,0 +1,131 @@
+name: Mint GitHub App token
+description: Checks BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY, mints a repo-scoped least-privilege GitHub App installation token, and optionally warns/alerts when missing.
+
+inputs:
+  client_id:
+    description: GitHub App client ID (BOT_APP_CLIENT_ID secret)
+    required: false
+    default: ''
+  private_key:
+    description: GitHub App private key PEM (BOT_APP_PRIVATE_KEY secret)
+    required: false
+    default: ''
+  permission_contents:
+    description: Repository contents permission for the minted App token
+    required: false
+    default: 'write'
+  permission_pull_requests:
+    description: Repository pull-requests permission for the minted App token
+    required: false
+    default: 'write'
+  require_token:
+    description: When 'true', fail the step if App secrets are missing or token minting fails
+    required: false
+    default: 'false'
+  notify_on_missing:
+    description: When 'true', append a remediation notice to GITHUB_STEP_SUMMARY and send an ops alert via ./.github/actions/notify-ntfy when no token is minted
+    required: false
+    default: 'false'
+  ntfy_url:
+    description: Base URL of the ntfy server (NTFY_URL secret)
+    required: false
+    default: ''
+  ntfy_topic:
+    description: ntfy ops topic (NTFY_OPS_TOPIC secret)
+    required: false
+    default: ''
+  ntfy_token:
+    description: Publish token for the ntfy ops topic (NTFY_OPS_TOKEN secret)
+    required: false
+    default: ''
+
+outputs:
+  token:
+    description: Minted GitHub App installation token, or empty string when unavailable
+    value: ${{ steps.app-token.outputs.token }}
+  used_app_token:
+    description: "'true' when a GitHub App token was minted, otherwise 'false'"
+    value: ${{ steps.result.outputs.used_app_token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Check GitHub App secrets
+      id: app-secrets
+      shell: bash
+      env:
+        BOT_APP_CLIENT_ID: ${{ inputs.client_id }}
+        BOT_APP_PRIVATE_KEY: ${{ inputs.private_key }}
+      run: |
+        set -euo pipefail
+        if [ -n "$BOT_APP_CLIENT_ID" ] && [ -n "$BOT_APP_PRIVATE_KEY" ]; then
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "configured=false" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Mint GitHub App token
+      id: app-token
+      if: steps.app-secrets.outputs.configured == 'true'
+      continue-on-error: true
+      uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+      with:
+        client-id: ${{ inputs.client_id }}
+        private-key: ${{ inputs.private_key }}
+        owner: ${{ github.repository_owner }}
+        repositories: ${{ github.event.repository.name }}
+        permission-contents: ${{ inputs.permission_contents }}
+        permission-pull-requests: ${{ inputs.permission_pull_requests }}
+
+    - name: Record token status and write missing-token summary
+      id: result
+      shell: bash
+      env:
+        MINTED_TOKEN: ${{ steps.app-token.outputs.token }}
+        SECRETS_CONFIGURED: ${{ steps.app-secrets.outputs.configured }}
+        NOTIFY_ON_MISSING: ${{ inputs.notify_on_missing }}
+      run: |
+        set -euo pipefail
+        if [ -n "$MINTED_TOKEN" ]; then
+          echo "used_app_token=true" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+
+        echo "used_app_token=false" >> "$GITHUB_OUTPUT"
+        if [ "$SECRETS_CONFIGURED" = "true" ]; then
+          reason="BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY are set, but minting a GitHub App installation token failed."
+        else
+          reason="BOT_APP_CLIENT_ID and/or BOT_APP_PRIVATE_KEY repository secrets are not configured."
+        fi
+
+        echo "::warning::GitHub App token unavailable (${reason}); falling back to github.token where permitted."
+
+        if [ "$NOTIFY_ON_MISSING" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          {
+            echo "## GitHub App Token Unavailable"
+            echo ""
+            echo "${reason}"
+            echo ""
+            echo "Configure the \`BOT_APP_CLIENT_ID\` and \`BOT_APP_PRIVATE_KEY\` repository secrets (least-privilege repository permissions: \`contents: write\`, \`pull-requests: write\`) so automated pull requests trigger CI checks cleanly and avoid fallback 0-job failures."
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+        fi
+
+    - name: Notify ops on missing GitHub App token
+      if: steps.result.outputs.used_app_token != 'true' && inputs.notify_on_missing == 'true'
+      uses: ./.github/actions/notify-ntfy
+      with:
+        ntfy_url: ${{ inputs.ntfy_url }}
+        ntfy_topic: ${{ inputs.ntfy_topic }}
+        ntfy_token: ${{ inputs.ntfy_token }}
+        title: "GitHub App token unavailable: ${{ github.workflow }}"
+        message: "Workflow '${{ github.workflow }}' (job: ${{ github.job }}) could not mint a GitHub App token. Configure BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY repository secrets."
+        priority: default
+        tags: warning,key
+
+    - name: Enforce required GitHub App token
+      if: steps.result.outputs.used_app_token != 'true' && inputs.require_token == 'true'
+      shell: bash
+      run: |
+        echo "::error::GitHub App token is required (require_token=true) but could not be minted. Configure BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY repository secrets."
+        exit 1

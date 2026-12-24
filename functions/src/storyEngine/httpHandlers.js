@@ -10,7 +10,7 @@ import {
   generateBedtimeStory
 } from './engine.js';
 import { makeGeminiGenerate } from './gemini.js';
-import { checkPictureWithGemini } from './picturePose.js';
+import { checkPictureWithGemini } from './pictureQualityCheck.js';
 import { emitStoryWarning } from './log.js';
 import {
   isRateLimited as defaultIsRateLimited,

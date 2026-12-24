@@ -27,7 +27,7 @@ const loadedStyles = new Map();
 const pendingStyles = new Map();
 
 function resolveStyleId(style) {
-  return Object.prototype.hasOwnProperty.call(STYLE_LOADERS, style) ? style : AVATAR_STYLES[0].id;
+  return Object.hasOwn(STYLE_LOADERS, style) ? style : AVATAR_STYLES[0].id;
 }
 
 export function isAvatarStyleLoaded(style) {
