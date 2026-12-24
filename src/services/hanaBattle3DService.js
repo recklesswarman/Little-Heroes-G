@@ -282,7 +282,7 @@ class HanaBattle3DService {
       }
       if (!this.animId && !this.isRenderLoopPaused && this.ctx && !this.isSplineActive) {
         if (typeof document !== 'undefined' && document.hidden) {
-          this.isRenderLoopPaused = true;
+          this._pauseUntilVisible();
         } else {
           const raf = (typeof requestAnimationFrame !== 'undefined') ? requestAnimationFrame : (cb => setTimeout(cb, 16));
           this.animId = raf(this.renderLoop);
@@ -461,7 +461,7 @@ class HanaBattle3DService {
       this.animId = null;
     }
     if (typeof document !== 'undefined' && document.hidden) {
-      this.isRenderLoopPaused = true;
+      this._pauseUntilVisible();
     } else {
       this.isRenderLoopPaused = false;
       this.animId = raf(this.renderLoop);
@@ -1355,6 +1355,21 @@ class HanaBattle3DService {
     }
   }
 
+  // For pauses this service decides on itself: BattleView only listens while a battle
+  // runs, so without its own listener the canvas would stay frozen outside one.
+  _pauseUntilVisible() {
+    this.isRenderLoopPaused = true;
+    if (this._awaitingVisible || typeof document === 'undefined' || typeof document.addEventListener !== 'function') return;
+    this._awaitingVisible = true;
+    const onVisible = () => {
+      if (document.hidden) return;
+      document.removeEventListener('visibilitychange', onVisible);
+      this._awaitingVisible = false;
+      this.resumeRenderLoop();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+  }
+
   pauseRenderLoop() {
     this.isRenderLoopPaused = true;
     if (this.animId !== null) {
@@ -1381,7 +1396,7 @@ class HanaBattle3DService {
     this.animId = null;
     if (this.isDestroyed || this.isRenderLoopPaused) return;
     if (typeof document !== 'undefined' && document.hidden) {
-      this.isRenderLoopPaused = true;
+      this._pauseUntilVisible();
       return;
     }
 
