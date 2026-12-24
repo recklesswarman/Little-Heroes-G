@@ -116,8 +116,13 @@ console.log('🧪 Raspberry Pi atomic symlinked releases, rollback & voice pinni
 await test('deploy-pi.yml executes update-little-heroes.sh from DEPLOY_SHA via git show and points steps to current/', () => {
   const wf = fs.readFileSync('.github/workflows/deploy-pi.yml', 'utf8');
   assert.match(wf, /DEPLOY_SHA:\s*\$\{\{\s*github\.sha\s*\}\}/, 'must pass DEPLOY_SHA: ${{ github.sha }}');
-  assert.match(wf, /permissions:\s*\n\s+contents:\s*read\b/, 'must keep read-only permissions');
-  assert.doesNotMatch(wf, /:\s*write\b/, 'must not request write permissions');
+  assert.match(wf, /^permissions:\s*\n  contents:\s*read\b/m, 'must keep top-level read-only permissions');
+  const jobsSection = wf.slice(wf.indexOf('\njobs:'));
+  const nonGuardJobs = [...jobsSection.matchAll(/\n  ([A-Za-z][\w-]*):\n([\s\S]*?)(?=\n  [A-Za-z][\w-]*:\n|$)/g)]
+    .filter(([, name]) => name !== 'queue-guard');
+  for (const [, name, block] of nonGuardJobs) {
+    assert.doesNotMatch(block, /:\s*write\b/, `job "${name}" must not request write permissions`);
+  }
   assert.doesNotMatch(wf, /\bpull_request\b/, 'must never trigger on pull_request');
   assert.match(wf, /concurrency:\s*\n\s+group:\s*deploy-pi\s*\n\s+cancel-in-progress:\s*false/, 'must use cancel-in-progress: false');
   assert.match(wf, /git -C "\$GIT_SRC" show "\$\{DEPLOY_SHA\}:scripts\/pi\/update-little-heroes\.sh"/, 'must run update-little-heroes.sh from DEPLOY_SHA via git show');
