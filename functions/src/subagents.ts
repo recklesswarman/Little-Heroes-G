@@ -21,9 +21,10 @@ import {
 } from "firebase-admin/firestore";
 import { logError, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
-import { guardCompanionReply } from "./storyEngine/companionGuard";
+import { companionSafetyRule, guardCompanionReply } from "./storyEngine/companionGuard";
 import { buildFallbackMicroQuests, isToddlerProfile } from "./fallbackMicroQuests";
 import { sanitizeHeroContextPayload } from "./heroContextSanitizer";
+import { resolvePetPersona } from "./petPersonas";
 
 if (!getApps().length) {
   initializeApp();
@@ -70,8 +71,24 @@ export interface VerifyChoreData {
   taskTitle?: string;
   evidenceText?: string;
   evidenceImageBase64?: string;
+  childName?: string;
   childAge?: number;
+  ageTier?: "toddler" | "kid";
+  readingLevel?: "pre_reader" | "early" | "independent";
+  gameDifficulty?: "easy" | "medium" | "hard";
+  interests?: string[];
+  focusHabits?: string[];
+  tone?: "energetic" | "gentle" | "focused" | "";
+  avoidTopics?: string[];
   petId?: string;
+  petName?: string;
+  customPet?: {
+    name?: string;
+    archetype?: string;
+    backstory?: string;
+    assignedHabit?: string;
+    customVoiceLines?: string[];
+  };
   // Names sent by app versions from before the contract was unified; devices can stay on a cached copy.
   heroName?: string;
   questId?: string;
@@ -628,10 +645,10 @@ function clampInt(raw: unknown, [min, max]: [number, number], fallback: number):
   return Math.min(max, Math.max(min, n));
 }
 
-function safePetReaction(raw: unknown, fallback: string): string {
+function safePetReaction(raw: unknown, fallback: string, avoidTopics: string[] = []): string {
   const text = clampString(raw, MAX_CHORE_TEXT_LEN, "");
   if (!text) return fallback;
-  const check = guardCompanionReply(text);
+  const check = guardCompanionReply(text, { avoidTopics });
   return check.ok ? check.text : fallback;
 }
 
@@ -649,12 +666,43 @@ export async function evaluateChoreSubmission(
     hero: string;
     notes: string;
     petId?: string;
+    petPersona?: ReturnType<typeof resolvePetPersona>;
+    customPet?: VerifyChoreData["customPet"];
     photo?: string;
+    childAge?: number;
+    readingLevel?: "pre_reader" | "early" | "independent";
+    gameDifficulty?: "easy" | "medium" | "hard";
+    interests?: string[];
+    focusHabits?: string[];
+    tone?: string;
+    avoidTopics?: string[];
   }
 ): Promise<CombinedChoreVerificationResult> {
   const { title, hero, notes, photo } = params;
-  const petId = params.petId || "rex";
+  const petPersona = params.petPersona || resolvePetPersona(params.petId, params.customPet);
+  const petId = petPersona.id || "1";
+  const petShortName = petPersona.shortName || "Rex";
   const hasPhoto = Boolean(photo);
+  const readingLevel = params.readingLevel || "early";
+  const interests = Array.isArray(params.interests) ? params.interests : [];
+  const focusHabits = Array.isArray(params.focusHabits) ? params.focusHabits : [];
+  const tone = typeof params.tone === "string" ? params.tone.trim() : "";
+  const avoidTopics = Array.isArray(params.avoidTopics) ? params.avoidTopics : [];
+  const childAge =
+    typeof params.childAge === "number" && Number.isFinite(params.childAge) && params.childAge > 0
+      ? Math.round(params.childAge)
+      : readingLevel === "pre_reader"
+        ? 3
+        : readingLevel === "independent"
+          ? 7
+          : 5;
+
+  const readingGuidance =
+    readingLevel === "pre_reader"
+      ? "pre_reader (toddler ages 3-4: use very short, joyful words and playful companion sounds)"
+      : readingLevel === "independent"
+        ? "independent (older child ages 7-9: use rich, encouraging adventurer vocabulary)"
+        : "early (ages 5-6: use short, upbeat, easy-to-read sentences)";
 
   const failClosed = (
     status: "error" | "unsafe",
@@ -669,21 +717,42 @@ export async function evaluateChoreSubmission(
     xpEarned: 0,
     coinsEarned: 0,
     petReaction: status === "error"
-      ? "*Warm hug!* Rex will check this with a grown-up soon!"
-      : "*Gentle hug!* Let's stay safe, Little Hero!",
+      ? `*Warm hug!* ${petShortName} will check this with a grown-up soon!`
+      : `*Gentle hug!* Let's stay safe, ${hero}!`,
     parentRecommendation: status === "error"
       ? "Safety verification unavailable -- please review manually."
       : feedback || "Flagged by Safety Subagent"
   });
 
   try {
+    const promptLines = [
+      "Perform child-safety moderation, habit verification, and reward calculation in a single response.",
+      `Task: "${title}". Child: "${hero}" (Age: ${childAge}). Reading level: ${readingGuidance}.`,
+      `Child report: "${notes}".`,
+      `Companion pet: "${petPersona.name}" (call name: "${petShortName}", role: ${petPersona.role}, sounds: ${petPersona.soundEffects}).`,
+      interests.length > 0 ? `Child interests (optional light flavor): "${interests.join(", ")}".` : "",
+      focusHabits.length > 0 ? `Family focus habits: "${focusHabits.join(", ")}".` : "",
+      tone ? `Preferred companion tone: "${tone}".` : "",
+      avoidTopics.length > 0
+        ? `PARENT BLOCKED TOPICS (NEVER mention, reference, or imply any of these in petReaction or feedback): "${avoidTopics.join(", ")}".`
+        : "",
+      "1. Safety: Check the note and any attached photo for child-safety issues, inappropriate language, or dangerous activities. Set isSafe to true ONLY if 100% wholesome and safe for children, and provide gentle feedback.",
+      "2. Habit verification: Evaluate whether this daily habit was earnestly attempted or completed. Be lenient and encouraging, returning verified, confidenceScore (50-99), and reasoning.",
+      `3. Rewards: Calculate fair gamified rewards (xpEarned 15-50, coinsEarned 10-25), an enthusiastic petReaction written in ${petShortName}'s voice addressed to "${hero}" matching the child's reading level${tone ? ` and "${tone}" tone` : ""}, and parentRecommendation ("Approve" or "Needs Review").`
+    ].filter(Boolean);
+
+    const systemInstruction = [
+      "You are the Little Heroes Safety Guardian, Habit Verification, and Progression & Reward coordinator.",
+      `Speak the petReaction strictly in character as ${petPersona.name} (${petShortName}):`,
+      petPersona.prompt,
+      `Tailor petReaction vocabulary to ${readingGuidance}${tone ? ` with a ${tone} tone` : ""}.`,
+      companionSafetyRule({ avoidTopics }),
+      "First ensure content is 100% wholesome, safe, and family-friendly. Then assess honesty and effort with warm positive reinforcement and calculate fair currency and companion cheers."
+    ].join("\n");
+
     const contents: any[] = [
       {
-        text: `Perform child-safety moderation, habit verification, and reward calculation in a single response.
-Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}".
-1. Safety: Check the note and any attached photo for child-safety issues, inappropriate language, or dangerous activities. Set isSafe to true ONLY if 100% wholesome and safe for young children, and provide gentle feedback.
-2. Habit verification: Evaluate whether this daily habit was earnestly attempted or completed. Be lenient and encouraging with young kids, returning verified, confidenceScore (50-99), and reasoning.
-3. Rewards: Calculate fair gamified rewards (xpEarned 15-50, coinsEarned 10-25), an enthusiastic petReaction from "${petId}", and parentRecommendation ("Approve" or "Needs Review").`
+        text: promptLines.join("\n")
       }
     ];
 
@@ -703,7 +772,7 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
         model: "gemini-3.8-flash",
         contents,
         config: {
-          systemInstruction: "You are the Little Heroes Safety Guardian, Habit Verification, and Progression & Reward coordinator. First ensure content is 100% wholesome, safe, and family-friendly for toddlers and young children. Then assess honesty and effort with warm positive reinforcement and calculate fair currency and companion cheers.",
+          systemInstruction,
           responseMimeType: "application/json",
           responseSchema: {
             type: Type.OBJECT,
@@ -806,7 +875,8 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
         verified: false,
         confidenceScore,
         reasoning,
-        ...UNVERIFIED_REWARD_FALLBACK
+        ...UNVERIFIED_REWARD_FALLBACK,
+        petReaction: `*Warm hug!* Nice try, ${hero}! Let's do it together!`
       };
     }
 
@@ -819,7 +889,11 @@ Task: "${title}". Child "${hero}" reports: "${notes}". Companion pet: "${petId}"
       reasoning,
       xpEarned: clampInt(parsed.xpEarned, CHORE_XP_RANGE, 30),
       coinsEarned: clampInt(parsed.coinsEarned, CHORE_COINS_RANGE, 15),
-      petReaction: safePetReaction(parsed.petReaction, `*ROAR!* Super job on ${title}, ${hero}!`),
+      petReaction: safePetReaction(
+        parsed.petReaction,
+        `*Warm cheer!* ${petShortName} is so proud of your work on ${title}, ${hero}!`,
+        avoidTopics
+      ),
       parentRecommendation: clampString(parsed.parentRecommendation, MAX_CHORE_TEXT_LEN, "Approve")
     };
   } catch (err) {
@@ -979,10 +1053,46 @@ export async function handleVerifyChoreSubmission(
   const heroId = validateOptionalHeroId(data.heroId);
   // || not ??: an empty newer field still falls back to the older one, as before.
   const title = clampString(data.taskTitle || data.questTitle, MAX_TITLE_LEN, "Daily Hero Quest");
-  const heroDisplayName = clampString(data.heroName || heroId, MAX_HERO_NAME_LEN, "Little Hero");
   const notes = clampString(data.evidenceText || data.childNotes, MAX_NOTES_LEN, "Done!");
   const questKey = clampString(data.taskId || data.questId, MAX_QUEST_KEY_LEN, "custom_quest");
-  const pet = clampString(data.petId, MAX_PET_ID_LEN, "rex");
+
+  const sanitizedHeroCtx = sanitizeHeroContextPayload({
+    ...data,
+    childName: data.childName || data.heroName
+  });
+  const hasExplicitTier =
+    (typeof data.readingLevel === "string" && data.readingLevel.trim().length > 0) ||
+    (typeof data.gameDifficulty === "string" && data.gameDifficulty.trim().length > 0);
+  const legacyToddler = isToddlerProfile({ ageTier: data.ageTier, childAge: data.childAge });
+  const readingLevel: "pre_reader" | "early" | "independent" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.readingLevel as "pre_reader" | "early" | "independent")
+      : legacyToddler
+        ? "pre_reader"
+        : "early";
+  const gameDifficulty: "easy" | "medium" | "hard" =
+    hasExplicitTier && sanitizedHeroCtx
+      ? (sanitizedHeroCtx.gameDifficulty as "easy" | "medium" | "hard")
+      : legacyToddler
+        ? "easy"
+        : "medium";
+  const heroDisplayName =
+    sanitizedHeroCtx?.childName ||
+    clampString(data.childName || data.heroName, MAX_HERO_NAME_LEN, "Little Hero");
+  const childAge =
+    typeof data.childAge === "number" && Number.isFinite(data.childAge) && data.childAge > 0
+      ? Math.round(data.childAge)
+      : readingLevel === "pre_reader"
+        ? 3
+        : readingLevel === "independent"
+          ? 7
+          : 5;
+  const interests = sanitizedHeroCtx?.interests || [];
+  const focusHabits = sanitizedHeroCtx?.focusHabits || [];
+  const tone = sanitizedHeroCtx?.tone || "";
+  const avoidTopics = sanitizedHeroCtx?.avoidTopics || [];
+  const petPersona = resolvePetPersona(data.petId, data.customPet);
+  const petShortName = petPersona.shortName || "Rex";
 
   const rawPhoto = data.evidenceImageBase64 ?? data.photoBase64;
   let photo: string | undefined;
@@ -1019,8 +1129,16 @@ export async function handleVerifyChoreSubmission(
       title,
       hero: heroDisplayName,
       notes,
-      petId: pet,
-      photo
+      petId: petPersona.id,
+      petPersona,
+      photo,
+      childAge,
+      readingLevel,
+      gameDifficulty,
+      interests,
+      focusHabits,
+      tone,
+      avoidTopics
     });
     if (!evaluation.isSafe) {
       if (evaluation.status === "error") {
@@ -1028,14 +1146,14 @@ export async function handleVerifyChoreSubmission(
         const errorResponse: VerifyChoreResponse = {
           verified: false,
           confidenceScore: 0,
-          feedbackForKid: "Nice effort, Little Hero! Rex will check this with a grown-up soon!",
+          feedbackForKid: `Nice effort, ${heroDisplayName}! ${petShortName} will check this with a grown-up soon!`,
           parentRecommendation: "Safety verification unavailable -- please review manually.",
           xpEarned: 0,
           coinsEarned: 0,
           badgeEarned: undefined,
           approved: false,
           reasoning: evaluation.feedback,
-          petReaction: "*Warm hug!* Rex will check this with a grown-up soon!"
+          petReaction: `*Warm hug!* ${petShortName} will check this with a grown-up soon!`
         };
         return errorResponse;
       }
@@ -1049,7 +1167,7 @@ export async function handleVerifyChoreSubmission(
         badgeEarned: undefined,
         approved: false,
         reasoning: evaluation.feedback,
-        petReaction: "*Gentle hug!* Let's stay safe, Little Hero!"
+        petReaction: `*Gentle hug!* Let's stay safe, ${heroDisplayName}!`
       };
       return flaggedResponse;
     }

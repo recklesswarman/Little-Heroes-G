@@ -21,10 +21,9 @@ import {
   formatItemCategory,
   formatCompanionPossessive,
   getCompanionCopy,
-  getCompanionGreeting,
   formatCompanionBedtimeFallback
 } from '../src/utils/userCopy.js';
-import { getCompanionGreeting as displayGetCompanionGreeting } from '../src/components/companionDisplay.js';
+import { getCompanionGreeting } from '../src/utils/companionGreeting.js';
 import { PETS_DATABASE } from '../src/data/petsData.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
 
@@ -135,7 +134,10 @@ test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets,
 });
 
 test('getCompanionGreeting resolves all 24 built-in pets, custom pets, and fallbacks without leaking Rex', () => {
-  assert.equal(displayGetCompanionGreeting, getCompanionGreeting, 'companionDisplay re-exports getCompanionGreeting');
+  const userCopySrc = fs.readFileSync(path.join(repoRoot, 'src/utils/userCopy.js'), 'utf8');
+  const companionDisplaySrc = fs.readFileSync(path.join(repoRoot, 'src/components/companionDisplay.js'), 'utf8');
+  assert.ok(!/petPersonas\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petPersonas.js');
+  assert.ok(!/petPersonas\.js|getCompanionGreeting/.test(companionDisplaySrc), 'src/components/companionDisplay.js must not re-export getCompanionGreeting or import shared/petPersonas.js');
 
   // ID '1' (Rex) vs ID '2' (Raptor) must each speak their own persona greeting
   const rexGreeting = getCompanionGreeting('1');
@@ -293,6 +295,7 @@ const HARDCODED_REX_ALLOWLIST = new Set([
   'src/views/ParentStudioView.js',
   'src/views/StoryControlsPanel.js',
   'src/components/LandingAuthModal.js',
+  'src/components/welcomeAuthShell.js',
   'src/components/LiveRexWidget.js',
   'src/components/liveRexShell.js',
   'src/components/modalRegistry.js',
@@ -312,6 +315,7 @@ const HARDCODED_DINO_EMOJI_ALLOWLIST = new Set([
   'src/views/ParentPortalView.js',
   'src/views/SettingsTabPanel.js',
   'src/components/LandingAuthModal.js',
+  'src/components/welcomeAuthShell.js',
   'src/components/LiveRexWidget.js',
   'src/components/PreviewOverlay.js',
   'src/arcade/BaseArcadeGame.js',

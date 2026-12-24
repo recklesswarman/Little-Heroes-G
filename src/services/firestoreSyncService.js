@@ -96,7 +96,7 @@ function attachRemovedMapKeySentinels(prevKeys, nextObj, skipKeys = null) {
   if (!prevKeys || !isPlainObject(nextObj)) return nextObj;
   let patched = null;
   for (const prevKey of prevKeys) {
-    if (Object.prototype.hasOwnProperty.call(nextObj, prevKey)) continue;
+    if (Object.hasOwn(nextObj, prevKey)) continue;
     if (skipKeys && skipKeys.has(prevKey)) continue;
     if (!patched) patched = { ...nextObj };
     patched[prevKey] = deleteField();
@@ -1535,8 +1535,8 @@ class FirestoreSyncService {
       }
       if (baseline) {
         for (const prevSnapKey of baseline.presentSnapshotKeys) {
-          if (Object.prototype.hasOwnProperty.call(fullSnapshot, prevSnapKey)) continue;
-          if (Object.prototype.hasOwnProperty.call(snapshotPatch, prevSnapKey)) continue;
+          if (Object.hasOwn(fullSnapshot, prevSnapKey)) continue;
+          if (Object.hasOwn(snapshotPatch, prevSnapKey)) continue;
           if (isAuthoritative && AUTHORITATIVE_FORBIDDEN_KEYS.has(prevSnapKey)) continue;
           if (LOCAL_ONLY_STATE_KEYS.has(prevSnapKey)) continue;
           snapshotPatch[prevSnapKey] = deleteField();
@@ -1716,8 +1716,8 @@ class FirestoreSyncService {
         }
         if (baseline) {
           for (const prevHeroId of baseline.presentHeroIds) {
-            if (Object.prototype.hasOwnProperty.call(heroesMap, prevHeroId)) continue;
-            if (Object.prototype.hasOwnProperty.call(heroesMapPatch, prevHeroId)) continue;
+            if (Object.hasOwn(heroesMap, prevHeroId)) continue;
+            if (Object.hasOwn(heroesMapPatch, prevHeroId)) continue;
             heroesMapPatch[prevHeroId] = deleteField();
             hasHeroesMapChanges = true;
           }
@@ -1992,7 +1992,6 @@ class FirestoreSyncService {
     if (!targetDeviceId) return { success: false, error: 'Target device ID is required' };
 
     const state = store.getState();
-    const householdCode = (state.household?.syncCode || this.currentCode || '').trim().toUpperCase();
     const timestamp = new Date().toISOString();
 
     if (!state.devices) state.devices = {};
@@ -2022,26 +2021,9 @@ class FirestoreSyncService {
       revokedDeviceIds: state.revokedDeviceIds
     });
 
-    // Push revocation to cloud
-    if (isFirebaseAvailable && db && householdCode && !this.isQuotaExhausted()) {
-      try {
-        const docRef = doc(db, "households", householdCode);
-        await updateDoc(docRef, {
-          [`devices.${targetDeviceId}.revoked`]: true,
-          [`devices.${targetDeviceId}.lastSeen`]: timestamp,
-          revokedDeviceIds: state.revokedDeviceIds,
-          updatedAt: timestamp,
-          lastWriterSessionId: this.sessionId,
-          lastWriterDeviceId: this.deviceId
-        });
-        this.recordFirestoreOps({ writes: 1 });
-      } catch (err) {
-        console.warn("Could not updateDoc for revoked device, doing full push:", err);
-        await this._doPush();
-      }
-    } else {
-      await this._doPush();
-    }
+    // Server-authoritative membership and revokedDeviceIds updates are performed exclusively
+    // by the Cloud Function ledger action `revokeDevice`. Clients must never write
+    // `revokedDeviceIds` directly to Firestore (blocked by firestore.rules).
 
     // If target device is this current device, logout locally immediately
     if (targetDeviceId === this.deviceId) {
@@ -2312,8 +2294,7 @@ class FirestoreSyncService {
         await this._ensureAuthReady();
         const docRef = doc(db, "households", householdCode);
         await updateDoc(docRef, {
-          [`devices.${targetDeviceId}`]: deleteField(),
-          revokedDeviceIds: state.revokedDeviceIds || []
+          [`devices.${targetDeviceId}`]: deleteField()
         });
         this.recordFirestoreOps({ writes: 1 });
       } catch (err) {

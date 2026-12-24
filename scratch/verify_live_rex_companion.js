@@ -1,7 +1,7 @@
 import './setup_mock_env.js';
 import assert from 'assert';
 import { store } from '../src/state/store.js';
-import { renderLiveRexWidget, renderRexAvatarSvg } from '../src/components/LiveRexWidget.js';
+import { renderLiveRexWidget } from '../src/components/LiveRexWidget.js';
 import { renderParentPortalView, setActiveAdminTab } from '../src/views/ParentPortalView.js';
 import { renderBedtimeStoryView } from '../src/views/BedtimeStoryView.js';
 import { DEFAULT_COMPANION_PHRASES } from '../src/data/companionPhrasesData.js';
@@ -81,8 +81,8 @@ assert.ok(
 
 const forbiddenPalette = /pink|purple|magenta|violet|#f472b6|#ec4899|#a855f7|#8b5cf6/i;
 assert.ok(
-  !forbiddenPalette.test(renderedHtml + renderRexAvatarSvg()),
-  'Companion widget and SVG must strictly enforce Explorer Palette (zero pink/purple)'
+  !forbiddenPalette.test(renderedHtml),
+  'Companion widget must strictly enforce Explorer Palette (zero pink/purple)'
 );
 
 console.log('  ✅ PASS: Floating companion widget renders animated skeletal face + aura rings with zero Live Chat modal or speech bubble.\n');

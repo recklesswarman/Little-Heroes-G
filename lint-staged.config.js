@@ -11,11 +11,20 @@ const SUBPACKAGE_PREFIXES = [
 ];
 
 const ROOT_HTML_FILES = new Set(['index.html', 'voice-lab.html']);
-const ROOT_ESLINT_PREFIXES = ['src/', 'server/', 'shared/'];
+const ROOT_ESLINT_PREFIXES = [
+  'src/',
+  'server/',
+  'shared/',
+  'redirect/',
+  'scripts/',
+  '.github/scripts/',
+];
 const AGY_SERVICE_PREFIX = 'little-heroes-agy-service/';
 const AGY_PYPROJECT = 'little-heroes-agy-service/pyproject.toml';
 const AGY_DEV_INSTALL_CMD =
   'python -m pip install -r little-heroes-agy-service/requirements-dev.txt';
+const SHELLCHECK_INSTALL_HINT =
+  'Install shellcheck v0.12.0 from https://github.com/koalaman/shellcheck/releases/tag/v0.12.0 (see AGENTS.md) and run npm run lint:shell.';
 
 function quoteArg(arg) {
   return JSON.stringify(arg);
@@ -29,7 +38,7 @@ function isRootEslintFile(file) {
   const rel = toRepoRelative(file);
   if (rel === 'server.js') return true;
   return (
-    rel.endsWith('.js') &&
+    (rel.endsWith('.js') || rel.endsWith('.mjs')) &&
     ROOT_ESLINT_PREFIXES.some((prefix) => rel.startsWith(prefix))
   );
 }
@@ -61,6 +70,16 @@ function requirePython3() {
       'ERROR: python3 is not installed or not on PATH. ' +
       'Install Python 3.12 (see AGENTS.md) and ensure python3 is on PATH ' +
       'before committing Python files.';
+    return `node -e "console.error('${message}'); process.exit(1);"`;
+  }
+  return null;
+}
+
+function requireBash() {
+  if (!hasBinary('bash')) {
+    const message =
+      'ERROR: bash is not installed or not on PATH. ' +
+      'Install Bash and ensure bash is on PATH before committing shell scripts.';
     return `node -e "console.error('${message}'); process.exit(1);"`;
   }
   return null;
@@ -140,6 +159,29 @@ export default {
       console.warn(
         `WARNING: ${missingTools.join(' and ')} not found on PATH; skipping AGY Python ${missingTools.join('/')} check(s) (py_compile still enforced). ` +
           `Install locally with: ${AGY_DEV_INSTALL_CMD}`
+      );
+    }
+
+    return cmds;
+  },
+  '*.sh': (stagedFiles) => {
+    const shFiles = stagedFiles.filter((file) => {
+      const rel = toRepoRelative(file);
+      return !rel.startsWith('.agents/');
+    });
+    if (shFiles.length === 0) return [];
+    const missing = requireBash();
+    if (missing) return [missing];
+
+    const cmds = shFiles.map((file) => `bash -n ${quoteArg(file)}`);
+
+    if (hasBinary('shellcheck')) {
+      cmds.push(
+        `shellcheck --severity=style ${shFiles.map((file) => quoteArg(file)).join(' ')}`
+      );
+    } else {
+      console.warn(
+        `WARNING: shellcheck not found on PATH; skipping local ShellCheck (bash -n still enforced). ${SHELLCHECK_INSTALL_HINT}`
       );
     }
 

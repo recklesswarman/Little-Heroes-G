@@ -206,7 +206,7 @@ export async function triageOpenPullRequests({
     throw new Error(`Invalid lagThreshold: ${lagThreshold}`);
   }
 
-  let candidateNumbers = [];
+  let candidateNumbers;
   if (prNumber !== null && prNumber !== undefined) {
     const parsedPr = parsePositiveInt(prNumber, null);
     if (!parsedPr || parsedPr <= 0) {
