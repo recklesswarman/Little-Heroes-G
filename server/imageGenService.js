@@ -16,6 +16,7 @@ import {
 } from './householdMemberAuth.js';
 import { isRateLimited } from './geminiService.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
+import { createSingleFlight } from './singleFlight.js';
 import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per user/IP
@@ -150,6 +151,7 @@ export const requireImageAuth = createRequireImageAuthMiddleware();
 const DEFAULT_IMAGE_MODEL = '@cf/black-forest-labs/flux-1-schnell';
 
 const imageCache = new Map();
+const imageInFlight = createSingleFlight();
 const MAX_CACHE_SIZE = 50;
 
 const imageGenStats = {
@@ -172,6 +174,7 @@ export function resetImageGenStats() {
 
 export function clearImageGenCache() {
   imageCache.clear();
+  imageInFlight.clear();
 }
 
 function recordImageOutcome(logTarget, { outcome, provider, latencyMs, fallbackUsed, hasReferenceImages = false }) {
@@ -332,70 +335,79 @@ export function createStoryIllustrationHandler({
       if (workerUrl) {
         try {
           const cleanWorkerUrl = workerUrl.endsWith('/') ? workerUrl : `${workerUrl}/`;
-          const cfRes = await tracedFetch(
-            cleanWorkerUrl,
-            {
-              method: 'POST',
-              headers: {
-                'Content-Type': 'application/json',
-                'Origin': workerOrigin
-              },
-              body: JSON.stringify({
-                prompt,
-                model: env.CLOUDFLARE_AI_MODEL || DEFAULT_IMAGE_MODEL,
-                seed,
-                negative_prompt,
-                ...(referenceImages.length ? { referenceImages } : {}),
-                format: 'base64'
-              })
-            },
-            {
-              fetchImpl,
-              timeoutMs: referenceImages.length ? 36000 : 25000,
-              target: 'cloudflare-image-worker',
-              env,
-              logger
+          const dataUri = await imageInFlight.run(cacheKey, async () => {
+            if (imageCache.has(cacheKey)) {
+              return imageCache.get(cacheKey);
             }
-          );
+            const cfRes = await tracedFetch(
+              cleanWorkerUrl,
+              {
+                method: 'POST',
+                headers: {
+                  'Content-Type': 'application/json',
+                  'Origin': workerOrigin
+                },
+                body: JSON.stringify({
+                  prompt,
+                  model: env.CLOUDFLARE_AI_MODEL || DEFAULT_IMAGE_MODEL,
+                  seed,
+                  negative_prompt,
+                  ...(referenceImages.length ? { referenceImages } : {}),
+                  format: 'base64'
+                })
+              },
+              {
+                fetchImpl,
+                timeoutMs: referenceImages.length ? 36000 : 25000,
+                target: 'cloudflare-image-worker',
+                env,
+                logger
+              }
+            );
 
-          if (cfRes.ok) {
+            if (!cfRes.ok) return '';
+
             const contentType = cfRes.headers?.get?.('content-type') || '';
-            let dataUri = '';
+            let generatedDataUri;
 
             if (contentType.includes('application/json')) {
               const json = await cfRes.json();
-              dataUri = json.dataUri || json.imageUrl || json.url || '';
+              generatedDataUri = json.dataUri || json.imageUrl || json.url || '';
             } else {
               // Raw binary image
               const buffer = await cfRes.arrayBuffer();
               const base64 = Buffer.from(buffer).toString('base64');
-              dataUri = `data:image/jpeg;base64,${base64}`;
+              generatedDataUri = `data:image/jpeg;base64,${base64}`;
             }
 
-            if (dataUri) {
+            if (generatedDataUri) {
               // Store in cache
               if (imageCache.size >= MAX_CACHE_SIZE) {
                 const oldestKey = imageCache.keys().next().value;
                 imageCache.delete(oldestKey);
               }
-              imageCache.set(cacheKey, dataUri);
-
-              recordImageOutcome(logger, {
-                outcome: 'worker_success',
-                provider: 'cloudflare-workers-ai',
-                latencyMs: Date.now() - startedAt,
-                fallbackUsed: false,
-                hasReferenceImages: referenceImages.length > 0
-              });
-              return res.json({
-                success: true,
-                imageUrl: dataUri,
-                provider: 'cloudflare-workers-ai',
-                prompt,
-                seed,
-                cacheKey
-              });
+              imageCache.set(cacheKey, generatedDataUri);
             }
+
+            return generatedDataUri;
+          });
+
+          if (dataUri) {
+            recordImageOutcome(logger, {
+              outcome: 'worker_success',
+              provider: 'cloudflare-workers-ai',
+              latencyMs: Date.now() - startedAt,
+              fallbackUsed: false,
+              hasReferenceImages: referenceImages.length > 0
+            });
+            return res.json({
+              success: true,
+              imageUrl: dataUri,
+              provider: 'cloudflare-workers-ai',
+              prompt,
+              seed,
+              cacheKey
+            });
           }
         } catch (err) {
           ignoreExpectedError('tracedFetch already logged image generation error; falling back to SVG', err);
