@@ -485,11 +485,13 @@ export function createEntryPrecacheTransform({ distDir, base: rawBase = '/' }) {
 // self-hosted fonts, Lottie animations, and large public/ media (3D models, audio,
 // images, ~45 MB) are runtime-cached on first use so the first install stays small.
 // Old precaches are removed on activate (cleanupOutdatedCaches), and new builds
-// wait in the background until the family confirms via the prompted update card.
+// activate at once and reload open tabs. Don't switch back to a confirmation
+// prompt: each release removes the previous build's lazy chunks, so a tab left
+// waiting on the old build cannot open its screens.
 function pwaPlugin(basePath) {
   const distDir = path.resolve(fileURLToPath(new URL('./dist', import.meta.url)));
   return VitePWA({
-    registerType: 'prompt',
+    registerType: 'autoUpdate',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
@@ -513,6 +515,10 @@ function pwaPlugin(basePath) {
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
+      // Set explicitly: with injectRegister false, registerType alone does not add these, and
+      // a new worker would wait behind tabs that can no longer load their screens.
+      skipWaiting: true,
+      clientsClaim: true,
       runtimeCaching: [
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
