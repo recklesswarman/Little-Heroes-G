@@ -207,6 +207,11 @@ function exitStoryStage() {
   resetBedtimeViewState();
 }
 
+export function abandonSession() {
+  exitStoryStage();
+  bedtimeStoryService.stopListening();
+}
+
 if (typeof store.onHeroSwitch === 'function') {
   store.onHeroSwitch(() => {
     resetBedtimeViewState();
