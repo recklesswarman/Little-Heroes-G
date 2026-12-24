@@ -1882,7 +1882,6 @@ class FirestoreSyncService {
     if (!targetDeviceId) return { success: false, error: 'Target device ID is required' };
 
     const state = store.getState();
-    const householdCode = (state.household?.syncCode || this.currentCode || '').trim().toUpperCase();
     const timestamp = new Date().toISOString();
 
     if (!state.devices) state.devices = {};
@@ -1912,26 +1911,9 @@ class FirestoreSyncService {
       revokedDeviceIds: state.revokedDeviceIds
     });
 
-    // Push revocation to cloud
-    if (isFirebaseAvailable && db && householdCode && !this.isQuotaExhausted()) {
-      try {
-        const docRef = doc(db, "households", householdCode);
-        await updateDoc(docRef, {
-          [`devices.${targetDeviceId}.revoked`]: true,
-          [`devices.${targetDeviceId}.lastSeen`]: timestamp,
-          revokedDeviceIds: state.revokedDeviceIds,
-          updatedAt: timestamp,
-          lastWriterSessionId: this.sessionId,
-          lastWriterDeviceId: this.deviceId
-        });
-        this.recordFirestoreOps({ writes: 1 });
-      } catch (err) {
-        console.warn("Could not updateDoc for revoked device, doing full push:", err);
-        await this._doPush();
-      }
-    } else {
-      await this._doPush();
-    }
+    // Server-authoritative membership and revokedDeviceIds updates are performed exclusively
+    // by the Cloud Function ledger action `revokeDevice`. Clients must never write
+    // `revokedDeviceIds` directly to Firestore (blocked by firestore.rules).
 
     // If target device is this current device, logout locally immediately
     if (targetDeviceId === this.deviceId) {
@@ -2190,8 +2172,7 @@ class FirestoreSyncService {
         await this._ensureAuthReady();
         const docRef = doc(db, "households", householdCode);
         await updateDoc(docRef, {
-          [`devices.${targetDeviceId}`]: deleteField(),
-          revokedDeviceIds: state.revokedDeviceIds || []
+          [`devices.${targetDeviceId}`]: deleteField()
         });
         this.recordFirestoreOps({ writes: 1 });
       } catch (err) {

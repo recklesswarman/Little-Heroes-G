@@ -19,14 +19,15 @@ jobs:
   # Pi is offline. Requires a fine-grained PAT with read-only "Administration" permission stored
   # as the PI_RUNNER_STATUS_TOKEN secret; if unset or if the API fails, deploys proceed normally
   # while cancel-in-progress: false lets the active deploy+screens run finish, coalesces queued
-  # pushes to the latest commit on main, and relies on deploy-pi-watchdog.yml (20m threshold) to
-  # clear any stranded queue.
+  # pushes to the latest commit on main, and relies on the parallel queue-guard job plus
+  # deploy-pi-watchdog.yml (20m threshold) to clear any stranded queue.
   preflight:
     if: github.repository == 'recklesswarman/Little-Heroes-G'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      actions: read
     outputs:
       runner_online: ${{ steps.check_runner.outputs.runner_online }}
       runner_status: ${{ steps.check_runner.outputs.runner_status }}
@@ -35,19 +36,61 @@ jobs:
         id: check_runner
         env:
           RUNNER_STATUS_TOKEN: ${{ secrets.PI_RUNNER_STATUS_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          MISSING_TOKEN_DEDUP_SECONDS: "86400"
         run: |
           set -euo pipefail
           if [ -z "$RUNNER_STATUS_TOKEN" ]; then
-            echo "::warning::PI_RUNNER_STATUS_TOKEN is not configured; cannot preflight [self-hosted, pi] runner status. Proceeding to deploy."
-            echo "runner_online=true" >> "$GITHUB_OUTPUT"
-            echo "runner_status=unconfigured" >> "$GITHUB_OUTPUT"
+            echo "::warning::PI_RUNNER_STATUS_TOKEN is not configured; cannot preflight [self-hosted, pi] runner status. Proceeding to deploy (guarded by queue-guard)."
+            {
+              echo "### ⚠️ Pi Deploy Preflight: \`PI_RUNNER_STATUS_TOKEN\` Not Configured"
+              echo ""
+              echo "\`PI_RUNNER_STATUS_TOKEN\` is unset, so \`preflight\` cannot check whether a \`[self-hosted, pi]\` runner is online before queueing \`deploy\`."
+              echo "The parallel \`queue-guard\` job will cancel this run if \`deploy\` stays queued for more than 20 minutes."
+              echo ""
+              echo "**Remediation:** Create a fine-grained personal access token with read-only repository **Administration** permission and store it as the \`PI_RUNNER_STATUS_TOKEN\` repository secret."
+            } >> "$GITHUB_STEP_SUMMARY"
+
+            should_alert="true"
+            now_epoch=$(date -u +%s)
+            recent_runs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy-pi.yml/runs?branch=main&per_page=10" \
+              -q '.workflow_runs[] | "\(.id)\t\(.created_at)"' 2>/dev/null || true)
+            while IFS=$'\t' read -r prev_run_id prev_created; do
+              [ -n "$prev_run_id" ] || continue
+              if [ "$prev_run_id" = "$RUN_ID" ]; then
+                continue
+              fi
+              prev_epoch=$(date -u -d "$prev_created" +%s 2>/dev/null || echo 0)
+              if [ "$prev_epoch" -le 0 ] || [ $((now_epoch - prev_epoch)) -ge "$MISSING_TOKEN_DEDUP_SECONDS" ]; then
+                continue
+              fi
+              prev_jobs=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${prev_run_id}/jobs?per_page=20" 2>/dev/null || true)
+              if [ -n "$prev_jobs" ]; then
+                prior_alert=$(jq -r '[.jobs[] | select(.name == "preflight") | .steps[]? | select(.name == "Notify missing PI_RUNNER_STATUS_TOKEN via ntfy" and .conclusion == "success")] | length' <<< "$prev_jobs" 2>/dev/null || echo 0)
+                if [ "$prior_alert" -gt 0 ]; then
+                  echo "Suppressing duplicate missing-token ops warning (already alerted in run ${prev_run_id} within the last 24h)."
+                  should_alert="false"
+                  break
+                fi
+              fi
+            done <<< "$recent_runs"
+
+            {
+              echo "runner_online=true"
+              echo "runner_status=unconfigured"
+              echo "should_alert_missing_token=${should_alert}"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           if ! runners_json=$(GH_TOKEN="$RUNNER_STATUS_TOKEN" gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runners?per_page=100"); then
             echo "::warning::Failed to query GitHub Actions runners API; proceeding to deploy."
-            echo "runner_online=true" >> "$GITHUB_OUTPUT"
-            echo "runner_status=api-error" >> "$GITHUB_OUTPUT"
+            {
+              echo "runner_online=true"
+              echo "runner_status=api-error"
+              echo "should_alert_missing_token=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -63,8 +106,11 @@ jobs:
 
           if [ -n "$online_runners" ]; then
             echo "Online [self-hosted, pi] runner(s): $online_runners"
-            echo "runner_online=true" >> "$GITHUB_OUTPUT"
-            echo "runner_status=online" >> "$GITHUB_OUTPUT"
+            {
+              echo "runner_online=true"
+              echo "runner_status=online"
+              echo "should_alert_missing_token=false"
+            } >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -73,8 +119,152 @@ jobs:
             echo "### Pi Deploy Preflight: Runner Offline"
             echo "No online \`[self-hosted, pi]\` runner was reported by the GitHub Actions runners API. Skipping \`deploy\` and \`screens\` so this run does not deadlock the queue."
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "runner_online=false" >> "$GITHUB_OUTPUT"
-          echo "runner_status=offline" >> "$GITHUB_OUTPUT"
+          {
+            echo "runner_online=false"
+            echo "runner_status=offline"
+            echo "should_alert_missing_token=false"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Checkout for ops alert
+        if: steps.check_runner.outputs.should_alert_missing_token == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Notify missing PI_RUNNER_STATUS_TOKEN via ntfy
+        if: steps.check_runner.outputs.should_alert_missing_token == 'true'
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Pi deploy preflight: PI_RUNNER_STATUS_TOKEN not configured"
+          message: "PI_RUNNER_STATUS_TOKEN is unset in deploy-pi.yml. Configure a fine-grained PAT with read-only Administration permission so preflight can detect offline Pi runners immediately (queue-guard remains active as a 20m fallback)."
+          priority: default
+          tags: warning
+
+  # Parallel hosted queue guard: exits immediately once the self-hosted deploy job starts or
+  # completes, or cancels the workflow run after 20 minutes if deploy remains queued (independent
+  # of cron throttling on deploy-pi-watchdog.yml).
+  queue-guard:
+    needs: preflight
+    if: github.repository == 'recklesswarman/Little-Heroes-G' && needs.preflight.outputs.runner_online == 'true' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      actions: write
+      issues: write
+      contents: read
+    steps:
+      - name: Watch deploy job queue status
+        id: watch_deploy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          DEPLOY_SHA: ${{ github.sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          STALE_THRESHOLD_SECONDS: "1200"
+          POLL_INTERVAL_SECONDS: "30"
+          ALERT_LABEL: pi-deploy-watchdog
+        run: |
+          set -euo pipefail
+          start_epoch=$(date -u +%s)
+
+          while true; do
+            jobs_json=$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=50" 2>/dev/null || true)
+            deploy_status=""
+            deploy_created=""
+            if [ -n "$jobs_json" ]; then
+              deploy_status=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .status // empty' <<< "$jobs_json" 2>/dev/null || true)
+              deploy_created=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .created_at // empty' <<< "$jobs_json" 2>/dev/null || true)
+            fi
+
+            if [ "$deploy_status" = "in_progress" ] || [ "$deploy_status" = "completed" ]; then
+              echo "deploy job entered '${deploy_status}' status; exiting queue-guard cleanly."
+              echo "stalled=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            now_epoch=$(date -u +%s)
+            ref_epoch="$start_epoch"
+            if [ -n "$deploy_created" ]; then
+              created_epoch=$(date -u -d "$deploy_created" +%s 2>/dev/null || echo 0)
+              if [ "$created_epoch" -gt 0 ]; then
+                ref_epoch="$created_epoch"
+              fi
+            fi
+            age=$((now_epoch - ref_epoch))
+
+            if [ "$age" -ge "$STALE_THRESHOLD_SECONDS" ]; then
+              queued_minutes=$((age / 60))
+              echo "::warning::deploy job in run ${RUN_ID} stayed queued for ${age}s (>= ${STALE_THRESHOLD_SECONDS}s); opening/reusing alert issue and cancelling run."
+              {
+                echo "### Pi Deploy Queue Guard: Stalled Run Cancelled"
+                echo "The \`deploy\` job in run [\`${RUN_ID}\`](${RUN_URL}) (commit \`${DEPLOY_SHA:0:8}\`) stayed \`${deploy_status:-queued}\` for ${queued_minutes}m (>= 20m)."
+                echo "Cancelling this run so subsequent \`main\` deploys are not deadlocked."
+              } >> "$GITHUB_STEP_SUMMARY"
+
+              open_issue=$(gh issue list --state open --label "$ALERT_LABEL" --limit 1 --json number,url -q '.[0] // empty' 2>/dev/null || true)
+              if [ -z "$open_issue" ]; then
+                gh label create "$ALERT_LABEL" --color D93F0B --description "Alert opened when Pi deploy runs stay queued >20m" --force || true
+                run_line="- Run [\`${RUN_ID}\`](${RUN_URL}) (commit \`${DEPLOY_SHA:0:8}\`, job queued for ${queued_minutes}m)"
+                issue_body=$(printf '%s\n\n%s\n\n%s\n' \
+                  "The in-workflow Pi deploy queue guard cancelled a stale \`deploy-pi.yml\` run whose \`deploy\` job stayed queued for more than 20 minutes. The self-hosted \`[self-hosted, pi]\` runner appears offline." \
+                  "$run_line" \
+                  "Cloud deploys and parity verification remain unblocked. This issue will close automatically once a subsequent Pi deploy succeeds.")
+                gh issue create \
+                  --title "Pi deploy runner appears offline (stale queued runs cancelled)" \
+                  --label "$ALERT_LABEL" \
+                  --body "$issue_body" || echo "::warning::Failed to create ${ALERT_LABEL} alert issue."
+              else
+                issue_url=$(jq -r '.url' <<< "$open_issue")
+                echo "Alert issue already open (deduplicated): $issue_url"
+              fi
+
+              echo "stalled=true" >> "$GITHUB_OUTPUT"
+              echo "queued_minutes=${queued_minutes}" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+
+            echo "deploy job status is '${deploy_status:-pending}' (queued ${age}s / ${STALE_THRESHOLD_SECONDS}s); polling again in ${POLL_INTERVAL_SECONDS}s..."
+            sleep "$POLL_INTERVAL_SECONDS"
+          done
+
+      - name: Checkout for stall ops alert
+        if: steps.watch_deploy.outputs.stalled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Notify stalled Pi deploy queue via ntfy
+        if: steps.watch_deploy.outputs.stalled == 'true'
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Pi deploy queue stalled (>20m) — run cancelled"
+          message: "Deploy to family Pi run ${{ github.run_id }} stayed queued for ${{ steps.watch_deploy.outputs.queued_minutes }}m on [self-hosted, pi]. queue-guard opened/reused the pi-deploy-watchdog issue and is cancelling the run to unblock main."
+          priority: high
+          tags: rotating_light,warning
+
+      - name: Cancel stalled workflow run
+        if: steps.watch_deploy.outputs.stalled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # Re-check deploy status right before cancelling in case the runner just came online.
+          jobs_json=$(gh api "repos/${GH_REPO}/actions/runs/${RUN_ID}/jobs?per_page=50" 2>/dev/null || true)
+          deploy_status=""
+          if [ -n "$jobs_json" ]; then
+            deploy_status=$(jq -r '[.jobs[] | select(.name == "deploy")] | first | .status // empty' <<< "$jobs_json" 2>/dev/null || true)
+          fi
+          if [ "$deploy_status" = "in_progress" ] || [ "$deploy_status" = "completed" ]; then
+            echo "deploy job entered '${deploy_status}' status before cancellation; leaving run active."
+            exit 0
+          fi
+          echo "Cancelling stalled deploy-pi.yml run ${RUN_ID}..."
+          gh api -X POST "repos/${GH_REPO}/actions/runs/${RUN_ID}/cancel" >/dev/null
 
   deploy:
     needs: preflight

@@ -6,7 +6,8 @@
  * 1. Verifies the combined dist/index.html critical path (entry JS + modulepreload JS +
  *    entry CSS) is at or below criticalPathMaxGzipBytes from bundle-budgets.json.
  * 2. Verifies none of the deferred cold-start subsystems (sfx.js, voiceService.js,
- *    petsData.js, digitalRewardsCatalog.js, or the five ledger sync modules) are
+ *    petsData.js, digitalRewardsCatalog.js, shared/petPersonas.js,
+ *    shared/heroContextPayload.js, or the five ledger sync modules) are
  *    bundled inside dist/assets/index-*.js or any dist/index.html modulepreload chunk.
  * 3. Verifies dist/assets/store-*.js stays below its raw/gzip budgets and does not
  *    re-inline extracted cloud hydration or single-view workflow modules.
@@ -33,7 +34,8 @@ const FORBIDDEN_SUBSYSTEM_SIGNATURES = [
   ['src/services/ledgerShadow.js', /runInShadow|projectHeroFromServer/],
   ['src/services/streamLifecycleMonitor.js', /classifyWsCloseCode|WATCHED_CHURN_STREAMS/],
   ['src/services/ledgerClient.js', /ledger_outbox_v1/],
-  ['shared/petPersonas.js', /PET_PERSONA_CATALOG|You are Rex the T-Rex|volcanic sprint ridge/]
+  ['shared/petPersonas.js', /PET_PERSONA_CATALOG|You are Rex the T-Rex|volcanic sprint ridge|sunlit meadow hollow|Enthusiastic cartoon dinosaur superhero companion/],
+  ['shared/heroContextPayload.js', /timezoneOffsetMinutes\s*:|sanitizeTimezoneOffsetMinutes/]
 ];
 
 let budgets;

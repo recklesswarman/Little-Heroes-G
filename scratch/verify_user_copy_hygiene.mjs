@@ -135,11 +135,11 @@ test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets,
 
 test('getCompanionGreeting resolves all 24 built-in pets, keys, legacy aliases, custom pets, and fallbacks without leaking Rex', () => {
   // Hot boot modules must not statically import petPersonas.js or petGreetings.js
-  for (const hotFile of ['src/utils/userCopy.js', 'src/components/companionDisplay.js']) {
-    const src = fs.readFileSync(path.join(repoRoot, hotFile), 'utf8');
-    assert.ok(!src.includes('petPersonas.js'), `${hotFile} must not import shared/petPersonas.js`);
-    assert.ok(!src.includes('petGreetings.js'), `${hotFile} must not import shared/petGreetings.js`);
-  }
+  const userCopySrc = fs.readFileSync(path.join(repoRoot, 'src/utils/userCopy.js'), 'utf8');
+  const companionDisplaySrc = fs.readFileSync(path.join(repoRoot, 'src/components/companionDisplay.js'), 'utf8');
+  assert.ok(!/petPersonas\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petPersonas.js');
+  assert.ok(!/petGreetings\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petGreetings.js');
+  assert.ok(!/petPersonas\.js|petGreetings\.js|getCompanionGreeting/.test(companionDisplaySrc), 'src/components/companionDisplay.js must not re-export getCompanionGreeting or import shared/petPersonas.js or shared/petGreetings.js');
 
   // ID '1' (Rex) vs ID '2' (Raptor) must each speak their own persona greeting
   const rexGreeting = getCompanionGreeting('1');
@@ -307,6 +307,7 @@ const HARDCODED_REX_ALLOWLIST = new Set([
   'src/views/ParentStudioView.js',
   'src/views/StoryControlsPanel.js',
   'src/components/LandingAuthModal.js',
+  'src/components/welcomeAuthShell.js',
   'src/components/LiveRexWidget.js',
   'src/components/liveRexShell.js',
   'src/components/modalRegistry.js',
@@ -326,6 +327,7 @@ const HARDCODED_DINO_EMOJI_ALLOWLIST = new Set([
   'src/views/ParentPortalView.js',
   'src/views/SettingsTabPanel.js',
   'src/components/LandingAuthModal.js',
+  'src/components/welcomeAuthShell.js',
   'src/components/LiveRexWidget.js',
   'src/components/PreviewOverlay.js',
   'src/arcade/BaseArcadeGame.js',

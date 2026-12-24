@@ -10,7 +10,8 @@ function defaultNow() {
 
 /**
  * Creates a composable animation loop controller encapsulating RAF scheduling,
- * cancellation, clamped frame delta calculation, and optional reduced-motion pausing.
+ * cancellation, clamped frame delta calculation, automatic document visibility
+ * pausing, and optional reduced-motion pausing.
  *
  * @param {object} options
  * @param {(dt: number, timestamp: number) => void} options.onFrame - Called each frame with clamped dt and timestamp.
@@ -19,6 +20,9 @@ function defaultNow() {
  * @param {'ms'|'seconds'} [options.unit='ms'] - Delta time unit ('ms' or 'seconds').
  * @param {() => number} [options.now] - Optional timestamp provider (defaults to performance.now).
  * @param {boolean} [options.pauseOnReducedMotion=false] - Pause continuous RAF and render a single static frame when Calm Motion / reduced motion is active.
+ * @param {boolean} [options.pauseOnHidden=true] - Automatically pause RAF when document.hidden is true and resume on visibilitychange.
+ * @param {(hidden: boolean) => void} [options.onVisibilityChange] - Optional hook invoked when document visibility changes while the loop is started.
+ * @param {() => void} [options.onResume] - Optional hook invoked when the document becomes visible again while the loop is started.
  */
 export function createCanvasAnimationLoop({
   onFrame,
@@ -26,13 +30,21 @@ export function createCanvasAnimationLoop({
   maxDt = 32,
   unit = 'ms',
   now = defaultNow,
-  pauseOnReducedMotion = false
+  pauseOnReducedMotion = false,
+  pauseOnHidden = true,
+  onVisibilityChange,
+  onResume
 } = {}) {
   let isRunning = false;
   let wantsRunning = false;
   let rafId = null;
   let lastTimestamp = now();
   let unsubscribeMotion = null;
+  let visibilityListenerAttached = false;
+
+  function isDocumentHidden() {
+    return pauseOnHidden && typeof document !== 'undefined' && Boolean(document.hidden);
+  }
 
   function drawStaticFrame() {
     const ts = now();
@@ -57,13 +69,67 @@ export function createCanvasAnimationLoop({
     }
   }
 
+  function handleVisibilityChange() {
+    if (!wantsRunning || typeof document === 'undefined') return;
+    if (document.hidden) {
+      isRunning = false;
+      cancelPendingFrame();
+      if (typeof onVisibilityChange === 'function') {
+        onVisibilityChange(true);
+      }
+      return;
+    }
+
+    if (pauseOnReducedMotion && prefersReducedMotion()) {
+      isRunning = false;
+      cancelPendingFrame();
+      if (typeof onVisibilityChange === 'function') {
+        onVisibilityChange(false);
+      }
+      if (typeof onResume === 'function') {
+        onResume();
+      }
+      return;
+    }
+
+    lastTimestamp = now();
+    if (!isRunning || rafId === null) {
+      isRunning = true;
+      scheduleNextFrame();
+    }
+    if (typeof onVisibilityChange === 'function') {
+      onVisibilityChange(false);
+    }
+    if (typeof onResume === 'function') {
+      onResume();
+    }
+  }
+
+  function attachVisibilityListener() {
+    if (!pauseOnHidden || visibilityListenerAttached) return;
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+      visibilityListenerAttached = true;
+    }
+  }
+
+  function detachVisibilityListener() {
+    if (!visibilityListenerAttached) return;
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    }
+    visibilityListenerAttached = false;
+  }
+
   function handleMotionChange(reduced) {
     if (!wantsRunning) return;
     if (reduced) {
       isRunning = false;
       cancelPendingFrame();
-      drawStaticFrame();
-    } else if (!isRunning) {
+      if (!isDocumentHidden()) {
+        drawStaticFrame();
+      }
+    } else if (!isRunning && !isDocumentHidden()) {
       lastTimestamp = now();
       isRunning = true;
       scheduleNextFrame();
@@ -74,13 +140,18 @@ export function createCanvasAnimationLoop({
     if (!isRunning) return;
     rafId = null;
 
+    if (isDocumentHidden()) {
+      isRunning = false;
+      return;
+    }
+
     if (pauseOnReducedMotion && prefersReducedMotion()) {
       isRunning = false;
       drawStaticFrame();
       return;
     }
 
-    const rawDelta = timestamp - lastTimestamp;
+    const rawDelta = Math.max(0, timestamp - lastTimestamp);
     const scaledDelta = unit === 'seconds' ? rawDelta / 1000 : rawDelta;
     const dt = Math.min(maxDt, scaledDelta);
     lastTimestamp = timestamp;
@@ -89,15 +160,21 @@ export function createCanvasAnimationLoop({
       onFrame(dt, timestamp);
     }
 
-    if (isRunning && typeof requestAnimationFrame !== 'undefined') {
+    if (isRunning && !isDocumentHidden() && typeof requestAnimationFrame !== 'undefined') {
       rafId = requestAnimationFrame(tick);
     }
   }
 
   function start() {
     wantsRunning = true;
+    attachVisibilityListener();
     if (pauseOnReducedMotion && !unsubscribeMotion) {
       unsubscribeMotion = subscribeCalmMotion(handleMotionChange);
+    }
+    if (isDocumentHidden()) {
+      isRunning = false;
+      cancelPendingFrame();
+      return;
     }
     if (pauseOnReducedMotion && prefersReducedMotion()) {
       isRunning = false;
@@ -106,6 +183,7 @@ export function createCanvasAnimationLoop({
       return;
     }
     if (isRunning && rafId !== null) return;
+    lastTimestamp = now();
     isRunning = true;
     scheduleNextFrame();
   }
@@ -114,6 +192,7 @@ export function createCanvasAnimationLoop({
     wantsRunning = false;
     isRunning = false;
     cancelPendingFrame();
+    detachVisibilityListener();
     if (unsubscribeMotion) {
       unsubscribeMotion();
       unsubscribeMotion = null;
