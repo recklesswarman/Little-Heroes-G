@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { openSanctuaryExpeditions, openSanctuaryForNeed } from '../routing/kidShortcuts.js';
 import { ensureCatalog, hasCatalog } from '../state/storeCatalogs.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { COINS, getCompanionCopy } from '../utils/userCopy.js';
@@ -459,7 +460,7 @@ export function renderDashboardView() {
             </p>
           </div>
         </div>
-        <button id="dash-pet-needs-nudge-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0">
+        <button id="dash-pet-needs-nudge-btn" data-neediest-stat="${escapeHtml(neediestStat[0])}" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0">
           ${renderIcon('pets', { className: 'text-base' })} Visit Sanctuary
         </button>
       </div>
@@ -1280,7 +1281,7 @@ export function attachDashboardListeners() {
 
   document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', () => {
     Sound.tap();
-    store.navigate('pet_sanctuary');
+    openSanctuaryExpeditions();
   });
 
   document.querySelectorAll('.habit-check-btn').forEach((btn) => {
@@ -1389,7 +1390,7 @@ export function attachDashboardListeners() {
   if (petNeedsNudgeBtn) {
     petNeedsNudgeBtn.addEventListener('click', () => {
       Sound.tap();
-      store.navigate('pet_sanctuary');
+      openSanctuaryForNeed(petNeedsNudgeBtn.getAttribute('data-neediest-stat'));
     });
   }
 

@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { openShopBattleGear } from '../routing/kidShortcuts.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, getCompanionCopy } from '../utils/userCopy.js';
@@ -86,10 +87,26 @@ export function teardownHeroHQView() {
     clearTimeout(greetingTimeout);
     greetingTimeout = null;
   }
+  selectedTrophyForModal = null;
+  isWeaponModalOpen = false;
+  isAllTrophiesShowcaseOpen = false;
+  isHologramActive = false;
   isNapping = false;
   isBouncing = false;
   targetPinSlot = null;
   selectedArtifactId = null;
+}
+
+export const abandonSession = teardownHeroHQView;
+
+export function resetSession() {
+  teardownHeroHQView();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
 }
 
 export function resolveHeroHQViewModel(state = store.getState()) {
@@ -1918,7 +1935,7 @@ export function attachHeroHQListeners() {
       e.stopPropagation();
       isWeaponModalOpen = false;
       Sound.whoosh();
-      store.navigate('shop');
+      openShopBattleGear();
     });
   });
 }

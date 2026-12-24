@@ -110,6 +110,18 @@ export function resetShopViewState() {
   inspectingShopItem = null;
 }
 
+export const abandonSession = resetShopViewState;
+
+export function resetSession() {
+  resetShopViewState();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
+}
+
 // Prices, balances and servings come from the cloud-synced household document
 // (parent-crafted items, hero balances), so they can arrive as strings or junk.
 // Coerce them to finite numbers before they reach text, attributes or maths.
@@ -213,6 +225,18 @@ export function getShopItemAffordability(item, hero = {}, activePetSparks = null
 }
 
 export function renderShopView() {
+  const pendingShopTarget = typeof store.consumePendingShopTarget === 'function'
+    ? store.consumePendingShopTarget()
+    : null;
+  if (pendingShopTarget && typeof pendingShopTarget === 'object') {
+    if (pendingShopTarget.shopMode !== undefined && pendingShopTarget.shopMode !== null) {
+      setShopMode(pendingShopTarget.shopMode);
+    }
+    if (pendingShopTarget.digitalFilter !== undefined && pendingShopTarget.digitalFilter !== null) {
+      setShopDigitalFilter(pendingShopTarget.digitalFilter);
+    }
+  }
+
   const state = store.getState();
   const hero = state.selectedHero || {};
   const heroCoins = Math.max(0, safeNumber(hero.coins));
@@ -225,7 +249,9 @@ export function renderShopView() {
         : (hero.sparks || hero.evolutionSparks)
     )
   );
-  const recentlyUnlocked = state.recentlyUnlocked || [];
+  const recentlyUnlocked = Array.isArray(hero.recentlyUnlocked)
+    ? hero.recentlyUnlocked
+    : (state.recentlyUnlocked || []);
   const digitalGear = typeof store.getShopCatalog === 'function'
     ? store.getShopCatalog({ hero, visibleOnly: true })
     : [...(state.digitalGear || [])];
