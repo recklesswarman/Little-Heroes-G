@@ -14,7 +14,7 @@ const {
   getDefaultGeminiUsageLogFn,
 } = require("../lib/storyEngine/geminiUsage.js");
 const { makeGeminiGenerate } = require("../lib/storyEngine/gemini.js");
-const { checkPictureWithGemini } = require("../lib/storyEngine/picturePose.js");
+const { checkPictureWithGemini } = require("../lib/storyEngine/pictureQualityCheck.js");
 
 async function captureFunctionsLogs(fn) {
   const entries = [];

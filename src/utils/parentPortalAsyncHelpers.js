@@ -5,6 +5,7 @@
 import { escapeHtml } from './escapeHtml.js';
 import { renderIcon } from './icon.js';
 import { renderAsyncControlAttrs, ASYNC_CONTROL_BUSY_CLASSES } from './asyncControlA11y.js';
+import { renderSupportDetailsDisclosure } from './userFacingCopy.js';
 
 /**
  * Renders a consistent inline error banner with an optional 44px minimum-height Retry button.
@@ -19,6 +20,8 @@ import { renderAsyncControlAttrs, ASYNC_CONTROL_BUSY_CLASSES } from './asyncCont
  * @param {string} [options.className=''] - Optional extra Tailwind classes for the alert container.
  * @param {string} [options.title='Something went wrong'] - Alert heading text.
  * @param {string} [options.message=''] - Alert detail text.
+ * @param {string} [options.supportDetails=''] - Optional technical diagnostic string placed inside a collapsed Support details disclosure.
+ * @param {string} [options.supportDetailsSummary='Support details'] - Optional summary label for the collapsed disclosure.
  * @param {string} [options.retryButtonId=''] - Optional id attribute for the Retry button.
  * @param {string} [options.retryButtonClass=''] - Optional extra Tailwind classes for the Retry button.
  * @param {string} [options.retryLabel='Retry'] - Button label text.
@@ -35,6 +38,8 @@ export function renderAsyncErrorBanner({
   className = '',
   title = 'Something went wrong',
   message = '',
+  supportDetails = '',
+  supportDetailsSummary = 'Support details',
   retryButtonId = '',
   retryButtonClass = '',
   retryLabel = 'Retry',
@@ -49,7 +54,7 @@ export function renderAsyncErrorBanner({
   const idAttr = trimmedId ? ` id="${escapeHtml(trimmedId)}"` : '';
   const extraClass = String(className || '').trim();
   const wrapperClass = [
-    'rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+    'rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3.5 flex flex-col gap-2',
     extraClass
   ].filter(Boolean).join(' ');
 
@@ -58,6 +63,11 @@ export function renderAsyncErrorBanner({
   const messageHtml = trimmedMessage
     ? `<p class="text-xs text-on-surface-variant font-semibold mt-0.5">${escapeHtml(trimmedMessage)}</p>`
     : '';
+  const supportDetailsHtml = renderSupportDetailsDisclosure({
+    summary: supportDetailsSummary,
+    details: supportDetails,
+    className: 'pt-1 border-t border-rose-500/20'
+  });
 
   let retryBtnHtml = '';
   const trimmedRetryLabel = String(retryLabel || '').trim();
@@ -93,16 +103,19 @@ export function renderAsyncErrorBanner({
 
   return `
     <div${idAttr} class="${escapeHtml(wrapperClass)}"${roleAttr}>
-      <div class="flex items-start gap-3 min-w-0">
-        <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
-          ${renderIcon('warning', { className: 'text-base' })}
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-start gap-3 min-w-0">
+          <div class="w-8 h-8 rounded-full bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-300 shrink-0 mt-0.5">
+            ${renderIcon('warning', { className: 'text-base' })}
+          </div>
+          <div class="min-w-0">
+            <h4 class="text-xs sm:text-sm font-black text-rose-200">${safeTitle}</h4>
+            ${messageHtml}
+          </div>
         </div>
-        <div class="min-w-0">
-          <h4 class="text-xs sm:text-sm font-black text-rose-200">${safeTitle}</h4>
-          ${messageHtml}
-        </div>
+        ${retryBtnHtml}
       </div>
-      ${retryBtnHtml}
+      ${supportDetailsHtml}
     </div>`;
 }
 

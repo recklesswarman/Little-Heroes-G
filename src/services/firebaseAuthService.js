@@ -554,7 +554,7 @@ class FirebaseAuthService {
         (this._simulatedLocalAuthActive || (!user && !state.isHouseholdConfigured))
       ) {
         if (!wasAuthReady) {
-          store.notify();
+          store.notify(['sync', 'header']);
         }
         return;
       }
@@ -580,7 +580,7 @@ class FirebaseAuthService {
         state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
         state.householdSetupStep = readiness.householdSetupStep;
         state.household.lastSync = "This device only";
-        store.notify();
+        store.notify(['sync', 'header']);
       } else if (readiness.status === 'existing_household') {
         const resolvedCode = activeHouseholdCode;
         console.log('🛡️ Active household device retained');
@@ -599,7 +599,7 @@ class FirebaseAuthService {
           }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
-        store.notify();
+        store.notify(['sync', 'header']);
       } else {
         const hadParentUser = Boolean(state.household?.parentUser);
         if (readiness.shouldClearParentUser && hadParentUser) {
@@ -626,7 +626,7 @@ class FirebaseAuthService {
         if (hadParentUser || stepChanged) {
           store.saveState(false);
         } else if (!preserveStep || stateChanged) {
-          store.notify();
+          store.notify(['sync', 'header']);
         }
       }
     }
