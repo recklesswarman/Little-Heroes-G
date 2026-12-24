@@ -21,10 +21,9 @@ import {
   formatItemCategory,
   formatCompanionPossessive,
   getCompanionCopy,
-  getCompanionGreeting,
   formatCompanionBedtimeFallback
 } from '../src/utils/userCopy.js';
-import { getCompanionGreeting as displayGetCompanionGreeting } from '../src/components/companionDisplay.js';
+import { getCompanionGreeting } from '../src/utils/companionGreeting.js';
 import { PETS_DATABASE } from '../src/data/petsData.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
 
@@ -135,7 +134,10 @@ test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets,
 });
 
 test('getCompanionGreeting resolves all 24 built-in pets, custom pets, and fallbacks without leaking Rex', () => {
-  assert.equal(displayGetCompanionGreeting, getCompanionGreeting, 'companionDisplay re-exports getCompanionGreeting');
+  const userCopySrc = fs.readFileSync(path.join(repoRoot, 'src/utils/userCopy.js'), 'utf8');
+  const companionDisplaySrc = fs.readFileSync(path.join(repoRoot, 'src/components/companionDisplay.js'), 'utf8');
+  assert.ok(!/petPersonas\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petPersonas.js');
+  assert.ok(!/petPersonas\.js|getCompanionGreeting/.test(companionDisplaySrc), 'src/components/companionDisplay.js must not re-export getCompanionGreeting or import shared/petPersonas.js');
 
   // ID '1' (Rex) vs ID '2' (Raptor) must each speak their own persona greeting
   const rexGreeting = getCompanionGreeting('1');
