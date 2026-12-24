@@ -1082,6 +1082,7 @@ class Store {
     this._localSavePending = false;
     this._localSaveScheduled = false;
     this._lastKnownStorageRaw = null;
+    this._settledArcadeRounds = new Map();
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -8570,6 +8571,13 @@ class Store {
     const h = this.state.selectedHero;
     if (!h) return { success: false, reason: 'no_hero' };
 
+    const roundId = typeof options?.roundId === 'string' && options.roundId.trim()
+      ? options.roundId.trim()
+      : null;
+    if (roundId && this._settledArcadeRounds instanceof Map && this._settledArcadeRounds.has(roundId)) {
+      return { ...this._settledArcadeRounds.get(roundId) };
+    }
+
     if (this.isScreenTimeLocked(h)) {
       return { success: false, locked: true, lockMessage: this.getScreenTimeLockMessage(h) };
     }
@@ -8704,7 +8712,7 @@ class Store {
       reportError(e, { service: 'store', op: 'speakArcadeScore' });
     }
 
-    return {
+    const result = {
       success: true,
       coinsWon: actualCoins,
       coinsCapped: actualCoins < requestedCoins,
@@ -8714,6 +8722,21 @@ class Store {
       tierShift,
       effectiveDifficulty: this.getEffectiveDifficulty(h.id, 'general')
     };
+
+    if (roundId) {
+      if (!(this._settledArcadeRounds instanceof Map)) {
+        this._settledArcadeRounds = new Map();
+      }
+      if (this._settledArcadeRounds.size >= 100) {
+        const oldestKey = this._settledArcadeRounds.keys().next().value;
+        if (oldestKey !== undefined) {
+          this._settledArcadeRounds.delete(oldestKey);
+        }
+      }
+      this._settledArcadeRounds.set(roundId, { ...result });
+    }
+
+    return result;
   }
 
   getHeroGameProgress(heroId = null) {
