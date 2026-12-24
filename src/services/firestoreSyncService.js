@@ -11,6 +11,8 @@ import {
 export { buildSlimDigitalGear };
 import { persistentLink } from "./persistentLinkService.js";
 import { secureRandomHex } from "../utils/secureRandom.js";
+import { registerCatalog } from "../state/storeCatalogs.js";
+import * as cloudHydration from "../state/workflows/cloudHydration.js";
 import { walletService } from "./walletService.js";
 import { ledgerClient } from "./ledgerClient.js";
 import { domainSyncService, isSplitHousehold, DOMAIN_STATE_KEY_SET } from "./domainSyncService.js";
@@ -19,6 +21,10 @@ import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
+
+// Every path that can receive a cloud snapshot goes through this service, so the
+// hydration workflow ships with it: a snapshot is never dropped for want of a chunk.
+registerCatalog('cloudHydration', cloudHydration);
 
 const DEVICE_ID_KEY = 'stitch_device_id';
 const QUOTA_EXHAUSTED_KEY = 'firestore_quota_exhausted_until';

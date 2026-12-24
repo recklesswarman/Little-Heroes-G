@@ -16,6 +16,7 @@ import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacter
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderBedtimeNarratorSection, scheduleRexRulesSync } from './SettingsTabPanel.js';
+export { getSelectedBedtimeNarratorHeroId, setSelectedBedtimeNarratorHeroId } from './SettingsTabPanel.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
 const TONE_LABELS = { calm: 'Calm and sleepy', cozy: 'Cozy and warm', silly: 'Gently silly', adventurous: 'Gentle adventure' };

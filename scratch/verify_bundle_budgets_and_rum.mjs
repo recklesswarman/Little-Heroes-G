@@ -9,8 +9,13 @@ import {
   formatSummaryTable,
   inspectDist,
   loadBudgetConfig,
+  parseEntryAssetsFromHtml,
   parsePrecacheUrls
 } from '../scripts/check-bundle-budgets.mjs';
+import {
+  createEntryPrecacheTransform,
+  extractEntryAssetsFromHtml
+} from '../vite.config.js';
 import {
   flushPerfEventQueue,
   getPendingPerfEvents,
@@ -45,6 +50,8 @@ await test('bundle-budgets.json parses with positive thresholds and vite.config.
   assert.ok(budgets.maxChunkBytes > 0);
   assert.ok(budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes < 6 * 1024 * 1024);
   assert.ok(budgets.precacheTotalMaxBytes > 0);
+  assert.ok(budgets.criticalPathMaxGzipBytes > 0);
+  assert.ok(budgets.authModalClosureMaxGzipBytes > 0);
 
   const viteConfig = readFileSync('vite.config.js', 'utf8');
   assert.ok(viteConfig.includes('bundle-budgets.json'), 'vite.config.js reads bundle-budgets.json');
@@ -60,6 +67,17 @@ await test('loadBudgetConfig rejects missing or invalid threshold values', () =>
     writeFileSync(badPath, JSON.stringify({ entryJsMaxBytes: -10 }));
     assert.throws(() => loadBudgetConfig(badPath), /entryJsMaxBytes/);
     assert.throws(() => loadBudgetConfig(path.join(dir, 'missing.json')), /not found/);
+
+    const missingNewKeyPath = path.join(dir, 'missing-closure.json');
+    writeFileSync(missingNewKeyPath, JSON.stringify({
+      entryJsMaxBytes: 172000,
+      entryJsMaxGzipBytes: 48500,
+      maxChunkBytes: 1090000,
+      maxPrecacheFileBytes: 172000,
+      precacheTotalMaxBytes: 358000,
+      criticalPathMaxGzipBytes: 218000
+    }));
+    assert.throws(() => loadBudgetConfig(missingNewKeyPath), /authModalClosureMaxGzipBytes/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -72,26 +90,57 @@ await test('parsePrecacheUrls extracts unique relative asset paths from Workbox 
   assert.throws(() => parsePrecacheUrls('console.log("no manifest")'), /precacheAndRoute/);
 });
 
-await test('CLI exits 0 when within budget and non-zero when any threshold is exceeded', () => {
+await test('CLI exits 0 when within budget and non-zero when any threshold (including critical path or auth modal closure) is exceeded', () => {
   const dir = mkdtempSync(path.join(tmpdir(), 'lh-budget-cli-'));
   try {
     const distDir = path.join(dir, 'dist');
     const assetsDir = path.join(distDir, 'assets');
     mkdirSync(assetsDir, { recursive: true });
     const entryContent = 'export const hero = "' + 'abc123xyz_'.repeat(400) + '";\n';
+    const preloadContent = 'export const pre = "' + 'pre789qrs_'.repeat(300) + '";\n';
+    const cssContent = '.hero { color: #fff; background: #111; }\n'.repeat(80);
     const extraChunk = 'export const extra = "' + 'def456uvw_'.repeat(500) + '";\n';
-    writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><html></html>');
+    // LandingAuthModal statically imports a critical-path chunk (must be excluded),
+    // a helper chunk with a circular static import back to LandingAuthModal (must not infinite-loop),
+    // and dynamically imports extraChunk (must NOT be included in static closure).
+    const modalContent =
+      'import{pre}from"./preload-PRE111.js";import{helper}from"./authHelper-HLP111.js";' +
+      'export const loadLazy = () => import("./vendor-DEF456.js");' +
+      'export const modal = pre + helper + "' + 'mod999zzz_'.repeat(250) + '";\n';
+    const authHelperContent =
+      'import"./LandingAuthModal-MOD111.js";' +
+      'export const helper = "' + 'hlp321aaa_'.repeat(250) + '";\n';
+
+    writeFileSync(
+      path.join(distDir, 'index.html'),
+      '<!doctype html><html><head>' +
+        '<script type="module" crossorigin src="/assets/index-ABC123.js"></script>' +
+        '<link rel="modulepreload" crossorigin href="/assets/preload-PRE111.js">' +
+        '<link rel="stylesheet" crossorigin href="/assets/index-CSS111.css" media="print" onload="this.media=\'all\'">' +
+        '<noscript><link rel="stylesheet" crossorigin href="/assets/index-CSS111.css"></noscript>' +
+        '</head><body></body></html>'
+    );
     writeFileSync(path.join(assetsDir, 'index-ABC123.js'), entryContent);
+    writeFileSync(path.join(assetsDir, 'preload-PRE111.js'), preloadContent);
+    writeFileSync(path.join(assetsDir, 'index-CSS111.css'), cssContent);
     writeFileSync(path.join(assetsDir, 'vendor-DEF456.js'), extraChunk);
+    writeFileSync(path.join(assetsDir, 'LandingAuthModal-MOD111.js'), modalContent);
+    writeFileSync(path.join(assetsDir, 'authHelper-HLP111.js'), authHelperContent);
     writeFileSync(
       path.join(distDir, 'sw.js'),
-      `precacheAndRoute([{url:"index.html",revision:"1"},{url:"assets/index-ABC123.js",revision:null},{url:"assets/vendor-DEF456.js",revision:null}],{});`
+      `precacheAndRoute([{url:"index.html",revision:"1"},{url:"assets/index-ABC123.js",revision:null},{url:"assets/vendor-DEF456.js",revision:null},{url:"assets/preload-PRE111.js",revision:null},{url:"assets/index-CSS111.css",revision:null}],{});`
     );
 
     const metrics = inspectDist(distDir);
     assert.equal(metrics.entryChunk.name, 'index-ABC123.js');
     assert.equal(metrics.largestChunk.name, 'vendor-DEF456.js');
-    assert.equal(metrics.precacheEntryCount, 3);
+    assert.equal(metrics.precacheEntryCount, 5);
+    assert.equal(metrics.criticalPathAssets.length, 3, 'entry JS + modulepreload JS + deduplicated entry CSS');
+    assert.deepEqual(
+      metrics.authModalClosureChunks.map((c) => c.name).sort(),
+      ['LandingAuthModal-MOD111.js', 'authHelper-HLP111.js'],
+      'auth modal static closure excludes critical-path preload and dynamic imports, and handles circular imports'
+    );
 
     const passConfig = path.join(dir, 'pass.json');
     writeFileSync(passConfig, JSON.stringify({
@@ -99,7 +148,9 @@ await test('CLI exits 0 when within budget and non-zero when any threshold is ex
       entryJsMaxGzipBytes: metrics.entryChunk.gzipBytes + 100,
       maxChunkBytes: metrics.largestChunk.rawBytes + 100,
       maxPrecacheFileBytes: metrics.largestPrecacheFile.bytes + 100,
-      precacheTotalMaxBytes: metrics.precacheTotalBytes + 100
+      precacheTotalMaxBytes: metrics.precacheTotalBytes + 100,
+      criticalPathMaxGzipBytes: metrics.criticalPathGzipBytes + 100,
+      authModalClosureMaxGzipBytes: metrics.authModalClosureGzipBytes + 100
     }));
 
     const passEval = evaluateBudgets(metrics, loadBudgetConfig(passConfig));
@@ -116,23 +167,120 @@ await test('CLI exits 0 when within budget and non-zero when any threshold is ex
       entryJsMaxGzipBytes: metrics.entryChunk.gzipBytes + 100,
       maxChunkBytes: metrics.largestChunk.rawBytes + 100,
       maxPrecacheFileBytes: metrics.largestPrecacheFile.bytes + 100,
-      precacheTotalMaxBytes: metrics.precacheTotalBytes - 1
+      precacheTotalMaxBytes: metrics.precacheTotalBytes - 1,
+      criticalPathMaxGzipBytes: metrics.criticalPathGzipBytes - 1,
+      authModalClosureMaxGzipBytes: metrics.authModalClosureGzipBytes - 1
     }));
 
     const failRun = spawnSync('node', ['scripts/check-bundle-budgets.mjs', '--dist', distDir, '--config', failConfig], { encoding: 'utf8' });
     assert.notEqual(failRun.status, 0, 'lowered budget must fail with non-zero exit');
-    assert.ok(failRun.stderr.includes('FAILED (2 violation(s))'), failRun.stderr);
+    assert.ok(failRun.stderr.includes('FAILED (4 violation(s))'), failRun.stderr);
+
+    // Entry asset coverage check: removing a referenced entry asset from sw.js must fail
+    writeFileSync(
+      path.join(distDir, 'index.html'),
+      [
+        '<!doctype html><html><head>',
+        '<script type="module" crossorigin src="/Little-Heroes-G/assets/index-ABC123.js"></script>',
+        '<link rel="modulepreload" crossorigin href="/Little-Heroes-G/assets/app-shared-XYZ789.js">',
+        '<link rel="preload" as="style" crossorigin href="/Little-Heroes-G/assets/index-CSS111.css" />',
+        '<link rel="stylesheet" crossorigin href="/Little-Heroes-G/assets/index-CSS111.css" media="print" onload="this.media=\'all\'" />',
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka" />',
+        '</head></html>'
+      ].join('\n')
+    );
+    writeFileSync(path.join(assetsDir, 'app-shared-XYZ789.js'), preloadContent);
+    const parsedEntries = parseEntryAssetsFromHtml(readFileSync(path.join(distDir, 'index.html'), 'utf8'));
+    assert.deepEqual(parsedEntries, [
+      'assets/index-ABC123.js',
+      'assets/app-shared-XYZ789.js',
+      'assets/index-CSS111.css'
+    ]);
+    writeFileSync(
+      path.join(distDir, 'sw.js'),
+      `precacheAndRoute([{url:"index.html",revision:"1"},{url:"assets/index-ABC123.js",revision:null},{url:"assets/vendor-DEF456.js",revision:null}],{});`
+    );
+    const missingEntryRun = spawnSync('node', ['scripts/check-bundle-budgets.mjs', '--dist', distDir, '--config', passConfig], { encoding: 'utf8' });
+    assert.notEqual(missingEntryRun.status, 0, 'missing entry asset in dist/sw.js must fail');
+    assert.ok(missingEntryRun.stderr.includes('assets/app-shared-XYZ789.js'), missingEntryRun.stderr);
+    assert.ok(missingEntryRun.stderr.includes('assets/index-CSS111.css'), missingEntryRun.stderr);
+
+    // Missing entry module script tag in dist/index.html must fail cleanly
+    writeFileSync(path.join(distDir, 'index.html'), '<!doctype html><html><body>no module script</body></html>');
+    assert.throws(() => inspectDist(distDir), /script type="module"/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-await test('CI workflow runs npm run build and package.json hooks postbuild to check-bundle-budgets.mjs', () => {
+await test('vite.config.js createEntryPrecacheTransform filters Workbox manifest to index.html entry assets for / and /Little-Heroes-G/', () => {
+  for (const basePath of ['/', '/Little-Heroes-G/']) {
+    const dir = mkdtempSync(path.join(tmpdir(), 'lh-precache-xform-'));
+    try {
+      const prefix = basePath === '/' ? '/' : basePath;
+      const html = [
+        '<!doctype html><html><head>',
+        `<script type="module" crossorigin src="${prefix}assets/index-aaa.js"></script>`,
+        `<link rel="modulepreload" crossorigin href="${prefix}assets/app-shared-bbb.js">`,
+        `<link rel="modulepreload" crossorigin href="${prefix}assets/serverApi-ccc.js">`,
+        `<link rel="preload" as="style" crossorigin href="${prefix}assets/index-ddd.css" />`,
+        `<link rel="stylesheet" crossorigin href="${prefix}assets/index-ddd.css" media="print" onload="this.media='all'" />`,
+        '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito" />',
+        '</head></html>'
+      ].join('\n');
+      writeFileSync(path.join(dir, 'index.html'), html);
+
+      assert.deepEqual(extractEntryAssetsFromHtml(html, basePath), [
+        'assets/index-aaa.js',
+        'assets/app-shared-bbb.js',
+        'assets/serverApi-ccc.js',
+        'assets/index-ddd.css'
+      ]);
+
+      const transform = createEntryPrecacheTransform({ distDir: dir, base: basePath });
+      const { manifest } = transform([
+        { url: 'index.html', revision: '1', size: 100 },
+        { url: 'manifest.json', revision: '2', size: 50 },
+        { url: 'favicon-32.png', revision: '3', size: 20 },
+        { url: 'icon-192.png', revision: '4', size: 200 },
+        { url: 'assets/workbox-window.prod.es5-zzz.js', revision: null, size: 500 },
+        { url: 'assets/index-aaa.js', revision: null, size: 1000 },
+        { url: 'assets/app-shared-bbb.js', revision: null, size: 2000 },
+        { url: 'assets/serverApi-ccc.js', revision: null, size: 300 },
+        { url: 'assets/index-ddd.css', revision: null, size: 400 },
+        { url: 'assets/BattleView-lazy.js', revision: null, size: 5000 },
+        { url: 'assets/firebase-firestore-lazy.js', revision: null, size: 9000 },
+        { url: 'assets/voiceLab-only.js', revision: null, size: 800 }
+      ]);
+      assert.deepEqual(
+        manifest.map((e) => e.url),
+        [
+          'index.html',
+          'manifest.json',
+          'favicon-32.png',
+          'icon-192.png',
+          'assets/workbox-window.prod.es5-zzz.js',
+          'assets/index-aaa.js',
+          'assets/app-shared-bbb.js',
+          'assets/serverApi-ccc.js',
+          'assets/index-ddd.css'
+        ]
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+await test('CI workflow runs npm run build and package.json hooks postbuild to check-bundle-budgets.mjs and verify_entry_bundle_budget.mjs', () => {
   const ci = readFileSync('.github/workflows/ci.yml', 'utf8');
   assert.ok(ci.includes('run: npm run build'), 'ci.yml runs npm run build');
   const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
   assert.equal(pkg.scripts['check:budgets'], 'node scripts/check-bundle-budgets.mjs');
-  assert.equal(pkg.scripts['postbuild'], 'node scripts/check-bundle-budgets.mjs');
+  assert.equal(
+    pkg.scripts['postbuild'],
+    'node scripts/check-bundle-budgets.mjs && node scripts/verify_entry_bundle_budget.mjs'
+  );
 });
 
 console.log('🧪 Umami trackPerfEvent queuing, DNT, PII & startup RUM');

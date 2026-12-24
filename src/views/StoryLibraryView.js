@@ -22,7 +22,8 @@ import {
   storyWeaverAttribution,
   storyWeaverBookUrl
 } from '../../shared/storyweaver/normalize.js';
-import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderIcon } from '../utils/icon.js';
+import { buildLabelInName, statusLiveRegionAttrs, alertLiveRegionAttrs } from '../utils/ariaControls.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { checkBookSafety, filterSafeBooks, normalizeBlockedBookTopics } from '../../shared/storyweaver/safety.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
@@ -111,17 +112,8 @@ function syncLibraryWithActiveHero() {
     libraryState.interestFilterOnly = false;
     resetLivePagination();
   }
-  const basePrefs = store.getPictureBookLibrary(heroId);
+  const prefs = store.getPictureBookLibrary(heroId);
   const heroTier = resolveAdaptiveReadingLevel(hero);
-  const hasManualLevel = Boolean(hero?.pictureBookLibrary?.preferredLevel);
-  const hasManualReadAlong = typeof hero?.pictureBookLibrary?.readAlongOnly === 'boolean';
-  const prefs = !hasManualLevel
-    ? {
-        ...basePrefs,
-        preferredLevel: String(heroTier),
-        readAlongOnly: hasManualReadAlong ? basePrefs.readAlongOnly : heroTier === 1
-      }
-    : basePrefs;
   return { hero, heroId, prefs, heroTier };
 }
 
@@ -316,6 +308,9 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
   const href = escapeHtml(storyWeaverBookUrl(book.slug));
   const authors = book.authors.length ? escapeHtml(book.authors.join(', ')) : 'Unknown author';
   const illustrators = book.illustrators.length ? escapeHtml(book.illustrators.join(', ')) : '';
+  const trimmedTitle = String(book.title ?? '').trim();
+  const readLinkContext = trimmedTitle ? `${trimmedTitle} (opens in a new tab)` : '(opens in a new tab)';
+  const readLinkAriaLabel = escapeHtml(buildLabelInName('Read on StoryWeaver', readLinkContext));
   return `
     <article class="bg-[#09141e] border-2 ${isInterestMatch ? 'border-emerald-400/50' : 'border-surface-container-highest'} rounded-3xl overflow-hidden flex flex-col" data-book-slug="${escapeHtml(book.slug)}"${isInterestMatch ? ' data-interest-match="true"' : ''}>
       <div class="relative aspect-[4/3] bg-[#0f2334] overflow-hidden">
@@ -326,17 +321,17 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
         </a>
         <button
           type="button"
-          class="story-library-bookmark-btn absolute top-2 right-2 w-8 h-8 rounded-full bg-[#050f18]/85 border flex items-center justify-center shadow-md active:scale-95 transition-all ${
+          class="story-library-bookmark-btn absolute top-2.5 right-2.5 w-11 h-11 rounded-full bg-[#050f18]/85 border-2 flex items-center justify-center shadow-md active:scale-95 transition-all ${
             isSaved
-              ? 'border-[#ffb961]/70 text-[#ffb961]'
-              : 'border-slate-600/80 text-slate-300 hover:text-[#ffb961] hover:border-[#ffb961]/60'
+              ? 'border-[#ffb961] text-[#ffb961]'
+              : 'border-slate-500/80 text-slate-200 hover:text-[#ffb961] hover:border-[#ffb961]/70'
           }"
           data-slug="${escapeHtml(book.slug)}"
           aria-pressed="${isSaved ? 'true' : 'false'}"
           aria-label="${isSaved ? `Remove ${escapeHtml(book.title)} from saved books` : `Bookmark ${escapeHtml(book.title)}`}"
           title="${isSaved ? 'Saved to shelf' : 'Bookmark this book'}"
         >
-          ${renderIcon('bookmark', { className: 'text-base', filled: Boolean(isSaved) })}
+          ${renderIcon('bookmark', { className: 'text-xl', filled: Boolean(isSaved) })}
         </button>
       </div>
       <div class="p-3 flex flex-col gap-1.5 flex-1">
@@ -352,7 +347,7 @@ function renderBookCard(book, isSaved, isInterestMatch = false) {
           ${book.publisher ? `Published by ${escapeHtml(book.publisher)} on ` : 'From '}<a href="${href}" target="_blank" rel="noopener noreferrer" class="underline text-[#00d2d3]">StoryWeaver</a>.
           <a href="${STORYWEAVER_LICENSE.url}" target="_blank" rel="noopener noreferrer license" class="underline">${STORYWEAVER_LICENSE.name}</a>
         </p>
-        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}" aria-label="Read ${escapeHtml(book.title)} on StoryWeaver (opens in a new tab)">
+        <a href="${href}" target="_blank" rel="noopener noreferrer" class="story-library-read-link mt-1 w-full py-2 min-h-[44px] rounded-xl bg-linear-to-r from-[#00d2d3] to-primary-container text-surface-container-lowest font-headline font-black text-xs flex items-center justify-center gap-1.5 active:scale-95 transition-all" data-slug="${escapeHtml(book.slug)}" aria-label="${readLinkAriaLabel}">
           ${renderIcon('menu_book', { className: 'text-base' })}
           <span>Read on StoryWeaver</span>
           ${renderIcon('open_in_new', { className: 'text-sm' })}
@@ -383,7 +378,7 @@ export function renderStoryLibraryView() {
   const levelChip = (value, label) => {
     const active = String(prefs.preferredLevel) === String(value);
     return `
-    <button type="button" class="story-library-level-btn px-3 py-1.5 min-h-[36px] rounded-full text-xs font-black border transition-all ${
+    <button type="button" class="story-library-level-btn px-4 py-2 min-h-[44px] rounded-full text-xs font-black border transition-all inline-flex items-center justify-center ${
       active
         ? 'bg-[#00d2d3] text-[#050f18] border-[#00d2d3]'
         : 'bg-surface-container-lowest text-slate-300 border-surface-container-highest'
@@ -391,7 +386,7 @@ export function renderStoryLibraryView() {
   };
 
   const readAlongChip = `
-    <button type="button" id="story-library-read-along-btn" class="px-3 py-1.5 min-h-[36px] rounded-full text-xs font-black border transition-all inline-flex items-center gap-1.5 ${
+    <button type="button" id="story-library-read-along-btn" class="px-4 py-2 min-h-[44px] rounded-full text-xs font-black border transition-all inline-flex items-center gap-1.5 ${
       prefs.readAlongOnly
         ? 'bg-[#ffb961]/15 text-[#ffb961] border-[#ffb961]/60'
         : 'bg-surface-container-lowest text-slate-300 border-surface-container-highest'
@@ -402,7 +397,7 @@ export function renderStoryLibraryView() {
 
   const interestSummary = heroInterests.slice(0, 2).join(' & ');
   const interestChip = heroInterests.length > 0 ? `
-    <button type="button" id="story-library-interest-btn" class="px-3 py-1.5 min-h-[36px] rounded-full text-xs font-black border transition-all inline-flex items-center gap-1.5 ${
+    <button type="button" id="story-library-interest-btn" class="px-4 py-2 min-h-[44px] rounded-full text-xs font-black border transition-all inline-flex items-center gap-1.5 ${
       libraryState.interestFilterOnly
         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-400/70'
         : 'bg-surface-container-lowest text-emerald-300/85 border-emerald-500/35 hover:border-emerald-400/60'
@@ -420,10 +415,12 @@ export function renderStoryLibraryView() {
         : 'Some books are tucked away for your family. Try another reading level or ask a grown-up to help pick a new shelf!')
     : 'No books match these filters yet. Tap "More books" or try another level.';
 
+  const backTarget = store.getSubViewReturnTarget('story_library');
+
   return `
     <div class="min-h-screen bg-[#050f18] px-3 pt-3 sm:px-6 sm:pt-5 flex flex-col gap-4 pb-safe-28">
-      <header class="flex items-center gap-3">
-        ${renderIconButton({ icon: 'arrow_back', label: 'Back', id: 'story-library-back-btn', className: 'w-10 h-10 rounded-2xl bg-[#0f2334] text-slate-300 flex items-center justify-center border border-surface-container-highest active:scale-95 transition-all shrink-0', title: 'Back' })}
+      <header class="flex flex-wrap items-center gap-3">
+        <button type="button" id="story-library-back-btn" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-[#16202e] hover:bg-[#1c283a] border border-slate-700/80 text-white font-semibold text-xs sm:text-sm min-h-[44px] active:scale-95 transition-colors cursor-pointer shrink-0"><span aria-hidden="true" class="text-[#34d399] font-black">←</span> <span>${escapeHtml(backTarget.label)}</span></button>
         <div class="min-w-0">
           <h2 class="font-headline font-black text-xl sm:text-2xl text-white">Picture Book Library</h2>
           <p class="text-xs font-bold text-[#00d2d3]">Picked for ${escapeHtml(heroName)} · Level ${heroTier}${interestSummary ? ` · ${escapeHtml(interestSummary)}` : ''}</p>
@@ -437,17 +434,20 @@ export function renderStoryLibraryView() {
         ${interestChip}
       </div>
 
-      ${isOffline ? `<p class="text-xs text-[#ffb961] font-bold">You're offline. You can browse the shelf, but opening a book needs the internet.</p>` : ''}
+      ${isOffline ? `<p ${statusLiveRegionAttrs()} class="text-xs text-[#ffb961] font-bold">You're offline. You can browse the shelf, but opening a book needs the internet.</p>` : ''}
 
       ${shelfHtml}
 
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 sm:gap-4">
         ${books.length
           ? books.map(book => renderBookCard(book, savedSet.has(book.slug), heroInterests.length > 0 && matchesHeroInterests(book, heroInterests))).join('')
-          : `<div id="story-library-empty-state" role="status" class="col-span-full bg-[#09141e] border border-surface-container-highest rounded-3xl p-6 text-center flex flex-col items-center gap-2">
+          : `<div id="story-library-empty-state" role="status" class="col-span-full bg-[#09141e] border border-surface-container-highest rounded-3xl p-6 text-center flex flex-col items-center gap-3">
               <span class="text-3xl" aria-hidden="true">📚</span>
               <p class="font-headline font-black text-base text-white">No books on this shelf right now</p>
               <p class="text-xs text-slate-300 max-w-md">${escapeHtml(emptyMessage)}</p>
+              <button id="story-library-reset-filters-btn" type="button" class="mt-1 px-5 py-2.5 min-h-[44px] rounded-full bg-[#00d2d3] text-[#050f18] font-headline font-black text-xs inline-flex items-center justify-center gap-1.5 active:scale-95 transition-all">
+                Reset filters
+              </button>
             </div>`}
       </div>
 
@@ -456,7 +456,7 @@ export function renderStoryLibraryView() {
           <button id="story-library-more-btn" type="button" class="px-5 py-2.5 min-h-[44px] rounded-2xl bg-[#0f2334] text-[#00d2d3] border border-[#00d2d3]/40 font-headline font-black text-sm active:scale-95 transition-all ${libraryState.loading ? 'opacity-60' : ''}" ${libraryState.loading ? 'disabled' : ''}>
             ${libraryState.loading ? 'Looking for books…' : 'More books'}
           </button>` : ''}
-        ${libraryState.error ? `<p class="text-xs text-[#ffb961]">${escapeHtml(libraryState.error)}</p>` : ''}
+        ${libraryState.error ? `<p ${alertLiveRegionAttrs()} class="text-xs text-[#ffb961]">${escapeHtml(libraryState.error)}</p>` : ''}
       </div>
 
       <footer class="text-[10px] text-muted-accessible leading-relaxed border-t border-surface-container-highest pt-3">
@@ -511,7 +511,7 @@ export function attachStoryLibraryListeners() {
 
   document.getElementById('story-library-back-btn')?.addEventListener('click', () => {
     Sound.bloop();
-    store.navigate('bedtime_sanctuary');
+    store.returnFromSubView('story_library');
   });
 
   document.querySelectorAll('.story-library-level-btn').forEach(btn => {
@@ -559,6 +559,14 @@ export function attachStoryLibraryListeners() {
         heroId
       );
     });
+  });
+
+  document.getElementById('story-library-reset-filters-btn')?.addEventListener('click', () => {
+    Sound.bloop();
+    libraryState.interestFilterOnly = false;
+    resetLivePagination();
+    const resetResult = store.resetPictureBookLibraryPrefs(heroId);
+    if (!resetResult) store.notify();
   });
 
   document.getElementById('story-library-more-btn')?.addEventListener('click', () => {

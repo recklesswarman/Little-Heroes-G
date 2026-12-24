@@ -7,8 +7,11 @@ import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
   renderToggleButton,
+  renderToggleGroup,
   attachTabListKeyboard,
   announceStatus,
+  statusLiveRegionAttrs,
+  logLiveRegionAttrs,
   buildLabelInName
 } from '../utils/ariaControls.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
@@ -34,19 +37,11 @@ import {
   isControlBusy,
   ASYNC_CONTROL_BUSY_CLASSES
 } from '../utils/asyncControlA11y.js';
-import {
-  registerPasskey,
-  removePasskey,
-  listPasskeys,
-  fetchPasskeys,
-  isPasskeySupported,
-  getCurrentRpId
-} from '../services/passkeyClient.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
+import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
-import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   MAX_HERO_INTERESTS,
@@ -66,49 +61,28 @@ import {
   mapSuggestedHabitToSlug,
   formatFocusHabitLabel
 } from '../../shared/heroPersonalizationPresets.js';
-import {
-  renderHeroPersonalizationPanel,
-  attachHeroPersonalizationPanelListeners
-} from '../components/HeroPersonalizationPanel.js';
 import { preserveScrollPosition as preserveScrollBarPosition } from '../utils/scrollPreserve.js';
-import {
-  renderSecuritySection,
-  renderRexSection,
-  renderKidLearningControls,
-  renderCommonCoreMasterySection,
-  renderDentalRoutinesSection,
-  bindSettingsTab,
-  scheduleRexRulesSync,
-  describeLastSeen
-} from './SettingsTabPanel.js';
-import { renderStoryControlsTab, bindStoryControlsTab, storyLooksToRedraw, checkStoryLooks } from './StoryControlsPanel.js';
-
-import { renderMealPlannerTab, bindMealPlannerTab } from './MealPlannerPanel.js';
-import { renderWeeklyReportCard, bindWeeklyReportCard } from './WeeklyReportCard.js';
-import { renderTabletInternetCard, bindTabletInternetCard, refreshTabletInternetCard } from './TabletInternetCard.js';
-import { speakCompanion, previewRexPersona, prewarmPhrasesAudio } from '../services/voiceService.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
-import {
-  renderAnalyticsChartsSection,
-  initAnalyticsCharts,
-  updateAnalyticsCharts,
-  disposeAnalyticsCharts
-} from '../components/ParentAnalyticsCharts.js';
-import {
-  streamChatWithData,
-  parseHabitDeepLinks
-} from '../services/aiDataAssistantService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { createAdjustableTimer } from '../utils/adjustableTimer.js';
+import { describeLastSeen } from '../utils/describeLastSeen.js';
+import { destroyActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import {
-  getCharacterSheet,
-  getSavedSheetInfo,
-  ensureCharacterSheet,
-  checkCharacterSheet,
-  getSheetCheck,
-  sheetRefreshAdvice
-} from '../services/characterSheetService.js';
-import { storyPetFor, heroSheetLook, storyPetName } from '../services/storySheetLook.js';
+  getLoadedTabModule,
+  getLoadedTabModuleIfPresent,
+  loadTabModule,
+  ensureTabModuleOrPlaceholder,
+  bindTabModuleRetryButtons
+} from '../utils/parentPortalTabLoader.js';
+
+function disposeLoadedAnalyticsCharts() {
+  const mod = getLoadedTabModuleIfPresent('analyticsCharts');
+  if (mod && typeof mod.disposeAnalyticsCharts === 'function') {
+    mod.disposeAnalyticsCharts();
+  } else {
+    destroyActiveCanvas();
+  }
+}
 
 // Per-hero AI Story Look (character sheet) UI state inside the PIN-gated Parent Portal.
 const parentStorySheetState = new Map();
@@ -120,24 +94,30 @@ function getParentStorySheetState(heroId) {
   return parentStorySheetState.get(key);
 }
 
-function parentSheetCheckStatus(hero, look) {
-  const advice = sheetRefreshAdvice(look, { petName: storyPetName(hero) });
+function parentSheetCheckStatus(hero, look, sheetMod, lookMod) {
+  const advice = sheetMod.sheetRefreshAdvice(look, { petName: lookMod.storyPetName(hero) });
   if (advice) return `Checked: ${advice.reasons.join(', and ')}. Tap "Draw it again" to fix it.`;
-  return getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
+  return sheetMod.getSheetCheck(look)?.ok ? 'Checked: this look is good. Every bedtime story picture uses it.' : '';
 }
 
 export function renderParentStorySheet(hero) {
   if (!hero) return '';
+  const sheetRes = ensureTabModuleOrPlaceholder('characterSheet', { label: 'AI Story Look', compact: true });
+  const lookRes = ensureTabModuleOrPlaceholder('storySheetLook', { label: 'AI Story Look', compact: true });
+  if (!sheetRes.mod) return sheetRes.html;
+  if (!lookRes.mod) return lookRes.html;
+  const sheetMod = sheetRes.mod;
+  const lookMod = lookRes.mod;
   const st = getParentStorySheetState(hero.id);
-  const look = heroSheetLook(hero, storyPetFor(hero));
-  const image = getCharacterSheet(look);
-  const old = !image && getSavedSheetInfo(hero?.id);
+  const look = lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero));
+  const image = sheetMod.getCharacterSheet(look);
+  const old = !image && sheetMod.getSavedSheetInfo(hero?.id);
   let status;
   if (st.drawing) status = 'Drawing story look… this takes a few seconds.';
   else if (st.failed) status = 'The picture maker is busy. Try again in a minute.';
   else if (st.checking) status = 'Checking this look… a few seconds.';
   else if (st.checkFailed) status = "The check couldn't run right now. Try again in a minute.";
-  else if (image) status = parentSheetCheckStatus(hero, look) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
+  else if (image) status = parentSheetCheckStatus(hero, look, sheetMod, lookMod) || 'Every bedtime story picture uses this look, so your hero looks the same in every story.';
   else if (old) status = 'Hero or companion changed, so the next story draws a new look.';
   else status = 'The first bedtime story draws this look, or tap the button to draw it now.';
 
@@ -168,14 +148,62 @@ export function renderParentStorySheet(hero) {
     </div>`;
 }
 
+// Non-blocking badge read: returns redraw rows once storyControls or characterSheet + storySheetLook have loaded.
+function storyLooksToRedraw(heroes) {
+  const storyMod = getLoadedTabModuleIfPresent('storyControls');
+  if (storyMod && typeof storyMod.storyLooksToRedraw === 'function') {
+    return storyMod.storyLooksToRedraw(heroes);
+  }
+  const sheetMod = getLoadedTabModuleIfPresent('characterSheet');
+  const lookMod = getLoadedTabModuleIfPresent('storySheetLook');
+  if (!sheetMod || !lookMod) return [];
+  const out = [];
+  for (const hero of (heroes || [])) {
+    let advice;
+    try {
+      advice = sheetMod.sheetRefreshAdvice(lookMod.heroSheetLook(hero), { petName: lookMod.storyPetName(hero) });
+    } catch {
+      advice = null;
+    }
+    if (advice) out.push({ hero, reasons: advice.reasons });
+  }
+  return out;
+}
+
 // The Portal re-renders on every change; the story-look checks only need starting once per app session (each sheet is checked once, ever).
+// Deferred post-paint and loads only characterSheet + storySheetLook (never pulling StoryControlsPanel or SettingsTabPanel eagerly).
 let storyLooksChecked = false;
+let storyLooksCheckTimer = null;
 function checkStoryLooksOnce() {
   if (storyLooksChecked) return;
   storyLooksChecked = true;
-  checkStoryLooks().catch((err) => {
-    reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
-  });
+  const runCheck = () => {
+    storyLooksCheckTimer = null;
+    const heroes = store.getState()?.heroes || [];
+    if (!heroes.some((h) => h?.id)) return;
+    Promise.all([
+      loadTabModule('characterSheet', { notify: false }),
+      loadTabModule('storySheetLook', { notify: false })
+    ])
+      .then(([sheetMod, lookMod]) => {
+        if (!sheetMod || !lookMod) return;
+        const jobs = heroes
+          .filter((h) => h?.id && !sheetMod.getSheetCheck(lookMod.heroSheetLook(h)))
+          .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
+        return Promise.all(jobs).then((checks) => {
+          if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
+            store.notify();
+          }
+        });
+      })
+      .catch((err) => {
+        reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+      });
+  };
+  storyLooksCheckTimer = setTimeout(runCheck, 250);
+  if (typeof storyLooksCheckTimer?.unref === 'function') {
+    storyLooksCheckTimer.unref();
+  }
 }
 
 // Five top-level Parent Portal domains and legacy tab compatibility map.
@@ -214,6 +242,326 @@ let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
 let newRewardHeroIds = [];
 let activeRewardFilterHeroId = 'all';
+let selectedInsightsFocusHeroId = null;
+let insightsFocusLimitNoticeHeroId = null;
+let insightsFocusLimitNoticeText = '';
+let pricingSearchQuery = '';
+let activePricingCategory = 'Weapons';
+let pricingCategoryPinnedByUser = false;
+const pricingCardStatus = new Map();
+
+const DIGITAL_SHOP_CATEGORIES = [
+  'Weapons',
+  'Snacks',
+  'Pet Gear',
+  'Accessories',
+  'Avatar Gear',
+  'Trophies',
+  'Badges',
+  'Stickers',
+  'Loot',
+  'Music'
+];
+
+const VALID_STAT_BONUS_TYPES = new Set([
+  'coin_boost',
+  'xp_boost',
+  'defense_boost',
+  'damage_boost',
+  'speed_boost',
+  'joy_boost',
+  'energy_boost',
+  'hygiene_boost'
+]);
+
+export function resetRewardsPricingStateForTest() {
+  pricingSearchQuery = '';
+  activePricingCategory = 'Weapons';
+  pricingCategoryPinnedByUser = false;
+  pricingCardStatus.clear();
+}
+
+function getPricingFeedbackKey(kind, id) {
+  return `${kind}:${id}`;
+}
+
+function getPricingFeedbackId(kind, id) {
+  return `pricing-feedback-${kind}-${String(id || '').replace(/[^a-zA-Z0-9_-]/g, '_')}`;
+}
+
+function getPricingStatusMarkup(status) {
+  if (status?.state === 'saving') {
+    return {
+      colorClass: 'text-secondary',
+      html: `${renderIcon('sync', { className: 'text-base animate-spin' })}<span>Saving...</span>`
+    };
+  }
+  if (status?.state === 'saved') {
+    return {
+      colorClass: 'text-primary',
+      html: `${renderIcon('check_circle', { filled: true, className: 'text-base' })}<span>Saved</span>`
+    };
+  }
+  if (status?.state === 'error') {
+    return {
+      colorClass: 'text-error',
+      html: `${renderIcon('error', { filled: true, className: 'text-base' })}<span>${escapeHtml(status.message || 'Could not save right now.')}</span>`
+    };
+  }
+  return {
+    colorClass: 'text-on-surface-variant/80',
+    html: `${renderIcon('edit', { className: 'text-base' })}<span>Auto-save ready</span>`
+  };
+}
+
+function renderPricingStatusFooter(kind, id) {
+  const key = getPricingFeedbackKey(kind, id);
+  const feedbackId = getPricingFeedbackId(kind, id);
+  const status = pricingCardStatus.get(key) || null;
+  const { colorClass, html } = getPricingStatusMarkup(status);
+  return `<div id="${escapeHtml(feedbackId)}" data-pricing-feedback-key="${escapeHtml(key)}" class="pricing-card-status flex items-center gap-1.5 pt-2.5 border-t border-surface-container-highest/60 text-xs font-bold ${colorClass}">${html}</div>`;
+}
+
+function buildPricingCategoryMeta(digitalGear, profileThemes) {
+  const gearList = Array.isArray(digitalGear) ? digitalGear : [];
+  const themesList = Array.isArray(profileThemes) ? profileThemes : [];
+  const countsByCategory = new Map();
+  for (const cat of DIGITAL_SHOP_CATEGORIES) {
+    countsByCategory.set(cat, 0);
+  }
+  const extraCategories = [];
+  for (const item of gearList) {
+    const cat = String(item?.category || 'Gear');
+    if (!countsByCategory.has(cat)) {
+      countsByCategory.set(cat, 0);
+      extraCategories.push(cat);
+    }
+    countsByCategory.set(cat, countsByCategory.get(cat) + 1);
+  }
+
+  const orderedGearCategories = [...DIGITAL_SHOP_CATEGORIES, ...extraCategories];
+  const pills = [
+    { id: 'all', label: 'All', count: gearList.length + themesList.length },
+    ...orderedGearCategories.map((cat) => ({
+      id: cat,
+      label: cat,
+      count: countsByCategory.get(cat) || 0
+    })),
+    { id: 'themes', label: 'Profile Themes', count: themesList.length }
+  ];
+
+  const validIds = new Set(pills.map((p) => p.id));
+  const query = String(pricingSearchQuery || '').trim();
+  let effectiveCategory = activePricingCategory;
+  if (query && !pricingCategoryPinnedByUser) {
+    effectiveCategory = 'all';
+  } else if (!validIds.has(effectiveCategory)) {
+    effectiveCategory = 'Weapons';
+  }
+
+  if (!query && !pricingCategoryPinnedByUser) {
+    const chosenPill = pills.find((p) => p.id === effectiveCategory);
+    if (!chosenPill || chosenPill.count === 0) {
+      const firstNonEmpty = pills.find((p) => p.id !== 'all' && p.count > 0);
+      effectiveCategory = firstNonEmpty ? firstNonEmpty.id : 'all';
+    }
+  }
+
+  return { pills, orderedGearCategories, effectiveCategory };
+}
+
+function renderDigitalGearCard(g) {
+  const bonusPercent = g.statBonusPercent !== undefined ? g.statBonusPercent : 15;
+  const bonusType = g.statBonusType || 'coin_boost';
+  const status = pricingCardStatus.get(getPricingFeedbackKey('digital', g.id));
+  const feedbackId = getPricingFeedbackId('digital', g.id);
+  const invalidCoins = status?.state === 'error' && status?.field === 'costCoins';
+  const invalidBonus = status?.state === 'error' && status?.field === 'statBonusPercent';
+  const invalidType = status?.state === 'error' && status?.field === 'statBonusType';
+
+  return `
+    <article class="pricing-gear-card bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3.5 shadow-xs" data-gear-card-id="${escapeHtml(g.id)}">
+      <div>
+        <div class="flex items-start justify-between gap-2.5">
+          <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(g.title)}</h4>
+          <span class="text-[10px] font-black uppercase text-secondary bg-secondary/15 px-2.5 py-0.5 rounded-full shrink-0">${escapeHtml(g.category || 'Gear')}</span>
+        </div>
+        ${g.desc ? `<p class="text-xs text-on-surface-variant mt-1 line-clamp-1">${escapeHtml(g.desc)}</p>` : ''}
+      </div>
+
+      <div class="grid grid-cols-2 gap-3">
+        ${renderFormField({
+          id: `pricing-digital-${g.id}`,
+          label: `${COINS}`,
+          labelClass: 'text-[11px] font-bold text-on-surface-variant',
+          wrapperClass: 'flex flex-col gap-1',
+          controlHtml: `<div class="relative">
+            <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary text-sm flex items-center" aria-hidden="true">${renderIcon('monetization_on', { filled: true, className: 'text-base' })}</span>
+            <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(g.costCoins)}" min="1" max="5000"${invalidCoins ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-digital-input w-full min-h-[44px] bg-surface-container-lowest border ${invalidCoins ? 'border-error' : 'border-surface-container-highest'} rounded-xl pl-8 pr-2.5 py-2 text-sm font-black text-secondary text-center focus:border-primary" />
+          </div>`
+        })}
+
+        ${renderFormField({
+          id: `statbonus-digital-${g.id}`,
+          label: 'Stat Bonus %',
+          labelClass: 'text-[11px] font-bold text-on-surface-variant',
+          wrapperClass: 'flex flex-col gap-1',
+          controlHtml: `<input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(bonusPercent)}" min="0" max="200" step="5"${invalidBonus ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-input w-full min-h-[44px] bg-surface-container-lowest border ${invalidBonus ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-2.5 py-2 text-sm font-black text-tertiary text-center focus:border-primary" />`
+        })}
+      </div>
+
+      ${renderFormField({
+        id: `statbonus-type-${g.id}`,
+        label: 'Bonus Benefit',
+        labelClass: 'text-[11px] font-bold text-on-surface-variant',
+        wrapperClass: 'flex flex-col gap-1',
+        controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}"${invalidType ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-type-select w-full min-h-[44px] bg-surface-container-lowest border ${invalidType ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary">
+          <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Coin Drops</option>
+          <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
+          <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense &amp; Armor</option>
+          <option value="damage_boost" ${bonusType === 'damage_boost' ? 'selected' : ''}>⚔️ AR Toothbrush Damage</option>
+          <option value="speed_boost" ${bonusType === 'speed_boost' ? 'selected' : ''}>⚡ Quest Speed Haste</option>
+          <option value="joy_boost" ${bonusType === 'joy_boost' ? 'selected' : ''}>❤️ Happiness &amp; Joy</option>
+          <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
+          <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
+        </select>`
+      })}
+
+      ${renderPricingStatusFooter('digital', g.id)}
+    </article>`;
+}
+
+function renderProfileThemeCard(t) {
+  const status = pricingCardStatus.get(getPricingFeedbackKey('theme', t.id));
+  const feedbackId = getPricingFeedbackId('theme', t.id);
+  const hasError = status?.state === 'error';
+  return `
+    <article class="pricing-theme-card bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3.5 shadow-xs" data-theme-card-id="${escapeHtml(t.id)}">
+      <div class="flex items-start justify-between gap-2.5">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <span class="w-9 h-9 rounded-xl bg-surface-container-lowest border border-surface-container-highest flex items-center justify-center shrink-0">
+            ${renderIcon(t.badgeIcon, { className: 'text-base', style: `color: ${safeHexColor(t.primaryColor, '#06b6d4')}` })}
+          </span>
+          <h4 class="font-headline text-sm font-black text-inverse-surface truncate">${escapeHtml(t.name)}</h4>
+        </div>
+        <span class="text-[10px] font-black uppercase text-primary bg-primary/15 px-2.5 py-0.5 rounded-full shrink-0">Theme</span>
+      </div>
+
+      ${renderFormField({
+        id: `pricing-theme-${t.id}`,
+        label: `Price (${HABIT_COINS})`,
+        labelClass: 'text-[11px] font-bold text-on-surface-variant',
+        wrapperClass: 'flex flex-col gap-1',
+        controlHtml: `<div class="relative">
+          <span class="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-secondary text-sm flex items-center" aria-hidden="true">${renderIcon('monetization_on', { filled: true, className: 'text-base' })}</span>
+          <input id="pricing-theme-${escapeHtml(t.id)}" type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in ${HABIT_COINS}" value="${escapeHtml(t.costCoins)}" min="1"${hasError ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-theme-input w-full min-h-[44px] bg-surface-container-lowest border ${hasError ? 'border-error' : 'border-surface-container-highest'} rounded-xl pl-8 pr-3 py-2 text-sm font-black text-secondary text-center focus:border-primary" />
+        </div>`
+      })}
+
+      ${renderPricingStatusFooter('theme', t.id)}
+    </article>`;
+}
+
+function renderDigitalShopCatalogResults({ digitalGear, profileThemes, orderedGearCategories, effectiveCategory, query }) {
+  const gearList = Array.isArray(digitalGear) ? digitalGear : [];
+  const themesList = Array.isArray(profileThemes) ? profileThemes : [];
+  const normalizedQuery = String(query || '').trim().toLowerCase();
+
+  const matchesGear = (g) => {
+    if (!normalizedQuery) return true;
+    const haystack = `${g?.title || ''} ${g?.desc || ''} ${g?.category || ''}`.toLowerCase();
+    return haystack.includes(normalizedQuery);
+  };
+  const matchesTheme = (t) => {
+    if (!normalizedQuery) return true;
+    const haystack = `${t?.name || ''} profile theme`.toLowerCase();
+    return haystack.includes(normalizedQuery);
+  };
+
+  if (normalizedQuery) {
+    const filteredGear = effectiveCategory === 'themes'
+      ? []
+      : gearList.filter((g) => (effectiveCategory === 'all' || String(g?.category || 'Gear') === effectiveCategory) && matchesGear(g));
+    const filteredThemes = (effectiveCategory === 'all' || effectiveCategory === 'themes')
+      ? themesList.filter(matchesTheme)
+      : [];
+    const totalMatches = filteredGear.length + filteredThemes.length;
+
+    if (totalMatches === 0) {
+      const globalMatches = gearList.filter(matchesGear).length + themesList.filter(matchesTheme).length;
+      return `
+        <div class="bg-surface-container-low rounded-2xl p-6 border border-surface-container-highest text-center flex flex-col items-center gap-3">
+          <p class="text-sm font-bold text-on-surface-variant">No items match "${escapeHtml(query.trim())}"${effectiveCategory !== 'all' ? ` in ${escapeHtml(effectiveCategory === 'themes' ? 'Profile Themes' : effectiveCategory)}` : ''}.</p>
+          ${effectiveCategory !== 'all' && globalMatches > 0
+            ? `<button id="pricing-search-all-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-xl bg-secondary text-on-secondary font-headline text-xs font-black active:scale-95">Show ${globalMatches} match${globalMatches === 1 ? '' : 'es'} across all categories</button>`
+            : ''}
+        </div>`;
+    }
+
+    return `
+      <div class="flex flex-col gap-5">
+        <p class="text-xs font-bold text-on-surface-variant">Showing ${totalMatches} matching item${totalMatches === 1 ? '' : 's'}${effectiveCategory === 'all' ? ' across all categories' : ` in ${escapeHtml(effectiveCategory === 'themes' ? 'Profile Themes' : effectiveCategory)}`}.</p>
+        ${filteredGear.length > 0 ? `<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${filteredGear.map(renderDigitalGearCard).join('')}</div>` : ''}
+        ${filteredThemes.length > 0 ? `
+          <div class="flex flex-col gap-3">
+            ${filteredGear.length > 0 ? `<h4 class="font-headline text-sm font-black text-primary flex items-center gap-2">${renderIcon('palette', { className: 'text-base' })}<span>Profile Themes (${filteredThemes.length})</span></h4>` : ''}
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${filteredThemes.map(renderProfileThemeCard).join('')}</div>
+          </div>` : ''}
+      </div>`;
+  }
+
+  if (effectiveCategory === 'themes') {
+    if (themesList.length === 0) {
+      return `<div class="bg-surface-container-low rounded-2xl p-6 border border-surface-container-highest text-center"><p class="text-sm font-bold text-on-surface-variant">No profile themes available.</p></div>`;
+    }
+    return `<div id="pricing-themes-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">${themesList.map(renderProfileThemeCard).join('')}</div>`;
+  }
+
+  if (effectiveCategory === 'all') {
+    let openedFirst = false;
+    const gearGroups = orderedGearCategories
+      .map((cat) => {
+        const items = gearList.filter((g) => String(g?.category || 'Gear') === cat);
+        if (items.length === 0) return '';
+        const openAttr = !openedFirst ? ' open' : '';
+        openedFirst = true;
+        return `
+          <details class="pricing-category-group bg-surface-container-low rounded-2xl border border-surface-container-highest p-4"${openAttr}>
+            <summary class="cursor-pointer font-headline text-sm font-black text-inverse-surface flex items-center justify-between gap-2 min-h-[44px] list-none">
+              <span class="flex items-center gap-2">${renderIcon('storefront', { className: 'text-secondary text-base' })}<span>${escapeHtml(cat)} (${items.length})</span></span>
+              <span class="text-xs font-bold text-on-surface-variant">Toggle group</span>
+            </summary>
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+              ${items.map(renderDigitalGearCard).join('')}
+            </div>
+          </details>`;
+      })
+      .filter(Boolean)
+      .join('');
+
+    const themesGroup = themesList.length > 0
+      ? `
+        <details class="pricing-category-group bg-surface-container-low rounded-2xl border border-surface-container-highest p-4"${!openedFirst ? ' open' : ''}>
+          <summary class="cursor-pointer font-headline text-sm font-black text-primary flex items-center justify-between gap-2 min-h-[44px] list-none">
+            <span class="flex items-center gap-2">${renderIcon('palette', { className: 'text-primary text-base' })}<span>Profile Themes (${themesList.length})</span></span>
+            <span class="text-xs font-bold text-on-surface-variant">Toggle group</span>
+          </summary>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mt-4">
+            ${themesList.map(renderProfileThemeCard).join('')}
+          </div>
+        </details>`
+      : '';
+
+    return `<div class="flex flex-col gap-3">${gearGroups}${themesGroup}</div>`;
+  }
+
+  const categoryItems = gearList.filter((g) => String(g?.category || 'Gear') === effectiveCategory);
+  if (categoryItems.length === 0) {
+    return `<div class="bg-surface-container-low rounded-2xl p-6 border border-surface-container-highest text-center"><p class="text-sm font-bold text-on-surface-variant">No items in ${escapeHtml(effectiveCategory)} yet.</p></div>`;
+  }
+
+  return `<div id="pricing-gear-grid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">${categoryItems.map(renderDigitalGearCard).join('')}</div>`;
+}
 export function setActiveAdminTab(tab) {
   const mapped = LEGACY_TAB_MAP[tab];
   if (mapped) {
@@ -261,6 +609,11 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     activeTaskFilterHeroId = 'all';
     newRewardHeroIds = [];
     activeRewardFilterHeroId = 'all';
+    const bedtimeNarratorMod = getLoadedTabModuleIfPresent('storyControls') || getLoadedTabModuleIfPresent('settings');
+    bedtimeNarratorMod?.setSelectedBedtimeNarratorHeroId?.(null);
+    selectedInsightsFocusHeroId = null;
+    insightsFocusLimitNoticeHeroId = null;
+    insightsFocusLimitNoticeText = '';
     editingKid = null;
     editKidPhotoError = '';
     editKidReturnView = null;
@@ -519,6 +872,7 @@ function copyTextToClipboard(text) {
 let deletingKid = null;
 let isNewHouseholdModalOpen = false;
 let isCreatingNewHousehold = false;
+let isRetryingAdminCloudLink = false;
 let newHouseholdDraftName = '';
 let newHouseholdError = '';
 let selectedAvatarUrl = KID_AVATARS[0].url;
@@ -625,6 +979,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
     store.notify();
   }
   try {
+    const { listPasskeys } = await loadTabModule('passkeyClient', { notify: false });
     const items = await listPasskeys({ code });
     enrolledPasskeys = Array.isArray(items) ? items : [];
     enrolledPasskeysLoadedForCode = code;
@@ -906,6 +1261,10 @@ export function renderParentPortalView() {
       { id: 'tasks', label: 'Tasks & Routines', icon: 'checklist', count: 0 },
       { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 }
     ],
+    rewards: [
+      { id: 'rewards', label: 'Real-Life Rewards', icon: 'card_giftcard', count: 0 },
+      { id: 'pricing', label: 'Digital Shop & Themes', icon: 'storefront', count: 0 }
+    ],
     safety: [
       { id: 'screentime', label: 'Screen Time & Bedtime', icon: 'schedule', count: 0 },
       { id: 'rex', label: 'Rex Companion', icon: 'tune', count: 0 },
@@ -1000,7 +1359,7 @@ export function renderParentPortalView() {
                       <p class="font-headline text-xs font-black text-inverse-surface truncate">Set Parent PIN</p>
                       <p class="text-[11px] text-on-surface-variant font-medium truncate">Currently using default 1234</p>
                     </div>
-                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 min-h-[36px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                    <button id="quick-setup-pin-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                       Set Parent PIN
                     </button>
                   </div>
@@ -1012,7 +1371,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Add New Kid</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">${heroes.length} ${heroes.length === 1 ? 'starter profile active' : 'child profiles active'}</p>
                   </div>
-                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 min-h-[36px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
+                  <button id="quick-setup-add-kid-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-3 py-1.5 rounded-lg active:scale-95 transition-all">
                     + Add New Kid
                   </button>
                 </div>
@@ -1021,7 +1380,7 @@ export function renderParentPortalView() {
                     <p class="font-headline text-xs font-black text-inverse-surface truncate">Review Routines</p>
                     <p class="text-[11px] text-on-surface-variant font-medium truncate">Customize daily chores &amp; reward points</p>
                   </div>
-                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 min-h-[36px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
+                  <button id="quick-setup-routines-btn" type="button" class="shrink-0 inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg border border-surface-container-highest active:scale-95 transition-all">
                     Review Routines
                   </button>
                 </div>
@@ -1200,7 +1559,10 @@ export function renderParentPortalView() {
         activeAdminTab === 'screentime'
           ? `
         <section class="flex flex-col gap-6 animate-fade-in">
-          ${renderTabletInternetCard()}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('tabletInternet', { label: 'Tablet Internet Controls', compact: true });
+            return mod ? mod.renderTabletInternetCard() : html;
+          })()}
           
           <!-- Header Banner -->
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-sky-500/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -1222,34 +1584,38 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Multi-Kid Selector Pills -->
-          <div id="screentime-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar">
-            <button data-screentime-kid="all" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
-              selectedScreenTimeKidId === 'all'
-                ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }">
-              👨‍👩‍👧‍👦 All Kids (${heroes.length})
-            </button>
-            ${heroes
-              .map(
-                (h) => `
-              <button data-screentime-kid="${escapeHtml(h.id)}" class="screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                selectedScreenTimeKidId === h.id
-                  ? 'btn-accent-info chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                ${renderAccessibleImage({
+          ${renderToggleGroup({
+            id: 'screentime-kid-pill-bar',
+            ariaLabel: 'Filter screen time by child',
+            className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar',
+            items: [
+              {
+                pressed: selectedScreenTimeKidId === 'all',
+                dataAttrs: { 'data-screentime-kid': 'all' },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all ${
+                  selectedScreenTimeKidId === 'all'
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `👨‍👩‍👧‍👦 All Kids (${heroes.length})`
+              },
+              ...heroes.map((h) => ({
+                pressed: selectedScreenTimeKidId === h.id,
+                dataAttrs: { 'data-screentime-kid': h.id },
+                className: `screentime-kid-pill shrink-0 px-4 py-2.5 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                  selectedScreenTimeKidId === h.id
+                    ? 'btn-accent-info chunky-btn-sm shadow-xs'
+                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                }`,
+                content: `${renderAccessibleImage({
                   src: h.avatar,
                   fallbackSrc: KID_AVATARS[0].url,
                   decorative: true,
                   className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                })}
-                <span>${escapeHtml(h.name)}</span>
-              </button>
-            `
-              )
-              .join('')}
-          </div>
+                })}<span>${escapeHtml(h.name)}</span>`
+              }))
+            ]
+          })}
 
           <!-- Kid Screen Time Bank Cards -->
           <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1491,7 +1857,10 @@ export function renderParentPortalView() {
         activeAdminTab === 'reports'
           ? `
         <section class="flex flex-col gap-6 animate-fade-in printable-report-area">
-          ${renderWeeklyReportCard()}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('weeklyReportCard', { label: 'Weekly Report Card', compact: true });
+            return mod ? mod.renderWeeklyReportCard() : html;
+          })()}
           
           <!-- Header Banner -->
           <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/40 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
@@ -1538,34 +1907,38 @@ export function renderParentPortalView() {
           <!-- Controls: Kid Selector & Week Selector -->
           <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
             <!-- Multi-Kid Pills -->
-            <div id="report-kid-pill-bar" class="flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto">
-              <button data-report-kid="all" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
-                selectedReportKidId === 'all'
-                  ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                  : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-              }">
-                👨‍👩‍👧‍👦 All Kids
-              </button>
-              ${heroes
-                .map(
-                  (h) => `
-                <button data-report-kid="${escapeHtml(h.id)}" class="report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-                  selectedReportKidId === h.id
-                    ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
-                    : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-                }">
-                  ${renderAccessibleImage({
+            ${renderToggleGroup({
+              id: 'report-kid-pill-bar',
+              ariaLabel: 'Filter weekly report by child',
+              className: 'flex items-center gap-2 overflow-x-auto pb-1 hide-scrollbar w-full sm:w-auto',
+              items: [
+                {
+                  pressed: selectedReportKidId === 'all',
+                  dataAttrs: { 'data-report-kid': 'all' },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all ${
+                    selectedReportKidId === 'all'
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: '👨‍👩‍👧‍👦 All Kids'
+                },
+                ...heroes.map((h) => ({
+                  pressed: selectedReportKidId === h.id,
+                  dataAttrs: { 'data-report-kid': h.id },
+                  className: `report-kid-pill shrink-0 px-4 py-2 rounded-2xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
+                    selectedReportKidId === h.id
+                      ? 'bg-primary text-on-primary chunky-btn-sm shadow-xs'
+                      : 'bg-surface-container hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+                  }`,
+                  content: `${renderAccessibleImage({
                     src: h.avatar,
                     fallbackSrc: KID_AVATARS[0].url,
                     decorative: true,
                     className: 'w-5 h-5 rounded-full object-cover border border-white/40'
-                  })}
-                  <span>${escapeHtml(h.name)}</span>
-                </button>
-              `
-                )
-                .join('')}
-            </div>
+                  })}<span>${escapeHtml(h.name)}</span>`
+                }))
+              ]
+            })}
 
             <!-- Week Selector -->
             ${renderFormField({
@@ -1587,7 +1960,13 @@ export function renderParentPortalView() {
             const reportPetId = String(reportHero?.activePetId || '1');
             const reportPetStats = reportHero?.petStatsMap?.[reportPetId] || state.petStatsMap?.[reportPetId] || {};
 
-            const report = currentDevelopmentalReport || aiDevelopmentalReportService.buildLocalWeeklyReport({
+            const devReportRes = currentDevelopmentalReport
+              ? null
+              : ensureTabModuleOrPlaceholder('developmentalReport', { label: 'Weekly AI Reports' });
+            if (!currentDevelopmentalReport && !devReportRes?.mod) {
+              return devReportRes.html;
+            }
+            const report = currentDevelopmentalReport || devReportRes.mod.aiDevelopmentalReportService.buildLocalWeeklyReport({
               state,
               hero: reportHero,
               heroes,
@@ -1973,7 +2352,7 @@ export function renderParentPortalView() {
             </div>
 
             <!-- Scrollable Chat Messages Container -->
-            <div id="analytics-chat-thread" class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
+            <div id="analytics-chat-thread" ${logLiveRegionAttrs()} class="min-h-48 max-h-80 overflow-y-auto p-4 rounded-2xl bg-surface-container-lowest/80 border border-surface-container-highest flex flex-col gap-3">
               ${analyticsChatMessages.length === 0 ? `
                 <div class="text-center py-6 flex flex-col items-center gap-2 text-on-surface-variant text-xs">
                   ${renderIcon('forum', { className: 'text-3xl text-primary/60' })}
@@ -1988,13 +2367,20 @@ export function renderParentPortalView() {
                       ? 'bg-primary text-on-primary rounded-br-none shadow-xs'
                       : 'bg-surface-container-high text-inverse-surface border border-surface-container-highest rounded-bl-none shadow-xs'
                   }">
-                    ${parseHabitDeepLinks(msg.text)}
+                    ${(() => {
+                      const assistantMod = getLoadedTabModule('dataAssistant');
+                      if (assistantMod) return assistantMod.parseHabitDeepLinks(msg.text);
+                      loadTabModule('dataAssistant', { notify: true }).catch((err) => {
+                        ignoreExpectedError('Failure already recorded by loadTabModule', err);
+                      });
+                      return escapeHtml(msg.text);
+                    })()}
                   </div>
                 </div>
               `).join('')}
 
               <!-- Active Streaming Container (Direct DOM target, non-destructive) -->
-              <div id="chat-streaming-bubble" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
+              <div id="chat-streaming-bubble" aria-live="off" class="flex flex-col items-start ${isAssistantStreaming ? '' : 'hidden'}">
                 <span class="text-[10px] font-black uppercase text-primary mb-1 px-1 flex items-center gap-1">
                   <span class="w-2 h-2 rounded-full bg-primary animate-ping"></span>
                   <span>AI Data Assistant (Streaming...)</span>
@@ -2017,6 +2403,7 @@ export function renderParentPortalView() {
               <button
                 type="submit"
                 id="analytics-chat-send-btn"
+                aria-label="Ask AI"
                 class="bg-primary hover:brightness-110 text-on-primary font-headline text-xs font-black px-4 sm:px-5 py-3 min-h-[44px] rounded-2xl chunky-btn shadow-md active:scale-95 flex items-center gap-1.5 shrink-0 transition-all cursor-pointer"
               >
                 ${renderIcon('send', { className: 'text-base' })}
@@ -2029,7 +2416,7 @@ export function renderParentPortalView() {
           ${
             isLoadingInsights
               ? `
-            <div class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
+            <div ${statusLiveRegionAttrs({ busy: true })} class="bg-surface-container rounded-3xl p-6 border-2 border-primary/40 card-shadow flex flex-col items-center justify-center gap-3 text-center py-10 animate-pulse">
               <div class="w-10 h-10 rounded-full border-4 border-primary border-t-transparent animate-spin"></div>
               <span class="font-headline text-sm font-black text-primary">Analyzing family habits and sibling consistency...</span>
               <span class="text-xs text-on-surface-variant font-medium">Generating positive reinforcement and pediatric advice</span>
@@ -2106,41 +2493,90 @@ export function renderParentPortalView() {
               <!-- Habit Focus Areas (Actionable Steering) -->
               ${Array.isArray(activeParentInsights.habitFocusAreas) && activeParentInsights.habitFocusAreas.length > 0 ? (() => {
                 const targetInsightsHero = selectedAnalyticsKidId === 'all'
-                  ? (state.selectedHero || heroes[0])
+                  ? ((selectedInsightsFocusHeroId && heroes.find((h) => h.id === selectedInsightsFocusHeroId)) || state.selectedHero || heroes[0])
                   : (heroes.find((h) => h.id === selectedAnalyticsKidId) || state.selectedHero || heroes[0]);
+                const savedHeroFocus = sanitizeFocusHabits(targetInsightsHero?.focusHabits);
                 const activeHeroFocus = resolveEffectiveFocusHabits(targetInsightsHero, settings);
+                const effectiveHeroFocus = savedHeroFocus.length > 0 ? savedHeroFocus : activeHeroFocus;
+                const activeHabitCount = effectiveHeroFocus.length;
+                const isAtHabitCap = Boolean(targetInsightsHero) && activeHabitCount >= MAX_HERO_FOCUS_HABITS;
+                const showInlineChildPicker = selectedAnalyticsKidId === 'all' && heroes.length > 1;
+                const inlineLimitNotice = isAtHabitCap
+                  ? `${targetInsightsHero.name || 'This child'} already has ${MAX_HERO_FOCUS_HABITS} / ${MAX_HERO_FOCUS_HABITS} focus habits. Remove one in Family & Habits to free a slot.`
+                  : (insightsFocusLimitNoticeHeroId && insightsFocusLimitNoticeHeroId === targetInsightsHero?.id ? insightsFocusLimitNoticeText : '');
                 return `
-                  <div class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-2.5">
-                    <div class="flex items-center justify-between gap-2">
+                  <div id="insights-recommended-focus-habits-card" class="bg-surface-container-lowest/80 p-4 rounded-2xl border border-primary/30 flex flex-col gap-3">
+                    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
                       <span class="text-[10px] font-black uppercase text-primary tracking-wider flex items-center gap-1">
                         ${renderIcon('target', { className: 'text-xs' })}
                         <span>Recommended Focus Habits</span>
                       </span>
-                      ${targetInsightsHero ? `<span class="text-[10px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : ''}
+                      <div class="flex flex-wrap items-center gap-2">
+                        ${showInlineChildPicker ? `
+                          <div id="insights-focus-kid-pill-bar" class="flex items-center flex-wrap gap-1.5" role="group" aria-label="Select child for recommended focus habits">
+                            ${heroes.map((h) => {
+                              const isTarget = h.id === targetInsightsHero?.id;
+                              return `
+                                <button
+                                  type="button"
+                                  data-insights-focus-hero-id="${escapeHtml(h.id)}"
+                                  aria-pressed="${isTarget ? 'true' : 'false'}"
+                                  class="insights-focus-kid-pill min-h-[44px] px-3.5 py-2 rounded-full text-xs font-headline transition-all active:scale-95 cursor-pointer ${
+                                    isTarget
+                                      ? 'bg-primary text-on-primary font-black shadow-xs'
+                                      : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-bold'
+                                  }"
+                                >
+                                  ${escapeHtml(h.name || 'Hero')}
+                                </button>
+                              `;
+                            }).join('')}
+                          </div>
+                        ` : (targetInsightsHero ? `<span class="text-[11px] font-bold text-on-surface-variant">Applies to ${escapeHtml(targetInsightsHero.name)}</span>` : '')}
+                        ${targetInsightsHero ? `
+                          <span id="insights-focus-habit-count" class="text-[11px] font-black px-2.5 py-1 rounded-full border ${
+                            isAtHabitCap
+                              ? 'bg-amber-500/15 border-amber-400/50 text-amber-300'
+                              : 'bg-surface-container border-surface-container-highest text-on-surface-variant'
+                          }">
+                            ${activeHabitCount} / ${MAX_HERO_FOCUS_HABITS} focus habits
+                          </span>
+                        ` : ''}
+                      </div>
                     </div>
                     <div class="flex flex-wrap gap-2">
                       ${activeParentInsights.habitFocusAreas.map((area) => {
                         const slug = mapSuggestedHabitToSlug(String(area));
-                        const isApplied = Boolean(slug && targetInsightsHero?.focusHabits?.includes(slug));
-                        const fallbackApplied = Boolean(slug && !targetInsightsHero?.focusHabits?.length && activeHeroFocus.includes(slug));
+                        const isApplied = Boolean(slug && savedHeroFocus.includes(slug));
+                        const fallbackApplied = Boolean(slug && savedHeroFocus.length === 0 && activeHeroFocus.includes(slug));
+                        const isBlockedByCap = Boolean(isAtHabitCap && !isApplied && !fallbackApplied);
+                        const isDisabled = !slug || !targetInsightsHero || isBlockedByCap;
                         return `
                           <button
                             type="button"
                             class="insights-apply-habit-btn px-3 py-1.5 min-h-[44px] rounded-full text-xs font-bold border transition-all flex items-center gap-1.5 ${
                               isApplied
                                 ? 'bg-primary/20 border-primary text-primary'
-                                : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10'
+                                : isBlockedByCap
+                                  ? 'bg-surface-container-high border-surface-container-highest text-on-surface-variant opacity-60 cursor-not-allowed'
+                                  : 'bg-surface-container border-tertiary/40 text-tertiary hover:bg-tertiary/10 cursor-pointer'
                             }"
                             data-habit-slug="${escapeHtml(slug || '')}"
                             data-hero-id="${escapeHtml(targetInsightsHero?.id || '')}"
-                            ${!slug || !targetInsightsHero ? 'disabled' : ''}
+                            ${isDisabled ? 'disabled aria-disabled="true"' : ''}
                           >
                             <span>${escapeHtml(String(area))}</span>
-                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : '+ Apply')}</span>
+                            <span>${isApplied ? '✓ Applied' : (fallbackApplied ? '+ Pin to Child' : (isBlockedByCap ? 'Limit reached' : '+ Apply'))}</span>
                           </button>
                         `;
                       }).join('')}
                     </div>
+                    ${inlineLimitNotice ? `
+                      <div id="insights-focus-habit-limit-notice" class="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3 py-2 flex items-start gap-2 text-xs font-semibold text-amber-200" role="status" aria-live="polite">
+                        ${renderIcon('warning', { className: 'text-sm text-amber-300 shrink-0 mt-0.5' })}
+                        <span>${escapeHtml(inlineLimitNotice)}</span>
+                      </div>
+                    ` : ''}
                   </div>
                 `;
               })() : ''}
@@ -2295,7 +2731,14 @@ export function renderParentPortalView() {
                   </div>
 
                   <!-- Per-Child Learning Difficulty, Auto-Adaptive Mode & Easy Font -->
-                  ${renderKidLearningControls(h)}
+                  ${(() => {
+                    const { mod, html } = ensureTabModuleOrPlaceholder('settings', {
+                      label: 'Learning Controls',
+                      compact: true,
+                      catalogs: ['adaptiveMastery']
+                    });
+                    return mod ? mod.renderKidLearningControls(h) : html;
+                  })()}
 
                   <!-- Bottom: Actions -->
                   <div class="pt-2 border-t border-surface-container-highest flex items-center justify-between gap-2">
@@ -2343,6 +2786,51 @@ export function renderParentPortalView() {
                 <span>Device Link</span>
               </button>
             </div>
+
+            ${(() => {
+              const linkService = store.persistentLinkService || persistentLink;
+              const linkSyncState = typeof linkService?.getLinkSyncState === 'function'
+                ? linkService.getLinkSyncState()
+                : null;
+              const status = isRetryingAdminCloudLink ? 'pending' : linkSyncState?.status;
+              if (status !== 'pending' && status !== 'failed') return '';
+              const isFailed = status === 'failed';
+              return `
+                <div class="px-4 pb-3">
+                  <div
+                    id="admin-cloud-link-status"
+                    role="${isFailed ? 'alert' : 'status'}"
+                    data-cloud-link-status="${escapeHtml(status)}"
+                    class="rounded-2xl border px-4 py-3 text-xs font-bold flex flex-wrap items-center justify-between gap-2.5 ${
+                      isFailed
+                        ? 'border-rose-500/45 bg-rose-500/15 text-rose-200'
+                        : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+                    }"
+                  >
+                    <div class="flex items-start gap-2 min-w-0 flex-1">
+                      ${isFailed
+                        ? renderIcon('warning', { className: 'text-base text-rose-300 shrink-0 mt-0.5' })
+                        : renderIcon('sync', { className: 'text-base text-amber-300 shrink-0 mt-0.5 animate-spin' })
+                      }
+                      <span class="leading-snug">
+                        ${isFailed
+                          ? escapeHtml(linkSyncState?.error || 'Cloud account linking could not complete. Your household is saved on this device.')
+                          : 'Household saved on this device. Cloud linking is continuing in the background.'
+                        }
+                      </span>
+                    </div>
+                    <button
+                      id="admin-retry-cloud-link-btn"
+                      type="button"
+                      ${isRetryingAdminCloudLink ? 'disabled' : ''}
+                      class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-3 py-1.5 rounded-xl border border-current/40 hover:bg-white/10 active:scale-95 font-headline text-xs font-black transition-all cursor-pointer ${isRetryingAdminCloudLink ? 'opacity-60 pointer-events-none' : ''}"
+                    >
+                      ${isRetryingAdminCloudLink ? 'Retrying...' : 'Retry Link'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            })()}
 
             ${
               isHouseholdDevicesExpanded
@@ -2458,7 +2946,7 @@ export function renderParentPortalView() {
                         : renderIcon('check_circle', { className: 'text-emerald-400 text-lg shrink-0', filled: true })}
                       ${lastAuthorizedParent.autoDiscoveryEnabled === false
                         ? `<span>Co-parent saved locally: share your Household Sync Code with <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> so they can connect manually.</span>`
-                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google to join automatically.</span>`}
+                        : `<span>Co-parent authorized: <strong class="font-bold text-white">${escapeHtml(lastAuthorizedParent.email)}</strong> can sign in with Google or sign up with Email &amp; Password (after verifying their email) to join automatically.</span>`}
                     </div>
                     <button id="coparent-banner-copy-code-btn" type="button" data-sync-code="${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}" class="shrink-0 bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface rounded-full px-3.5 py-1.5 text-[11px] font-mono font-bold transition-colors active:scale-95">
                       Copy Code: ${escapeHtml(state.household.syncCode || lastAuthorizedParent.syncCode || '')}
@@ -2890,17 +3378,20 @@ export function renderParentPortalView() {
           })()}
 
           <!-- Dental Routine Settings (Toothbrush Battle, Auto-Timers & Floss/Mouthwash Reminders) -->
-          ${renderDentalRoutinesSection({ heroes, settings })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Dental Routines', compact: true });
+            return mod ? mod.renderDentalRoutinesSection({ heroes, settings }) : html;
+          })()}
         </section>
       `
           : ''
       }
 
-      <!-- DOMAIN 3: Rewards & Shop (Merged Real-Life Rewards + Shop Pricing Editor + 3D Studio Launch Card) -->
+      <!-- DOMAIN 3a: Real-Life Rewards Sub-Tab (Reward Studio Launch Card + Add Privilege Form + Unified Live Rewards List with Inline Auto-Save) -->
       ${
-        activeAdminDomain === 'rewards' && activeAdminTab !== 'studio'
+        activeAdminTab === 'rewards'
           ? `
-        <section class="flex flex-col gap-6 animate-fade-in">
+        <section id="admin-reallife-rewards-section" class="flex flex-col gap-6 animate-fade-in">
           <!-- Prominent Open 3D Studio Launch Card -->
           <div id="rewards-studio-launch-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container/70 card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
             <div class="flex items-center gap-4">
@@ -2918,13 +3409,17 @@ export function renderParentPortalView() {
             </button>
           </div>
 
-          <div class="flex justify-between items-center">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
                 ${renderIcon('card_giftcard', { className: 'text-tertiary' })}
                 Real-Life Reward Privileges
               </h2>
-              <p class="text-xs text-on-surface-variant">Create tangible real-world privileges that require Points (⭐) and your sign-off to redeem.</p>
+              <p class="text-xs text-on-surface-variant">Create tangible real-world privileges and adjust Gold Points (⭐) costs inline. Price changes save automatically.</p>
+            </div>
+            <div class="inline-flex items-center gap-1.5 text-primary text-xs font-bold bg-primary/10 px-3 py-1.5 rounded-full self-start sm:self-auto">
+              ${renderIcon('check_circle', { filled: true, className: 'text-base' })}
+              <span>Auto-save enabled</span>
             </div>
           </div>
 
@@ -2940,21 +3435,21 @@ export function renderParentPortalView() {
                 id: 'new-reward-title',
                 label: 'Reward Title',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-reward-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
+                controlHtml: `<input id="new-reward-title" type="text" placeholder="e.g. 1 Hour Trampoline Park" class="w-full min-h-[44px] bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary aria-[invalid=true]:border-error focus:aria-[invalid=true]:border-error" /><p id="new-reward-title-error" class="hidden mt-1.5 text-xs font-bold text-error" role="status" aria-live="polite"></p>`
               })}
 
               ${renderFormField({
                 id: 'new-reward-cost',
                 label: 'Gold Points Cost (⭐)',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<input id="new-reward-cost" type="number" placeholder="60" value="60" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-cost" type="number" min="1" placeholder="60" value="60" class="w-full min-h-[44px] bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-tertiary focus:border-tertiary" />`
               })}
 
               ${renderFormField({
                 id: 'new-reward-category',
                 label: 'Category',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-reward-category" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
+                controlHtml: `<select id="new-reward-category" class="w-full min-h-[44px] bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
                   <option value="Experience">Experience</option>
                   <option value="Outing">Outing</option>
                   <option value="Treat">Treat / Food</option>
@@ -2967,14 +3462,14 @@ export function renderParentPortalView() {
                 label: 'Description & Terms',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
                 wrapperClass: 'sm:col-span-2',
-                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
+                controlHtml: `<input id="new-reward-desc" type="text" placeholder="e.g. Visit the local trampoline park on Saturday afternoon." class="w-full min-h-[44px] bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary" />`
               })}
 
               ${renderFormField({
                 id: 'new-reward-icon',
                 label: '3D Graphic Motif',
                 labelClass: 'text-[10px] uppercase font-black text-on-surface-variant',
-                controlHtml: `<select id="new-reward-icon" class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
+                controlHtml: `<select id="new-reward-icon" class="w-full min-h-[44px] bg-surface-container-high border border-surface-container-highest rounded-xl p-3 text-xs font-bold text-inverse-surface focus:border-tertiary">
                   <option value="park">🌳 Park / Adventure</option>
                   <option value="icecream">🍦 Ice Cream / Treat</option>
                   <option value="tv">🎮 Screen Time / Gaming</option>
@@ -2998,7 +3493,7 @@ export function renderParentPortalView() {
                 <div class="flex flex-wrap items-center gap-2.5">
                   <span class="text-[11px] uppercase font-black text-on-surface-variant tracking-wide">Available For:</span>
                   <div id="new-reward-hero-chips" role="group" aria-label="Available for kids" class="flex flex-wrap items-center gap-2">
-                    <button type="button" data-new-reward-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
+                    <button type="button" data-new-reward-hero-id="all" aria-pressed="${formAllKids ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[44px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${formAllKids ? activeChipClass : inactiveChipClass}">
                       ${formAllKids ? renderIcon('check', { className: 'text-base' }) : ''}
                       <span>All Kids</span>
                     </button>
@@ -3006,7 +3501,7 @@ export function renderParentPortalView() {
                       const isSelected = !formAllKids && activeFormHeroIds.includes(h.id);
                       const label = formatTaskHeroLabel(h);
                       return `
-                      <button type="button" data-new-reward-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[40px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
+                      <button type="button" data-new-reward-hero-id="${escapeHtml(h.id)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="new-reward-hero-chip min-h-[44px] px-3.5 py-2 rounded-full text-xs font-headline font-black inline-flex items-center gap-1.5 transition-colors cursor-pointer ${isSelected ? activeChipClass : inactiveChipClass}">
                         ${isSelected ? renderIcon('check', { className: 'text-base' }) : ''}
                         <span>${escapeHtml(label)}</span>
                       </button>`;
@@ -3021,7 +3516,7 @@ export function renderParentPortalView() {
             })()}
           </div>
 
-          <!-- Existing Real-Life Rewards List -->
+          <!-- Unified Live Real-Life Rewards List (with inline Gold Points auto-save & delete confirmation) -->
           ${(() => {
             const validHeroIds = heroes.map((h) => h.id).filter(Boolean);
             const validHeroIdSet = new Set(validHeroIds);
@@ -3045,19 +3540,19 @@ export function renderParentPortalView() {
               <h3 class="font-headline text-sm font-black text-inverse-surface">Live Real-Life Rewards in Shop (${countLabel})</h3>
 
               <div id="admin-reward-filter-bar" role="group" aria-label="Filter live rewards by child" class="inline-flex flex-wrap items-center gap-1.5 bg-surface-container-low p-1 rounded-full border border-surface-container-highest self-start sm:self-auto">
-                <button type="button" data-reward-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
+                <button type="button" data-reward-filter-hero="all" aria-pressed="${effectiveFilterHeroId === 'all' ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[44px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${effectiveFilterHeroId === 'all' ? activePillClass : inactivePillClass}">
                   All Kids
                 </button>
                 ${heroes.map((h) => {
                   const isActiveFilter = effectiveFilterHeroId === h.id;
                   return `
-                  <button type="button" data-reward-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[40px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
+                  <button type="button" data-reward-filter-hero="${escapeHtml(h.id)}" aria-pressed="${isActiveFilter ? 'true' : 'false'}" class="admin-reward-filter-pill min-h-[44px] px-4 py-1.5 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${isActiveFilter ? activePillClass : inactivePillClass}">
                     ${escapeHtml(formatTaskHeroLabel(h))}
                   </button>`;
                 }).join('')}
               </div>
             </div>
-            
+
             ${
               visibleRealLifeRewards.length === 0
                 ? `
@@ -3071,23 +3566,36 @@ export function renderParentPortalView() {
                 .map((r) => {
                   const assignedIds = Array.isArray(r.heroIds) ? r.heroIds.filter((id) => validHeroIdSet.has(id)) : [];
                   const isAllKids = assignedIds.length === 0 || (validHeroIds.length > 0 && assignedIds.length >= validHeroIds.length);
+                  const status = pricingCardStatus.get(getPricingFeedbackKey('reallife', r.id));
+                  const feedbackId = getPricingFeedbackId('reallife', r.id);
+                  const hasError = status?.state === 'error';
 
                   return `
-                  <div class="admin-reward-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 card-shadow" data-reward-card-id="${escapeHtml(r.id)}">
+                  <article class="admin-reward-card bg-surface-container rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3.5 card-shadow" data-reward-card-id="${escapeHtml(r.id)}">
                     <div class="flex flex-wrap items-start justify-between gap-3">
                       <div class="flex items-start gap-3.5 min-w-0 flex-1">
                         <div class="w-12 h-12 rounded-xl bg-surface-container-high text-tertiary flex items-center justify-center text-2xl overflow-hidden p-1 border border-surface-container-highest shrink-0">
                           ${r.image ? renderAccessibleImage({ src: r.image, decorative: true, className: 'w-full h-full object-contain' }) : renderIcon(r.icon)}
                         </div>
                         <div class="flex flex-col min-w-0">
-                          <span class="text-xs font-black text-inverse-surface">${escapeHtml(r.title)}</span>
-                          <span class="text-xs font-black text-tertiary mt-0.5">${escapeHtml(r.costPoints)} Gold Points ⭐</span>
-                          ${r.desc ? `<span class="text-[11px] text-on-surface-variant font-semibold mt-1">${escapeHtml(r.desc)}</span>` : ''}
+                          <span class="text-sm font-black text-inverse-surface">${escapeHtml(r.title)}</span>
+                          ${r.desc ? `<span class="text-xs text-on-surface-variant font-medium mt-0.5">${escapeHtml(r.desc)}</span>` : ''}
                         </div>
                       </div>
 
                       <div class="flex flex-wrap items-center justify-end gap-1.5 shrink-0 max-w-full">
-                        ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                        ${renderIconButton({ icon: 'delete', label: `Delete reward: ${r.title || r.id}`, className: 'admin-delete-reward-btn min-h-[44px] min-w-[44px] text-on-surface-variant hover:text-error p-2 rounded-xl border border-transparent hover:border-error/30 transition-colors shrink-0 inline-flex items-center justify-center', attrs: { 'data-delete-reward-id': r.id }, iconClass: 'text-lg' })}
+                      </div>
+                    </div>
+
+                    <div class="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-surface-container-highest/60">
+                      <label for="pricing-reallife-${escapeHtml(r.id)}" class="text-xs font-bold text-on-surface-variant flex items-center gap-1.5">
+                        ${renderIcon('star', { filled: true, className: 'text-tertiary text-base' })}
+                        <span>Gold Points Cost</span>
+                      </label>
+                      <div class="flex items-center gap-1.5">
+                        <input id="pricing-reallife-${escapeHtml(r.id)}" type="number" min="1" data-pricing-reallife-id="${escapeHtml(r.id)}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${escapeHtml(r.costPoints)}"${hasError ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-reallife-input w-24 min-h-[44px] bg-surface-container-lowest border ${hasError ? 'border-error' : 'border-tertiary/40'} rounded-xl px-3 py-2 text-sm font-black text-tertiary text-center focus:border-primary" />
+                        <span class="text-xs text-tertiary font-bold" aria-hidden="true">⭐</span>
                       </div>
                     </div>
 
@@ -3108,7 +3616,9 @@ export function renderParentPortalView() {
                         }).join('')}
                       </div>
                     </div>
-                  </div>
+
+                    ${renderPricingStatusFooter('reallife', r.id)}
+                  </article>
                 `;
                 })
                 .join('')}
@@ -3122,161 +3632,70 @@ export function renderParentPortalView() {
           : ''
       }
 
-      <!-- Shop Pricing & Cost Editor (merged inside Rewards & Shop domain) -->
+      <!-- DOMAIN 3b: Digital Shop & Themes Sub-Tab (Filtered Catalog + Per-Item Auto-Save) -->
       ${
-        activeAdminDomain === 'rewards' && activeAdminTab !== 'studio'
-          ? `
-        <section class="flex flex-col gap-6 animate-fade-in pt-4 border-t-2 border-surface-container-highest">
-          <div class="flex justify-between items-center">
+        activeAdminTab === 'pricing'
+          ? (() => {
+              const profileThemes = state.profileThemes || [];
+              const { pills, orderedGearCategories, effectiveCategory } = buildPricingCategoryMeta(digitalGear, profileThemes);
+              const query = String(pricingSearchQuery || '');
+              return `
+        <section id="admin-digital-shop-section" class="bg-surface-container rounded-3xl border border-surface-container-highest p-5 sm:p-6 card-shadow flex flex-col gap-5 animate-fade-in">
+          <!-- Panel Header -->
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
             <div>
-              <h2 class="font-headline text-lg font-black text-inverse-surface flex items-center gap-2">
-                ${renderIcon('payments', { className: 'text-secondary' })}
-                Shop Pricing & Cost Editor
+              <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface flex items-center gap-2">
+                ${renderIcon('storefront', { className: 'text-secondary' })}
+                <span>Digital Shop &amp; Themes</span>
               </h2>
-              <p class="text-xs text-on-surface-variant">Adjust prices for every Real-Life reward (Points ⭐) and Digital Goodie (${COINS} 🪙).</p>
+              <p class="text-xs sm:text-sm text-on-surface-variant mt-1">Changes save automatically as you edit.</p>
             </div>
-            
-            <button id="admin-save-pricing-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-6 py-3 rounded-xl chunky-btn border-primary-container shadow-md active:scale-95 hover:brightness-110">
-              💾 Save All Pricing
+            <div class="inline-flex items-center gap-2 text-primary text-xs font-bold bg-primary/10 px-3.5 py-2 rounded-full self-start sm:self-auto">
+              ${renderIcon('check_circle', { filled: true, className: 'text-base' })}
+              <span>Auto-save enabled</span>
+            </div>
+          </div>
+
+          <!-- Full-Width Search Bar -->
+          <div class="relative">
+            <span class="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-on-surface-variant flex items-center" aria-hidden="true">
+              ${renderIcon('search', { className: 'text-lg' })}
+            </span>
+            <input id="pricing-catalog-search" type="search" aria-label="Search digital gear items and profile themes" value="${escapeHtml(query)}" placeholder="Search ${digitalGear.length} gear items and ${profileThemes.length} themes..." class="w-full min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl pl-11 pr-12 py-3 text-sm font-medium text-inverse-surface placeholder:text-on-surface-variant/70 focus:border-tertiary" />
+            <button id="pricing-catalog-search-clear" type="button" aria-label="Clear catalog search" class="${query.trim() ? 'flex' : 'hidden'} absolute right-1 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-on-surface-variant hover:text-inverse-surface">
+              ${renderIcon('close', { className: 'text-base' })}
             </button>
           </div>
 
-          <!-- Section 1: Real-Life Rewards Pricing (Points ⭐) -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-tertiary-container/60 card-shadow flex flex-col gap-4">
-            <h3 class="font-headline text-sm font-black text-tertiary flex items-center gap-2">
-              ${renderIcon('star')}
-              Real-Life Privileges Pricing (Cost in Gold Points ⭐)
-            </h3>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${realLifeRewards
-                .map(
-                  (r) => `
-                <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-2 truncate">
-                    <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(r.title)}</span>
-                  </div>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-reallife-id="${escapeHtml(r.id)}" aria-label="${escapeHtml(r.title)} price in Gold Points" value="${escapeHtml(r.costPoints)}" class="w-16 bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center" />
-                    <span class="text-xs text-tertiary font-bold">⭐</span>
-                  </div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
+          <!-- Category Filter Pills -->
+          <div id="pricing-category-filters" role="group" aria-label="Filter digital shop catalog by category" class="flex flex-wrap items-center gap-2">
+            ${pills
+              .map((pill) => {
+                const isActive = effectiveCategory === pill.id;
+                return `
+              <button type="button" data-pricing-category="${escapeHtml(pill.id)}" aria-pressed="${isActive ? 'true' : 'false'}" class="pricing-category-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-headline font-black transition-colors cursor-pointer ${
+                isActive
+                  ? 'bg-secondary text-on-secondary shadow-xs'
+                  : 'bg-surface-container-low border border-surface-container-highest text-on-surface-variant hover:bg-surface-container-high hover:text-inverse-surface'
+              }">
+                ${escapeHtml(pill.label)} (${pill.count})
+              </button>`;
+              })
+              .join('')}
           </div>
 
-          <!-- Section 2: Digital Goods Pricing & Stat Bonus Multipliers (Tokens 🪙) -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-secondary-container/60 card-shadow flex flex-col gap-4">
-            <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2">
-              <div>
-                <h3 class="font-headline text-sm font-black text-secondary flex items-center gap-2">
-                  ${renderIcon('monetization_on')}
-                  Digital Goodies & Gear (Pricing & Stat Bonus Multipliers)
-                </h3>
-                <p class="text-[11px] text-on-surface-variant font-bold">Configure token prices and stat bonus percentages for each digital gear item.</p>
-              </div>
-            </div>
-
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3.5">
-              ${digitalGear
-                .map(
-                  (g) => {
-                    const bonusPercent = g.statBonusPercent !== undefined ? g.statBonusPercent : 15;
-                    const bonusType = g.statBonusType || 'coin_boost';
-
-                    return `
-                <div class="bg-surface-container-high rounded-2xl p-4 border border-surface-container-highest flex flex-col justify-between gap-3 shadow-xs">
-                  <div class="flex items-start justify-between gap-2">
-                    <div class="flex flex-col truncate">
-                      <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(g.title)}</span>
-                      <span class="text-[10px] text-on-surface-variant line-clamp-1">${escapeHtml(g.desc)}</span>
-                    </div>
-                    <span class="text-[9px] font-black uppercase text-secondary bg-secondary/15 px-2 py-0.5 rounded-md shrink-0">${escapeHtml(g.category || 'Gear')}</span>
-                  </div>
-
-                  <!-- Price & Stat Bonus Settings -->
-                  <div class="grid grid-cols-2 gap-2 pt-2 border-t border-surface-container-highest/60">
-                    <!-- Price Input -->
-                    ${renderFormField({
-                      id: `pricing-digital-${g.id}`,
-                      label: `Price (🪙 ${COINS})`,
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
-                      wrapperClass: 'flex flex-col gap-1',
-                      controlHtml: `<div class="flex items-center gap-1">
-                        <input id="pricing-digital-${escapeHtml(g.id)}" type="number" data-pricing-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(g.costCoins)}" min="1" max="5000" class="w-full bg-surface-container-lowest border border-secondary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center focus:border-secondary" />
-                        <span class="text-xs text-secondary font-bold">🪙</span>
-                      </div>`
-                    })}
-
-                    <!-- Stat Bonus Percentage Input -->
-                    ${renderFormField({
-                      id: `statbonus-digital-${g.id}`,
-                      label: 'Stat Bonus (%)',
-                      labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
-                      wrapperClass: 'flex flex-col gap-1',
-                      controlHtml: `<div class="flex items-center gap-1">
-                        <input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(bonusPercent)}" min="0" max="200" step="5" class="w-full bg-surface-container-lowest border border-tertiary/40 rounded-lg p-1.5 text-xs font-black text-tertiary text-center focus:border-tertiary" />
-                        <span class="text-xs text-tertiary font-bold">%</span>
-                      </div>`
-                    })}
-                  </div>
-
-                  <!-- Stat Boost Type Selector -->
-                  ${renderFormField({
-                    id: `statbonus-type-${g.id}`,
-                    label: 'Bonus Benefit',
-                    labelClass: 'text-[9px] font-black uppercase text-on-surface-variant',
-                    wrapperClass: 'flex flex-col gap-1',
-                    controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}" class="w-full bg-surface-container-lowest border border-surface-container-highest rounded-lg p-1.5 text-[10px] font-bold text-inverse-surface">
-                      <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Token Drops</option>
-                      <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
-                      <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense & Armor</option>
-                      <option value="damage_boost" ${bonusType === 'damage_boost' ? 'selected' : ''}>⚔️ AR Toothbrush Damage</option>
-                      <option value="speed_boost" ${bonusType === 'speed_boost' ? 'selected' : ''}>⚡ Quest Speed Haste</option>
-                      <option value="joy_boost" ${bonusType === 'joy_boost' ? 'selected' : ''}>❤️ Happiness & Joy</option>
-                      <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
-                      <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
-                    </select>`
-                  })}
-
-                </div>
-              `;
-                  }
-                )
-                .join('')}
-            </div>
+          <!-- Filtered Catalog Results -->
+          <div id="pricing-catalog-results">
+            ${renderDigitalShopCatalogResults({
+              digitalGear,
+              profileThemes,
+              orderedGearCategories,
+              effectiveCategory,
+              query
+            })}
           </div>
-
-          <!-- Section 3: Profile Themes Pricing (Tokens 🪙) -->
-          <div class="bg-surface-container rounded-3xl p-5 border-2 border-primary/40 card-shadow flex flex-col gap-4">
-            <h3 class="font-headline text-sm font-black text-primary flex items-center gap-2">
-              ${renderIcon('palette')}
-              Kids Profile Themes Pricing (Cost in ${HABIT_COINS} 🪙)
-            </h3>
-
-            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              ${(state.profileThemes || [])
-                .map(
-                  (t) => `
-                <div class="bg-surface-container-high rounded-xl p-3 border border-surface-container-highest flex items-center justify-between gap-3">
-                  <div class="flex items-center gap-2 truncate">
-                    ${renderIcon(t.badgeIcon, { className: 'text-sm', style: `color: ${safeHexColor(t.primaryColor, '#06b6d4')}` })}
-                    <span class="text-xs font-bold text-inverse-surface truncate">${escapeHtml(t.name)}</span>
-                  </div>
-                  <div class="flex items-center gap-1 shrink-0">
-                    <input type="number" data-pricing-theme-id="${escapeHtml(t.id)}" aria-label="${escapeHtml(t.name)} price in ${HABIT_COINS}" value="${escapeHtml(t.costCoins)}" class="w-20 bg-surface-container-lowest border border-primary/40 rounded-lg p-1.5 text-xs font-black text-secondary text-center" />
-                    <span class="text-xs text-secondary font-bold">🪙</span>
-                  </div>
-                </div>
-              `
-                )
-                .join('')}
-            </div>
-          </div>
-        </section>
-      `
+        </section>`;
+            })()
           : ''
       }
 
@@ -3333,7 +3752,10 @@ export function renderParentPortalView() {
           </div>
 
           <!-- Apache ECharts Data Visualizations (Side-by-Side on Desktop) -->
-          ${renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe, { showFilterBar: false })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('analyticsCharts', { label: 'Progress Charts' });
+            return mod ? mod.renderAnalyticsChartsSection(selectedAnalyticsKidId, selectedAnalyticsTimeframe, { showFilterBar: false }) : html;
+          })()}
 
           <!-- Compact Footer Links to Activity & Ledger and AI Coaching & Reports -->
           <div id="insights-progress-footer" class="bg-surface-container rounded-2xl px-5 py-3 border border-surface-container-highest flex flex-wrap items-center justify-between gap-3">
@@ -3359,7 +3781,13 @@ export function renderParentPortalView() {
           ? `
         <section id="insights-learning-standards-section" class="flex flex-col gap-6 animate-fade-in">
           ${renderInsightsFilterBar({ heroes, selectedKidId: selectedAnalyticsKidId, showTimeframe: false })}
-          ${renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId })}
+          ${(() => {
+            const { mod, html } = ensureTabModuleOrPlaceholder('settings', {
+              label: 'Learning Standards',
+              catalogs: ['adaptiveMastery']
+            });
+            return mod ? mod.renderCommonCoreMasterySection({ heroes, selectedKidId: selectedAnalyticsKidId }) : html;
+          })()}
         </section>
       `
           : ''
@@ -3469,22 +3897,34 @@ export function renderParentPortalView() {
       }
 
       <!-- TAB: Story Controls (reading level, tone, pronouns, avoid-topics, research, own ideas, safety log) -->
-      ${activeAdminTab === 'story' ? renderStoryControlsTab() : ''}
+      ${activeAdminTab === 'story' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('storyControls', { label: 'Story Controls' });
+        return mod ? mod.renderStoryControlsTab() : html;
+      })() : ''}
 
       <!-- TAB: Meal Planner (school breakfast/lunch + family meals, MealPlannerPanel.js) -->
-      ${activeAdminTab === 'meals' ? renderMealPlannerTab() : ''}
+      ${activeAdminTab === 'meals' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('mealPlanner', { label: 'Meal Planner' });
+        return mod ? mod.renderMealPlannerTab() : html;
+      })() : ''}
 
       <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
         activeAdminTab === 'rex'
-          ? renderRexSection({ heroes, settings, editingCompanionPhraseId })
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Rex Companion' });
+              return mod ? mod.renderRexSection({ heroes, settings, editingCompanionPhraseId }) : html;
+            })()
           : ''
       }
 
       <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
       ${
         activeAdminTab === 'security'
-          ? renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback })
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Security & Access' });
+              return mod ? mod.renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback }) : html;
+            })()
           : ''
       }
 
@@ -3541,7 +3981,7 @@ function renderAddParentModal() {
     const codeText = escapeHtml(addParentSuccess.syncCode || syncCode);
     const autoDiscoveryEnabled = addParentSuccess.autoDiscoveryEnabled === true;
     const signInInstructions = autoDiscoveryEnabled
-      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" using ${addParentSuccess.email} to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
+      ? `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app and tap "Continue with Google" or sign up with Email & Password using ${addParentSuccess.email} (and verify your email) to join automatically. Fallback Household Sync Code: ${addParentSuccess.syncCode || syncCode}`
       : `You've been added as a Parent Admin for ${householdName} on Little Hero Adventures! Open the app, choose "Join Existing Household", and enter this Household Sync Code: ${addParentSuccess.syncCode || syncCode}`;
     return `
       <div id="add-parent-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-[#09141e]/85 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in select-none">
@@ -3558,7 +3998,7 @@ function renderAddParentModal() {
 
           ${autoDiscoveryEnabled ? `
             <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-2xl p-4 text-xs text-emerald-100 leading-relaxed">
-              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
+              <strong class="text-white">${invitedEmail}</strong> can now tap <strong class="text-white">Continue with Google</strong> or sign up with <strong class="text-white">Email &amp; Password</strong> (then verify their email) on their device to join <strong class="text-white">${escapeHtml(householdName)}</strong> automatically as a Parent Administrator.
             </div>
           ` : `
             <div id="add-parent-offline-handoff-notice" class="bg-secondary/10 border border-secondary/40 rounded-2xl p-4 text-xs text-secondary-fixed leading-relaxed">
@@ -3766,18 +4206,26 @@ function renderAddKidModal() {
 
           <!-- Shared Hero Personalization Panel (Tier, Reading Level, Focus Habits, Interests) -->
           <div class="p-4 rounded-2xl bg-surface-container-low/60 border border-outline-variant/60">
-            ${renderHeroPersonalizationPanel({
-              idPrefix: 'add-kid',
-              gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
-              readingLevel: addKidPersonalizationDraft.readingLevel,
-              readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
-              focusHabits: addKidPersonalizationDraft.focusHabits,
-              interests: addKidPersonalizationDraft.interests,
-              showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
-              customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
-              showStarterQuestsPreview: false,
-              layout: 'stacked'
-            })}
+            ${(() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('heroPersonalization', {
+                label: 'Hero Personalization',
+                compact: true
+              });
+              return mod
+                ? mod.renderHeroPersonalizationPanel({
+                    idPrefix: 'add-kid',
+                    gameDifficulty: addKidPersonalizationDraft.gameDifficulty,
+                    readingLevel: addKidPersonalizationDraft.readingLevel,
+                    readingLevelCustomized: addKidPersonalizationDraft.readingLevelCustomized,
+                    focusHabits: addKidPersonalizationDraft.focusHabits,
+                    interests: addKidPersonalizationDraft.interests,
+                    showCustomInterestInput: addKidPersonalizationDraft.showCustomInterestInput,
+                    customInterestDraft: addKidPersonalizationDraft.customInterestDraft,
+                    showStarterQuestsPreview: false,
+                    layout: 'stacked'
+                  })
+                : html;
+            })()}
           </div>
 
           <div class="grid grid-cols-2 gap-3">
@@ -4282,8 +4730,9 @@ export function attachParentPortalListeners() {
       testBioBtn.disabled = true;
       passkeyActionFeedback = null;
       try {
+        const passkeyMod = await loadTabModule('passkeyClient', { notify: false });
         const label = getDeviceFriendlyName();
-        const res = await registerPasskey(label, { code: currentHouseholdCode || undefined });
+        const res = await passkeyMod.registerPasskey(label, { code: currentHouseholdCode || undefined });
         if (res && res.registered) {
           Sound.fanfare();
           store.updateParentSettings({ biometricsEnabled: true });
@@ -4304,7 +4753,8 @@ export function attachParentPortalListeners() {
         store.notify();
       } finally {
         const btnAfter = document.getElementById('test-biometric-btn');
-        if (btnAfter && !walletService.isLegacyLedger() && isPasskeySupported()) {
+        const passkeyMod = getLoadedTabModuleIfPresent('passkeyClient');
+        if (btnAfter && !walletService.isLegacyLedger() && (!passkeyMod || passkeyMod.isPasskeySupported())) {
           btnAfter.disabled = false;
         }
       }
@@ -4320,20 +4770,22 @@ export function attachParentPortalListeners() {
       btn.textContent = 'Removing…';
       passkeyActionFeedback = null;
       try {
-        await removePasskey(credentialId, { code: currentHouseholdCode || undefined });
+        const passkeyMod = await loadTabModule('passkeyClient', { notify: false });
+        await passkeyMod.removePasskey(credentialId, { code: currentHouseholdCode || undefined });
         Sound.fanfare();
         enrolledPasskeys = enrolledPasskeys.filter((pk) => pk.id !== credentialId);
         // Fingerprint unlock is a household setting: only switch it off when no parent has a
         // passkey left for this site (the list above only holds this parent's own).
         let householdLeftForRp = 0;
+        const currentRpId = passkeyMod.getCurrentRpId();
         try {
-          ({ householdPasskeyCount: householdLeftForRp } = await fetchPasskeys({
-            rpId: getCurrentRpId(),
+          ({ householdPasskeyCount: householdLeftForRp } = await passkeyMod.fetchPasskeys({
+            rpId: currentRpId,
             code: currentHouseholdCode || undefined
           }));
         } catch {
           householdLeftForRp = enrolledPasskeys.filter(
-            (pk) => String(pk.rpId || '').toLowerCase() === getCurrentRpId()
+            (pk) => String(pk.rpId || '').toLowerCase() === currentRpId
           ).length;
         }
         if (householdLeftForRp === 0) {
@@ -4395,16 +4847,30 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       // Listening to a voice doesn't pick it: only tapping the voice card saves.
       const persona = getRexVoicePersona(btn.getAttribute('data-rex-voice-preview'));
-      previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`).catch((err) => {
-        reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
-      });
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.previewRexPersona(persona, `Rawr! Hi, I'm Rex! This is my ${persona.label} voice!`))
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'previewRexPersona' });
+        });
+    });
+  });
+
+  document.querySelectorAll('.bedtime-narrator-kid-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const heroId = pill.getAttribute('data-bedtime-narrator-hero-id') || '';
+      if (!heroId) return;
+      const bedtimeNarratorMod = getLoadedTabModuleIfPresent('storyControls') || getLoadedTabModule('settings');
+      bedtimeNarratorMod?.setSelectedBedtimeNarratorHeroId?.(heroId);
+      Sound.click();
+      store.notify();
     });
   });
 
   document.querySelectorAll('.bedtime-voice-select-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const petId = btn.getAttribute('data-bedtime-voice-pet-id') || '';
-      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || store.getState().selectedHero?.id || null;
+      const bedtimeNarratorMod = getLoadedTabModuleIfPresent('storyControls') || getLoadedTabModuleIfPresent('settings');
+      const heroId = btn.getAttribute('data-bedtime-voice-hero-id') || bedtimeNarratorMod?.getSelectedBedtimeNarratorHeroId?.() || store.getState().selectedHero?.id || null;
       Sound.click();
       store.setBedtimeNarratorPetId(petId || null, heroId);
     });
@@ -4440,7 +4906,8 @@ export function attachParentPortalListeners() {
       if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
     };
     // Report what actually happened instead of a fixed "done" timer.
-    prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex')
+    loadTabModule('voiceService', { notify: false })
+      .then((voiceMod) => voiceMod.prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex'))
       .then((count) => {
         if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
         else show('error', 'Nothing to cache');
@@ -4461,7 +4928,11 @@ export function attachParentPortalListeners() {
       Sound.pop?.();
       const kidName = store.getSelectedHero?.()?.name || 'Little Hero';
       const activePetId = store.getActivePet?.()?.id || 'rex';
-      speakCompanion(rawText.replace(/\{name\}/gi, kidName), activePetId);
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.speakCompanion(rawText.replace(/\{name\}/gi, kidName), activePetId))
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'previewCompanionPhrase' });
+        });
     });
   });
 
@@ -4534,7 +5005,8 @@ export function attachParentPortalListeners() {
       };
       // In case the device never reports the end of speech.
       const fallback = setTimeout(openLive, 8000);
-      speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive)
+      loadTabModule('voiceService', { notify: false })
+        .then((voiceMod) => voiceMod.speakCompanion(`Rex voice check with my ${persona.label} voice! Can you hear me?`, 'rex', openLive))
         .catch(openLive);
     });
   }
@@ -4633,15 +5105,17 @@ export function attachParentPortalListeners() {
     });
   }
 
-  if (activeAdminTab === 'story') bindStoryControlsTab();
+  bindTabModuleRetryButtons();
+
+  if (activeAdminTab === 'story') getLoadedTabModule('storyControls')?.bindStoryControlsTab();
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
-  if (activeAdminTab === 'meals') bindMealPlannerTab();
+  if (activeAdminTab === 'meals') getLoadedTabModule('mealPlanner')?.bindMealPlannerTab();
   if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
-    bindSettingsTab({ flashFeedback, savedLabel });
+    getLoadedTabModule('settings')?.bindSettingsTab({ flashFeedback, savedLabel });
   }
-  if (activeAdminTab === 'reports') bindWeeklyReportCard();
-  if (activeAdminTab === 'screentime') bindTabletInternetCard();
+  if (activeAdminTab === 'reports') getLoadedTabModule('weeklyReportCard')?.bindWeeklyReportCard();
+  if (activeAdminTab === 'screentime') getLoadedTabModule('tabletInternet')?.bindTabletInternetCard();
 
   // Safety & Screen Time -> Troubleshooting (single Clear Pending recovery button)
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
@@ -4774,7 +5248,7 @@ export function attachParentPortalListeners() {
         screenTimeLockMessage: lockoutMsgInput ? lockoutMsgInput.value : ''
       });
       // A new curfew is also the kid's tablet internet-off time (Pi-hole): push it to the Pi.
-      refreshTabletInternetCard();
+      getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
 
       Sound.fanfare();
       flashFeedback('screentime-save-feedback', `✓ Screen Time Policy ${savedLabel()}`);
@@ -4822,6 +5296,7 @@ export function attachParentPortalListeners() {
       const state = store.getState();
       const hero = selectedReportKidId === 'all' ? null : state.heroes.find(h => h.id === selectedReportKidId);
       const reportPetId = String(hero?.activePetId || '1');
+      const { aiDevelopmentalReportService } = await loadTabModule('developmentalReport', { notify: false });
       const report = await aiDevelopmentalReportService.getWeeklyReport({
         state,
         hero,
@@ -4884,7 +5359,10 @@ export function attachParentPortalListeners() {
       draft.hasExplicitFocusHabits = true;
       store.editHero(reportHero.id, { focusHabits: nextHabits });
       store.updateHeroProfile(reportHero.id, { focusHabits: nextHabits });
-      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
+      if (devReportMod?.aiDevelopmentalReportService) {
+        devReportMod.aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      }
       currentDevelopmentalReport = null;
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
@@ -5000,7 +5478,10 @@ export function attachParentPortalListeners() {
       };
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
-      aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
+      if (devReportMod?.aiDevelopmentalReportService) {
+        devReportMod.aiDevelopmentalReportService.clearCachedReports(reportHero.id);
+      }
       currentDevelopmentalReport = null;
       const syncRes = await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = syncRes?.status === 'success'
@@ -5021,12 +5502,21 @@ export function attachParentPortalListeners() {
       const st = getParentStorySheetState(hero.id);
       if (st.drawing) return;
       Sound.click();
-      const look = heroSheetLook(hero, storyPetFor(hero));
       st.drawing = true;
       st.failed = false;
       st.checkFailed = false;
       store.notify();
-      const image = await ensureCharacterSheet(look, { redraw: Boolean(getCharacterSheet(look)) });
+      let image = null;
+      try {
+        const [sheetMod, lookMod] = await Promise.all([
+          loadTabModule('characterSheet', { notify: false }),
+          loadTabModule('storySheetLook', { notify: false })
+        ]);
+        const look = lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero));
+        image = await sheetMod.ensureCharacterSheet(look, { redraw: Boolean(sheetMod.getCharacterSheet(look)) });
+      } catch (err) {
+        reportError(err, { service: 'ParentPortalView', op: 'drawStorySheet' });
+      }
       st.drawing = false;
       st.failed = !image;
       if (image) Sound.fanfare();
@@ -5046,7 +5536,16 @@ export function attachParentPortalListeners() {
       st.checking = true;
       st.checkFailed = false;
       store.notify();
-      const check = await checkCharacterSheet(heroSheetLook(hero, storyPetFor(hero)), { force: true });
+      let check = null;
+      try {
+        const [sheetMod, lookMod] = await Promise.all([
+          loadTabModule('characterSheet', { notify: false }),
+          loadTabModule('storySheetLook', { notify: false })
+        ]);
+        check = await sheetMod.checkCharacterSheet(lookMod.heroSheetLook(hero, lookMod.storyPetFor(hero)), { force: true });
+      } catch (err) {
+        reportError(err, { service: 'ParentPortalView', op: 'checkStorySheet' });
+      }
       st.checking = false;
       st.checkFailed = !check;
       store.notify();
@@ -5493,39 +5992,383 @@ export function attachParentPortalListeners() {
     });
   });
 
-  // PRICING TAB - Save All Pricing
-  const savePricingBtn = document.getElementById('admin-save-pricing-btn');
-  if (savePricingBtn) {
-    savePricingBtn.addEventListener('click', () => {
-      const realLifeMap = {};
-      document.querySelectorAll('[data-pricing-reallife-id]').forEach((input) => {
+  // REWARDS & DIGITAL SHOP - Per-item Auto-Save + Filtered Catalog
+  const updatePricingCardStatusDom = (kind, id, status, inputEl = null) => {
+    const key = getPricingFeedbackKey(kind, id);
+    if (status) pricingCardStatus.set(key, status);
+    else pricingCardStatus.delete(key);
+
+    const feedbackId = getPricingFeedbackId(kind, id);
+    const feedbackEl =
+      document.getElementById(feedbackId) ||
+      Array.from(document.querySelectorAll('.pricing-card-status'))
+        .find((el) => el.getAttribute('data-pricing-feedback-key') === key);
+
+    if (feedbackEl) {
+      const { colorClass, html } = getPricingStatusMarkup(status);
+      feedbackEl.className = `pricing-card-status flex items-center gap-1.5 pt-2.5 border-t border-surface-container-highest/60 text-xs font-bold ${colorClass}`;
+      feedbackEl.innerHTML = html;
+    }
+
+    if (inputEl) {
+      if (status?.state === 'error') {
+        inputEl.setAttribute('aria-invalid', 'true');
+        inputEl.setAttribute('aria-describedby', feedbackId);
+        inputEl.classList?.add?.('border-error');
+      } else {
+        inputEl.removeAttribute?.('aria-invalid');
+        if (inputEl.getAttribute?.('aria-describedby') === feedbackId) {
+          inputEl.removeAttribute?.('aria-describedby');
+        }
+        inputEl.classList?.remove?.('border-error');
+      }
+    }
+  };
+
+  const runPricingAutoSave = ({
+    kind,
+    id,
+    field = null,
+    inputEl,
+    prevValue,
+    rollbackState,
+    persist,
+    savingAnnouncement = 'Saving price...',
+    savedAnnouncement = 'Saved.',
+    fallbackError = 'Could not save right now. Restored the previous value.'
+  }) => {
+    if (isControlBusy(inputEl)) return;
+    setControlBusy(inputEl, true, { isInput: true });
+    updatePricingCardStatusDom(kind, id, { state: 'saving', field }, inputEl);
+    announceStatus(savingAnnouncement, { politeness: 'polite' });
+
+    const handleFailure = (message) => {
+      if (typeof rollbackState === 'function') {
+        rollbackState();
+      }
+      if (inputEl) {
+        inputEl.value = String(prevValue);
+      }
+      setControlBusy(inputEl, false, { isInput: true });
+      const msg = message || fallbackError;
+      updatePricingCardStatusDom(kind, id, { state: 'error', field, message: msg }, inputEl);
+      announceStatus(msg, { politeness: 'assertive' });
+    };
+
+    const handleSuccess = () => {
+      setControlBusy(inputEl, false, { isInput: true });
+      updatePricingCardStatusDom(kind, id, { state: 'saved', field }, inputEl);
+      announceStatus(savedAnnouncement, { politeness: 'polite' });
+    };
+
+    try {
+      const result = persist();
+      if (result && typeof result.then === 'function') {
+        result
+          .then((resolved) => {
+            if (resolved && (resolved.ok === false || resolved.success === false)) {
+              handleFailure(resolved.error);
+            } else {
+              handleSuccess();
+            }
+          })
+          .catch((err) => {
+            reportError(err, { service: 'ParentPortalView', op: `pricingAutoSave.${kind}` });
+            handleFailure(fallbackError);
+          });
+      } else if (result && result.ok === false) {
+        handleFailure(result.error);
+      } else {
+        handleSuccess();
+      }
+    } catch (err) {
+      reportError(err, { service: 'ParentPortalView', op: `pricingAutoSave.${kind}` });
+      handleFailure(fallbackError);
+    }
+  };
+
+  const bindPricingAutoSaveListeners = (root = document) => {
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+
+    root.querySelectorAll('[data-pricing-reallife-id]').forEach((input) => {
+      if (input._pricingBound) return;
+      input._pricingBound = true;
+      input.addEventListener('change', (e) => {
         const id = input.getAttribute('data-pricing-reallife-id');
-        realLifeMap[id] = input.value;
+        const currentState = store.getState();
+        const reward = (currentState.realLifeRewards || []).find((r) => r && r.id === id);
+        if (!reward) return;
+        const prevVal = reward.costPoints;
+        const raw = String(e.target.value ?? '').trim();
+        const parsed = Number(raw);
+        if (!raw || !Number.isInteger(parsed) || parsed < 1) {
+          input.value = String(prevVal);
+          const msg = 'Gold Points must be at least 1. Restored the previous value.';
+          updatePricingCardStatusDom('reallife', id, { state: 'error', message: msg }, input);
+          announceStatus(msg, { politeness: 'assertive' });
+          return;
+        }
+        input.value = String(parsed);
+        runPricingAutoSave({
+          kind: 'reallife',
+          id,
+          inputEl: input,
+          prevValue: prevVal,
+          rollbackState: () => {
+            const latest = (store.getState().realLifeRewards || []).find((r) => r && r.id === id);
+            if (latest) {
+              latest.costPoints = prevVal;
+              store.saveState(false, true);
+            }
+          },
+          persist: () => store.updateRealLifeRewardPrice(id, parsed),
+          savingAnnouncement: `Saving ${reward.title || 'reward'} price...`,
+          savedAnnouncement: `${reward.title || 'Reward'} price saved.`
+        });
       });
+    });
 
-      const digitalMap = {};
-      document.querySelectorAll('[data-pricing-digital-id]').forEach((input) => {
+    root.querySelectorAll('[data-pricing-digital-id]').forEach((input) => {
+      if (input._pricingBound) return;
+      input._pricingBound = true;
+      input.addEventListener('change', (e) => {
         const id = input.getAttribute('data-pricing-digital-id');
-        digitalMap[id] = input.value;
+        const currentState = store.getState();
+        const gear = (currentState.digitalGear || []).find((g) => g && g.id === id);
+        if (!gear) return;
+        const prevVal = gear.costCoins;
+        const raw = String(e.target.value ?? '').trim();
+        const parsed = Number(raw);
+        if (!raw || !Number.isInteger(parsed) || parsed < 1 || parsed > 5000) {
+          input.value = String(prevVal);
+          const msg = 'Coins must be between 1 and 5000. Restored the previous value.';
+          updatePricingCardStatusDom('digital', id, { state: 'error', field: 'costCoins', message: msg }, input);
+          announceStatus(msg, { politeness: 'assertive' });
+          return;
+        }
+        input.value = String(parsed);
+        runPricingAutoSave({
+          kind: 'digital',
+          id,
+          field: 'costCoins',
+          inputEl: input,
+          prevValue: prevVal,
+          rollbackState: () => {
+            const latest = (store.getState().digitalGear || []).find((g) => g && g.id === id);
+            if (latest) {
+              latest.costCoins = prevVal;
+              store.saveState(false, true);
+            }
+          },
+          persist: () => store.updateDigitalGearPricing(id, { costCoins: parsed }),
+          savingAnnouncement: `Saving ${gear.title || 'gear'} price...`,
+          savedAnnouncement: `${gear.title || 'Gear'} price saved.`
+        });
       });
+    });
 
-      const themesMap = {};
-      document.querySelectorAll('[data-pricing-theme-id]').forEach((input) => {
-        const id = input.getAttribute('data-pricing-theme-id');
-        themesMap[id] = input.value;
-      });
-
-      const statBonusMap = {};
-      document.querySelectorAll('[data-statbonus-digital-id]').forEach((input) => {
+    root.querySelectorAll('[data-statbonus-digital-id]').forEach((input) => {
+      if (input._pricingBound) return;
+      input._pricingBound = true;
+      input.addEventListener('change', (e) => {
         const id = input.getAttribute('data-statbonus-digital-id');
-        const typeSelect = document.querySelector(`[data-statbonus-type-id="${id}"]`);
-        statBonusMap[id] = {
-          percent: parseInt(input.value) || 0,
-          type: typeSelect?.value || 'coin_boost'
-        };
+        const currentState = store.getState();
+        const gear = (currentState.digitalGear || []).find((g) => g && g.id === id);
+        if (!gear) return;
+        const prevVal = gear.statBonusPercent !== undefined ? gear.statBonusPercent : 15;
+        const raw = String(e.target.value ?? '').trim();
+        const parsed = Number(raw);
+        if (!raw || !Number.isInteger(parsed) || parsed < 0 || parsed > 200) {
+          input.value = String(prevVal);
+          const msg = 'Stat bonus must be between 0% and 200%. Restored the previous value.';
+          updatePricingCardStatusDom('digital', id, { state: 'error', field: 'statBonusPercent', message: msg }, input);
+          announceStatus(msg, { politeness: 'assertive' });
+          return;
+        }
+        input.value = String(parsed);
+        runPricingAutoSave({
+          kind: 'digital',
+          id,
+          field: 'statBonusPercent',
+          inputEl: input,
+          prevValue: prevVal,
+          rollbackState: () => {
+            const latest = (store.getState().digitalGear || []).find((g) => g && g.id === id);
+            if (latest) {
+              latest.statBonusPercent = prevVal;
+              store.saveState(false, true);
+            }
+          },
+          persist: () => store.updateDigitalGearPricing(id, { statBonusPercent: parsed }),
+          savingAnnouncement: `Saving ${gear.title || 'gear'} stat bonus...`,
+          savedAnnouncement: `${gear.title || 'Gear'} stat bonus saved.`
+        });
       });
+    });
 
-      store.updateAllPricing(realLifeMap, digitalMap, themesMap, statBonusMap);
+    root.querySelectorAll('[data-statbonus-type-id]').forEach((select) => {
+      if (select._pricingBound) return;
+      select._pricingBound = true;
+      select.addEventListener('change', (e) => {
+        const id = select.getAttribute('data-statbonus-type-id');
+        const currentState = store.getState();
+        const gear = (currentState.digitalGear || []).find((g) => g && g.id === id);
+        if (!gear) return;
+        const prevVal = gear.statBonusType || 'coin_boost';
+        const nextVal = String(e.target.value || '').trim();
+        if (!VALID_STAT_BONUS_TYPES.has(nextVal)) {
+          select.value = prevVal;
+          const msg = 'Choose a valid bonus benefit. Restored the previous value.';
+          updatePricingCardStatusDom('digital', id, { state: 'error', field: 'statBonusType', message: msg }, select);
+          announceStatus(msg, { politeness: 'assertive' });
+          return;
+        }
+        runPricingAutoSave({
+          kind: 'digital',
+          id,
+          field: 'statBonusType',
+          inputEl: select,
+          prevValue: prevVal,
+          rollbackState: () => {
+            const latest = (store.getState().digitalGear || []).find((g) => g && g.id === id);
+            if (latest) {
+              latest.statBonusType = prevVal;
+              store.saveState(false, true);
+            }
+          },
+          persist: () => store.updateDigitalGearPricing(id, { statBonusType: nextVal }),
+          savingAnnouncement: `Saving ${gear.title || 'gear'} bonus benefit...`,
+          savedAnnouncement: `${gear.title || 'Gear'} bonus benefit saved.`
+        });
+      });
+    });
+
+    root.querySelectorAll('[data-pricing-theme-id]').forEach((input) => {
+      if (input._pricingBound) return;
+      input._pricingBound = true;
+      input.addEventListener('change', (e) => {
+        const id = input.getAttribute('data-pricing-theme-id');
+        const currentState = store.getState();
+        const theme = (currentState.profileThemes || []).find((t) => t && t.id === id);
+        if (!theme) return;
+        const prevVal = theme.costCoins;
+        const raw = String(e.target.value ?? '').trim();
+        const parsed = Number(raw);
+        if (!raw || !Number.isInteger(parsed) || parsed < 1) {
+          input.value = String(prevVal);
+          const msg = 'Theme price must be at least 1. Restored the previous value.';
+          updatePricingCardStatusDom('theme', id, { state: 'error', message: msg }, input);
+          announceStatus(msg, { politeness: 'assertive' });
+          return;
+        }
+        input.value = String(parsed);
+        runPricingAutoSave({
+          kind: 'theme',
+          id,
+          inputEl: input,
+          prevValue: prevVal,
+          rollbackState: () => {
+            const latest = (store.getState().profileThemes || []).find((t) => t && t.id === id);
+            if (latest) {
+              latest.costCoins = prevVal;
+              store.saveState(false, true);
+            }
+          },
+          persist: () => store.updateProfileThemePrice(id, parsed),
+          savingAnnouncement: `Saving ${theme.name || 'theme'} price...`,
+          savedAnnouncement: `${theme.name || 'Theme'} price saved.`
+        });
+      });
+    });
+  };
+
+  bindPricingAutoSaveListeners(document);
+
+  const refreshPricingCatalogInPlace = () => {
+    const currentState = store.getState();
+    const digitalGearNow = currentState.digitalGear || [];
+    const profileThemesNow = currentState.profileThemes || [];
+    const { orderedGearCategories, effectiveCategory } = buildPricingCategoryMeta(digitalGearNow, profileThemesNow);
+
+    const activePillClass = 'pricing-category-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-headline font-black transition-colors cursor-pointer bg-secondary text-on-secondary shadow-xs';
+    const inactivePillClass = 'pricing-category-pill min-h-[44px] px-4 py-2 rounded-full text-xs font-headline font-black transition-colors cursor-pointer bg-surface-container-low border border-surface-container-highest text-on-surface-variant hover:bg-surface-container-high hover:text-inverse-surface';
+    document.querySelectorAll('.pricing-category-pill').forEach((pill) => {
+      const cat = pill.getAttribute('data-pricing-category');
+      const isActive = cat === effectiveCategory;
+      pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+      pill.className = isActive ? activePillClass : inactivePillClass;
+    });
+
+    const clearBtn = document.getElementById('pricing-catalog-search-clear');
+    if (clearBtn) {
+      if (pricingSearchQuery.trim()) {
+        clearBtn.classList?.remove?.('hidden');
+        clearBtn.classList?.add?.('flex');
+      } else {
+        clearBtn.classList?.add?.('hidden');
+        clearBtn.classList?.remove?.('flex');
+      }
+    }
+
+    const resultsEl = document.getElementById('pricing-catalog-results');
+    if (resultsEl) {
+      resultsEl.innerHTML = renderDigitalShopCatalogResults({
+        digitalGear: digitalGearNow,
+        profileThemes: profileThemesNow,
+        orderedGearCategories,
+        effectiveCategory,
+        query: pricingSearchQuery
+      });
+      bindPricingAutoSaveListeners(resultsEl);
+      const searchAllBtn = document.getElementById('pricing-search-all-btn');
+      if (searchAllBtn) {
+        searchAllBtn.addEventListener('click', () => {
+          Sound.click();
+          activePricingCategory = 'all';
+          pricingCategoryPinnedByUser = true;
+          refreshPricingCatalogInPlace();
+        });
+      }
+    }
+  };
+
+  const pricingSearchInput = document.getElementById('pricing-catalog-search');
+  if (pricingSearchInput) {
+    pricingSearchInput.addEventListener('input', (e) => {
+      pricingSearchQuery = String(e.target.value || '');
+      refreshPricingCatalogInPlace();
+    });
+  }
+
+  const pricingSearchClearBtn = document.getElementById('pricing-catalog-search-clear');
+  if (pricingSearchClearBtn) {
+    pricingSearchClearBtn.addEventListener('click', () => {
+      Sound.click();
+      pricingSearchQuery = '';
+      if (pricingSearchInput) {
+        pricingSearchInput.value = '';
+        pricingSearchInput.focus?.();
+      }
+      refreshPricingCatalogInPlace();
+    });
+  }
+
+  document.querySelectorAll('.pricing-category-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      Sound.click();
+      activePricingCategory = pill.getAttribute('data-pricing-category') || 'Weapons';
+      pricingCategoryPinnedByUser = true;
+      refreshPricingCatalogInPlace();
+    });
+  });
+
+  const initialSearchAllBtn = document.getElementById('pricing-search-all-btn');
+  if (initialSearchAllBtn) {
+    initialSearchAllBtn.addEventListener('click', () => {
+      Sound.click();
+      activePricingCategory = 'all';
+      pricingCategoryPinnedByUser = true;
+      refreshPricingCatalogInPlace();
     });
   }
 
@@ -5663,7 +6506,7 @@ export function attachParentPortalListeners() {
   }
 
   if (isAddKidModalOpen) {
-    attachHeroPersonalizationPanelListeners({
+    getLoadedTabModule('heroPersonalization')?.attachHeroPersonalizationPanelListeners({
       idPrefix: 'add-kid',
       draft: addKidPersonalizationDraft,
       onChange: () => store.notify()
@@ -6081,6 +6924,26 @@ export function attachParentPortalListeners() {
         newHouseholdError = err?.message || 'Could not create household right now. Please try again.';
       } finally {
         isCreatingNewHousehold = false;
+        store.notify();
+      }
+    });
+  }
+
+  const adminRetryCloudLinkBtn = document.getElementById('admin-retry-cloud-link-btn');
+  if (adminRetryCloudLinkBtn) {
+    adminRetryCloudLinkBtn.addEventListener('click', async () => {
+      if (isRetryingAdminCloudLink) return;
+      const linkService = store.persistentLinkService || persistentLink;
+      if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isRetryingAdminCloudLink = true;
+      store.notify();
+      try {
+        await linkService.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from ParentPortalView:', err);
+      } finally {
+        isRetryingAdminCloudLink = false;
         store.notify();
       }
     });
@@ -6683,6 +7546,18 @@ export function attachParentPortalListeners() {
     retryInsightsRefreshBtn.addEventListener('click', generateInsightsHandler);
   }
 
+  document.querySelectorAll('.insights-focus-kid-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      const heroId = pill.getAttribute('data-insights-focus-hero-id') || '';
+      if (!heroId) return;
+      selectedInsightsFocusHeroId = heroId;
+      insightsFocusLimitNoticeHeroId = null;
+      insightsFocusLimitNoticeText = '';
+      Sound.click();
+      store.notify();
+    });
+  });
+
   document.querySelectorAll('.insights-apply-habit-btn').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const slug = btn.getAttribute('data-habit-slug');
@@ -6692,6 +7567,16 @@ export function attachParentPortalListeners() {
       if (!slug || !targetHero) return;
       const cur = sanitizeFocusHabits(targetHero.focusHabits);
       const base = cur.length > 0 ? cur : resolveEffectiveFocusHabits(targetHero, state.parentSettings);
+      if (!base.includes(slug) && base.length >= MAX_HERO_FOCUS_HABITS) {
+        insightsFocusLimitNoticeHeroId = targetHero.id;
+        insightsFocusLimitNoticeText = `${targetHero.name || 'This child'} already has ${MAX_HERO_FOCUS_HABITS} / ${MAX_HERO_FOCUS_HABITS} focus habits. Remove one in Family & Habits to free a slot.`;
+        Sound.hit?.();
+        announceStatus(insightsFocusLimitNoticeText, { politeness: 'polite' });
+        store.notify();
+        return;
+      }
+      insightsFocusLimitNoticeHeroId = null;
+      insightsFocusLimitNoticeText = '';
       const next = base.includes(slug) ? base : sanitizeFocusHabits([...base, slug]);
       store.editHero(targetHero.id, { focusHabits: next });
       store.updateHeroProfile(targetHero.id, { focusHabits: next });
@@ -6722,6 +7607,8 @@ export function attachParentPortalListeners() {
       pill.addEventListener('click', () => {
         const nextKidId = pill.getAttribute('data-analytics-kid') || 'all';
         selectedAnalyticsKidId = nextKidId;
+        insightsFocusLimitNoticeHeroId = null;
+        insightsFocusLimitNoticeText = '';
         if (selectedReportKidId !== nextKidId) {
           selectedReportKidId = nextKidId;
           currentDevelopmentalReport = null;
@@ -6770,12 +7657,12 @@ export function attachParentPortalListeners() {
 
   // ECharts lifecycle: initialize ONLY on Progress Overview, dispose cleanly on every other view
   if (activeAdminTab === 'analytics') {
-    initAnalyticsCharts({
+    getLoadedTabModule('analyticsCharts')?.initAnalyticsCharts({
       selectedKidId: selectedAnalyticsKidId,
       timeframe: selectedAnalyticsTimeframe
     });
   } else {
-    disposeAnalyticsCharts();
+    disposeLoadedAnalyticsCharts();
   }
 
   // AI Data Assistant Chat Listeners (AI Coaching & Reports sub-tab)
@@ -6818,12 +7705,13 @@ export function attachParentPortalListeners() {
 
       let handledTerminalCallback = false;
       try {
-        await streamChatWithData({
+        const assistantMod = await loadTabModule('dataAssistant', { notify: false });
+        await assistantMod.streamChatWithData({
           userQuery: q,
           selectedKidId: selectedAnalyticsKidId,
           onChunk: (accumulated) => {
             if (streamingContent) {
-              streamingContent.innerHTML = parseHabitDeepLinks(accumulated);
+              streamingContent.innerHTML = assistantMod.parseHabitDeepLinks(accumulated);
               if (chatThread) chatThread.scrollTop = chatThread.scrollHeight;
             }
           },
@@ -6834,6 +7722,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(fullText, { politeness: 'polite' });
             store.notify();
           },
           onError: (err) => {
@@ -6845,6 +7734,7 @@ export function attachParentPortalListeners() {
             if (streamingBubble) streamingBubble.classList.add('hidden');
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
+            announceStatus(errReply, { politeness: 'assertive' });
             store.notify();
           }
         });
@@ -6853,6 +7743,7 @@ export function attachParentPortalListeners() {
         if (!handledTerminalCallback) {
           const errReply = 'I encountered a temporary issue reading the records. Please try again.';
           analyticsChatMessages.push({ role: 'assistant', text: errReply });
+          announceStatus(errReply, { politeness: 'assertive' });
         }
         isAssistantStreaming = false;
         if (streamingBubble) streamingBubble.classList.add('hidden');
@@ -6879,62 +7770,121 @@ export function attachParentPortalListeners() {
   }
 
   // Clickable Habit Deep-Links Event Delegation
+  const escapeDeepLinkAttrValue = (value) => {
+    const raw = String(value ?? '');
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+      return CSS.escape(raw);
+    }
+    return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  };
+
+  const safeDeepLinkQuerySelector = (selector) => {
+    try {
+      return document.querySelector(selector);
+    } catch (err) {
+      ignoreExpectedError('invalid AI deep-link CSS selector', err);
+      return null;
+    }
+  };
+
+  const focusDeepLinkElement = (el) => {
+    if (!el) return null;
+    const tag = String(el.tagName || '').toUpperCase();
+    const nativelyFocusable = ['BUTTON', 'A', 'INPUT', 'SELECT', 'TEXTAREA'].includes(tag);
+    if (!nativelyFocusable && el.getAttribute?.('tabindex') === null) {
+      el.setAttribute?.('tabindex', '-1');
+    }
+    if (typeof el.focus === 'function') {
+      try {
+        el.focus({ preventScroll: true });
+      } catch (err) {
+        ignoreExpectedError('focus preventScroll option unsupported', err);
+        el.focus();
+      }
+    }
+    return el;
+  };
+
+  const highlightAndFocusDeepLinkTarget = (target) => {
+    if (target) {
+      if (typeof target.scrollIntoView === 'function') {
+        target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
+      }
+      target.classList?.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
+      setTimeout(() => {
+        target.classList?.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
+      }, 3000);
+      return focusDeepLinkElement(target);
+    }
+    const activePanel =
+      document.getElementById(`admin-tabpanel-${activeAdminTab}`) ||
+      safeDeepLinkQuerySelector('[role="tabpanel"]');
+    return focusDeepLinkElement(activePanel);
+  };
+
   document.querySelectorAll('.habit-deep-link-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
+      e?.preventDefault?.();
+      e?.stopPropagation?.();
       const type = btn.getAttribute('data-deep-link-type');
-      const id = btn.getAttribute('data-deep-link-id');
+      const id = btn.getAttribute('data-deep-link-id') || '';
       Sound.click();
 
       if (type === 'nav') {
-        activeAdminTab = id;
+        setActiveAdminTab(id);
         store.notify();
+        setTimeout(() => {
+          highlightAndFocusDeepLinkTarget(null);
+        }, 150);
         return;
       }
 
       if (type === 'approval') {
-        activeAdminTab = 'approvals';
+        setActiveAdminTab('approvals');
         store.notify();
         setTimeout(() => {
-          const target = document.querySelector(`[data-approve-id="${id}"]`)?.closest('.card-shadow') || document.querySelector(`[data-approve-id="${id}"]`);
-          if (target) {
-            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-            target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-            setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
-          }
+          const escapedId = escapeDeepLinkAttrValue(id);
+          const approveBtn = id ? safeDeepLinkQuerySelector(`[data-approve-id="${escapedId}"]`) : null;
+          const target = approveBtn?.closest?.('.card-shadow') || approveBtn || null;
+          highlightAndFocusDeepLinkTarget(target);
         }, 150);
         return;
       }
 
       if (type === 'habit' || type === 'task') {
-        const inTable = document.querySelector(`[data-log-task-id="${id}"]`) || document.querySelector(`[data-log-id="${id}"]`);
+        const escapedId = escapeDeepLinkAttrValue(id);
+        const inTable = id
+          ? (safeDeepLinkQuerySelector(`[data-log-task-id="${escapedId}"]`) || safeDeepLinkQuerySelector(`[data-log-id="${escapedId}"]`))
+          : null;
         if (inTable) {
-          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-          inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-          setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
+          highlightAndFocusDeepLinkTarget(inTable);
           return;
         }
+        activeTaskFilterHeroId = 'all';
         setActiveAdminTab('tasks');
         store.notify();
         setTimeout(() => {
-          const target = document.querySelector(`[data-task-id="${id}"]`) || document.getElementById(`task-card-${id}`);
-          if (target) {
-            target.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-            target.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-            setTimeout(() => target.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
-          }
+          const target = id
+            ? (safeDeepLinkQuerySelector(`.admin-task-card[data-task-card-id="${escapedId}"]`) || document.getElementById(`task-card-${id}`))
+            : null;
+          highlightAndFocusDeepLinkTarget(target);
         }, 150);
         return;
       }
 
       if (type === 'log') {
-        const inTable = document.getElementById(`log-row-${id}`) || document.querySelector(`[data-log-id="${id}"]`);
-        if (inTable) {
-          inTable.scrollIntoView({ behavior: getScrollBehavior(), block: 'center' });
-          inTable.classList.add('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse');
-          setTimeout(() => inTable.classList.remove('ring-4', 'ring-primary', 'bg-primary/20', 'animate-pulse'), 3000);
+        if (selectedLedgerEntryType === 'transactions') {
+          selectedLedgerEntryType = 'all';
         }
+        setActiveAdminTab('ledger');
+        store.notify();
+        setTimeout(() => {
+          const escapedId = escapeDeepLinkAttrValue(id);
+          const target = id
+            ? (document.getElementById(`log-row-${id}`) || safeDeepLinkQuerySelector(`[data-log-id="${escapedId}"]`))
+            : null;
+          highlightAndFocusDeepLinkTarget(target);
+        }, 150);
       }
     });
   });
@@ -6947,7 +7897,11 @@ export function attachParentPortalListeners() {
         if (!isNaN(hour)) {
           Sound.click();
           store.updateParentSettings({ bedtimeHour: hour });
-          scheduleRexRulesSync();
+          loadTabModule('settings', { notify: false })
+            .then((settingsMod) => settingsMod.scheduleRexRulesSync())
+            .catch((err) => {
+              reportError(err, { service: 'ParentPortalView', op: 'scheduleRexRulesSync' });
+            });
         }
       });
     });
@@ -6965,7 +7919,7 @@ export function parseRestrictedTopics(raw) {
 }
 
 export function abandonSession() {
-  disposeAnalyticsCharts();
+  disposeLoadedAnalyticsCharts();
 }
 
 export function resetSession() {
@@ -6986,7 +7940,13 @@ export const subscribedSlices = Object.freeze([
   'habits',
   'stories',
   'wallet',
-  'heroes'
+  'heroes',
+  'devices',
+  'parentSettings',
+  'rewards',
+  'workouts',
+  'pets',
+  'meals'
 ]);
 
 const ANALYTICS_IN_PLACE_SLICES = new Set([
@@ -7028,7 +7988,7 @@ export function update(_state, changedSlices, root, ctx) {
       Array.from(changedSlices).every((s) => ANALYTICS_IN_PLACE_SLICES.has(s));
 
     if (isAnalyticsSafeUpdate) {
-      updateAnalyticsCharts({
+      getLoadedTabModule('analyticsCharts')?.updateAnalyticsCharts({
         selectedKidId: selectedAnalyticsKidId,
         timeframe: selectedAnalyticsTimeframe
       });
@@ -7039,5 +7999,9 @@ export function update(_state, changedSlices, root, ctx) {
 }
 
 export function unmount() {
-  disposeAnalyticsCharts();
+  if (storyLooksCheckTimer) {
+    clearTimeout(storyLooksCheckTimer);
+    storyLooksCheckTimer = null;
+  }
+  disposeLoadedAnalyticsCharts();
 }

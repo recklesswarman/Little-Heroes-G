@@ -11,7 +11,8 @@
  */
 
 import { store } from '../state/store.js';
-import { HABIT_COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, formatCompanionBedtimeFallback } from '../utils/userCopy.js';
+import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { Sound } from '../audio/sfx.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
@@ -24,10 +25,7 @@ import {
   registerModalDismissHandler
 } from '../utils/modalDialogA11y.js';
 
-import { StarlightRunnerGame } from './StarlightRunnerGame.js';
-import { GermBustersGame } from './GermBustersGame.js';
-import { BubbleCannonGame } from './BubbleCannonGame.js';
-import { MazeExplorerGame } from './MazeExplorerGame.js';
+import { ARCADE_GAMES_METADATA } from './arcadeMetadata.js';
 import { ARCADE_DIFFICULTY_TIERS, normalizeArcadeDifficulty } from './BaseArcadeGame.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { renderIcon } from '../utils/icon.js';
@@ -36,6 +34,15 @@ import {
   renderToggleButton,
   syncToggleButton
 } from '../utils/ariaControls.js';
+
+export { ARCADE_GAMES_METADATA };
+
+const ENGINE_LOADERS = {
+  starlight_runner: () => import('./StarlightRunnerGame.js').then((mod) => mod.StarlightRunnerGame),
+  germ_busters: () => import('./GermBustersGame.js').then((mod) => mod.GermBustersGame),
+  bubble_cannon: () => import('./BubbleCannonGame.js').then((mod) => mod.BubbleCannonGame),
+  maze_explorer: () => import('./MazeExplorerGame.js').then((mod) => mod.MazeExplorerGame)
+};
 
 const DIFFICULTY_BUTTON_CONFIG = Object.freeze({
   easy: { icon: '👶', label: 'Easy' },
@@ -47,49 +54,6 @@ function renderDifficultyButtonContent(difficulty) {
   const entry = DIFFICULTY_BUTTON_CONFIG[difficulty] || DIFFICULTY_BUTTON_CONFIG.medium;
   return `<span>${renderDecorativeIcon(entry.icon)} ${entry.label}</span>`;
 }
-
-export const ARCADE_GAMES_METADATA = {
-  starlight_runner: {
-    id: 'starlight_runner',
-    title: 'Starlight Dino Runner',
-    shortTitle: 'Dino Runner',
-    subtitle: 'Endless side-scroller with double-jump & fruit collecting',
-    icon: '🦖',
-    themeColor: '#10b981',
-    borderColor: 'border-emerald-500/40',
-    bgBadge: 'bg-emerald-500/20 text-emerald-300'
-  },
-  germ_busters: {
-    id: 'germ_busters',
-    title: 'Germ Busters',
-    shortTitle: 'Germ Busters',
-    subtitle: 'Whack-a-mole reflex fun cleansing sugar bugs & tartar',
-    icon: '🪥',
-    themeColor: '#00d2d3',
-    borderColor: 'border-cyan-500/40',
-    bgBadge: 'bg-cyan-500/20 text-cyan-300'
-  },
-  bubble_cannon: {
-    id: 'bubble_cannon',
-    title: 'Celestial Bubble Cannon',
-    shortTitle: 'Bubble Cannon',
-    subtitle: 'Aim & launch treat orbs to match 3+ celestial bubbles',
-    icon: '🫧',
-    themeColor: '#f59e0b',
-    borderColor: 'border-amber-500/40',
-    bgBadge: 'bg-amber-500/20 text-amber-300'
-  },
-  maze_explorer: {
-    id: 'maze_explorer',
-    title: 'Toddler Maze Explorer',
-    shortTitle: 'Maze Explorer',
-    subtitle: 'Path-tracing labyrinth guiding your pet to treasure',
-    icon: '🗺️',
-    themeColor: '#ffb961',
-    borderColor: 'border-amber-400/40',
-    bgBadge: 'bg-amber-400/20 text-amber-200'
-  }
-};
 
 // The open arcade dialog, so Escape can act like its own Exit / Back button.
 let activeArcadeModal = null;
@@ -121,6 +85,9 @@ export class ArcadeModal {
     this.isMuted = Sound.isMuted();
     this.isPaused = false;
     this.isGameOver = false;
+    this.isClosed = false;
+    this._engineLoadToken = 0;
+    this._engineLoadPromise = null;
 
     this.currentScore = 0;
     this.lastRewardResult = null;
@@ -130,6 +97,7 @@ export class ArcadeModal {
   }
 
   open() {
+    this.isClosed = false;
     initModalDialogA11y();
     this.dialogOpener = captureOpenerForExternalModal();
     // Check bedtime curfew / screen time lock first!
@@ -139,7 +107,7 @@ export class ArcadeModal {
     }
 
     this.renderModal();
-    this.initCanvasAndGame();
+    this._engineLoadPromise = this.initCanvasAndGame();
     window.addEventListener('resize', this.handleResize);
     this.startScreenTimeTracking();
   }
@@ -168,6 +136,8 @@ export class ArcadeModal {
   }
 
   close() {
+    this.isClosed = true;
+    this._engineLoadToken++;
     this.stopScreenTimeTracking();
     try {
       if (typeof stopCompanionAudio === 'function') stopCompanionAudio();
@@ -179,8 +149,12 @@ export class ArcadeModal {
       this.gameInstance = null;
     }
     window.removeEventListener('resize', this.handleResize);
-    if (this.modalEl && this.modalEl.parentNode) {
-      this.modalEl.parentNode.removeChild(this.modalEl);
+    if (this.modalEl) {
+      if (this.modalEl.parentNode) {
+        this.modalEl.parentNode.removeChild(this.modalEl);
+      } else if (typeof this.modalEl.remove === 'function') {
+        this.modalEl.remove();
+      }
     }
     this.modalEl = null;
     if (activeArcadeModal === this) activeArcadeModal = null;
@@ -203,7 +177,13 @@ export class ArcadeModal {
     root.setAttribute('tabindex', '-1');
     root.className = 'fixed inset-0 z-50 bg-[#09141e]/95 backdrop-blur-md flex items-center justify-center p-4 animate-fade-in select-none';
 
-    const lockMsg = store.getScreenTimeLockMessage ? store.getScreenTimeLockMessage(this.hero) : 'Time for bedtime!';
+    const activePet = this.activePet || (typeof store.getActivePet === 'function' ? store.getActivePet() : null);
+    const activeView = store.getState?.()?.activeView;
+    const isMovementHubContext = activeView === 'dance_party' || activeView === 'movement_hub' || activeView === 'dino_workout';
+    const exitButtonLabel = isMovementHubContext ? 'BACK TO MOVEMENT HUB 🌟' : 'CLOSE ARCADE 🌟';
+    const lockMsg = store.getScreenTimeLockMessage
+      ? store.getScreenTimeLockMessage(this.hero)
+      : formatCompanionBedtimeFallback(activePet);
     const reason = store.getScreenTimeLockReason ? store.getScreenTimeLockReason(this.hero) : null;
     const reasonLabel = {
       paused: 'Paused by a grown-up',
@@ -214,14 +194,20 @@ export class ArcadeModal {
 
     root.innerHTML = `
       <div class="w-full max-w-md bg-[#0d2235] border-3 border-amber-500/50 rounded-3xl p-6 text-center flex flex-col items-center gap-4 card-shadow">
-        <div class="w-20 h-20 rounded-full bg-amber-500/20 border-3 border-amber-400 flex items-center justify-center text-4xl animate-bounce">
-          🦖🌙
+        <div class="relative shrink-0 animate-bounce">
+          <div class="w-20 h-20 rounded-2xl bg-amber-500/20 border-3 border-amber-400 flex items-center justify-center overflow-hidden">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-cover select-none',
+              emojiClassName: 'text-4xl leading-none select-none'
+            })}
+          </div>
+          <span aria-hidden="true" class="absolute -bottom-1.5 -right-1.5 w-7 h-7 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center ring-2 ring-[#0d2235] text-sm shadow-sm">🌙</span>
         </div>
         <h2 class="font-headline text-xl font-black text-amber-300">Screen Time Lock Active</h2>
         ${reasonLabel ? `<p class="text-xs font-black uppercase tracking-wider text-amber-200/80">${escapeHtml(reasonLabel)}</p>` : ''}
         <p class="text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(lockMsg)}</p>
         <button id="curfew-close-btn" class="w-full bg-primary text-on-primary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">
-          BACK TO MOVEMENT HUB 🌟
+          ${exitButtonLabel}
         </button>
       </div>
     `;
@@ -262,7 +248,7 @@ export class ArcadeModal {
       <header class="flex items-center justify-between px-3 sm:px-6 py-3 bg-[#0d2235]/90 border-b-2 border-secondary/30 shrink-0">
         
         <!-- Left: Exit Button -->
-        <button id="arcade-exit-btn" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+        <button type="button" id="arcade-exit-btn" aria-label="Exit" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
           ${renderIcon('arrow_back', { className: 'text-base' })}
           <span class="hidden sm:inline">Exit</span>
         </button>
@@ -453,7 +439,7 @@ export class ArcadeModal {
   }
 
   togglePause(forceState = null) {
-    if (!this.gameInstance) return;
+    if (!this.gameInstance || !this.modalEl) return;
     this.isPaused = forceState !== null ? Boolean(forceState) : !this.isPaused;
 
     const overlay = this.modalEl.querySelector('#arcade-pause-overlay');
@@ -477,11 +463,36 @@ export class ArcadeModal {
     Sound.click();
   }
 
-  initCanvasAndGame() {
+  async initCanvasAndGame() {
+    if (this.isClosed || !this.modalEl) return null;
     this.canvasEl = this.modalEl.querySelector('#arcade-canvas');
-    if (!this.canvasEl) return;
+    if (!this.canvasEl) return null;
 
     this.handleResize();
+
+    const resolvedGameId = ENGINE_LOADERS[this.gameId] ? this.gameId : 'starlight_runner';
+    if (resolvedGameId === 'starlight_runner') {
+      this.setupRunnerTouchButton();
+    } else if (resolvedGameId === 'germ_busters') {
+      this.setupGermBustersControls();
+    } else if (resolvedGameId === 'bubble_cannon') {
+      this.setupBubbleCannonControls();
+    } else if (resolvedGameId === 'maze_explorer') {
+      this.setupMazeTouchDPad();
+    }
+
+    const loadToken = ++this._engineLoadToken;
+    let GameClass;
+    try {
+      GameClass = await ENGINE_LOADERS[resolvedGameId]();
+    } catch (err) {
+      reportError(err, { service: 'ArcadeModal', op: 'loadGameEngine', gameId: resolvedGameId });
+      return null;
+    }
+
+    if (this.isClosed || loadToken !== this._engineLoadToken || !this.modalEl || !this.canvasEl) {
+      return null;
+    }
 
     const gameOptions = {
       pet: this.activePet,
@@ -506,27 +517,12 @@ export class ArcadeModal {
       }
     };
 
-    if (this.gameId === 'starlight_runner') {
-      this.gameInstance = new StarlightRunnerGame(this.canvasEl, gameOptions);
-      this.setupRunnerTouchButton();
-    } else if (this.gameId === 'germ_busters') {
-      this.gameInstance = new GermBustersGame(this.canvasEl, gameOptions);
-      this.setupGermBustersControls();
-    } else if (this.gameId === 'bubble_cannon') {
-      this.gameInstance = new BubbleCannonGame(this.canvasEl, gameOptions);
-      this.setupBubbleCannonControls();
-    } else if (this.gameId === 'maze_explorer') {
-      this.gameInstance = new MazeExplorerGame(this.canvasEl, gameOptions);
-      this.setupMazeTouchDPad();
-    } else {
-      this.gameInstance = new StarlightRunnerGame(this.canvasEl, gameOptions);
-      this.setupRunnerTouchButton();
-    }
-
+    this.gameInstance = new GameClass(this.canvasEl, gameOptions);
     this.gameInstance.start();
     if (typeof this.gameInstance.focusCanvas === 'function') {
       this.gameInstance.focusCanvas();
     }
+    return this.gameInstance;
   }
 
   setupBubbleCannonControls() {
@@ -601,21 +597,63 @@ export class ArcadeModal {
     });
   }
 
+  bindControlActivation(btn, onActivate) {
+    if (!btn || typeof onActivate !== 'function') return;
+
+    let handledByPointerDown = false;
+    let resetTimer = null;
+
+    const clearPendingPointerFlag = () => {
+      handledByPointerDown = false;
+      if (resetTimer !== null) {
+        clearTimeout(resetTimer);
+        resetTimer = null;
+      }
+    };
+
+    btn.addEventListener('pointerdown', (e) => {
+      if (e && typeof e.button === 'number' && e.button !== 0) return;
+      if (e && typeof e.preventDefault === 'function') e.preventDefault();
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      handledByPointerDown = true;
+      if (resetTimer !== null) {
+        clearTimeout(resetTimer);
+      }
+      resetTimer = setTimeout(() => {
+        handledByPointerDown = false;
+        resetTimer = null;
+      }, 400);
+      resetTimer?.unref?.();
+      onActivate(e);
+    });
+
+    btn.addEventListener('pointercancel', clearPendingPointerFlag);
+
+    btn.addEventListener('click', (e) => {
+      if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+      if (handledByPointerDown) {
+        clearPendingPointerFlag();
+        return;
+      }
+      onActivate(e);
+    });
+  }
+
   setupRunnerTouchButton() {
     const controls = this.modalEl.querySelector('#arcade-touch-controls');
     if (!controls) return;
     controls.innerHTML = `
       <div></div>
-      <button id="touch-runner-jump-btn" class="pointer-events-auto w-24 h-24 rounded-full bg-linear-to-b from-emerald-500 to-emerald-700 border-4 border-cyan-300 text-white font-headline text-sm font-black shadow-2xl active:scale-90 flex flex-col items-center justify-center">
-        <span class="text-2xl">⬆️</span>
-        <span>JUMP</span>
-      </button>
+      <div role="group" aria-label="Starlight Runner controls">
+        <button id="touch-runner-jump-btn" type="button" aria-label="Jump" class="pointer-events-auto w-24 h-24 rounded-full bg-linear-to-b from-emerald-500 to-emerald-700 border-4 border-cyan-300 text-white font-headline text-sm font-black shadow-2xl active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400 flex flex-col items-center justify-center">
+          <span class="text-2xl" aria-hidden="true">⬆️</span>
+          <span>JUMP</span>
+        </button>
+      </div>
     `;
     const btn = controls.querySelector('#touch-runner-jump-btn');
     if (btn) {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      this.bindControlActivation(btn, () => {
         if (this.gameInstance && typeof this.gameInstance.jump === 'function') {
           this.gameInstance.jump();
         }
@@ -627,21 +665,19 @@ export class ArcadeModal {
     const controls = this.modalEl.querySelector('#arcade-touch-controls');
     if (!controls) return;
     controls.innerHTML = `
-      <div class="pointer-events-auto grid grid-cols-3 gap-1.5 w-44">
+      <div class="pointer-events-auto grid grid-cols-3 gap-1.5 w-44" role="group" aria-label="Maze directional controls">
         <div></div>
-        <button data-dpad="up" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬆️</button>
+        <button type="button" data-dpad="up" aria-label="Move Up" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬆️</span></button>
         <div></div>
-        <button data-dpad="left" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬅️</button>
-        <button data-dpad="down" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">⬇️</button>
-        <button data-dpad="right" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90">➡️</button>
+        <button type="button" data-dpad="left" aria-label="Move Left" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬅️</span></button>
+        <button type="button" data-dpad="down" aria-label="Move Down" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">⬇️</span></button>
+        <button type="button" data-dpad="right" aria-label="Move Right" class="h-12 rounded-xl bg-surface-container border-2 border-secondary/50 text-xl font-black text-secondary flex items-center justify-center active:scale-90 focus-visible:ring-2 focus-visible:ring-cyan-400"><span aria-hidden="true">➡️</span></button>
       </div>
       <div></div>
     `;
 
     controls.querySelectorAll('button[data-dpad]').forEach(btn => {
-      btn.addEventListener('pointerdown', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
+      this.bindControlActivation(btn, () => {
         const dir = btn.getAttribute('data-dpad');
         if (this.gameInstance && typeof this.gameInstance.tryMove === 'function') {
           if (dir === 'up') this.gameInstance.tryMove(0, -1);
@@ -691,6 +727,7 @@ export class ArcadeModal {
   }
 
   handleGameOver(finalScore, stats = {}) {
+    if (this.isClosed || !this.modalEl) return;
     this.isGameOver = true;
 
     // Record score, adaptive mastery, & award Hero Coins + Pet Sparks via store
@@ -718,14 +755,23 @@ export class ArcadeModal {
   }
 
   renderGameOverOverlay(finalScore, result) {
+    if (!this.modalEl) return;
     const overlay = this.modalEl.querySelector('#arcade-gameover-overlay');
     if (!overlay) return;
 
     if (result.locked) {
+      const activePet = this.activePet || (typeof store.getActivePet === 'function' ? store.getActivePet() : null);
+      const bedtimeFallback = formatCompanionBedtimeFallback(activePet);
       overlay.innerHTML = `
         <div class="w-full max-w-sm bg-[#0d2235] border-3 border-amber-500/50 rounded-3xl p-5 sm:p-6 text-center flex flex-col items-center gap-3 card-shadow animate-bounce-slow">
-          <div class="w-16 h-16 rounded-2xl bg-amber-500/20 border-2 border-amber-400 text-amber-300 flex items-center justify-center text-3xl">
-            🌙
+          <div class="relative shrink-0">
+            <div class="w-16 h-16 rounded-2xl bg-amber-500/20 border-2 border-amber-400 text-amber-300 flex items-center justify-center overflow-hidden">
+              ${renderCompanionBadgeHtml(activePet, {
+                imgClassName: 'w-full h-full object-cover select-none',
+                emojiClassName: 'text-3xl leading-none select-none'
+              })}
+            </div>
+            <span aria-hidden="true" class="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center ring-2 ring-[#0d2235] text-xs shadow-sm">🌙</span>
           </div>
           <div class="flex flex-col">
             <span class="text-[10px] font-black uppercase tracking-wider text-amber-400">
@@ -736,7 +782,7 @@ export class ArcadeModal {
             </h2>
           </div>
           <p class="text-xs font-bold text-inverse-surface leading-relaxed px-2 bg-surface-container p-3 rounded-xl border border-secondary/30">
-            ${escapeHtml(result.lockMessage || 'Rex says: Time to get cozy for sleep! 🦖🌙')}
+            ${escapeHtml(result.lockMessage || bedtimeFallback)}
           </p>
           <button id="arcade-finish-exit-btn" class="w-full bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-chunky-sm active:scale-95 mt-2">
             BACK TO HUB 🌙

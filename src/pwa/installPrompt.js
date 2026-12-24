@@ -52,7 +52,18 @@ export function isIosSafariBrowser(userAgent = null) {
 export function initInstallPromptCapture() {
   if (initialized || typeof window === 'undefined') return;
   initialized = true;
+  window.__lhInstallPromptInitialized = true;
   isInstalled = isRunningStandalone();
+
+  if (window.__lhEarlyAppInstalled) {
+    isInstalled = true;
+    deferredPrompt = null;
+    window.__lhEarlyAppInstalled = false;
+  } else if (window.__lhEarlyInstallPromptEvent && !isInstalled) {
+    deferredPrompt = window.__lhEarlyInstallPromptEvent;
+    window.__lhEarlyInstallPromptEvent = null;
+    notifyListeners();
+  }
 
   window.addEventListener('beforeinstallprompt', (event) => {
     if (typeof event.preventDefault === 'function') {

@@ -21,7 +21,7 @@ const stubs = {
   'voice.js': `export const COMPANION_VOICE_PROFILES = {}; export const cleanDialogueText = (t) => t; export const unlockVoiceAudio = () => {}; export const stopRex = () => {}; export const stopCompanionAudio = () => {}; export const isRexSpeaking = () => false; export const isCompanionSpeaking = () => false; export const selectPreferredVoice = () => null; export const getCompanionVoiceParams = () => ({}); export const speakCompanion = async () => {};`,
   'celebration.js': `export function triggerInteractiveCelebration() {} export function closeInteractiveCelebration() {}`,
   'firebaseai.js': `export const SPLINE_3D_PRESETS = {}; export const firebaseAI = {}; export const THREE_D_ASSETS = []; export const getThreeDAssetsByCategory = () => []; export const matchBestThreeDAsset = () => null;`,
-  'entry.js': `import { store } from '${REPO}/src/state/store.js'; export { store };`,
+  'entry.js': `import { registerCatalog } from '${REPO}/src/state/storeCatalogs.js'; import * as cloudHydrationMod from '${REPO}/src/state/workflows/cloudHydration.js'; registerCatalog('cloudHydration', cloudHydrationMod); import { store } from '${REPO}/src/state/store.js'; export { store };`,
 };
 for (const [f, c] of Object.entries(stubs)) fs.writeFileSync(path.join(TMP, f), c);
 const map = [[/config\/firebase\.js$/, 'firebase-config.js'], [/^firebase\/firestore$/, 'firestore.js'], [/audio\/sfx\.js$/, 'sound.js'], [/^canvas-confetti$/, 'confetti.js'], [/services\/voiceService\.js$/, 'voice.js'], [/InteractiveCelebrationOverlay\.js$/, 'celebration.js'], [/firebaseAILogicService\.js$/, 'firebaseai.js']];

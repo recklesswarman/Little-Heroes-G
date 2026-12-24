@@ -23,7 +23,7 @@ import { Sound } from '../audio/sfx.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon } from '../utils/icon.js';
-import { buildLabelInName } from '../utils/ariaControls.js';
+import { buildLabelInName, renderDisclosureButton, renderProgressBar, renderToggleGroup } from '../utils/ariaControls.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
 import {
@@ -166,7 +166,9 @@ export function renderPetSanctuaryView() {
   const petStatBonus = calculatePetStatBonus(activePet, petLevel);
   const petXp = safeNumber(store.getPetXp(activePet.id));
   const xpNeeded = petLevelData.xpNeededForNext || 100;
-  const trainingXpPercent = Math.max(0, Math.min(100, Math.floor((petXp / xpNeeded) * 100)));
+  const clampedPetXp = Math.max(0, Math.min(xpNeeded, petXp));
+  const trainingXpAriaLabel = `Training XP, Level ${petLevel}`;
+  const trainingXpValueText = `${clampedPetXp} of ${xpNeeded} XP`;
   const backLabel = getSanctuaryBackLabel(state.previousView);
 
   const sanctuaryState = store.getPetSanctuaryState();
@@ -174,9 +176,12 @@ export function renderPetSanctuaryView() {
   const bondLevel = Math.max(1, Math.floor(safeNumber(bondState.level, 1)));
   const bondXp = Math.max(0, safeNumber(bondState.currentXp, 0));
   const bondXpNeeded = Math.max(0, safeNumber(bondState.xpNeededForNext, 0));
-  const bondPercent = bondXpNeeded > 0
-    ? Math.max(0, Math.min(100, Math.floor((bondXp / bondXpNeeded) * 100)))
-    : 100;
+  const bondMax = bondXpNeeded > 0 ? bondXpNeeded : 100;
+  const bondCurrentValue = bondXpNeeded > 0 ? Math.min(bondXpNeeded, bondXp) : 100;
+  const bondAriaLabel = `Bond Level ${bondLevel}`;
+  const bondValueText = bondXpNeeded > 0
+    ? `${bondCurrentValue} of ${bondXpNeeded} Bond XP`
+    : 'Max Level';
   const bondXpLabel = bondXpNeeded > 0
     ? `${bondXp}/${bondXpNeeded} XP`
     : 'Max Level';
@@ -252,12 +257,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('bolt', { className: 'text-lg text-cyan-400', filled: true })}
               <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">XP Lvl.${petLevel}</span>
             </div>
-            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-              <div
-                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs"
-                style="width: ${trainingXpPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: petXp,
+              min: 0,
+              max: xpNeeded,
+              ariaLabel: trainingXpAriaLabel,
+              valueText: trainingXpValueText,
+              trackClassName: 'w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex',
+              fillClassName: 'h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500 shadow-xs'
+            })}
             <span class="text-[10px] font-black text-cyan-300 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
 
@@ -267,12 +275,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('favorite', { className: 'text-lg text-secondary', filled: true })}
               <span class="font-headline font-black text-xs lg:text-sm whitespace-nowrap">Bond Lv.${bondLevel}</span>
             </div>
-            <div class="w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex">
-              <div
-                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs"
-                style="width: ${bondPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: bondCurrentValue,
+              min: 0,
+              max: bondMax,
+              ariaLabel: bondAriaLabel,
+              valueText: bondValueText,
+              trackClassName: 'w-16 md:w-20 lg:w-24 h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest flex',
+              fillClassName: 'h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500 shadow-xs'
+            })}
             <span class="text-[10px] font-black text-secondary whitespace-nowrap">${bondXpLabel}</span>
           </div>
         </div>
@@ -289,12 +300,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('bolt', { className: 'text-base text-cyan-300', filled: true })}
             </div>
             <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">XP Lvl.${petLevel}</span>
-            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-              <div
-                class="h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500"
-                style="width: ${trainingXpPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: petXp,
+              min: 0,
+              max: xpNeeded,
+              ariaLabel: trainingXpAriaLabel,
+              valueText: trainingXpValueText,
+              trackClassName: 'flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+              fillClassName: 'h-full bg-linear-to-r from-cyan-400 to-emerald-400 rounded-full transition-all duration-500'
+            })}
             <span class="text-[11px] font-black text-cyan-300 w-[68px] text-right shrink-0 whitespace-nowrap">${petXp}/${xpNeeded} XP</span>
           </div>
 
@@ -304,12 +318,15 @@ export function renderPetSanctuaryView() {
               ${renderIcon('favorite', { className: 'text-base text-secondary', filled: true })}
             </div>
             <span class="font-headline font-black text-xs text-on-surface w-[68px] shrink-0 whitespace-nowrap">Bond Lv.${bondLevel}</span>
-            <div class="flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-              <div
-                class="h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500"
-                style="width: ${bondPercent}%"
-              ></div>
-            </div>
+            ${renderProgressBar({
+              value: bondCurrentValue,
+              min: 0,
+              max: bondMax,
+              ariaLabel: bondAriaLabel,
+              valueText: bondValueText,
+              trackClassName: 'flex-1 h-2.5 bg-surface-container-lowest rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+              fillClassName: 'h-full bg-linear-to-r from-secondary-container to-secondary rounded-full transition-all duration-500'
+            })}
             <span class="text-[11px] font-black text-secondary w-[68px] text-right shrink-0 whitespace-nowrap">${bondXpLabel}</span>
           </div>
         </div>
@@ -456,92 +473,86 @@ export function renderPetSanctuaryView() {
             id="sanctuary-mobile-more-tray"
             class="${isMobileMoreOpen ? 'grid' : 'hidden'} grid-cols-3 gap-2 mb-2"
           >
-            <button
-              type="button"
-              id="mobile-action-roster-btn"
-              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-roster-btn',
+              expanded: activeDrawer === 'roster',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'roster'
                   ? 'bg-primary text-slate-950 border-primary'
                   : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/40'
-              }"
-              aria-label="Roster, 24 pet companions"
-            >
-              ${renderIcon('pets', { className: 'text-[20px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">ROSTER</span>
-            </button>
+              }`,
+              ariaLabel: 'Roster, 24 pet companions',
+              content: `${renderIcon('pets', { className: 'text-[20px] leading-none', filled: true })}<span class="tracking-wide leading-none">ROSTER</span>`
+            })}
 
-            <button
-              type="button"
-              id="mobile-action-expedition-btn"
-              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-expedition-btn',
+              expanded: activeDrawer === 'expedition',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'expedition'
                   ? 'bg-secondary text-slate-950 border-secondary'
                   : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/40'
-              }"
-              aria-label="Explore, send on adventure"
-            >
-              ${renderIcon('explore', { className: 'text-[20px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">EXPLORE</span>
-            </button>
+              }`,
+              ariaLabel: 'Explore, send on adventure',
+              content: `${renderIcon('explore', { className: 'text-[20px] leading-none', filled: true })}<span class="tracking-wide leading-none">EXPLORE</span>`
+            })}
 
-            <button
-              type="button"
-              id="mobile-action-workout-btn"
-              class="min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-workout-btn',
+              expanded: activeDrawer === 'workout',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[48px] min-w-[44px] py-2 px-2 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'workout'
                   ? 'bg-cyan-400 text-slate-950 border-cyan-300'
                   : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/40'
-              }"
-              aria-label="Workout, companion workout"
-            >
-              ${renderIcon('fitness_center', { className: 'text-[20px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">WORKOUT</span>
-            </button>
+              }`,
+              ariaLabel: 'Workout, companion workout',
+              content: `${renderIcon('fitness_center', { className: 'text-[20px] leading-none', filled: true })}<span class="tracking-wide leading-none">WORKOUT</span>`
+            })}
           </div>
 
           <!-- Primary 4-Action Dock Row -->
           <div class="grid grid-cols-4 gap-2">
-            <button
-              type="button"
-              id="mobile-action-feed-btn"
-              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-feed-btn',
+              expanded: activeDrawer === 'feed',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'feed'
                   ? 'bg-primary text-slate-950 border-primary'
                   : 'bg-surface-container-high hover:bg-surface-bright text-primary border-primary/50'
-              }"
-              aria-label="Feed, pet treats"
-            >
-              ${renderIcon('nutrition', { className: 'text-[22px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">FEED</span>
-            </button>
+              }`,
+              ariaLabel: 'Feed, pet treats',
+              content: `${renderIcon('nutrition', { className: 'text-[22px] leading-none', filled: true })}<span class="tracking-wide leading-none">FEED</span>`
+            })}
 
-            <button
-              type="button"
-              id="mobile-action-bath-btn"
-              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-bath-btn',
+              expanded: activeDrawer === 'bath',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'bath'
                   ? 'bg-cyan-400 text-slate-950 border-cyan-300'
                   : 'bg-surface-container-high hover:bg-surface-bright text-cyan-300 border-cyan-400/50'
-              }"
-              aria-label="Bath, scrub in bubble lagoon"
-            >
-              ${renderIcon('bubble_chart', { className: 'text-[22px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">BATH</span>
-            </button>
+              }`,
+              ariaLabel: 'Bath, scrub in bubble lagoon',
+              content: `${renderIcon('bubble_chart', { className: 'text-[22px] leading-none', filled: true })}<span class="tracking-wide leading-none">BATH</span>`
+            })}
 
-            <button
-              type="button"
-              id="mobile-action-wardrobe-btn"
-              class="min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
+            ${renderDisclosureButton({
+              id: 'mobile-action-wardrobe-btn',
+              expanded: activeDrawer === 'wardrobe',
+              controls: 'sanctuary-drawer-sheet',
+              className: `min-h-[56px] min-w-[44px] py-2 px-1.5 rounded-xl font-headline font-black text-[11px] flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 shadow-chunky-sm ${
                 activeDrawer === 'wardrobe'
                   ? 'bg-secondary text-slate-950 border-secondary'
                   : 'bg-surface-container-high hover:bg-surface-bright text-secondary border-secondary/50'
-              }"
-              aria-label="Gear, snap-on 3D forged gear"
-            >
-              ${renderIcon('shield', { className: 'text-[22px] leading-none', filled: true })}
-              <span class="tracking-wide leading-none">GEAR</span>
-            </button>
+              }`,
+              ariaLabel: 'Gear, snap-on 3D forged gear',
+              content: `${renderIcon('shield', { className: 'text-[22px] leading-none', filled: true })}<span class="tracking-wide leading-none">GEAR</span>`
+            })}
 
             <button
               type="button"
@@ -576,88 +587,88 @@ export function renderPetSanctuaryView() {
           class="flex flex-col gap-2 p-2.5 rounded-3xl bg-surface-container/80 backdrop-blur-xl border-2 border-surface-container-highest shadow-2xl transition-all duration-300"
         >
           <!-- 1. FEED TREAT -->
-          <button 
-            id="action-feed-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-feed-btn',
+            expanded: activeDrawer === 'feed',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'feed'
                 ? 'bg-primary text-slate-950 border-[#1b7a43] ring-2 ring-primary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-primary'
-            }"
-            aria-label="Feed, pet treats"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🍎</span>
-            <span class="tracking-wide font-headline font-black">FEED</span>
-          </button>
+            }`,
+            ariaLabel: 'Feed, pet treats',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🍎</span><span class="tracking-wide font-headline font-black">FEED</span>'
+          })}
 
           <!-- 2. BUBBLE BATH -->
-          <button 
-            id="action-bath-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-bath-btn',
+            expanded: activeDrawer === 'bath',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'bath'
                 ? 'bg-tertiary text-slate-950 border-[#007b83] ring-2 ring-tertiary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-tertiary'
-            }"
-            aria-label="Bath, scrub in bubble lagoon"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🫧</span>
-            <span class="tracking-wide font-headline font-black">BATH</span>
-          </button>
+            }`,
+            ariaLabel: 'Bath, scrub in bubble lagoon',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🫧</span><span class="tracking-wide font-headline font-black">BATH</span>'
+          })}
 
           <!-- 3. HERO WARDROBE -->
-          <button 
-            id="action-wardrobe-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-wardrobe-btn',
+            expanded: activeDrawer === 'wardrobe',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'wardrobe'
                 ? 'bg-secondary text-slate-950 border-[#b26a00] ring-2 ring-secondary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-secondary'
-            }"
-            aria-label="Gear, snap-on 3D forged gear"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🪞</span>
-            <span class="tracking-wide font-headline font-black">GEAR</span>
-          </button>
+            }`,
+            ariaLabel: 'Gear, snap-on 3D forged gear',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🪞</span><span class="tracking-wide font-headline font-black">GEAR</span>'
+          })}
 
           <!-- 4. 24 PET COMPANIONS ROSTER -->
-          <button 
-            id="action-roster-dock-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-roster-dock-btn',
+            expanded: activeDrawer === 'roster',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'roster'
                 ? 'bg-linear-to-r from-secondary to-primary text-slate-950 border-[#1b7a43] ring-2 ring-primary/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-primary'
-            }"
-            aria-label="Roster, 24 pet companions"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🐾</span>
-            <span class="tracking-wide font-headline font-black">ROSTER</span>
-          </button>
+            }`,
+            ariaLabel: 'Roster, 24 pet companions',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🐾</span><span class="tracking-wide font-headline font-black">ROSTER</span>'
+          })}
 
           <!-- 5. EXPEDITION -->
-          <button 
-            id="action-expedition-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-expedition-btn',
+            expanded: activeDrawer === 'expedition',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'expedition'
                 ? 'bg-amber-400 text-slate-950 border-[#b7791f] ring-2 ring-amber-400/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-amber-300'
-            }"
-            aria-label="Explore, send on adventure"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🏕️</span>
-            <span class="tracking-wide font-headline font-black">EXPLORE</span>
-          </button>
+            }`,
+            ariaLabel: 'Explore, send on adventure',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">🏕️</span><span class="tracking-wide font-headline font-black">EXPLORE</span>'
+          })}
 
           <!-- 6. WORKOUT -->
-          <button 
-            id="action-workout-btn" 
-            class="sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
+          ${renderDisclosureButton({
+            id: 'action-workout-btn',
+            expanded: activeDrawer === 'workout',
+            controls: 'sanctuary-drawer-sheet',
+            className: `sanctuary-dock-btn h-11 sm:h-12 px-3 sm:px-4 rounded-2xl font-headline font-black text-xs sm:text-sm flex items-center gap-2.5 transition-all active:scale-95 border-b-3 shadow-md ${
               activeDrawer === 'workout'
                 ? 'bg-cyan-400 text-slate-950 border-[#007b83] ring-2 ring-cyan-400/60 scale-105'
                 : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border-surface-container-highest hover:text-cyan-300'
-            }"
-            aria-label="Workout, companion workout"
-          >
-            <span class="text-xl sm:text-2xl leading-none" aria-hidden="true">💪</span>
-            <span class="tracking-wide font-headline font-black">WORKOUT</span>
-          </button>
+            }`,
+            ariaLabel: 'Workout, companion workout',
+            content: '<span class="text-xl sm:text-2xl leading-none" aria-hidden="true">💪</span><span class="tracking-wide font-headline font-black">WORKOUT</span>'
+          })}
         </nav>
       </aside>
 
@@ -747,18 +758,28 @@ function renderFeedDrawer(pet, needs) {
             <span>Hunger Tummy</span>
             <span class="text-secondary">${needs.hunger}%</span>
           </div>
-          <div class="w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-            <div class="h-full bg-secondary rounded-full transition-all" style="width: ${needs.hunger}%"></div>
-          </div>
+          ${renderProgressBar({
+            value: needs.hunger,
+            min: 0,
+            max: 100,
+            ariaLabel: 'Hunger Tummy',
+            trackClassName: 'w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+            fillClassName: 'h-full bg-secondary rounded-full transition-all'
+          })}
         </div>
         <div>
           <div class="flex items-center justify-between text-xs font-black text-on-surface mb-1">
             <span>Playful Joy</span>
             <span class="text-primary">${needs.joy}%</span>
           </div>
-          <div class="w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-            <div class="h-full bg-primary rounded-full transition-all" style="width: ${needs.joy}%"></div>
-          </div>
+          ${renderProgressBar({
+            value: needs.joy,
+            min: 0,
+            max: 100,
+            ariaLabel: 'Playful Joy',
+            trackClassName: 'w-full h-3 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+            fillClassName: 'h-full bg-primary rounded-full transition-all'
+          })}
         </div>
       </div>
 
@@ -834,9 +855,14 @@ function renderBathDrawer(pet, needs) {
           </span>
           <span class="text-tertiary font-black">${needs.hygiene}%</span>
         </div>
-        <div class="w-full h-4 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest">
-          <div class="h-full bg-linear-to-r from-tertiary to-primary rounded-full transition-all" style="width: ${needs.hygiene}%"></div>
-        </div>
+        ${renderProgressBar({
+          value: needs.hygiene,
+          min: 0,
+          max: 100,
+          ariaLabel: 'Cleanliness Level',
+          trackClassName: 'w-full h-4 bg-surface-container-high rounded-full overflow-hidden p-0.5 border border-surface-container-highest',
+          fillClassName: 'h-full bg-linear-to-r from-tertiary to-primary rounded-full transition-all'
+        })}
       </div>
 
       <!-- Scrubbing Action Button -->
@@ -953,21 +979,20 @@ function renderWardrobeDrawer(pet, equippedGear) {
 
       <!-- Category Filter Tabs -->
       <div class="flex flex-col gap-3">
-        <div class="flex items-center gap-1.5 p-1 bg-surface-container-lowest rounded-2xl border border-surface-container-highest">
-          ${categories.map(cat => `
-            <button 
-              class="wardrobe-category-tab flex-1 min-h-[44px] py-2 px-2 rounded-xl font-headline font-black text-xs flex items-center justify-center gap-1 transition-all ${
-                activeCategory === cat.id
-                  ? 'bg-secondary text-slate-950 shadow-md'
-                  : 'text-on-surface-variant hover:text-on-surface'
-              }"
-              data-category="${cat.id}"
-            >
-              ${renderIcon(cat.icon, { className: 'text-sm' })}
-              <span>${cat.name}</span>
-            </button>
-          `).join('')}
-        </div>
+        ${renderToggleGroup({
+          className: 'flex items-center gap-1.5 p-1 bg-surface-container-lowest rounded-2xl border border-surface-container-highest',
+          ariaLabel: 'Wardrobe gear categories',
+          items: categories.map((cat) => ({
+            pressed: activeCategory === cat.id,
+            className: `wardrobe-category-tab flex-1 min-h-[44px] py-2 px-2 rounded-xl font-headline font-black text-xs flex items-center justify-center gap-1 transition-all ${
+              activeCategory === cat.id
+                ? 'bg-secondary text-slate-950 shadow-md'
+                : 'text-on-surface-variant hover:text-on-surface'
+            }`,
+            dataAttrs: { 'data-category': cat.id },
+            content: `${renderIcon(cat.icon, { className: 'text-sm' })}<span>${cat.name}</span>`
+          }))
+        })}
 
         <!-- Available Gear Items Grid -->
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5 max-h-[36vh] lg:max-h-none overflow-y-auto pr-1">
@@ -1531,21 +1556,21 @@ function renderRosterDrawer(activePet) {
       </div>
 
       <!-- Archetype Filter Pills -->
-      <div id="sanctuary-roster-filter-bar" class="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
-        ${filterTabs.map(tab => `
-          <button 
-            class="roster-filter-btn shrink-0 px-3 py-1.5 rounded-xl font-headline font-black text-xs flex items-center gap-1.5 transition-all ${
-              filter === tab.id
-                ? 'bg-primary text-slate-950 shadow-md'
-                : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-            }"
-            data-filter="${tab.id}"
-          >
-            ${renderIcon(tab.icon, { className: 'text-sm' })}
-            <span>${tab.label}</span>
-          </button>
-        `).join('')}
-      </div>
+      ${renderToggleGroup({
+        id: 'sanctuary-roster-filter-bar',
+        className: 'flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none',
+        ariaLabel: 'Filter companion roster by archetype',
+        items: filterTabs.map((tab) => ({
+          pressed: filter === tab.id,
+          className: `roster-filter-btn shrink-0 px-3 py-1.5 rounded-xl font-headline font-black text-xs flex items-center gap-1.5 transition-all ${
+            filter === tab.id
+              ? 'bg-primary text-slate-950 shadow-md'
+              : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+          }`,
+          dataAttrs: { 'data-filter': tab.id },
+          content: `${renderIcon(tab.icon, { className: 'text-sm' })}<span>${tab.label}</span>`
+        }))
+      })}
 
       <!-- 24 Pet Cards Grid -->
       <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 max-h-[50vh] overflow-y-auto pr-1">
@@ -2184,7 +2209,12 @@ export function abandonPetSanctuaryExpeditionIfRunning() {
   }
 }
 
-export const subscribedSlices = Object.freeze(['pet_sanctuary', 'pets']);
+export const subscribedSlices = Object.freeze([
+  'pet_sanctuary',
+  'pets',
+  'expeditions',
+  'pet_gear'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

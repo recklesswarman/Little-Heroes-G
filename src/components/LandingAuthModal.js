@@ -1,10 +1,8 @@
 import { store, KID_AVATARS } from '../state/store.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
-import { PETS_DATABASE, STARTER_COMPANION_IDS, getVisibleStarterPets } from '../data/petsData.js';
-import { renderToggleGroup } from '../utils/ariaControls.js';
-import { firebaseAuth } from '../services/firebaseAuthService.js';
-import { Sound } from '../audio/sfx.js';
-import { speakRex } from '../services/voiceService.js';
+import { renderToggleGroup, announceStatus } from '../utils/ariaControls.js';
+import { Sound } from '../audio/soundFacade.js';
+import { speakRex } from '../services/voiceFacade.js';
 import { trackEvent } from '../services/analyticsService.js';
 import { renderIcon } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
@@ -16,17 +14,10 @@ import {
   sanitizeInterests
 } from '../../shared/heroPersonalization.js';
 import {
-  DEFAULT_STARTER_FOCUS_HABITS,
-  HERO_LEARNING_TIERS,
-  READING_LEVEL_OPTIONS
-} from '../../shared/heroPersonalizationPresets.js';
-import {
-  renderHeroPersonalizationPanel,
-  attachHeroPersonalizationPanelListeners
-} from './HeroPersonalizationPanel.js';
-import {
   renderParentAuthPanel,
-  attachParentAuthPanelListeners
+  attachParentAuthPanelListeners,
+  loadFirebaseAuth,
+  getLoadedFirebaseAuthSync
 } from './parentAuthPanel.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { getInstallPromptState, promptPwaInstall, subscribeInstallPrompt } from '../pwa/installPrompt.js';
@@ -34,11 +25,81 @@ import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
 
+const DEFAULT_STARTER_COMPANION_ID = '1';
+const DEFAULT_STARTER_FOCUS_HABITS = ['brushing_teeth', 'reading_homework', 'bedtime_rest'];
+
+let createWizardStepsMod = null;
+let createWizardStepsPromise = null;
+let createWizardStepsFailed = false;
+
+function tryLoadCreateWizardStepsSyncInNode() {
+  // Vite statically defines import.meta.env in browser builds, so this
+  // Node-only fallback is dead-code eliminated during `vite build`.
+  if (typeof import.meta.env !== 'undefined') return null;
+  if (!globalThis.process?.versions?.node) return null;
+  if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
+    if (!modBuiltin?.createRequire) return null;
+    const req = modBuiltin.createRequire(import.meta.url);
+    const loaded = req('./landingCreateWizardSteps.js');
+    if (loaded) {
+      createWizardStepsMod = loaded;
+      createWizardStepsFailed = false;
+      return loaded;
+    }
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable for landingCreateWizardSteps', err);
+  }
+  return null;
+}
+
+function getCreateWizardStepsMod() {
+  if (createWizardStepsMod) return createWizardStepsMod;
+  return tryLoadCreateWizardStepsSyncInNode();
+}
+
+export function preloadCreateHouseholdWizard({ notifyOnSettle = false } = {}) {
+  const existing = getCreateWizardStepsMod();
+  if (existing) return Promise.resolve(existing);
+  if (createWizardStepsPromise) return createWizardStepsPromise;
+  createWizardStepsFailed = false;
+  createWizardStepsPromise = import('./landingCreateWizardSteps.js')
+    .then((mod) => {
+      createWizardStepsMod = mod;
+      createWizardStepsFailed = false;
+      if (notifyOnSettle) store.notify();
+      return mod;
+    })
+    .catch((err) => {
+      createWizardStepsFailed = true;
+      ignoreExpectedError('landingCreateWizardSteps chunk unavailable offline', err);
+      if (notifyOnSettle) store.notify();
+      return null;
+    })
+    .finally(() => {
+      createWizardStepsPromise = null;
+    });
+  return createWizardStepsPromise;
+}
+
 const AVATAR_BTN_BASE_CLASS = 'landing-avatar-btn relative rounded-2xl p-1 border-3 transition-all active:scale-95 min-h-[54px] flex items-center justify-center cursor-pointer';
 const AVATAR_BTN_SELECTED_CLASS = 'border-primary bg-primary/20 scale-105 shadow-md ring-2 ring-primary/50';
 const AVATAR_BTN_UNSELECTED_CLASS = 'border-surface-container-highest bg-surface-container-high hover:border-surface-bright';
 const SELECTED_AVATAR_CLASSES = AVATAR_BTN_SELECTED_CLASS.split(' ');
 const UNSELECTED_AVATAR_CLASSES = AVATAR_BTN_UNSELECTED_CLASS.split(' ');
+
+const CHILD_ROW_BASE_CLASS = 'flex items-center gap-2 p-2 rounded-2xl border-2 transition-all';
+const CHILD_ROW_ACTIVE_CLASS = 'bg-primary/10 border-primary/60';
+const CHILD_ROW_INACTIVE_CLASS = 'bg-surface-container-low border-outline-variant/60';
+const ACTIVE_CHILD_ROW_CLASSES = CHILD_ROW_ACTIVE_CLASS.split(' ');
+const INACTIVE_CHILD_ROW_CLASSES = CHILD_ROW_INACTIVE_CLASS.split(' ');
+
+const CHILD_THUMB_BTN_BASE_CLASS = 'landing-select-child-btn relative w-11 h-11 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-transform active:scale-95';
+const CHILD_THUMB_BTN_ACTIVE_CLASS = 'border-primary ring-2 ring-primary/40';
+const CHILD_THUMB_BTN_INACTIVE_CLASS = 'border-outline-variant';
+const ACTIVE_CHILD_THUMB_CLASSES = CHILD_THUMB_BTN_ACTIVE_CLASS.split(' ');
+const INACTIVE_CHILD_THUMB_CLASSES = CHILD_THUMB_BTN_INACTIVE_CLASS.split(' ');
 
 const MAX_SETUP_CHILDREN = 4;
 
@@ -79,15 +140,22 @@ let joinInviteTokenDraft = '';
 let verificationFeedbackMessage = '';
 let verificationFeedbackTone = 'info'; // 'info' | 'success' | 'error'
 let isVerificationActionLoading = false;
+let isChoiceSignOutLoading = false;
+let choiceSignOutError = '';
 let createWizardStep = 1; // 1: Family & Hero, 2: Tier & Personalization, 3: Companion & Launch
-let createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+let createSelectedPetId = DEFAULT_STARTER_COMPANION_ID;
 let createShowAllPets = false;
 let createPersonalizationDraft = createDefaultPersonalizationDraft();
-let handoffCopiedFeedback = false;
+let handoffCopiedFeedback = '';
 let handoffShareFeedback = '';
+let handoffCopiedTimer = null;
+let handoffShareTimer = null;
 let handoffShowManualInstall = false;
 let handoffInstallMessage = '';
 let handoffShowQuickAdd = false;
+let isLaunchFamilyLoading = false;
+let launchFamilyError = '';
+let isHandoffLinkRetrying = false;
 
 subscribeInstallPrompt(() => {
   const st = store.getState();
@@ -118,6 +186,96 @@ function ensureDraftChildrenValid() {
   if (activeChildAvatarIndex < 0 || activeChildAvatarIndex >= draftChildren.length) {
     activeChildAvatarIndex = 0;
   }
+}
+
+function getAvatarPickerHeadingText() {
+  ensureDraftChildrenValid();
+  const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
+  const childLabel = (activeChild?.name || '').trim() || `Child ${activeChildAvatarIndex + 1}`;
+  return `Choose Starter Avatar for ${childLabel}`;
+}
+
+function syncAvatarPickerHeadingUi() {
+  const headingEl = document.getElementById?.('landing-avatar-picker-heading');
+  if (headingEl) {
+    headingEl.textContent = getAvatarPickerHeadingText();
+  }
+}
+
+function syncAvatarButtonsUi(selectedAvatarUrl, buttons = document.querySelectorAll?.('.landing-avatar-btn') || []) {
+  buttons.forEach((otherBtn) => {
+    const isNowSelected = Boolean(selectedAvatarUrl) && otherBtn.getAttribute?.('data-avatar-url') === selectedAvatarUrl;
+    if (typeof otherBtn.setAttribute === 'function') {
+      otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
+    }
+    if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
+      if (isNowSelected) {
+        otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
+        otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
+      } else {
+        otherBtn.classList.remove(...SELECTED_AVATAR_CLASSES);
+        otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
+      }
+    }
+    if (typeof otherBtn.className === 'string') {
+      otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
+    }
+    const checkBadge = typeof otherBtn.querySelector === 'function'
+      ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
+      : null;
+    if (checkBadge?.classList) {
+      if (isNowSelected) {
+        checkBadge.classList.remove('hidden');
+      } else {
+        checkBadge.classList.add('hidden');
+      }
+    }
+  });
+}
+
+function syncActiveChildAvatarUi() {
+  ensureDraftChildrenValid();
+  const activeChild = draftChildren[activeChildAvatarIndex] || draftChildren[0];
+  const selectedAvatarUrl = activeChild?.avatar || KID_AVATARS[0].url;
+
+  const childRows = document.querySelectorAll?.('[data-child-row-index]') || [];
+  childRows.forEach((row) => {
+    const rowIdx = Number(row.getAttribute?.('data-child-row-index'));
+    const isActiveRow = rowIdx === activeChildAvatarIndex;
+    if (row.classList && typeof row.classList.add === 'function' && typeof row.classList.remove === 'function') {
+      if (isActiveRow) {
+        row.classList.remove(...INACTIVE_CHILD_ROW_CLASSES);
+        row.classList.add(...ACTIVE_CHILD_ROW_CLASSES);
+      } else {
+        row.classList.remove(...ACTIVE_CHILD_ROW_CLASSES);
+        row.classList.add(...INACTIVE_CHILD_ROW_CLASSES);
+      }
+    }
+    if (typeof row.className === 'string') {
+      row.className = `${CHILD_ROW_BASE_CLASS} ${isActiveRow ? CHILD_ROW_ACTIVE_CLASS : CHILD_ROW_INACTIVE_CLASS}`;
+    }
+  });
+
+  const thumbButtons = document.querySelectorAll?.('.landing-select-child-btn') || [];
+  thumbButtons.forEach((btn) => {
+    const btnIdx = Number(btn.getAttribute?.('data-select-child-index'));
+    const isActiveRow = btnIdx === activeChildAvatarIndex;
+    if (btn.classList && typeof btn.classList.add === 'function' && typeof btn.classList.remove === 'function') {
+      if (isActiveRow) {
+        btn.classList.remove(...INACTIVE_CHILD_THUMB_CLASSES);
+        btn.classList.add(...ACTIVE_CHILD_THUMB_CLASSES);
+      } else {
+        btn.classList.remove(...ACTIVE_CHILD_THUMB_CLASSES);
+        btn.classList.add(...INACTIVE_CHILD_THUMB_CLASSES);
+      }
+    }
+    if (typeof btn.className === 'string') {
+      btn.className = `${CHILD_THUMB_BTN_BASE_CLASS} ${isActiveRow ? CHILD_THUMB_BTN_ACTIVE_CLASS : CHILD_THUMB_BTN_INACTIVE_CLASS}`;
+    }
+  });
+
+  syncAvatarPickerHeadingUi();
+  syncAvatarButtonsUi(selectedAvatarUrl);
 }
 
 function getEffectiveOnboardingStep(state) {
@@ -157,11 +315,19 @@ export function setLandingAuthUiState(next = {}) {
   if (typeof next.verificationFeedbackMessage === 'string') verificationFeedbackMessage = next.verificationFeedbackMessage;
   if (typeof next.verificationFeedbackTone === 'string') verificationFeedbackTone = next.verificationFeedbackTone;
   if (typeof next.isVerificationActionLoading === 'boolean') isVerificationActionLoading = next.isVerificationActionLoading;
+  if (typeof next.isChoiceSignOutLoading === 'boolean') isChoiceSignOutLoading = next.isChoiceSignOutLoading;
+  if (typeof next.choiceSignOutError === 'string') choiceSignOutError = next.choiceSignOutError;
   if (typeof next.createWizardStep === 'number' && [1, 2, 3].includes(next.createWizardStep)) {
     createWizardStep = next.createWizardStep;
   }
   if (typeof next.createShowAllPets === 'boolean') {
     createShowAllPets = next.createShowAllPets;
+  }
+  if (typeof next.isLaunchFamilyLoading === 'boolean') {
+    isLaunchFamilyLoading = next.isLaunchFamilyLoading;
+  }
+  if (typeof next.launchFamilyError === 'string') {
+    launchFamilyError = next.launchFamilyError;
   }
 }
 
@@ -174,11 +340,15 @@ function resetOnboardingDrafts({ preserveRecovery = false } = {}) {
   joinInviteTokenDraft = '';
   joinErrorMessage = '';
   isJoinLoading = false;
+  isLaunchFamilyLoading = false;
+  launchFamilyError = '';
+  isHandoffLinkRetrying = false;
+  choiceSignOutError = '';
   if (!preserveRecovery && typeof store.clearPendingJoinRecovery === 'function') {
     store.clearPendingJoinRecovery();
   }
   createWizardStep = 1;
-  createSelectedPetId = String(PETS_DATABASE[0]?.id || '1');
+  createSelectedPetId = DEFAULT_STARTER_COMPANION_ID;
   createShowAllPets = false;
   createPersonalizationDraft = createDefaultPersonalizationDraft();
 }
@@ -198,6 +368,8 @@ export function renderLandingAuthModal() {
     resetOnboardingDrafts({ preserveRecovery: true });
     verificationFeedbackMessage = '';
     verificationFeedbackTone = 'info';
+    isChoiceSignOutLoading = false;
+    choiceSignOutError = '';
   }
   lastDraftOwnerUid = draftOwnerUid;
   const pendingRecovery = typeof store.consumePendingJoinRecovery === 'function'
@@ -550,6 +722,8 @@ function renderEmailErrorRecoveryButtons(errorCode) {
  */
 function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
   const safeParentName = escapeHtml(parentDisplayName);
+  const rawAccountIdentity = (parentUser?.email || '').trim() || (parentDisplayName || '').trim() || 'Signed-in account';
+  const safeAccountIdentity = escapeHtml(rawAccountIdentity);
   const isEmailUnverified = Boolean(
     parentUser &&
     !parentUser.isAnonymous &&
@@ -575,6 +749,33 @@ function renderHouseholdChoiceScreen(parentDisplayName, parentUser = null) {
           : 'Your account is verified. How would you like to set up your family devices?'
         }
       </p>
+    </div>
+
+    <div
+      id="choice-account-bar"
+      class="bg-surface-container-low/80 border border-surface-container-highest rounded-2xl px-3.5 py-2.5 flex flex-col gap-2 text-left"
+    >
+      <div class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5">
+        <div class="flex flex-col min-w-0 flex-1">
+          <span class="text-[11px] font-bold text-slate-400 leading-tight">Signed in as</span>
+          <span data-choice-account-identity="true" class="text-xs font-bold text-white break-all leading-snug">
+            ${safeAccountIdentity}
+          </span>
+        </div>
+        <button
+          id="choice-signout-btn"
+          type="button"
+          class="min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-500/50 bg-surface-container-high hover:bg-surface-bright hover:border-slate-400/70 text-slate-100 font-headline text-xs font-black active:scale-[0.98] transition-all shrink-0 cursor-pointer ${isChoiceSignOutLoading ? 'opacity-60 pointer-events-none' : ''}"
+          ${isChoiceSignOutLoading ? 'disabled aria-busy="true"' : ''}
+        >
+          ${isChoiceSignOutLoading ? 'Signing out...' : 'Sign out'}
+        </button>
+      </div>
+      ${choiceSignOutError ? `
+        <p role="status" data-choice-signout-error="true" class="text-xs font-bold leading-snug text-secondary-fixed">
+          ${escapeHtml(choiceSignOutError)}
+        </p>
+      ` : ''}
     </div>
 
     ${isEmailUnverified ? `
@@ -756,6 +957,43 @@ function renderSiblingDeferralNotice(childDisplayName) {
   `;
 }
 
+function renderCreateWizardLazyFallback(stepNum) {
+  return `
+      <div class="px-5 sm:px-8 py-12 flex flex-col items-center justify-center text-center gap-3 min-h-[260px]">
+        <div class="text-4xl ${createWizardStepsFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
+        <h2 id="landing-auth-modal-title" class="font-headline text-xl font-black text-on-surface">
+          ${createWizardStepsFailed ? "Can't load setup step right now" : `Loading step ${stepNum} of 3...`}
+        </h2>
+        <p class="text-xs sm:text-sm text-on-surface-variant font-medium max-w-sm">
+          ${createWizardStepsFailed
+            ? 'Check your internet connection and tap Retry to continue setting up your family.'
+            : 'Getting quests and starter companions ready for your hero.'}
+        </p>
+        ${createWizardStepsFailed ? `
+          <button
+            type="button"
+            id="btn-retry-create-wizard-steps"
+            class="mt-2 inline-flex items-center gap-2 px-5 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all active:scale-95 cursor-pointer"
+          >
+            Retry
+          </button>
+        ` : ''}
+      </div>
+
+      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
+        <button
+          type="button"
+          id="btn-create-step-back"
+          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
+        >
+          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
+          <span>Back</span>
+        </button>
+        <span class="text-xs font-medium text-on-surface-variant">Step ${stepNum} of 3</span>
+      </footer>
+    `;
+}
+
 /**
  * Screen 3: Unified 3-Step Family Setup Flow (Supports 1 to 4 child heroes)
  * Step 1: Family & Hero Basics
@@ -770,23 +1008,21 @@ function renderCreateHouseholdScreen(parentDisplayName) {
   const selectedAvatar = activeChild.avatar || KID_AVATARS[0].url;
   const canAddMore = draftChildren.length < MAX_SETUP_CHILDREN;
   const childDisplayName = (draftChildren[0]?.name || '').trim() || 'Your Hero';
-  const selectedPet = PETS_DATABASE.find((p) => String(p.id) === String(createSelectedPetId)) || PETS_DATABASE[0];
-  const visiblePets = getVisibleStarterPets({
-    expanded: createShowAllPets,
-    selectedPetId: createSelectedPetId
-  });
-  const remainingPetsCount = Math.max(0, PETS_DATABASE.length - STARTER_COMPANION_IDS.length);
-  const selectedTierObj = HERO_LEARNING_TIERS.find((t) => t.id === createPersonalizationDraft.gameDifficulty) || HERO_LEARNING_TIERS[1];
-  const selectedReadingObj = READING_LEVEL_OPTIONS.find((r) => r.id === createPersonalizationDraft.readingLevel) || READING_LEVEL_OPTIONS[1];
-  const activeHabitsCount = sanitizeFocusHabits(createPersonalizationDraft.focusHabits).length;
   const siblingNoticeHtml = renderSiblingDeferralNotice(childDisplayName);
+
+  const wizardStepsMod = createWizardStep > 1 ? getCreateWizardStepsMod() : createWizardStepsMod;
+  if (createWizardStep === 1 && !wizardStepsMod && !createWizardStepsPromise && !createWizardStepsFailed) {
+    preloadCreateHouseholdWizard({ notifyOnSettle: false });
+  } else if (createWizardStep > 1 && !wizardStepsMod && !createWizardStepsPromise && !createWizardStepsFailed) {
+    preloadCreateHouseholdWizard({ notifyOnSettle: true });
+  }
 
   const topBackId = createWizardStep === 1 ? 'auth-back-to-choice-btn' : 'btn-create-step-back-top';
 
   return `
     <!-- Top Bar -->
     <header class="flex items-center justify-between px-5 sm:px-8 py-3.5 bg-surface-container-low/80 border-b border-outline-variant/60">
-      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[40px] active:scale-95 cursor-pointer">
+      <button type="button" id="${topBackId}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors text-xs sm:text-sm font-bold min-h-[44px] min-w-[44px] active:scale-95 cursor-pointer">
         ${renderIcon('arrow_back', { className: 'text-[18px]' })}
         <span>Back</span>
       </button>
@@ -837,7 +1073,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 <button
                   type="button"
                   id="btn-add-setup-child"
-                  class="text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
+                  class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-black text-primary hover:text-primary/80 bg-primary-container/15 hover:bg-primary-container/25 border border-primary/40 rounded-full px-3 py-1 transition-all cursor-pointer active:scale-95"
                 >
                   + Add Sibling
                 </button>
@@ -851,17 +1087,17 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                 const isActiveRow = idx === activeChildAvatarIndex;
                 const inputId = idx === 0 ? 'input-child-name' : `input-child-name-${idx}`;
                 return `
-                  <div class="flex items-center gap-2 p-2 rounded-2xl border-2 transition-all ${
+                  <div data-child-row-index="${idx}" class="${CHILD_ROW_BASE_CLASS} ${
                     isActiveRow
-                      ? 'bg-primary/10 border-primary/60'
-                      : 'bg-surface-container-low border-outline-variant/60'
+                      ? CHILD_ROW_ACTIVE_CLASS
+                      : CHILD_ROW_INACTIVE_CLASS
                   }">
                     <button
                       type="button"
                       data-select-child-index="${idx}"
                       title="Pick avatar for Child ${idx + 1}"
-                      class="landing-select-child-btn relative w-11 h-11 rounded-xl overflow-hidden border-2 shrink-0 cursor-pointer transition-transform active:scale-95 ${
-                        isActiveRow ? 'border-primary ring-2 ring-primary/40' : 'border-outline-variant'
+                      class="${CHILD_THUMB_BTN_BASE_CLASS} ${
+                        isActiveRow ? CHILD_THUMB_BTN_ACTIVE_CLASS : CHILD_THUMB_BTN_INACTIVE_CLASS
                       }"
                     >
                       <img src="${escapeHtml(safeImageUrl(child.avatar, KID_AVATARS[0].url))}" alt="Child ${idx + 1} avatar" class="w-full h-full object-cover" />
@@ -881,7 +1117,7 @@ function renderCreateHouseholdScreen(parentDisplayName) {
                         type="button"
                         data-remove-child-index="${idx}"
                         aria-label="Remove child ${idx + 1}"
-                        class="landing-remove-child-btn w-9 h-9 rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
+                        class="landing-remove-child-btn w-11 h-11 min-w-[44px] min-h-[44px] rounded-xl bg-surface-container-high hover:bg-amber-500/20 text-on-surface-variant hover:text-amber-300 flex items-center justify-center shrink-0 transition-colors cursor-pointer"
                       >
                         ${renderIcon('close', { className: 'text-base' })}
                       </button>
@@ -894,8 +1130,8 @@ function renderCreateHouseholdScreen(parentDisplayName) {
 
           <!-- Field 3: Child Avatar Selection -->
           <div class="flex flex-col gap-2 text-left">
-            <span class="font-headline text-xs font-black text-on-surface">
-              Choose Starter Avatar for ${escapeHtml(activeChild.name.trim() || `Child ${activeChildAvatarIndex + 1}`)}
+            <span id="landing-avatar-picker-heading" class="font-headline text-xs font-black text-on-surface">
+              ${escapeHtml(getAvatarPickerHeadingText())}
             </span>
             ${renderToggleGroup({
               ariaLabel: 'Choose starter hero avatar',
@@ -934,138 +1170,31 @@ function renderCreateHouseholdScreen(parentDisplayName) {
       </form>
     ` : ''}
 
-    ${createWizardStep === 2 ? `
-      <!-- Step 2: Learning Tier & Personalization -->
-      <div class="px-5 sm:px-8 py-6 flex flex-col gap-5 max-h-[68vh] overflow-y-auto">
-        <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-2xl sm:text-3xl font-black text-on-surface">
-            Tailor ${escapeHtml(childDisplayName)}'s Learning &amp; Habits
-          </h2>
-          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
-            One quick setup for daily quests, reading level, and Rex coaching.
-          </p>
-        </div>
+    ${createWizardStep === 2
+      ? (wizardStepsMod
+        ? wizardStepsMod.renderCreateWizardStep2({
+            childDisplayName,
+            siblingNoticeHtml,
+            personalizationDraft: createPersonalizationDraft,
+            step2Subtitle: 'One quick setup for daily quests, reading level, and Rex coaching.'
+          })
+        : renderCreateWizardLazyFallback(2))
+      : ''}
 
-        ${siblingNoticeHtml}
-
-        ${renderHeroPersonalizationPanel({
-          idPrefix: 'landing-create',
-          gameDifficulty: createPersonalizationDraft.gameDifficulty,
-          readingLevel: createPersonalizationDraft.readingLevel,
-          readingLevelCustomized: createPersonalizationDraft.readingLevelCustomized,
-          focusHabits: createPersonalizationDraft.focusHabits,
-          interests: createPersonalizationDraft.interests,
-          showCustomInterestInput: createPersonalizationDraft.showCustomInterestInput,
-          customInterestDraft: createPersonalizationDraft.customInterestDraft,
-          showStarterQuestsPreview: true,
-          layout: 'two-column'
-        })}
-      </div>
-
-      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
-        <button
-          type="button"
-          id="btn-create-step-back"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
-        >
-          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
-          <span>Back</span>
-        </button>
-        <button
-          type="button"
-          id="btn-create-step2-next"
-          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[44px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm font-black transition-all shadow-[0_0_20px_rgba(16,185,129,0.2)] active:scale-95 cursor-pointer"
-        >
-          <span>Next: Companion &amp; Launch</span>
-          ${renderIcon('arrow_forward', { className: 'text-[18px]' })}
-        </button>
-      </footer>
-    ` : ''}
-
-    ${createWizardStep === 3 ? `
-      <!-- Step 3: Starter Companion & Launch -->
-      <div id="landing-step3-scroll" class="px-4 sm:px-8 py-3.5 sm:py-4 flex flex-col gap-3 sm:gap-3.5 max-h-[72vh] overflow-y-auto">
-        <div class="text-center max-w-xl mx-auto">
-          <h2 id="landing-auth-modal-title" class="font-headline text-[22px] sm:text-3xl font-black text-on-surface leading-snug">
-            Choose ${escapeHtml(childDisplayName)}'s First Companion
-          </h2>
-          <p class="text-xs sm:text-sm text-on-surface-variant font-medium mt-1">
-            Pick a Stage 1 starter companion. They'll hatch and grow as ${escapeHtml(childDisplayName)} completes daily quests!
-          </p>
-        </div>
-
-        <!-- Compact Setup Summary Pill -->
-        <div class="flex flex-wrap items-center justify-center gap-2 p-2.5 sm:p-3 rounded-2xl bg-surface-container-low border border-outline-variant/60 text-[11px] sm:text-xs font-bold text-on-surface-variant">
-          <span class="px-2.5 py-1 rounded-full bg-surface-container-high text-on-surface">${escapeHtml(currentFamilyName)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-primary-container/15 text-primary border border-primary/30">${escapeHtml(selectedTierObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-secondary-container/20 text-secondary border border-secondary/35">Reading: ${escapeHtml(selectedReadingObj.label)}</span>
-          <span class="px-2.5 py-1 rounded-full bg-tertiary/15 text-tertiary border border-tertiary/35">${activeHabitsCount} focus ${activeHabitsCount === 1 ? 'habit' : 'habits'}</span>
-        </div>
-
-        ${siblingNoticeHtml}
-
-        <div id="landing-pets-grid" class="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-3" role="group" aria-label="Choose starter companion">
-          ${visiblePets.map((pet) => {
-            const isSelected = String(pet.id) === String(createSelectedPetId);
-            return `
-              <button
-                type="button"
-                data-landing-pet-id="${escapeHtml(String(pet.id))}"
-                aria-pressed="${isSelected ? 'true' : 'false'}"
-                class="landing-pet-card relative flex flex-col items-center text-center rounded-2xl p-3 sm:p-3.5 min-h-[124px] transition-all cursor-pointer ${
-                  isSelected
-                    ? 'border-2 border-primary bg-primary-container/15 shadow-[0_0_16px_rgba(16,185,129,0.18)]'
-                    : 'border border-outline-variant/70 bg-surface-container-low hover:border-primary/40'
-                }"
-              >
-                ${isSelected
-                  ? `<span class="absolute top-2 right-2 w-5 h-5 rounded-full bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">${renderIcon('check', { className: 'text-[14px]' })}</span>`
-                  : ''
-                }
-                <div class="w-14 h-14 rounded-xl bg-surface-container-lowest border border-outline-variant/60 flex items-center justify-center p-1 mb-2 shrink-0 overflow-hidden">
-                  <img src="${escapeHtml(pet.avatar)}" alt="${escapeHtml(pet.name)}" class="w-full h-full object-contain" onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='flex';" />
-                  <span class="hidden w-full h-full items-center justify-center text-2xl select-none">${escapeHtml(pet.emoji || '🦖')}</span>
-                </div>
-                <div class="text-xs sm:text-sm font-bold text-on-surface leading-tight">${escapeHtml(pet.name)}</div>
-                <div class="text-[10px] sm:text-[11px] font-medium mt-0.5 leading-tight ${isSelected ? 'text-primary' : 'text-on-surface-variant'}">${escapeHtml(pet.title)}</div>
-              </button>
-            `;
-          }).join('')}
-        </div>
-
-        <button
-          type="button"
-          id="btn-landing-toggle-all-pets"
-          aria-expanded="${createShowAllPets ? 'true' : 'false'}"
-          class="w-full min-h-[44px] py-2.5 px-4 rounded-xl border border-outline-variant/80 bg-surface-container-low/70 hover:bg-surface-container-high text-on-surface-variant hover:text-on-surface text-xs sm:text-sm font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-        >
-          <span>${createShowAllPets
-            ? `Show top ${STARTER_COMPANION_IDS.length} starters`
-            : `See all ${PETS_DATABASE.length} companions (${remainingPetsCount} more)`
-          }</span>
-          ${renderIcon('expand_more', { className: `text-[18px] transition-transform ${createShowAllPets ? 'rotate-180' : ''}` })}
-        </button>
-      </div>
-
-      <footer class="flex items-center justify-between px-5 sm:px-8 py-4 bg-surface-container-low/90 border-t border-outline-variant/60">
-        <button
-          type="button"
-          id="btn-create-step-back"
-          class="inline-flex items-center gap-1.5 px-4 py-2.5 min-h-[44px] rounded-xl bg-surface-container-high text-on-surface hover:bg-surface-bright transition-colors text-sm font-bold active:scale-95 cursor-pointer"
-        >
-          ${renderIcon('arrow_back', { className: 'text-[18px]' })}
-          <span>Back</span>
-        </button>
-        <button
-          type="button"
-          id="btn-launch-family"
-          class="inline-flex items-center gap-2 px-5 sm:px-6 py-2.5 min-h-[48px] rounded-xl bg-primary-container hover:bg-primary text-on-primary-container font-headline text-sm sm:text-base font-black transition-all shadow-[0_0_24px_rgba(16,185,129,0.22)] active:scale-95 cursor-pointer"
-        >
-          <span>Launch with ${escapeHtml(selectedPet?.shortName || selectedPet?.name || 'Companion')}!</span>
-          ${renderIcon('rocket_launch', { className: 'text-[18px]' })}
-        </button>
-      </footer>
-    ` : ''}
+    ${createWizardStep === 3
+      ? (wizardStepsMod
+        ? wizardStepsMod.renderCreateWizardStep3({
+            childDisplayName,
+            currentFamilyName,
+            siblingNoticeHtml,
+            personalizationDraft: createPersonalizationDraft,
+            selectedPetId: createSelectedPetId,
+            showAllPets: createShowAllPets,
+            isLaunching: isLaunchFamilyLoading,
+            launchError: launchFamilyError
+          })
+        : renderCreateWizardLazyFallback(3))
+      : ''}
   `;
 }
 
@@ -1185,6 +1314,24 @@ function renderHouseholdHandoffScreen() {
   const installState = getInstallPromptState();
   const canAddMoreChildren = heroes.length < MAX_SETUP_CHILDREN;
   const showIosSteps = installState.isIosSafari || handoffShowManualInstall;
+  // Set by the cloud bootstrap; importing the service here would pull Firebase into this chunk.
+  const linkService = store.persistentLinkService || null;
+  const linkSyncState = typeof linkService?.getLinkSyncState === 'function'
+    ? linkService.getLinkSyncState()
+    : null;
+  const hasSignedInParent = Boolean(
+    state.household?.parentUser &&
+    state.household.parentUser.isAnonymous !== true &&
+    state.household.parentUser.uid &&
+    !String(state.household.parentUser.uid).startsWith('parent_')
+  );
+  const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  const cloudSyncStatus = isHandoffLinkRetrying
+    ? 'pending'
+    : (linkSyncState?.status === 'pending' || linkSyncState?.status === 'failed' || linkSyncState?.status === 'linked'
+        ? linkSyncState.status
+        : (hasSignedInParent ? (isOffline ? 'pending' : (linkService?.isLinked?.() ? 'linked' : 'pending')) : 'local'));
+  const isManualInstallToggle = !installState.canPrompt || showIosSteps;
 
   return `
     <!-- Subtle top emerald radial ambient glow -->
@@ -1195,7 +1342,7 @@ function renderHouseholdHandoffScreen() {
       <button
         id="handoff-skip-btn"
         type="button"
-        class="text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
+        class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] text-xs font-headline font-bold text-slate-400 hover:text-white px-2.5 py-1 rounded-full hover:bg-slate-800/80 transition-colors cursor-pointer"
       >
         Skip →
       </button>
@@ -1231,7 +1378,8 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-add-child-chip-btn"
           type="button"
-          class="flex items-center gap-1 bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
+          aria-expanded="${handoffShowQuickAdd ? 'true' : 'false'}"${handoffShowQuickAdd ? ' aria-controls="handoff-quick-add-form"' : ''}
+          class="flex items-center justify-center gap-1 min-h-[44px] min-w-[44px] bg-[#131d2e]/60 hover:bg-[#1b283e] border border-dashed border-slate-600 rounded-full py-1.5 px-3 text-xs font-headline font-semibold text-slate-300 transition-colors cursor-pointer"
         >
           <span>+ Add</span>
         </button>
@@ -1250,10 +1398,10 @@ function renderHouseholdHandoffScreen() {
             type="text"
             placeholder="e.g. Maya"
             required
-            class="w-full bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
+            class="w-full min-h-[44px] bg-[#090e17] border border-slate-700 focus:border-emerald-400 rounded-xl px-3 py-2 text-xs font-bold text-white"
           />`
         })}
-        <button type="submit" class="bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
+        <button type="submit" class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl cursor-pointer shrink-0">
           Add Hero
         </button>
       </form>
@@ -1279,24 +1427,66 @@ function renderHouseholdHandoffScreen() {
         <button
           id="handoff-copy-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
-          ${handoffCopiedFeedback
+          ${handoffCopiedFeedback === 'Copied!'
             ? renderIcon('check', { className: 'text-base text-emerald-400' })
             : `<svg class="w-4 h-4 text-emerald-400 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" stroke-linecap="round" stroke-linejoin="round"></path></svg>`
           }
-          <span id="handoff-copy-label">${handoffCopiedFeedback ? 'Copied!' : 'Copy Code'}</span>
+          <span id="handoff-copy-label">${escapeHtml(handoffCopiedFeedback || 'Copy Code')}</span>
         </button>
 
         <button
           id="handoff-share-code-btn"
           type="button"
-          class="flex items-center justify-center gap-2 bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
+          class="flex items-center justify-center gap-2 min-h-[44px] min-w-[44px] bg-[#1b283e] hover:bg-slate-700 active:scale-[0.98] text-white text-xs font-headline font-bold py-2.5 px-4 rounded-full border border-slate-600/80 transition-all cursor-pointer"
         >
           ${renderIcon('share', { className: 'text-base text-emerald-400' })}
           <span id="handoff-share-label">${escapeHtml(handoffShareFeedback || 'Share')}</span>
         </button>
       </div>
+
+      ${cloudSyncStatus !== 'local' ? `
+        <div
+          id="handoff-cloud-sync-pill"
+          role="status"
+          data-cloud-link-status="${escapeHtml(cloudSyncStatus)}"
+          class="mt-3.5 px-3 py-2 rounded-2xl border flex items-center justify-between gap-2 text-left text-[11px] font-bold ${
+            cloudSyncStatus === 'linked'
+              ? 'bg-emerald-500/10 border-emerald-400/35 text-emerald-200'
+              : cloudSyncStatus === 'failed'
+                ? 'bg-secondary/15 border-secondary/45 text-secondary-fixed'
+                : 'bg-amber-500/10 border-amber-400/35 text-amber-200'
+          }"
+        >
+          <span class="flex items-center gap-1.5 min-w-0">
+            ${cloudSyncStatus === 'linked'
+              ? renderIcon('check_circle', { className: 'text-sm text-emerald-300 shrink-0' })
+              : cloudSyncStatus === 'failed'
+                ? renderIcon('warning', { className: 'text-sm text-secondary shrink-0' })
+                : renderIcon('sync', { className: 'text-sm text-amber-300 shrink-0 animate-spin' })
+            }
+            <span class="leading-snug">
+              ${cloudSyncStatus === 'linked'
+                ? 'Cloud account linked'
+                : cloudSyncStatus === 'failed'
+                  ? 'Saved on device · Cloud linking paused'
+                  : (isOffline ? 'Saved on device · Will link when online' : 'Saved on device · Linking cloud...')
+              }
+            </span>
+          </span>
+          ${cloudSyncStatus !== 'linked' ? `
+            <button
+              id="handoff-retry-cloud-link-btn"
+              type="button"
+              ${isHandoffLinkRetrying ? 'disabled' : ''}
+              class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 px-2.5 py-1 rounded-lg border border-current/40 hover:bg-white/10 active:scale-95 text-[11px] font-headline font-black transition-all cursor-pointer ${isHandoffLinkRetrying ? 'opacity-60 pointer-events-none' : ''}"
+            >
+              ${isHandoffLinkRetrying ? 'Retrying...' : 'Retry'}
+            </button>
+          ` : ''}
+        </div>
+      ` : ''}
     </section>
 
     <!-- Install on Home Screen Card (PWA) -->
@@ -1319,8 +1509,10 @@ function renderHouseholdHandoffScreen() {
 
           <button
             id="handoff-install-app-btn"
-            type="button"
-            class="shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
+            type="button"${isManualInstallToggle ? `
+            aria-expanded="${showIosSteps ? 'true' : 'false'}"` : ''}${showIosSteps ? `
+            aria-controls="handoff-ios-install-steps"` : ''}
+            class="inline-flex items-center justify-center min-h-[44px] min-w-[44px] shrink-0 bg-amber-400 hover:bg-amber-300 active:scale-[0.97] text-slate-950 font-headline text-xs font-black py-2 px-3.5 rounded-xl transition-all cursor-pointer"
           >
             Install App
           </button>
@@ -1628,7 +1820,27 @@ export function attachLandingAuthModalListeners() {
     authRetryBtn.addEventListener('click', runGoogleSignIn);
   }
 
-  // 4. Choice Buttons (Create vs Join) & Email Verification Controls
+  // 4. Choice Buttons (Create vs Join), Account Sign-Out & Email Verification Controls
+  const choiceSignOutBtn = document.getElementById('choice-signout-btn');
+  if (choiceSignOutBtn) {
+    choiceSignOutBtn.addEventListener('click', async () => {
+      if (isChoiceSignOutLoading) return;
+      Sound.click();
+      isChoiceSignOutLoading = true;
+      choiceSignOutError = '';
+      store.notify();
+      try {
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
+        await firebaseAuth.signOut();
+      } catch (err) {
+        choiceSignOutError = err?.message || 'Could not sign out right now. Please try again.';
+      } finally {
+        isChoiceSignOutLoading = false;
+        store.notify();
+      }
+    });
+  }
+
   const choiceResendBtn = document.getElementById('choice-resend-verification-btn');
   if (choiceResendBtn) {
     choiceResendBtn.addEventListener('click', async () => {
@@ -1638,6 +1850,7 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const res = await firebaseAuth.resendVerificationEmail();
         if (res?.alreadyVerified) {
           verificationFeedbackTone = 'success';
@@ -1665,11 +1878,22 @@ export function attachLandingAuthModalListeners() {
       verificationFeedbackMessage = '';
       store.notify();
       try {
+        const firebaseAuth = getLoadedFirebaseAuthSync() || await loadFirebaseAuth();
         const res = await firebaseAuth.refreshEmailVerification();
+        if (res?.stale) {
+          return;
+        }
         if (res?.verified) {
-          Sound.fanfare();
-          verificationFeedbackTone = 'success';
-          verificationFeedbackMessage = 'Email verified! Account recovery and multi-device lookup are now enabled.';
+          if (res.householdJoined) {
+            Sound.fanfare();
+            verificationFeedbackMessage = '';
+          } else if (res.recoveryRequired) {
+            verificationFeedbackMessage = '';
+          } else {
+            Sound.fanfare();
+            verificationFeedbackTone = 'success';
+            verificationFeedbackMessage = 'Email verified! No pending household invite was found. You can create a new household or join with a family code.';
+          }
         } else {
           verificationFeedbackTone = 'info';
           verificationFeedbackMessage = 'Not verified yet. Open the verification link in your inbox, then tap I\'ve Verified again.';
@@ -1693,6 +1917,7 @@ export function attachLandingAuthModalListeners() {
         method: 'create_household'
       });
       resetOnboardingDrafts();
+      preloadCreateHouseholdWizard({ notifyOnSettle: false });
       store.setHouseholdSetupStep('create');
     });
   }
@@ -1746,11 +1971,17 @@ export function attachLandingAuthModalListeners() {
       ensureDraftChildrenValid();
       if (draftChildren[idx]) {
         draftChildren[idx].name = e.target.value;
+        if (idx === activeChildAvatarIndex) {
+          syncAvatarPickerHeadingUi();
+        }
       }
     });
     input.addEventListener('focus', () => {
+      ensureDraftChildrenValid();
+      if (!Number.isInteger(idx) || !draftChildren[idx]) return;
       if (activeChildAvatarIndex !== idx) {
         activeChildAvatarIndex = idx;
+        syncActiveChildAvatarUi();
       }
     });
   });
@@ -1814,34 +2045,7 @@ export function attachLandingAuthModalListeners() {
       if (draftChildren[activeChildAvatarIndex] && avatarUrl) {
         draftChildren[activeChildAvatarIndex].avatar = avatarUrl;
       }
-      avatarButtons.forEach((otherBtn) => {
-        const isNowSelected = Boolean(avatarUrl) && otherBtn.getAttribute('data-avatar-url') === avatarUrl;
-        if (typeof otherBtn.setAttribute === 'function') {
-          otherBtn.setAttribute('aria-pressed', isNowSelected ? 'true' : 'false');
-        }
-        if (otherBtn.classList && typeof otherBtn.classList.add === 'function' && typeof otherBtn.classList.remove === 'function') {
-          if (isNowSelected) {
-            otherBtn.classList.remove(...UNSELECTED_AVATAR_CLASSES);
-            otherBtn.classList.add(...SELECTED_AVATAR_CLASSES);
-          } else {
-            otherBtn.classList.remove(...SELECTED_AVATAR_CLASSES);
-            otherBtn.classList.add(...UNSELECTED_AVATAR_CLASSES);
-          }
-        }
-        if (typeof otherBtn.className === 'string') {
-          otherBtn.className = `${AVATAR_BTN_BASE_CLASS} ${isNowSelected ? AVATAR_BTN_SELECTED_CLASS : AVATAR_BTN_UNSELECTED_CLASS}`;
-        }
-        const checkBadge = typeof otherBtn.querySelector === 'function'
-          ? (otherBtn.querySelector('.landing-avatar-check') || otherBtn.querySelector('[data-avatar-check]'))
-          : null;
-        if (checkBadge?.classList) {
-          if (isNowSelected) {
-            checkBadge.classList.remove('hidden');
-          } else {
-            checkBadge.classList.add('hidden');
-          }
-        }
-      });
+      syncAvatarButtonsUi(avatarUrl, avatarButtons);
       const activeThumb = document.querySelector?.(`[data-select-child-index="${activeChildAvatarIndex}"] img`);
       if (activeThumb && avatarUrl) {
         activeThumb.src = avatarUrl;
@@ -1876,12 +2080,21 @@ export function attachLandingAuthModalListeners() {
     });
   }
 
-  // Step 2: Personalization panel listeners
+  // Step 2: Personalization panel listeners (loaded lazily with create wizard steps)
   if (createWizardStep === 2) {
-    attachHeroPersonalizationPanelListeners({
-      idPrefix: 'landing-create',
-      draft: createPersonalizationDraft,
+    const wizardStepsMod = getCreateWizardStepsMod();
+    wizardStepsMod?.attachCreateWizardStep2Listeners({
+      personalizationDraft: createPersonalizationDraft,
       onChange: () => store.notify()
+    });
+  }
+
+  const retryWizardStepsBtn = document.getElementById('btn-retry-create-wizard-steps');
+  if (retryWizardStepsBtn) {
+    retryWizardStepsBtn.addEventListener('click', () => {
+      Sound.click();
+      preloadCreateHouseholdWizard({ notifyOnSettle: true });
+      store.notify();
     });
   }
 
@@ -1931,7 +2144,7 @@ export function attachLandingAuthModalListeners() {
   const launchFamilyBtn = document.getElementById('btn-launch-family');
   if (launchFamilyBtn) {
     launchFamilyBtn.addEventListener('click', async () => {
-      if (launchFamilyBtn.dataset?.submitting === '1') return;
+      if (isLaunchFamilyLoading || launchFamilyBtn.dataset?.submitting === '1') return;
       ensureDraftChildrenValid();
       const state = store.getState();
       const parentUser = state.household?.parentUser && !state.household.parentUser.isAnonymous
@@ -1972,15 +2185,27 @@ export function attachLandingAuthModalListeners() {
         ),
         focusHabits: sanitizeFocusHabits(createPersonalizationDraft.focusHabits),
         interests: sanitizeInterests(createPersonalizationDraft.interests),
-        petId: String(createSelectedPetId || PETS_DATABASE[0]?.id || '1'),
+        petId: String(createSelectedPetId || DEFAULT_STARTER_COMPANION_ID),
         hasCompletedOnboarding: true
       };
 
+      isLaunchFamilyLoading = true;
+      launchFamilyError = '';
       if (launchFamilyBtn.dataset) launchFamilyBtn.dataset.submitting = '1';
       launchFamilyBtn.disabled = true;
+      launchFamilyBtn.setAttribute?.('aria-busy', 'true');
+      store.notify();
       try {
-        handoffCopiedFeedback = false;
+        handoffCopiedFeedback = '';
         handoffShareFeedback = '';
+        if (handoffCopiedTimer) {
+          clearTimeout(handoffCopiedTimer);
+          handoffCopiedTimer = null;
+        }
+        if (handoffShareTimer) {
+          clearTimeout(handoffShareTimer);
+          handoffShareTimer = null;
+        }
         handoffShowManualInstall = false;
         handoffInstallMessage = '';
         handoffShowQuickAdd = false;
@@ -1991,9 +2216,20 @@ export function attachLandingAuthModalListeners() {
         Sound.fanfare();
         const namesLabel = childrenPayload.map((c) => c.name).join(' and ');
         speakRex(`*Happy roar!* Welcome to Little Hero Adventures, ${namesLabel}! Your Family HQ is ready!`);
-      } finally {
+      } catch (err) {
+        console.warn('Could not launch family household:', err);
+        launchFamilyError = err?.message || 'Could not finish setting up your household right now. Please try again.';
+        Sound.hit();
+        isLaunchFamilyLoading = false;
         if (launchFamilyBtn.dataset) delete launchFamilyBtn.dataset.submitting;
         launchFamilyBtn.disabled = false;
+        launchFamilyBtn.setAttribute?.('aria-busy', 'false');
+        store.notify();
+      } finally {
+        isLaunchFamilyLoading = false;
+        if (launchFamilyBtn.dataset) delete launchFamilyBtn.dataset.submitting;
+        launchFamilyBtn.disabled = false;
+        launchFamilyBtn.setAttribute?.('aria-busy', 'false');
       }
     });
   }
@@ -2112,7 +2348,10 @@ export function attachLandingAuthModalListeners() {
       Sound.fanfare();
       store.addHero({
         name: childName,
-        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url
+        avatar: KID_AVATARS[heroes.length % KID_AVATARS.length].url,
+        hasCompletedOnboarding: false,
+        onboardingTierConfigured: false,
+        switchToHero: false
       });
       handoffShowQuickAdd = false;
       store.notify();
@@ -2125,12 +2364,20 @@ export function attachLandingAuthModalListeners() {
       const code = (store.getState().household?.syncCode || '').trim().toUpperCase();
       if (!code) return;
       Sound.click();
-      await copyTextToClipboard(code);
-      handoffCopiedFeedback = true;
+      const copied = await copyTextToClipboard(code);
+      if (copied) {
+        handoffCopiedFeedback = 'Copied!';
+        announceStatus('Family sync code copied.', { politeness: 'polite' });
+      } else {
+        handoffCopiedFeedback = 'Copy Failed';
+        announceStatus('Could not copy sync code. Select the code to copy it manually.', { politeness: 'assertive' });
+      }
       store.notify();
-      setTimeout(() => {
+      if (handoffCopiedTimer) clearTimeout(handoffCopiedTimer);
+      handoffCopiedTimer = setTimeout(() => {
+        handoffCopiedTimer = null;
         if (handoffCopiedFeedback) {
-          handoffCopiedFeedback = false;
+          handoffCopiedFeedback = '';
           if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') {
             store.notify();
           }
@@ -2159,8 +2406,11 @@ export function attachLandingAuthModalListeners() {
             url: shareUrl
           });
           handoffShareFeedback = 'Shared!';
+          announceStatus('Family sync invite shared.', { politeness: 'polite' });
           store.notify();
-          setTimeout(() => {
+          if (handoffShareTimer) clearTimeout(handoffShareTimer);
+          handoffShareTimer = setTimeout(() => {
+            handoffShareTimer = null;
             handoffShareFeedback = '';
             if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
           }, 2000);
@@ -2170,10 +2420,18 @@ export function attachLandingAuthModalListeners() {
         }
       }
 
-      await copyTextToClipboard(`${shareText}${shareUrl ? ` ${shareUrl}` : ''}`);
-      handoffShareFeedback = 'Invite Copied!';
+      const copied = await copyTextToClipboard(`${shareText}${shareUrl ? ` ${shareUrl}` : ''}`);
+      if (copied) {
+        handoffShareFeedback = 'Invite Copied!';
+        announceStatus('Family sync invite copied.', { politeness: 'polite' });
+      } else {
+        handoffShareFeedback = 'Copy Failed';
+        announceStatus('Could not copy family sync invite. Select the code to copy it manually.', { politeness: 'assertive' });
+      }
       store.notify();
-      setTimeout(() => {
+      if (handoffShareTimer) clearTimeout(handoffShareTimer);
+      handoffShareTimer = setTimeout(() => {
+        handoffShareTimer = null;
         handoffShareFeedback = '';
         if (store.getState().pendingHouseholdHandoff === true || store.getState().householdSetupStep === 'handoff') store.notify();
       }, 2000);
@@ -2189,14 +2447,39 @@ export function attachLandingAuthModalListeners() {
         const res = await promptPwaInstall();
         if (res.outcome === 'accepted') {
           handoffInstallMessage = 'App installed! Look for Little Hero Adventures on your Home Screen.';
+          announceStatus(handoffInstallMessage, { politeness: 'polite' });
         } else {
           handoffShowManualInstall = true;
+          announceStatus('Manual Add to Home Screen steps shown.', { politeness: 'polite' });
         }
         store.notify();
         return;
       }
       handoffShowManualInstall = !handoffShowManualInstall;
+      if (handoffShowManualInstall) {
+        announceStatus('Manual Add to Home Screen steps shown.', { politeness: 'polite' });
+      }
       store.notify();
+    });
+  }
+
+  const retryCloudLinkBtn = document.getElementById('handoff-retry-cloud-link-btn');
+  if (retryCloudLinkBtn) {
+    retryCloudLinkBtn.addEventListener('click', async () => {
+      if (isHandoffLinkRetrying) return;
+      const linkService = store.persistentLinkService;
+      if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
+      Sound.click();
+      isHandoffLinkRetrying = true;
+      store.notify();
+      try {
+        await linkService.retryPendingCloudLink({ force: true });
+      } catch (err) {
+        console.warn('Could not retry cloud link from handoff screen:', err);
+      } finally {
+        isHandoffLinkRetrying = false;
+        store.notify();
+      }
     });
   }
 

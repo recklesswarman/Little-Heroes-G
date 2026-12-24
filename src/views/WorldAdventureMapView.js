@@ -724,7 +724,9 @@ function renderIslandSandboxTab(hero, activePet, mapState, timeOfDay) {
   const isLullabyActive = Boolean(heroProgress?.bedtimeLullabyActive ?? mapState.bedtimeLullabyActive);
   const effectiveSeason = store.getEffectiveSeason();
   const seasonInfo = SEASONS_DATA[effectiveSeason] || SEASONS_DATA.spring;
-  const customLandmarks = mapState.customLandmarks || [];
+  const customLandmarks = typeof store.getVisibleCustomLandmarks === 'function'
+    ? store.getVisibleCustomLandmarks(hero)
+    : (mapState.customLandmarks || []).filter((l) => !l?.targetChildProfile || l.targetChildProfile === 'all' || String(l.targetChildProfile) === String(hero?.id));
 
   return `
     <div id="world-map-tabpanel-island" role="tabpanel" aria-labelledby="tab-btn-island" class="flex flex-col gap-4 animate-fade-in">
@@ -1542,7 +1544,11 @@ export function attachWorldAdventureMapListeners() {
   });
 }
 
-export const subscribedSlices = Object.freeze(['world_map']);
+export const subscribedSlices = Object.freeze([
+  'world_map',
+  'adventure_games',
+  'adaptive_mastery'
+]);
 
 export function mount(root, { setMainContent } = {}) {
   if (typeof setMainContent === 'function') {

@@ -209,7 +209,7 @@ console.log('\n--- 4. Letter Sounds reads phonics mastery, shows kid-friendly ba
   assert(letterHtml.includes('Ready for a Sound Quiz?'), 'Phonics focus banner uses kid-friendly heading');
   assert(letterHtml.includes('Play Sound Quiz'), 'Phonics focus banner links directly to sound quiz with kid-friendly CTA');
   assert(!letterHtml.includes('RF.K.1.d') && !letterHtml.includes('RF.K.3.a') && !letterHtml.includes('READING TIER'), 'LetterSoundsView hides raw Common Core codes and READING TIER badge');
-  assert(letterHtml.includes('id="letter-sounds-back-btn"') && letterHtml.includes('← Home'), 'LetterSoundsView displays ← Home back button');
+  assert(letterHtml.includes('id="letter-sounds-back-btn"') && letterHtml.includes('Daily Quests'), 'LetterSoundsView displays destination-aware Daily Quests back button');
 
   const letterOrder = Array.from(letterHtml.matchAll(/data-letter="([A-Z])"/g), (m) => m[1]).join('');
   assert(letterOrder === 'ABCDEFGHIJKLMNOPQRSTUVWXYZ', `All 26 letter cards remain locked in fixed A-Z order (got ${letterOrder})`);
@@ -227,9 +227,21 @@ console.log('\n--- 5. Story Library derives default reading level from persisted
 {
   __resetStoryLibraryStateForTests();
   store.recordDomainTierShift('kid_tier_test', 'reading', 'hard');
+  const adaptivePrefs = store.getPictureBookLibrary('kid_tier_test');
+  assert(adaptivePrefs.preferredLevel === '3' && adaptivePrefs.readAlongOnly === false, 'store.getPictureBookLibrary resolves adaptive Level 3 and readAlongOnly=false');
   const storyHtml = renderStoryLibraryView();
   assert(storyHtml.includes('Picked for Sam · Level 3'), 'StoryLibraryView derives Level 3 from persisted reading tier (hard)');
   assert(storyHtml.includes('data-level="3" aria-pressed="true"'), 'Level 3 chip is active when no manual filter is set');
+
+  store.toggleSavedPictureBook('10118-ammachi-s-amazing-machines', 'kid_tier_test');
+  assert(store.getPictureBookLibrary('kid_tier_test').preferredLevel === '3', 'Bookmarking preserves adaptive Level 3 without snapping to static Level 1');
+
+  store.setPictureBookLibraryPrefs('kid_tier_test', { preferredLevel: '1', readAlongOnly: true });
+  assert(store.getPictureBookLibrary('kid_tier_test').preferredLevel === '1', 'Manual Level 1 filter overrides adaptive default');
+  store.resetPictureBookLibraryPrefs('kid_tier_test');
+  const resetPrefs = store.getPictureBookLibrary('kid_tier_test');
+  assert(resetPrefs.preferredLevel === '3' && resetPrefs.readAlongOnly === false, 'resetPictureBookLibraryPrefs restores adaptive Level 3 defaults');
+  assert(resetPrefs.savedSlugs.includes('10118-ammachi-s-amazing-machines'), 'resetPictureBookLibraryPrefs preserves savedSlugs');
 }
 
 console.log('\n--- 6. Adaptive recommendation engine stays active while DashboardView omits duplicate Next Learning Quest launcher ---');
