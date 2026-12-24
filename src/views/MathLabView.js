@@ -396,7 +396,9 @@ const lab = {
   checkSimId: '',
   checkMissedCount: 0,
   checkStatus: 'idle', // 'idle' | 'wrong' | 'correct'
-  checkFeedback: ''
+  checkFeedback: '',
+  // The question being answered. Each answer changes mastery, which re-ranks the pool.
+  checkPinned: null // { simId, prompt }
 };
 
 function clearLoadTimer() {
@@ -406,7 +408,12 @@ function clearLoadTimer() {
   }
 }
 
+function currentCheckPrompt(simId) {
+  return lab.checkPinned?.simId === simId ? lab.checkPinned.prompt : getActiveMathCheckPrompt(simId);
+}
+
 function resetQuickCheck() {
+  lab.checkPinned = null;
   lab.checkSimId = '';
   lab.checkMissedCount = 0;
   lab.checkStatus = 'idle';
@@ -568,7 +575,7 @@ export function renderMathLabView() {
   const sims = orderedSims(hero);
   const pinnedCheckSim = lab.checkSimId ? PHET_SIMS.find((s) => s.id === lab.checkSimId) : null;
   const checkSim = sim || pinnedCheckSim || sims[0] || PHET_SIMS[0];
-  const checkPrompt = getActiveMathCheckPrompt(checkSim.id);
+  const checkPrompt = currentCheckPrompt(checkSim.id);
   const heroName = hero?.name || 'Hero';
   const activePet = store.getActivePet?.() || null;
   const companion = getCompanionCopy(activePet);
@@ -700,7 +707,8 @@ export function attachMathLabListeners() {
     const checkSection = document.querySelector('[data-math-lab-check]');
     const simId = btn.getAttribute('data-check-sim') || checkSection?.getAttribute('data-check-sim') || lab.open || 'number-play';
     lab.checkSimId = simId;
-    const prompt = getActiveMathCheckPrompt(simId);
+    const prompt = currentCheckPrompt(simId);
+    lab.checkPinned = { simId, prompt };
     const chosenIdx = Number(btn.getAttribute('data-math-check-option'));
     if (chosenIdx === prompt.answer) {
       const firstTryCorrect = lab.checkMissedCount === 0;

@@ -349,7 +349,12 @@ export function filterSafeChallenges(challenges = [], avoidTopics = [], fallback
   if (safeFallback.length > 0) return safeFallback;
 
   // Ultimate guarantee: never return an empty challenge set
-  return getNeutralFallbackChallenges({ domain: 'math', tier: fallbackOptions.tier || 'medium', standards: fallbackOptions.standards });
+  return getNeutralFallbackChallenges({
+    domain: 'math',
+    mode: fallbackOptions.mode, // a read-along session must still get sentences, not math choices
+    tier: fallbackOptions.tier || 'medium',
+    standards: fallbackOptions.standards
+  });
 }
 
 function matchesInterestKeyword(haystack, keyword) {
