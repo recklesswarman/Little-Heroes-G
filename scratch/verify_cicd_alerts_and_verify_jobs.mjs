@@ -185,6 +185,29 @@ await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and i
   assert.doesNotMatch(wf, /pull_request/);
 });
 
+await check('deploy-worker.yml defines main-only alert-check-failure with needs: check and keeps check secret-free', () => {
+  const wf = readFileSync('.github/workflows/deploy-worker.yml', 'utf8').replace(/\r\n/g, '\n');
+  const jobsSection = wf.slice(wf.indexOf('\njobs:'));
+  const jobBlock = (name) => {
+    const m = jobsSection.match(new RegExp(`\\n  ${name}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z][\\w-]*:\\n|$)`));
+    return m ? m[1] : '';
+  };
+  const checkJob = jobBlock('check');
+  const alertJob = jobBlock('alert-check-failure');
+  assert.ok(checkJob.length > 0, 'defines check job');
+  assert.doesNotMatch(checkJob, /\bsecrets\./, 'check job references no secrets');
+  assert.ok(!checkJob.includes('./.github/actions/notify-ntfy'), 'check job does not invoke notify-ntfy');
+  assert.ok(alertJob.length > 0, 'defines alert-check-failure job');
+  assert.match(alertJob, /(?:^|\n)    needs: check\n/, 'alert-check-failure depends on check');
+  assert.match(
+    alertJob,
+    /(?:^|\n)    if: failure\(\) && github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/,
+    'alert-check-failure gates on failure() and main push/workflow_dispatch'
+  );
+  assert.ok(alertJob.includes('./.github/actions/notify-ntfy'), 'alert-check-failure invokes notify-ntfy');
+  assert.ok(alertJob.includes('secrets.NTFY_OPS_TOKEN'), 'alert-check-failure uses secrets.NTFY_OPS_TOKEN');
+});
+
 await check('firebase-functions-deploy.yml has verify-live job probing /api/gemini/health and ledger callable, and voiceApi.ts exposes /health', () => {
   const voiceApi = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.match(voiceApi, /app\.get\(\["\/health",\s*"\/api\/gemini\/health"\]/);

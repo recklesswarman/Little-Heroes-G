@@ -108,6 +108,8 @@ for (const f of files) {
   const deploy = jobBlock(wf, 'deploy');
   check('deploy-worker.yml: check never reads CLOUDFLARE_API_TOKEN',
     !checkJob.includes('CLOUDFLARE_API_TOKEN'));
+  check('deploy-worker.yml: check references no secrets',
+    !/\bsecrets\./.test(checkJob));
   check('deploy-worker.yml: deploy waits for check, is gated to refs/heads/main, and uses cloudflare-production environment',
     /(?:^|\n)    needs: check\n/.test(deploy)
     && /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy)
