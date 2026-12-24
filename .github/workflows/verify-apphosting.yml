@@ -1,46 +1,47 @@
 name: Verify App Hosting deployment
 
 on:
-  check_run:
-    types: [completed]
+  push:
+    branches: ["main"]
   workflow_dispatch:
 
 permissions:
   contents: read
+  checks: read
 
 jobs:
   verify:
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'check_run' &&
-       github.event.check_run.app.slug == 'firebase-app-hosting' &&
-       github.event.check_run.check_suite.head_branch == 'main' &&
-       github.event.check_run.head_sha == github.sha &&
-       github.event.check_run.conclusion != 'cancelled' &&
-       github.event.check_run.conclusion != 'skipped')
     concurrency:
       group: "verify-apphosting"
       cancel-in-progress: true
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 60
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
 
-      - name: Verify Firebase App Hosting rollout succeeded
-        if: github.event_name == 'check_run'
+      - name: Wait for Firebase App Hosting rollout
         env:
-          CHECK_RUN_CONCLUSION: ${{ github.event.check_run.conclusion }}
-          CHECK_RUN_HTML_URL: ${{ github.event.check_run.html_url }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ "${CHECK_RUN_CONCLUSION:-}" != "success" ]; then
-            echo "::error::Firebase App Hosting check-run completed with conclusion '${CHECK_RUN_CONCLUSION:-unknown}' (${CHECK_RUN_HTML_URL:-no URL})."
-            exit 1
-          fi
-          echo "Firebase App Hosting check-run completed with conclusion 'success'."
+          # App Hosting deploys main through its GitHub integration and reports a check run on the commit.
+          for attempt in $(seq 1 60); do
+            result=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100" \
+              -q '[.check_runs[] | select(.app.slug == "firebase-app-hosting")] | sort_by(.id) | last | select(. != null) | "\(.status) \(.conclusion)"')
+            echo "App Hosting rollout (attempt ${attempt}/60): ${result:-not reported yet}"
+            case "$result" in
+              "completed success") exit 0 ;;
+              completed*) echo "::error::App Hosting rollout finished as: $result"; exit 1 ;;
+            esac
+            if [ "$attempt" -lt 60 ]; then
+              sleep 30
+            fi
+          done
+          echo "::error::App Hosting rollout did not finish within 30 minutes"
+          exit 1
 
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
