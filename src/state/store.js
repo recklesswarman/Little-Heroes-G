@@ -1,6 +1,11 @@
 import { Sound } from '../audio/soundFacade.js';
 import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
+
+let _companionReplyGuard = null;
+export function registerCompanionReplyGuard(fn) {
+  _companionReplyGuard = typeof fn === 'function' ? fn : null;
+}
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -5463,9 +5468,31 @@ class Store {
       `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
+    const companion = getCompanionCopy(this.getActivePet?.());
+    const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
+    let safeKidFeedback = fallbackKidFeedback;
+    if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
+      if (typeof _companionReplyGuard === 'function') {
+        safeKidFeedback = _companionReplyGuard(kidFeedback, {
+          petName: companion.shortName,
+          childName: currentHero.name,
+          heroId: currentHero.id
+        }).text;
+      } else {
+        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
+        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
+        const avoidList = [...storyAvoid, ...ruleAvoid]
+          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+          .filter(Boolean);
+        const lowerFeedback = kidFeedback.toLowerCase();
+        const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
+        safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
+      }
+    }
+
     this.showReward(
-      '📸 Proof Sent to Rex & Parents!',
-      `${kidFeedback || `Rex says: Incredible job, ${currentHero.name}!`} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
+      `📸 Proof Sent to ${companion.shortName} & Parents!`,
+      `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
       totalCoins,
       (task.xp || 20) + 15,
       photoUrl,
