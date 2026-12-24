@@ -216,6 +216,9 @@ export class BaseArcadeGame {
     this._pausedByVisibility = false;
     this._cancelPendingFrame();
     this._attachVisibilityListener();
+    if (typeof this.options?.onScoreUpdate === 'function') {
+      this.options.onScoreUpdate(0);
+    }
     if (typeof document !== 'undefined' && document.hidden) {
       this._pausedByVisibility = true;
       this.paused = true;
