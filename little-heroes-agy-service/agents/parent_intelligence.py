@@ -21,7 +21,7 @@ import json
 import logging
 import re
 
-from typing import Any, Optional
+from typing import Any
 from pydantic import BaseModel, Field
 
 from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
@@ -92,7 +92,7 @@ def _sanitize_focus_habits(items: Any) -> list[str]:
     return out
 
 
-def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def _sanitize_heroes(heroes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     if not isinstance(heroes, list):
         return []
     sanitized: list[dict[str, Any]] = []
@@ -126,7 +126,7 @@ def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, A
 
 
 def _sanitize_metrics_summary(
-    metrics_summary: Optional[dict[str, Any]],
+    metrics_summary: dict[str, Any] | None,
 ) -> dict[str, Any]:
     raw = metrics_summary if isinstance(metrics_summary, dict) else {}
     subjects_raw = raw.get("uniqueSubjects")
@@ -218,7 +218,7 @@ async def generate_developmental_report(
     child_name: str,
     week_label: str,
     metrics_summary: dict[str, Any],
-    heroes: Optional[list[dict[str, Any]]] = None,
+    heroes: list[dict[str, Any]] | None = None,
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
     _, model_name, auth_kwargs = resolve_gemini_config()

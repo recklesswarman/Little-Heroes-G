@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import logging
 
-from typing import Optional
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -33,7 +32,7 @@ class BattleCoachResponse(BaseModel):
         default="scrub",
         description="Tactical recommendation: 'scrub' | 'foam_blast' | 'bubble_shield' | 'switch_quadrant'",
     )
-    target_quadrant: Optional[int] = Field(
+    target_quadrant: int | None = Field(
         default=None,
         description="Target dental quadrant (1=Upper Right, 2=Upper Left, 3=Lower Right, 4=Lower Left)",
     )

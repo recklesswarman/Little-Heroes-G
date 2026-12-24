@@ -18,7 +18,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -61,7 +61,7 @@ class ProactiveTriggerResult(BaseModel):
         default=False,
         description="Whether a static fallback message was used instead of AI output.",
     )
-    fallback_reason: Optional[str] = Field(
+    fallback_reason: str | None = Field(
         default=None, description="Short reason code when degraded is True."
     )
 
