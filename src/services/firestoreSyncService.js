@@ -1050,6 +1050,17 @@ class FirestoreSyncService {
 
     const snapshot = firstEvent.snapshot;
     const exists = Boolean(snapshot && typeof snapshot.exists === 'function' && snapshot.exists());
+    // Offline, onSnapshot can answer "missing" from an empty cache. That says nothing
+    // about whether the code exists, so report it as a connection problem.
+    if (requireExisting && !exists && snapshot?.metadata?.fromCache) {
+      this.stopSync();
+      return {
+        success: false,
+        code: 'OFFLINE',
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
+    }
+
     if (requireExisting && !exists) {
       this.stopSync();
       return {
@@ -1717,7 +1728,9 @@ class FirestoreSyncService {
         }
       }
 
-      // 5. Only write parent household doc when at least one data field changed (or no baseline exists)
+      // 5. Only write parent household doc when at least one data field changed (or no baseline exists).
+      // Run parent doc write and split subcollection writes concurrently when both have pending work.
+      const writeBranches = [];
       if (hasParentChanges) {
         const timestamp = new Date().toISOString();
         this.lastCloudTimestamp = timestamp;
@@ -1813,17 +1826,19 @@ class FirestoreSyncService {
           }
         }
 
-        await this._setDoc(docRef, sanitized, { merge: true });
-        this.recordFirestoreOps({ writes: 1 });
-        if (!this.isQuotaExhausted()) {
-          this._applyCommittedPatchToBaseline(
-            householdCode,
-            isAuthoritative,
-            split,
-            sanitized,
-            trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
-          );
-        }
+        writeBranches.push((async () => {
+          await this._setDoc(docRef, sanitized, { merge: true });
+          this.recordFirestoreOps({ writes: 1 });
+          if (!this.isQuotaExhausted()) {
+            this._applyCommittedPatchToBaseline(
+              householdCode,
+              isAuthoritative,
+              split,
+              sanitized,
+              trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
+            );
+          }
+        })());
       }
 
       if (split) {
@@ -1833,16 +1848,29 @@ class FirestoreSyncService {
         // wait for a dirty mark.
         const dirtyDomains = Array.from(new Set([...ALWAYS_PUSHED_DOMAINS, ...dirtySnapshot.keys()]));
         if (dirtyDomains.length > 0) {
-          await domainSyncService.pushDomains(state, {
-            domains: dirtyDomains,
-            onCommitted: (committed) => {
-              const committedSnapshot = new Map();
-              for (const d of committed) {
-                if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+          writeBranches.push((async () => {
+            await domainSyncService.pushDomains(state, {
+              domains: dirtyDomains,
+              onCommitted: (committed) => {
+                const committedSnapshot = new Map();
+                for (const d of committed) {
+                  if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+                }
+                store.clearDirtyDomains(committedSnapshot);
               }
-              store.clearDirtyDomains(committedSnapshot);
-            }
-          });
+            });
+          })());
+        }
+      }
+
+      if (writeBranches.length > 0) {
+        const writeResults = await Promise.allSettled(writeBranches);
+        const writeFailures = writeResults
+          .filter((r) => r.status === 'rejected')
+          .map((r) => r.reason);
+        if (writeFailures.length > 0) {
+          const quotaErr = writeFailures.find((err) => isQuotaError(err));
+          throw quotaErr || writeFailures[0];
         }
       }
 
@@ -2110,13 +2138,25 @@ class FirestoreSyncService {
 
         // 2. Update this device's presence (respecting 5-minute heartbeat on automatic resume), retry failed push, and slide token window
         let didPingPresence = false;
-        if (force || !this.isPresenceFresh(code)) {
-          didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+        const householdBranch = (async () => {
+          if (force || !this.isPresenceFresh(code)) {
+            didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+          }
+          if (this.lastPushError && !this.isQuotaExhausted()) {
+            await this._doPush();
+          }
+        })();
+        const slideWindowBranch = (async () => {
+          await persistentLink.slideWindow();
+        })();
+        const syncResults = await Promise.allSettled([householdBranch, slideWindowBranch]);
+        const syncFailures = syncResults
+          .filter((r) => r.status === 'rejected')
+          .map((r) => r.reason);
+        if (syncFailures.length > 0) {
+          const quotaErr = syncFailures.find((err) => isQuotaError(err));
+          throw quotaErr || syncFailures[0];
         }
-        if (this.lastPushError && !this.isQuotaExhausted()) {
-          await this._doPush();
-        }
-        await persistentLink.slideWindow();
 
         const currentHeroes = state.heroes || [];
         const kidCount = currentHeroes.length;

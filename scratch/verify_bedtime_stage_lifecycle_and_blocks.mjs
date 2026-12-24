@@ -33,8 +33,10 @@ globalThis.window.speechSynthesis = {
 globalThis.speechSynthesis = globalThis.window.speechSynthesis;
 
 const { store } = await import('../src/state/store.js');
+const { Sound } = await import('../src/audio/sfx.js');
 const { bedtimeStoryService } = await import('../src/services/bedtimeStoryService.js');
 const { renderBedtimeStoryView, setupBedtimeStoryListeners } = await import('../src/views/BedtimeStoryView.js');
+const { loadView, abandonViewSession } = await import('../src/views/viewRegistry.js');
 
 const mainEl = document.createElement('div');
 mainEl.id = 'main-content';
@@ -349,6 +351,110 @@ const savedCh2Html = mountView();
 assert.ok(savedCh2Html.includes('<div data-story-words>'), 'Fallback chapter must still have data-story-words');
 assert.ok(savedCh2Html.includes('older') && savedCh2Html.includes('saved') && savedCh2Html.includes('chapter'), 'Older saved stories without blocks must fall back to plain text');
 console.log('  ✅ PASS: Bookshelf renders structured blocks identically to live stage with plain-text fallback');
+
+// ---------------------------------------------------------------------------
+// 8. Auto-advance expiry invokes onAdvance; manual cancel blocks expiry,
+//    clears sceneSwitchTimer, and restores ducked lullaby audio
+// ---------------------------------------------------------------------------
+console.log('8) Verifying auto-advance expiry progression and manual cancellation cleanup...');
+const origDuckLullaby = Sound.duckLullaby.bind(Sound);
+const duckCalls = [];
+Sound.duckLullaby = (ducked) => {
+  duckCalls.push(Boolean(ducked));
+  return origDuckLullaby(ducked);
+};
+
+bedtimeStoryService.activeSession = {
+  id: 'auto-advance-session-001',
+  realmId: 'space',
+  moralId: 'brave_dark',
+  narrationMode: 'rex',
+  actNumber: 1,
+  completed: false,
+  acts: [{ actNumber: 1, title: 'Ch 1', text: 'Gentle stars twinkled.' }]
+};
+
+let autoAdvancedCount = 0;
+bedtimeStoryService.startAutoAdvance(() => {
+  autoAdvancedCount++;
+}, 0.04);
+await new Promise(r => setTimeout(r, 120));
+assert.strictEqual(autoAdvancedCount, 1, 'Auto-advance timer expiry must invoke onAdvance()');
+assert.strictEqual(bedtimeStoryService.autoAdvanceTimer, null, 'autoAdvanceTimer must be cleared after expiry');
+
+// Manual cancellation before expiry must block onAdvance(), clear sceneSwitchTimer, and unduck lullaby
+let cancelledAdvanceCount = 0;
+let sceneSwitchFired = false;
+duckCalls.length = 0;
+bedtimeStoryService.sceneSwitchTimer = setTimeout(() => {
+  sceneSwitchFired = true;
+}, 40);
+bedtimeStoryService.startAutoAdvance(() => {
+  cancelledAdvanceCount++;
+}, 0.05);
+// Re-schedule sceneSwitchTimer to simulate an active mid-chapter scene switch when cancelAutoAdvance runs
+bedtimeStoryService.sceneSwitchTimer = setTimeout(() => {
+  sceneSwitchFired = true;
+}, 40);
+duckCalls.length = 0;
+bedtimeStoryService.cancelAutoAdvance();
+assert.strictEqual(bedtimeStoryService.sceneSwitchTimer, null, 'cancelAutoAdvance() must clear sceneSwitchTimer');
+assert.ok(duckCalls.includes(false), 'cancelAutoAdvance() must call Sound.duckLullaby(false)');
+await new Promise(r => setTimeout(r, 120));
+assert.strictEqual(cancelledAdvanceCount, 0, 'Manual cancelAutoAdvance() must block onAdvance() on expiry');
+assert.strictEqual(sceneSwitchFired, false, 'Cleared sceneSwitchTimer must not fire after cancelAutoAdvance()');
+console.log('  ✅ PASS: auto-advance expiry invokes onAdvance and manual cancel clears timers and restores lullaby');
+
+// ---------------------------------------------------------------------------
+// 9. abandonViewSession('bedtime_story') tears down audio, timers, and listening
+// ---------------------------------------------------------------------------
+console.log('9) Verifying abandonViewSession("bedtime_story") runs full view teardown...');
+await loadView('bedtime_story');
+
+let recognitionStopCalls = 0;
+let abandonedAdvanceCount = 0;
+let abandonedSceneSwitchFired = false;
+let speechCancelCalls = 0;
+const origSpeechCancel = globalThis.window.speechSynthesis.cancel.bind(globalThis.window.speechSynthesis);
+globalThis.window.speechSynthesis.cancel = () => {
+  speechCancelCalls++;
+  return origSpeechCancel();
+};
+
+bedtimeStoryService.recognition = {
+  stop() {
+    recognitionStopCalls++;
+  }
+};
+bedtimeStoryService.isListening = true;
+bedtimeStoryService.startAutoAdvance(() => {
+  abandonedAdvanceCount++;
+}, 0.05);
+bedtimeStoryService.sceneSwitchTimer = setTimeout(() => {
+  abandonedSceneSwitchFired = true;
+}, 40);
+duckCalls.length = 0;
+
+const abandoned = abandonViewSession('bedtime_story');
+assert.strictEqual(abandoned, true, 'abandonViewSession("bedtime_story") must return true');
+assert.strictEqual(bedtimeStoryService.autoAdvanceTimer, null, 'abandonViewSession must cancel autoAdvanceTimer');
+assert.strictEqual(bedtimeStoryService.sceneSwitchTimer, null, 'abandonViewSession must clear sceneSwitchTimer');
+assert.strictEqual(bedtimeStoryService.isListening, false, 'abandonViewSession must stop voice listening');
+assert.strictEqual(recognitionStopCalls, 1, 'abandonViewSession must invoke recognition.stop() when listening');
+assert.ok(speechCancelCalls >= 1, 'abandonViewSession must stop active speech audio');
+assert.ok(duckCalls.includes(false), 'abandonViewSession must restore ducked lullaby audio');
+
+await new Promise(r => setTimeout(r, 120));
+assert.strictEqual(abandonedAdvanceCount, 0, 'Auto-advance must not fire after abandonViewSession');
+assert.strictEqual(abandonedSceneSwitchFired, false, 'sceneSwitchTimer must not fire after abandonViewSession');
+
+// Calling abandonViewSession when no session is active must succeed without throwing
+bedtimeStoryService.clearSession();
+assert.strictEqual(abandonViewSession('bedtime_story'), true, 'abandonViewSession("bedtime_story") must be safe with no active session');
+
+globalThis.window.speechSynthesis.cancel = origSpeechCancel;
+Sound.duckLullaby = origDuckLullaby;
+console.log('  ✅ PASS: abandonViewSession("bedtime_story") stops audio, timers, and listening cleanly');
 
 console.log('\n🎉 ALL BEDTIME STAGE LIFECYCLE & BLOCK RENDERING CHECKS PASSED!');
 process.exit(0);
