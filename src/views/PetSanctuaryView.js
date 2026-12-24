@@ -697,6 +697,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
     <!-- Drawer Content Sheet -->
     <div 
       id="sanctuary-drawer-sheet" 
+      data-drawer="${drawer}"
       ${sheetA11yAttrs}
       class="${
         isDockedWardrobe
@@ -2216,12 +2217,34 @@ export const subscribedSlices = Object.freeze([
   'pet_gear'
 ]);
 
+/**
+ * Background updates rebuild this whole screen. When the same drawer is still open, keep it
+ * where it was: without this it slides up again (seen as constant flashing) and its lists
+ * jump back to the top.
+ */
+function holdOpenDrawer() {
+  const scrollers = (sheet) => [sheet, ...(sheet.querySelectorAll?.('.overflow-y-auto') || [])];
+  const before = globalThis.document?.getElementById?.('sanctuary-drawer-sheet');
+  const drawer = before?.getAttribute?.('data-drawer');
+  if (!drawer) return () => {};
+  const offsets = scrollers(before).map((el) => el.scrollTop);
+  return () => {
+    const sheet = globalThis.document.getElementById('sanctuary-drawer-sheet');
+    if (!sheet || sheet === before || sheet.getAttribute?.('data-drawer') !== drawer) return;
+    sheet.classList.remove('animate-slide-up');
+    globalThis.document.getElementById('drawer-backdrop')?.classList.remove('animate-fade-in');
+    scrollers(sheet).forEach((el, i) => { el.scrollTop = offsets[i] || 0; });
+  };
+}
+
 export function mount(root, { setMainContent } = {}) {
+  const restoreOpenDrawer = holdOpenDrawer();
   if (typeof setMainContent === 'function') {
     setMainContent(renderPetSanctuaryView());
   } else if (root) {
     root.innerHTML = renderPetSanctuaryView();
   }
+  restoreOpenDrawer();
   attachPetSanctuaryListeners();
 }
 

@@ -1366,7 +1366,6 @@ class FirestoreSyncService {
 
       const candidateTopLevel = {
         householdName: state.household?.name || 'The Hero Family',
-        onboardingStage: state.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest',
         syncCode: householdCode,
         deletedHeroIds: state.deletedHeroIds || [],
         deletedCustomItemIds: state.deletedCustomItemIds || [],
