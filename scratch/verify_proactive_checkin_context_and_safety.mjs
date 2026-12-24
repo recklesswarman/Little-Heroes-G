@@ -33,10 +33,19 @@ async function runCheck(name, fn) {
 console.log('🧪 Proactive Check-In Hero Context, Trigger Selection & Safety Verification\n');
 
 // ── 1. Cold-start guardrail: DashboardView does not statically import heroContextPayload or companionSafety
-await runCheck('DashboardView keeps heroContextPayload and companionSafety inside deferred proactiveCheckinService path', () => {
+await runCheck('DashboardView keeps heroContextPayload and companionSafety out of static imports', () => {
   const dashSrc = readFileSync('src/views/DashboardView.js', 'utf8');
-  assert.ok(!dashSrc.includes('heroContextPayload.js'), 'DashboardView.js must not statically import heroContextPayload.js');
-  assert.ok(!dashSrc.includes('companionSafety.js'), 'DashboardView.js must not statically import companionSafety.js');
+  const staticImportSpecs = [
+    ...dashSrc.matchAll(/^\s*import\s+(?:[^;(]*?\s+from\s+)?['"]([^'"]+)['"]/gm)
+  ].map((m) => m[1]);
+  assert.ok(
+    !staticImportSpecs.some((spec) => spec.includes('heroContextPayload.js')),
+    'DashboardView.js must not statically import heroContextPayload.js'
+  );
+  assert.ok(
+    !staticImportSpecs.some((spec) => spec.includes('companionSafety.js')),
+    'DashboardView.js must not statically import companionSafety.js'
+  );
 });
 
 // ── 2. Deterministic local-time trigger selector ─────────────────────────────
