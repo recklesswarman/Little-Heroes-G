@@ -355,6 +355,15 @@ jobs:
           echo "::error::App Hosting rollout did not finish within 30 minutes"
           exit 1
 
+      - name: Dispatch App Hosting live verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Merges made with GITHUB_TOKEN do not trigger push workflows, so dispatch verify-apphosting.yml explicitly.
+          gh workflow run verify-apphosting.yml --ref main
+
   report-failure:
     needs: [remediate, ci, merge, deploy]
     if: failure() && needs.remediate.outputs.changed == 'true'

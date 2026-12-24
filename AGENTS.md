@@ -238,6 +238,13 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ## Post-Deploy Live Checks (strict)
 
 - After deploying, the `verify` jobs in `.github/workflows/deploy.yml` (GitHub Pages) and `.github/workflows/firebase-hosting-deploy.yml` (classic Firebase Hosting) run `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs` and **fail the workflow** if a host is still wrong. They run only on pushes to `main` and manual dispatch, never on pull requests, and use no secrets.
+- `.github/workflows/verify-apphosting.yml` triggers only on pushes to `main` and `workflow_dispatch` (never on pull requests or global `check_run` events), and is dispatched explicitly on `main` by `.github/workflows/nightly-security-fix.yml` after `GITHUB_TOKEN` merges (which do not fire `push` events). It keeps workflow-level read-only permissions (`contents: read`, `checks: read`) and `concurrency.group: verify-apphosting` (`cancel-in-progress: true`), polls `repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100` for `app.slug == "firebase-app-hosting"` until `completed success` (failing on non-success conclusions or timeout), then probes `/api/health/live` for HTTP 200 `OK`, runs `PARITY_LIVE=1 node scratch/verify_multi_host_parity.mjs`, and alerts via `./.github/actions/notify-ntfy` on failure.
+- Local workflow verification commands (also run in CI):
+  ```bash
+  npm run lint:workflows
+  node scratch/verify_workflow_permissions.mjs
+  node scratch/verify_cicd_alerts_and_verify_jobs.mjs
+  ```
 - `PARITY_LIVE_HOSTS` picks the hosts each workflow answers for (`pages,app-hosting` and `classic,rex,app-hosting`; ids: `app-hosting`, `rex`, `pages`, `classic`). Every failure (HTTP error, wrong content, timeout, no route) is retried with backoff until `PARITY_LIVE_DEADLINE_SECONDS` (300), which must fit inside the job's `timeout-minutes` with the initial `sleep`.
 - The checks compare content (redirect target, title, bundle), not which commit is live, so App Hosting rollout lag or a newer push being live never fails them.
 - Local check against the live sites (read-only GETs): `PARITY_LIVE=1 PARITY_LIVE_HOSTS=pages,app-hosting node scratch/verify_multi_host_parity.mjs`. Without `PARITY_LIVE=1` (as in `npm test`) only the offline workflow checks run.

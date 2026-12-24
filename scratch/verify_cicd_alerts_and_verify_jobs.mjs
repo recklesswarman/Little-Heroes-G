@@ -195,16 +195,14 @@ await check('firebase-functions-deploy.yml has verify-live job probing /api/gemi
   assert.ok(wf.includes('UNAUTHENTICATED'));
 });
 
-await check('verify-apphosting.yml triggers on main HEAD firebase-app-hosting check_run completion & workflow_dispatch, scopes concurrency to jobs.verify and cancels superseded verify jobs, checks conclusion, polls /api/health/live, and runs PARITY_LIVE=1', () => {
+await check('verify-apphosting.yml triggers on push to main & workflow_dispatch, grants read-only checks: read, scopes concurrency to jobs.verify, polls firebase-app-hosting check runs, probes /api/health/live, and runs PARITY_LIVE=1', () => {
   const wf = readFileSync('.github/workflows/verify-apphosting.yml', 'utf8');
-  assert.match(wf, /check_run:\n\s+types:\s*\[completed\]/);
-  assert.doesNotMatch(wf, /^\s*push:/m, 'does not trigger immediately on push before rollout finishes');
-  assert.ok(wf.includes('workflow_dispatch:'));
-  assert.doesNotMatch(
-    wf,
-    /^concurrency:/m,
-    'does not define top-level concurrency before jobs.verify.if filters unrelated check_run events'
-  );
+  assert.match(wf, /push:\r?\n\s+branches:\s*\[\s*["']?main["']?\s*\]/, 'triggers on push to main');
+  assert.doesNotMatch(wf, /^\s*check_run:/m, 'does not subscribe to global check_run events');
+  assert.ok(wf.includes('workflow_dispatch:'), 'preserves workflow_dispatch trigger');
+  const head = wf.slice(0, wf.indexOf('\njobs:'));
+  assert.match(head, /^permissions:\r?\n(?: {2}[\w-]+: read\r?\n)* {2}contents: read\b/m, 'grants contents: read at workflow level');
+  assert.match(head, /^permissions:\r?\n(?: {2}[\w-]+: read\r?\n)* {2}checks: read\b/m, 'grants checks: read at workflow level');
   const verifyJobStart = wf.search(/^ {2}verify:\r?\n/m);
   assert.ok(verifyJobStart >= 0, 'defines jobs.verify');
   const afterVerify = wf.slice(verifyJobStart).replace(/^ {2}verify:\r?\n/, '');
@@ -220,14 +218,20 @@ await check('verify-apphosting.yml triggers on main HEAD firebase-app-hosting ch
     /^ {4}concurrency:\r?\n(?: {6}.*\r?\n)*? {6}cancel-in-progress:\s*true\s*$/m,
     'sets cancel-in-progress: true on jobs.verify concurrency'
   );
-  assert.ok(wf.includes("github.event.check_run.app.slug == 'firebase-app-hosting'"), 'filters to firebase-app-hosting app');
-  assert.ok(wf.includes("github.event.check_run.check_suite.head_branch == 'main'"), 'filters to main branch');
-  assert.ok(wf.includes('github.event.check_run.head_sha == github.sha'), 'skips superseded check_run commits behind main HEAD');
-  assert.ok(wf.includes("github.event.check_run.conclusion != 'cancelled'"), 'skips cancelled rollouts');
-  assert.ok(wf.includes("github.event.check_run.conclusion != 'skipped'"), 'skips skipped rollouts');
-  assert.match(verifyJobBlock, /\n {10}ref: \$\{\{ github\.sha \}\}\r?\n/, 'checks out main HEAD (github.sha)');
-  assert.doesNotMatch(verifyJobBlock, /^\s+ref:.*check_run\.head_sha/m, 'does not check out superseded check_run.head_sha');
-  assert.ok(wf.includes('CHECK_RUN_CONCLUSION: ${{ github.event.check_run.conclusion }}'), 'passes check_run conclusion via env');
+  const timeoutMatch = verifyJobBlock.match(/^ {4}timeout-minutes:\s*(\d+)\s*$/m);
+  assert.ok(timeoutMatch && Number(timeoutMatch[1]) >= 45, 'timeout-minutes exceeds combined check-run polling, liveness, and parity windows');
+  assert.match(verifyJobBlock, /\n {10}ref: \$\{\{ github\.sha \}\}\r?\n/, 'checks out pushed commit (github.sha)');
+  assert.ok(verifyJobBlock.includes('GH_TOKEN: ${{ github.token }}'), 'passes github.token via GH_TOKEN env var');
+  assert.ok(
+    verifyJobBlock.includes('repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/check-runs?per_page=100'),
+    'polls commit check-runs API for GITHUB_SHA'
+  );
+  assert.ok(
+    verifyJobBlock.includes('.app.slug == "firebase-app-hosting"'),
+    'filters check-runs for firebase-app-hosting app'
+  );
+  assert.ok(verifyJobBlock.includes('"completed success") exit 0'), 'succeeds when check run finishes with success');
+  assert.ok(verifyJobBlock.includes('completed*)'), 'fails when check run finishes with non-success conclusion');
   const healthzMatch = wf.match(/^\s*HEALTHZ_URL:\s*(\S+)\s*$/m);
   assert.ok(healthzMatch, 'HEALTHZ_URL env var is configured');
   assert.equal(
@@ -236,6 +240,12 @@ await check('verify-apphosting.yml triggers on main HEAD firebase-app-hosting ch
   );
   assert.ok(wf.includes("PARITY_LIVE: '1'"));
   assert.ok(wf.includes('node scratch/verify_multi_host_parity.mjs'));
+
+  const nightlyWf = readFileSync('.github/workflows/nightly-security-fix.yml', 'utf8');
+  assert.ok(
+    nightlyWf.includes('gh workflow run verify-apphosting.yml --ref main'),
+    'nightly-security-fix.yml dispatches verify-apphosting.yml on main after GITHUB_TOKEN merges'
+  );
 });
 
 await check('ci.yml defines isolated agy-service job running pytest and docker build', () => {
