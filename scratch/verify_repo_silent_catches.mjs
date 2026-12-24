@@ -30,9 +30,9 @@ console.log('🧪 Repo-Wide Silent Catch Enforcement & Reporting Suite');
 // ---------------------------------------------------------------------------
 // 1. Linter: scans .js, .mjs, and .ts across multiple target paths + single files
 // ---------------------------------------------------------------------------
-await test('DEFAULT_SCAN_TARGETS covers all 6 production paths and passes with zero violations', () => {
+await test('DEFAULT_SCAN_TARGETS covers all 7 production paths and passes with zero violations', () => {
   const relTargets = DEFAULT_SCAN_TARGETS.map((t) => path.relative(process.cwd(), t).replace(/\\/g, '/'));
-  for (const expected of ['src', 'server', 'server.js', 'cloudflare-worker', 'functions-ledger/src', 'functions/src']) {
+  for (const expected of ['src', 'server', 'server.js', 'redirect', 'cloudflare-worker', 'functions-ledger/src', 'functions/src']) {
     assert.ok(relTargets.includes(expected), `DEFAULT_SCAN_TARGETS must include ${expected}, got ${JSON.stringify(relTargets)}`);
   }
   const violations = scanSilentCatches();

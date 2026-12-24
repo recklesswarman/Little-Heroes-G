@@ -55,7 +55,7 @@ async function githubGet(fetchImpl, url, token) {
 
   const response = await fetchImpl(url, { method: 'GET', headers });
   if (!response.ok) {
-    let bodyText = '';
+    let bodyText;
     try {
       bodyText = await response.text();
     } catch {

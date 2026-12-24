@@ -21,6 +21,7 @@ import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import {
+  CI_CHECK_NAMES,
   DEPENDABOT_LOGIN,
   DEPENDABOT_PUSH_ACCESS_REJECTION,
   GITHUB_ACTIONS_LOGIN,
@@ -162,53 +163,32 @@ function testRebaseWorkflowFile() {
   assert.doesNotMatch(content, /^\s*contents:\s*write$/m, 'Workflow must not request contents: write');
   assert.doesNotMatch(content, /gh\s+pr\s+merge|@dependabot\s+merge/i, 'Workflow must never auto-merge PRs');
 
-  // Verify GitHub App token fallback step matches nightly-security-fix.yml pattern
-  assert.match(content, /id:\s*app-secrets/, 'Workflow must check GitHub App secrets presence');
-  assert.match(
-    content,
-    /BOT_APP_CLIENT_ID:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/,
-    'Workflow must read BOT_APP_CLIENT_ID via env'
-  );
-  assert.match(
-    content,
-    /BOT_APP_PRIVATE_KEY:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/,
-    'Workflow must read BOT_APP_PRIVATE_KEY via env'
-  );
+  // Verify shared GitHub App token composite action wiring
   assert.match(content, /id:\s*app-token/, 'Workflow must define app-token step');
   assert.match(
     content,
-    /if:\s*steps\.app-secrets\.outputs\.configured == 'true'/,
-    'Workflow must gate app-token step on app-secrets.outputs.configured'
+    /uses:\s*\.\/\.github\/actions\/mint-bot-app-token/,
+    'Workflow must invoke shared ./.github/actions/mint-bot-app-token composite action'
   );
   assert.match(
     content,
-    /continue-on-error:\s*true/,
-    'Workflow must set continue-on-error: true on app-token step'
+    /client_id:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/,
+    'Workflow must pass secrets.BOT_APP_CLIENT_ID to shared action'
   );
   assert.match(
     content,
-    /uses:\s*actions\/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e\s+#\s*v3\.5\.0/,
-    'Workflow must pin actions/create-github-app-token to v3.5.0 SHA'
+    /private_key:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/,
+    'Workflow must pass secrets.BOT_APP_PRIVATE_KEY to shared action'
   );
   assert.match(
     content,
-    /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/,
-    'App token must be scoped to github.repository_owner'
+    /permission_contents:\s*write/,
+    'App token must request permission_contents: write'
   );
   assert.match(
     content,
-    /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/,
-    'App token must be scoped to github.event.repository.name'
-  );
-  assert.match(
-    content,
-    /permission-contents:\s*write/,
-    'App token must request permission-contents: write'
-  );
-  assert.match(
-    content,
-    /permission-pull-requests:\s*write/,
-    'App token must request permission-pull-requests: write'
+    /permission_pull_requests:\s*write/,
+    'App token must request permission_pull_requests: write'
   );
   assert.match(
     content,
@@ -220,6 +200,20 @@ function testRebaseWorkflowFile() {
     /DEPENDABOT_REBASE_TOKEN:\s*.*GITHUB_TOKEN/,
     'Workflow must never wire DEPENDABOT_REBASE_TOKEN to GITHUB_TOKEN'
   );
+  assert.match(
+    content,
+    /if:\s*steps\.rebase\.outputs\.missing_token_skipped == 'true'/,
+    'Workflow must alert ops when qualifying Dependabot PRs are skipped for missing token'
+  );
+  assert.match(
+    content,
+    /uses:\s*\.\/\.github\/actions\/notify-ntfy/,
+    'Workflow must invoke ./.github/actions/notify-ntfy on missing-token skip'
+  );
+  assert.match(content, /ntfy_topic:\s*\$\{\{\s*secrets\.NTFY_OPS_TOPIC\s*\}\}/);
+  assert.match(content, /ntfy_token:\s*\$\{\{\s*secrets\.NTFY_OPS_TOKEN\s*\}\}/);
+  assert.doesNotMatch(content, /secrets\.NTFY_TOPIC\b/, 'Must not reference family NTFY_TOPIC secret');
+  assert.doesNotMatch(content, /secrets\.NTFY_TOKEN\b/, 'Must not reference family NTFY_TOKEN secret');
 
   // Verify workflow action pins gate passes
   const pinOutput = execFileSync(
@@ -237,12 +231,37 @@ function testPureHelpers() {
   });
   assert.throws(() => parseRepository('invalid-repo'));
 
+  // CI_CHECK_NAMES must exactly match every job name in .github/workflows/ci.yml
+  const ciWorkflow = fs
+    .readFileSync(path.join(repoRoot, '.github', 'workflows', 'ci.yml'), 'utf8')
+    .replace(/\r\n/g, '\n');
+  const ciJobsSection = ciWorkflow.slice(ciWorkflow.indexOf('\njobs:'));
+  const ciJobNames = [...ciJobsSection.matchAll(/\n  ([A-Za-z][\w-]*):\n/g)].map((m) => m[1]).sort();
+  assert.deepEqual(
+    [...CI_CHECK_NAMES].sort(),
+    ciJobNames,
+    'CI_CHECK_NAMES in scripts/dependabot-rebase.mjs must match all job names in .github/workflows/ci.yml'
+  );
+  assert.equal(CI_CHECK_NAMES.has('functions-ledger'), false, 'Obsolete functions-ledger job must be removed');
+
   assert.equal(
     hasFailingCiCheck([
       { name: 'test', status: 'completed', conclusion: 'success' },
       { name: 'root-tests', status: 'completed', conclusion: 'failure' },
     ]),
     true
+  );
+  for (const jobName of ['changes', 'workflow-lint', 'worker']) {
+    assert.equal(
+      hasFailingCiCheck([{ name: jobName, status: 'completed', conclusion: 'failure' }]),
+      true,
+      `hasFailingCiCheck must detect failing ${jobName} check`
+    );
+  }
+  assert.equal(
+    hasFailingCiCheck([{ name: 'functions-ledger', status: 'completed', conclusion: 'failure' }]),
+    false,
+    'hasFailingCiCheck must ignore obsolete functions-ledger check'
   );
   assert.equal(
     hasFailingCiCheck([
@@ -565,10 +584,11 @@ async function testPreflightTokenValidation() {
   assert.equal(healthySummary.warnings.length, 0);
   assert.equal(healthySummary.errors.length, 0);
 
-  // 1c. Qualifying PR (#656) + empty commentToken -> emits ::warning::, writes step summary, exits cleanly
+  // 1c. Qualifying PR (#656) + empty commentToken -> emits ::warning::, writes step summary & GITHUB_OUTPUT, exits cleanly
   const warningLogs = [];
   const tmpSummaryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dependabot-rebase-summary-'));
   const tmpSummaryPath = path.join(tmpSummaryDir, 'summary.md');
+  const tmpOutputPath = path.join(tmpSummaryDir, 'github_output');
   try {
     const missingTokenSummary = await runDependabotRebase({
       repository: 'recklesswarman/Little-Heroes-G',
@@ -577,6 +597,7 @@ async function testPreflightTokenValidation() {
       mainSha,
       dryRun: false,
       stepSummaryPath: tmpSummaryPath,
+      githubOutputPath: tmpOutputPath,
       fetchImpl: makeQualifyingFetch(),
       log: (msg) => warningLogs.push(msg),
     });
@@ -598,6 +619,11 @@ async function testPreflightTokenValidation() {
     assert.match(writtenSummary, /gh pr comment 656 --body "@dependabot rebase"/);
     assert.match(writtenSummary, /BOT_APP_CLIENT_ID/);
     assert.match(writtenSummary, /BOT_APP_PRIVATE_KEY/);
+
+    const writtenOutput = fs.readFileSync(tmpOutputPath, 'utf8');
+    assert.match(writtenOutput, /^missing_token_skipped=true$/m);
+    assert.match(writtenOutput, /^skipped_count=1$/m);
+    assert.match(writtenOutput, /^skipped_prs=#656$/m);
   } finally {
     fs.rmSync(tmpSummaryDir, { recursive: true, force: true });
   }
