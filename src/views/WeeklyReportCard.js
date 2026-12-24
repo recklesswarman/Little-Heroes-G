@@ -7,8 +7,13 @@ import { buildWeeklyReport } from '../../shared/familyInsights.js';
 import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from '../services/serverApi.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { renderIcon } from '../utils/icon.js';
+import {
+  WEEKLY_REPORT_COPY,
+  formatWeeklyReportError,
+  renderSupportDetailsDisclosure
+} from '../utils/userFacingCopy.js';
 
-let status = { state: 'idle', text: '' };
+let status = { state: 'idle', text: '', supportDetails: '' };
 
 export function renderWeeklyReportCard() {
   let report;
@@ -34,7 +39,7 @@ export function renderWeeklyReportCard() {
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2">${renderIcon('calendar_month', { className: 'text-secondary' })}Sunday family report</h3>
-          <p class="text-xs text-on-surface-variant font-bold">Last 7 days. Sent to the ntfy app every Sunday at 6 PM. Picture books don't count as reading sessions.</p>
+          <p class="text-xs text-on-surface-variant font-bold">${WEEKLY_REPORT_COPY.SCHEDULE_DESC}</p>
         </div>
         <button id="weekly-report-send-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95 ${status.state === 'sending' ? 'opacity-60' : ''}" ${status.state === 'sending' || !report.heroes.length ? 'disabled' : ''}>
           ${renderIcon('send_to_mobile', { className: 'text-sm' })}
@@ -43,8 +48,9 @@ export function renderWeeklyReportCard() {
       </div>
       ${rows || '<p class="text-xs text-on-surface-variant">No hero profiles yet.</p>'}
       ${status.text ? `<p class="text-xs font-bold ${statusColor}" role="status">${escapeHtml(status.text)}</p>` : ''}
+      ${status.state === 'error' && status.supportDetails ? renderSupportDetailsDisclosure({ id: 'weekly-report-support-details', details: status.supportDetails }) : ''}
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2 border-t border-surface-container-highest">
-        <p class="text-xs text-on-surface-variant font-bold">Fridge Display: a big family board of today's chores, streaks and calendar. The Pi's desktop has a "Fridge Display" shortcut. Calendar chores show up the evening before (📅).</p>
+        <p class="text-xs text-on-surface-variant font-bold">${WEEKLY_REPORT_COPY.FRIDGE_DESC}</p>
         <button id="open-fridge-display-btn" class="bg-surface-container-high text-inverse-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95 shrink-0">
           ${renderIcon('kitchen', { className: 'text-sm' })}
           <span>Open Fridge Display</span>
@@ -88,15 +94,19 @@ export function bindWeeklyReportCard() {
   const btn = document.getElementById('weekly-report-send-btn');
   if (!btn) return;
   btn.addEventListener('click', async () => {
-    status = { state: 'sending', text: '' };
+    status = { state: 'sending', text: '', supportDetails: '' };
     store.notify?.();
     try {
       const { ok, data } = await sendWeeklyReportNow();
-      status = ok
-        ? { state: 'done', text: 'Sent! Check the ntfy app on your phone.' }
-        : { state: 'error', text: data?.error || 'Could not reach the notification server. Is the Pi online?' };
-    } catch {
-      status = { state: 'error', text: 'Could not reach the notification server. Is the Pi online?' };
+      if (ok) {
+        status = { state: 'done', text: WEEKLY_REPORT_COPY.SENT_SUCCESS, supportDetails: '' };
+      } else {
+        const formatted = formatWeeklyReportError(data?.error);
+        status = { state: 'error', text: formatted.message, supportDetails: formatted.supportDetails };
+      }
+    } catch (err) {
+      const formatted = formatWeeklyReportError(err);
+      status = { state: 'error', text: formatted.message, supportDetails: formatted.supportDetails };
     }
     store.notify?.();
   });

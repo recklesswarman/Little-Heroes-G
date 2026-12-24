@@ -6,7 +6,7 @@ import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakCompanion } from '../services/voiceService.js';
 import { DEFAULT_COMPANION_EMOJI } from '../utils/userCopy.js';
-import { getCompanionGreeting } from './companionDisplay.js';
+import { getCompanionGreeting } from '../utils/companionGreeting.js';
 import { reportError } from '../services/telemetryService.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { isOnboardingWizardAllowedView } from './onboardingWizardViews.js';

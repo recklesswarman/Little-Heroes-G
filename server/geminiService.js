@@ -76,7 +76,7 @@ function buildHeroContextDirectiveLines(ctx) {
     `DIFFICULTY TIER: ${ctx.gameDifficulty}.`,
     `READING LEVEL: ${LIVE_READING_NOTES[ctx.readingLevel] || LIVE_READING_NOTES.early}.`
   ];
-  if (ctx.tone && Object.prototype.hasOwnProperty.call(LIVE_TONE_NOTES, ctx.tone)) {
+  if (ctx.tone && Object.hasOwn(LIVE_TONE_NOTES, ctx.tone)) {
     lines.push(`TONE (set by the child's parent): be ${LIVE_TONE_NOTES[ctx.tone]}.`);
   }
   if (ctx.focusHabits.length) {
