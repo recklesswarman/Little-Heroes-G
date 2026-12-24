@@ -86,6 +86,11 @@ export class WorldAdventureMapCanvas {
         this.camera.zoom = this.camera.targetZoom;
         this._syncClockAndEnvironment();
         this.render();
+      },
+      onResume: () => {
+        if (this.isDestroyed) return;
+        this._environmentDirty = true;
+        this.renderIfPaused();
       }
     });
 
@@ -112,7 +117,6 @@ export class WorldAdventureMapCanvas {
     this._clockCheckIntervalMs = 60000;
     this._unsubscribeStore = null;
     this._suppressStoreRender = false;
-    this.handleVisibilityChange = null;
 
     // Cached canvas linear gradients (invalidated on resize or camera projection changes)
     this._skyGradients = new Map();
@@ -225,26 +229,12 @@ export class WorldAdventureMapCanvas {
       this.resize();
       this.renderIfPaused();
     };
-    this.handleVisibilityChange = () => {
-      if (this.isDestroyed) return;
-      if (typeof document !== 'undefined' && document.hidden) {
-        if (this.animationLoop) {
-          this.animationLoop.stop();
-        }
-      } else {
-        this._environmentDirty = true;
-        this.startLoop();
-      }
-    };
 
     this.canvas.addEventListener('pointerdown', this.handlePointerDown);
     window.addEventListener('pointermove', this.handlePointerMove);
     window.addEventListener('pointerup', this.handlePointerUp);
     this.canvas.addEventListener('wheel', this.handleWheel, { passive: false });
     window.addEventListener('resize', this.handleResize);
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', this.handleVisibilityChange);
-    }
     this._keydownCleanup = bindCanvasKeydown(this.canvas, this.handleKeyDown, { target: this.canvas });
 
     if (typeof store.subscribe === 'function') {
@@ -777,12 +767,6 @@ export class WorldAdventureMapCanvas {
 
   startLoop() {
     if (this.isDestroyed) return;
-    if (typeof document !== 'undefined' && document.hidden) {
-      if (this.animationLoop) {
-        this.animationLoop.stop();
-      }
-      return;
-    }
     this.animationLoop.start();
   }
 
@@ -1921,10 +1905,6 @@ export class WorldAdventureMapCanvas {
     if (typeof this._keydownCleanup === 'function') {
       this._keydownCleanup();
       this._keydownCleanup = null;
-    }
-    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function' && this.handleVisibilityChange) {
-      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
-      this.handleVisibilityChange = null;
     }
     if (this.canvas) {
       this.canvas.removeEventListener('pointerdown', this.handlePointerDown);

@@ -402,7 +402,8 @@ await test('src/main.js restricts destroyActiveCanvas() to route transitions and
 await test('src/main.js trusts declared slices for O(1) skipping without fallback renderFn() or post-patch HTML rebuilds', () => {
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.doesNotMatch(src, /viewSpec\.renderFn\(\)\s*!==\s*lastMainHtml/, 'must not run fallback viewSpec.renderFn() on unsubscribed tagged updates');
-  assert.doesNotMatch(src, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not rebuild full view HTML after in-place patches');
+  assert.doesNotMatch(src, /nextMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not speculatively render nextMainHtml on unsubscribed tagged updates');
+  assert.doesNotMatch(src, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*(?:nextMainHtml\s*\?\?\s*)?viewSpec\.renderFn\(\)/, 'must not rebuild full view HTML after in-place patches');
   assert.match(src, /captureFieldDrafts\(app\)/, 'typed drafts in modals survive a modal slot rewrite');
   assert.doesNotMatch(src, /shouldCheckHeader|shouldCheckNav|shouldCheckModals/, 'shell slots are always diffed');
 });

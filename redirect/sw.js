@@ -3,6 +3,11 @@
 // and navigates open tabs to the canonical Firebase App Hosting URL.
 const CANONICAL_ORIGIN = 'https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
 
+function ignoreExpectedError(reason, err) {
+  void reason;
+  void err;
+}
+
 self.addEventListener('install', () => {
   self.skipWaiting();
 });
@@ -12,23 +17,25 @@ self.addEventListener('activate', (event) => {
     try {
       const keys = await caches.keys();
       await Promise.all(keys.map((k) => caches.delete(k)));
-    } catch (_) {
-      // ignore cache cleanup errors
+    } catch (err) {
+      ignoreExpectedError('cache storage may be unavailable during retired worker cleanup', err);
     }
     try {
       await self.registration.unregister();
-    } catch (_) {
-      // ignore unregister errors
+    } catch (err) {
+      ignoreExpectedError('retired service worker may already be unregistered', err);
     }
     try {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const client of clients) {
         if (client.navigate) {
-          client.navigate(CANONICAL_ORIGIN + '/').catch(() => {});
+          client.navigate(CANONICAL_ORIGIN + '/').catch((err) => {
+            ignoreExpectedError('client tab may close or reject cross-origin navigation', err);
+          });
         }
       }
-    } catch (_) {
-      // ignore client navigation errors
+    } catch (err) {
+      ignoreExpectedError('client enumeration may fail during retired worker shutdown', err);
     }
   })());
 });

@@ -75,12 +75,12 @@ await test('the icon font is subsetted at build time with only the icons the app
   const names = scanIconNames();
   assert.ok(names.length > 100 && names.length < 400, `${names.length} icons`);
   const rawHtml = readFileSync('index.html', 'utf8');
-  assert.equal(rawHtml.split(ICON_FONT_HREF_PLACEHOLDER).length - 1, 1, 'index.html uses static placeholder in Material Symbols stylesheet link');
+  assert.equal(rawHtml.split(ICON_FONT_HREF_PLACEHOLDER).length - 1, 1, 'index.html uses static placeholder in deferred Material Symbols meta tag');
   assert.ok(!rawHtml.includes('icon_names='), 'index.html does not commit a hardcoded icon_names list');
   const plugin = materialIconSubsetPlugin();
   const transformedHtml = plugin.transformIndexHtml(rawHtml);
   assert.ok(!transformedHtml.includes(ICON_FONT_HREF_PLACEHOLDER), 'Vite HTML transform replaces all icon font placeholders');
-  const link = transformedHtml.match(/href="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"/)[1];
+  const link = transformedHtml.match(/<meta\b[^>]*name="lh-google-fonts-icons"[^>]*content="(https:\/\/fonts\.googleapis\.com\/css2\?family=Material\+Symbols\+Outlined[^"]*)"[^>]*>/)[1];
   assert.equal(link, fontHref(names), 'transformed HTML uses exact fontHref(scanIconNames())');
   assert.ok(link.includes('icon_names=') && link.includes('opsz,wght,FILL,GRAD@24,600,0..1,0'), link.slice(0, 120));
   assert.ok(link.includes('&display=swap'), 'icon font uses display=swap instead of display=block');
@@ -99,16 +99,24 @@ await test('the icon font is subsetted at build time with only the icons the app
   }
 });
 
-await test('Google Fonts links in index.html are non-blocking and optional reading fonts load on demand', async () => {
+await test('Google Fonts are deferred until after mount, splash uses system fonts, and optional reading fonts load on demand', async () => {
   const { materialIconSubsetPlugin } = await import('../vite.config.js');
   const html = materialIconSubsetPlugin().transformIndexHtml(readFileSync('index.html', 'utf8'));
-  const headWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
-  const fontLinks = [...headWithoutNoscript.matchAll(/<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"[^>]*>/g)].map((m) => m[0]);
-  assert.equal(fontLinks.length, 2, 'two Google Fonts stylesheet links in <head>');
-  for (const tag of fontLinks) {
-    assert.ok(tag.includes('media="print"'), `non-blocking media="print": ${tag.slice(0, 120)}`);
-    assert.ok(tag.includes("onload=\"this.media='all'\""), `non-blocking onload handler: ${tag.slice(0, 120)}`);
-  }
+  const htmlWithoutNoscript = html.replace(/<noscript>[\s\S]*?<\/noscript>/g, '');
+  const eagerFontLinks = [...htmlWithoutNoscript.matchAll(/<link\b[^>]*href="https:\/\/fonts\.googleapis\.com\/css2[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(eagerFontLinks.length, 0, 'zero eager Google Fonts stylesheet links outside <noscript>');
+  const eagerFontPreconnects = [...htmlWithoutNoscript.matchAll(/<link\b[^>]*rel="preconnect"[^>]*href="https:\/\/fonts\.(?:googleapis|gstatic)\.com[^"]*"[^>]*>/g)].map((m) => m[0]);
+  assert.equal(eagerFontPreconnects.length, 0, 'zero eager Google Fonts preconnect links in <head>');
+  const deferredTextMeta = htmlWithoutNoscript.match(/<meta\b[^>]*name="lh-google-fonts-text"[^>]*content="(https:\/\/fonts\.googleapis\.com\/css2[^"]*)"[^>]*>/);
+  const deferredIconsMeta = htmlWithoutNoscript.match(/<meta\b[^>]*name="lh-google-fonts-icons"[^>]*content="(https:\/\/fonts\.googleapis\.com\/css2[^"]*)"[^>]*>/);
+  assert.ok(deferredTextMeta, 'deferred text Google Fonts meta tag present');
+  assert.ok(deferredIconsMeta, 'deferred Material Symbols meta tag present');
+  assert.ok(deferredTextMeta[1].includes('display=swap'), 'deferred text Google Fonts URL uses display=swap');
+  assert.ok(deferredIconsMeta[1].includes('display=swap'), 'deferred Material Symbols URL uses display=swap');
+  const splashMatch = html.match(/<div id="app"[^>]*>\s*<div style="([^"]+)"/);
+  assert.ok(splashMatch, 'inline splash container present in index.html');
+  assert.ok(splashMatch[1].includes('font-family: system-ui, -apple-system, sans-serif'), 'inline splash uses system fonts');
+  assert.ok(!splashMatch[1].includes('Plus Jakarta Sans'), 'inline splash does not request Plus Jakarta Sans');
   const noscriptMatch = html.match(/<noscript>[\s\S]*?<\/noscript>/);
   assert.ok(noscriptMatch, 'noscript fallback block present');
   assert.match(noscriptMatch[0], /fonts\.googleapis\.com\/css2\?family=Plus\+Jakarta\+Sans/, 'noscript keeps text font fallback');
@@ -119,6 +127,8 @@ await test('Google Fonts links in index.html are non-blocking and optional readi
   assert.match(html, /<link\b[^>]*rel="apple-touch-icon"[^>]*href="icon-192\.png"/, 'apple-touch-icon uses icon-192.png');
   assert.ok(!html.includes('Atkinson+Hyperlegible'), 'Atkinson Hyperlegible is deferred until reading-font-mode is enabled');
   const mainJs = readFileSync('src/main.js', 'utf8');
+  assert.ok(mainJs.includes('function loadDeferredGoogleFonts()'), 'src/main.js defines loadDeferredGoogleFonts()');
+  assert.ok(mainJs.includes('scheduleOnLoadOrIdle(() => loadDeferredGoogleFonts())'), 'src/main.js schedules deferred Google Fonts via scheduleOnLoadOrIdle');
   assert.ok(!/^import [^;]*@fontsource\/andika/m.test(mainJs), 'no static @fontsource/andika imports in src/main.js');
 });
 

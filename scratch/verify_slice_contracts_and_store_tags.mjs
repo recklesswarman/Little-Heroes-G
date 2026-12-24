@@ -98,7 +98,8 @@ console.log('🧪 Running Slice Contract Enforcement & Store Tag Propagation Tes
 await test('src/main.js trusts declared slice contracts for O(1) skipping without fallback renderFn calls', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   assert.doesNotMatch(mainSrc, /viewSpec\.renderFn\(\)\s*!==\s*lastMainHtml/, 'must not speculatively run viewSpec.renderFn() on unsubscribed slices');
-  assert.doesNotMatch(mainSrc, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not rebuild view HTML after in-place patches');
+  assert.doesNotMatch(mainSrc, /nextMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not speculatively render nextMainHtml on unsubscribed slices');
+  assert.doesNotMatch(mainSrc, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*(?:nextMainHtml\s*\?\?\s*)?viewSpec\.renderFn\(\)/, 'must not rebuild view HTML after in-place patches');
   assert.match(mainSrc, /!isShellOnlyUpdate\(changedSlices\)/, 'shell-only updates are not subscribed updates');
 });
 

@@ -18,7 +18,6 @@ concurrency:
 
 jobs:
   changes:
-    if: github.head_ref != 'bot/nightly-security-fix'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -30,6 +29,7 @@ jobs:
       worker: ${{ steps.filter.outputs.worker }}
       ledger_emulator: ${{ steps.filter.outputs.ledger_emulator }}
       agy_service: ${{ steps.filter.outputs.agy_service }}
+      terraform_monitoring: ${{ steps.filter.outputs.terraform_monitoring }}
     steps:
       - name: Checkout
         if: github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -54,13 +54,14 @@ jobs:
               echo "worker=$4"
               echo "ledger_emulator=$5"
               echo "agy_service=$6"
+              echo "terraform_monitoring=$7"
             } >> "$GITHUB_OUTPUT"
-            echo "Detected scopes: workflows=$1 root=$2 functions=$3 worker=$4 ledger_emulator=$5 agy_service=$6"
+            echo "Detected scopes: workflows=$1 root=$2 functions=$3 worker=$4 ledger_emulator=$5 agy_service=$6 terraform_monitoring=$7"
           }
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] || { [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; }; then
             echo "Running full verification suite for ${EVENT_NAME} (${GITHUB_REF})."
-            emit_outputs true true true true true true
+            emit_outputs true true true true true true true
             exit 0
           fi
 
@@ -73,14 +74,14 @@ jobs:
 
           if [ -z "${base_sha}" ] || [ "${base_sha}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             echo "Base SHA '${base_sha}' unavailable; defaulting to full verification suite."
-            emit_outputs true true true true true true
+            emit_outputs true true true true true true true
             exit 0
           fi
 
           if ! changed_files=$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null); then
             if ! changed_files=$(git diff --name-only "${base_sha}" HEAD 2>/dev/null); then
               echo "Unable to compute git diff; defaulting to full verification suite."
-              emit_outputs true true true true true true
+              emit_outputs true true true true true true true
               exit 0
             fi
           fi
@@ -91,6 +92,7 @@ jobs:
           worker=false
           ledger_emulator=false
           agy_service=false
+          terraform_monitoring=false
 
           while IFS= read -r file; do
             [ -z "${file}" ] && continue
@@ -99,13 +101,13 @@ jobs:
             case "${file}" in
               package.json|package-lock.json|firebase.json|.github/workflows/ci.yml)
                 echo "Shared root configuration changed (${file}); running full verification suite."
-                emit_outputs true true true true true true
+                emit_outputs true true true true true true true
                 exit 0
                 ;;
             esac
 
             case "${file}" in
-              .github/*|scripts/verify-workflow-action-pins.mjs)
+              .github/*|scripts/verify-workflow-action-pins.mjs|*.sh)
                 workflows=true
                 ;;
             esac
@@ -117,7 +119,7 @@ jobs:
             esac
 
             case "${file}" in
-              functions/*|shared/*)
+              functions/*|shared/*|firestore.rules)
                 functions=true
                 ;;
             esac
@@ -129,7 +131,15 @@ jobs:
             esac
 
             case "${file}" in
-              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|scripts/run-firestore-emulator-tests.mjs|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
+              functions-ledger/*|shared/*|firestore.rules|firestore.indexes.json|storage.rules|.firebaserc|\
+              scripts/run-firestore-emulator-tests.mjs|scripts/ledger/*|\
+              server/householdReader.js|server/adminFirestore.js|server/logger.js|server/tracedFetch.js|server/traceContext.js|\
+              src/config/firebase.js|src/constants/routines.js|src/routing/routeManifest.js|\
+              src/audio/sfx.js|src/audio/soundFacade.js|src/components/InteractiveCelebrationOverlay.js|\
+              src/state/*|src/data/*|\
+              src/services/walletService.js|src/services/ledgerClient.js|src/services/domainSyncService.js|src/services/ledgerFacade.js|src/services/telemetryService.js|src/services/streamLifecycleMonitor.js|src/services/serverApi.js|src/services/adaptiveMasteryEngine.js|src/services/analyticsLazy.js|src/services/analyticsService.js|src/services/journeyCoordinator.js|src/services/localVoiceService.js|src/services/sensorPermissionService.js|src/services/voiceFacade.js|src/services/voiceService.js|\
+              src/utils/adjustableTimer.js|src/utils/ariaControls.js|src/utils/assetUrl.js|src/utils/canvasAccessibility.js|src/utils/canvasAnimationLoop.js|src/utils/dynamicWaypoints.js|src/utils/emojiArt.js|src/utils/escapeHtml.js|src/utils/gameIcons.js|src/utils/graphicsGenerator.js|src/utils/heroProfileMerge.js|src/utils/householdHeuristics.js|src/utils/icon.js|src/utils/idGenerator.js|src/utils/itemModel.js|src/utils/liveAnnouncer.js|src/utils/modalDialogA11y.js|src/utils/reducedMotion.js|src/utils/rewardGraphics.js|src/utils/safeConfetti.js|src/utils/safeImageUrl.js|src/utils/safeSplineUrl.js|src/utils/secureRandom.js|src/utils/taskVisuals.js|src/utils/telemetrySchema.js|src/utils/userCopy.js|\
+              scratch/setup_mock_env.js|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
                 ledger_emulator=true
                 ;;
             esac
@@ -139,13 +149,19 @@ jobs:
                 agy_service=true
                 ;;
             esac
+
+            case "${file}" in
+              infra/monitoring/*)
+                terraform_monitoring=true
+                ;;
+            esac
           done <<< "${changed_files}"
 
-          emit_outputs "${workflows}" "${root}" "${functions}" "${worker}" "${ledger_emulator}" "${agy_service}"
+          emit_outputs "${workflows}" "${root}" "${functions}" "${worker}" "${ledger_emulator}" "${agy_service}" "${terraform_monitoring}"
 
   workflow-lint:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.workflows == 'true'
+    if: needs.changes.outputs.workflows == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -191,10 +207,25 @@ jobs:
           actionlint -version
           shellcheck --version
           actionlint -color -shellcheck="$(command -v shellcheck)" -pyflakes=
+      - name: Lint tracked shell scripts
+        run: |
+          set -euo pipefail
+          shell_files=()
+          while IFS= read -r -d '' script; do
+            shell_files+=("$script")
+          done < <(git ls-files -z -- '*.sh' ':(exclude).agents/')
+          if [ "${#shell_files[@]}" -eq 0 ]; then
+            echo "No tracked shell scripts found."
+            exit 0
+          fi
+          for script in "${shell_files[@]}"; do
+            bash -n "$script"
+          done
+          shellcheck --severity=style "${shell_files[@]}"
 
   root-tests:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
+    if: needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -205,7 +236,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: package-lock.json
       # The Pi voice service check (scratch/fixtures/check_voice_extras.py) runs the real
@@ -225,7 +256,7 @@ jobs:
 
   root-lint-build:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.root == 'true'
+    if: needs.changes.outputs.root == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -236,7 +267,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: package-lock.json
       - name: Install dependencies
@@ -250,7 +281,7 @@ jobs:
   # lint/type failure shows up on the PR instead of breaking the deploy after merge.
   functions:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.functions == 'true'
+    if: needs.changes.outputs.functions == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -281,7 +312,7 @@ jobs:
   # or wrangler.toml changes fail the required `test` status check before merge.
   worker:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.worker == 'true'
+    if: needs.changes.outputs.worker == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -292,7 +323,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: 'npm'
           cache-dependency-path: |
             package-lock.json
@@ -308,6 +339,48 @@ jobs:
         working-directory: cloudflare-worker
         run: npx wrangler deploy --dry-run --outdir dist
 
+  # Offline Terraform format, validate, and test checks so invalid GCP monitoring,
+  # SLO, alert, or budget IaC fails the required `test` status check before merge.
+  terraform-monitoring:
+    needs: changes
+    if: needs.changes.outputs.terraform_monitoring == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      TERRAFORM_VERSION: 1.11.4
+      TERRAFORM_SHA256: 1ce994251c00281d6845f0f268637ba50c0005657eb3cf096b92f753b42ef4dc
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install pinned Terraform
+        run: |
+          set -euo pipefail
+          install_dir="${RUNNER_TEMP}/terraform-bin"
+          mkdir -p "$install_dir"
+          archive="${RUNNER_TEMP}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip"
+          curl -fsSL \
+            "https://releases.hashicorp.com/terraform/${TERRAFORM_VERSION}/terraform_${TERRAFORM_VERSION}_linux_amd64.zip" \
+            -o "$archive"
+          echo "${TERRAFORM_SHA256}  ${archive}" | sha256sum -c -
+          unzip -q -o "$archive" -d "$install_dir"
+          chmod +x "${install_dir}/terraform"
+          echo "$install_dir" >> "$GITHUB_PATH"
+          "${install_dir}/terraform" version
+      - name: Terraform format check
+        working-directory: infra/monitoring
+        run: terraform fmt -check -recursive
+      - name: Terraform init (offline backend)
+        working-directory: infra/monitoring
+        run: terraform init -backend=false -input=false
+      - name: Terraform validate
+        working-directory: infra/monitoring
+        run: terraform validate
+      - name: Terraform test
+        working-directory: infra/monitoring
+        run: terraform test
+
   # Required status check gate for branch protection and Merge Queue on main.
   test:
     permissions:
@@ -321,9 +394,10 @@ jobs:
       - root-lint-build
       - functions
       - worker
+      - terraform-monitoring
       - ledger-emulator
       - agy-service
-    if: always() && github.head_ref != 'bot/nightly-security-fix'
+    if: always()
     steps:
       - name: Verify required CI jobs succeeded or were intentionally skipped
         env:
@@ -333,6 +407,7 @@ jobs:
           ROOT_LINT_BUILD_RESULT: ${{ needs.root-lint-build.result }}
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           WORKER_RESULT: ${{ needs.worker.result }}
+          TERRAFORM_MONITORING_RESULT: ${{ needs.terraform-monitoring.result }}
           LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
           AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
@@ -343,6 +418,7 @@ jobs:
           echo "root-lint-build: ${ROOT_LINT_BUILD_RESULT}"
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "worker: ${WORKER_RESULT}"
+          echo "terraform-monitoring: ${TERRAFORM_MONITORING_RESULT}"
           echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
           echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${CHANGES_RESULT}" != "success" ]; then
@@ -370,6 +446,7 @@ jobs:
           check_result "root-lint-build" "${ROOT_LINT_BUILD_RESULT}" || failed=1
           check_result "functions" "${FUNCTIONS_RESULT}" || failed=1
           check_result "worker" "${WORKER_RESULT}" || failed=1
+          check_result "terraform-monitoring" "${TERRAFORM_MONITORING_RESULT}" || failed=1
           check_result "ledger-emulator" "${LEDGER_EMULATOR_RESULT}" || failed=1
           check_result "agy-service" "${AGY_SERVICE_RESULT}" || failed=1
 
@@ -380,7 +457,7 @@ jobs:
 
   ledger-emulator:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.ledger_emulator == 'true'
+    if: needs.changes.outputs.ledger_emulator == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -388,14 +465,12 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Set up Node
+      - name: Set up Node (Functions)
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           cache: 'npm'
-          cache-dependency-path: |
-            package-lock.json
-            functions-ledger/package-lock.json
+          cache-dependency-path: functions-ledger/package-lock.json
       - name: Install ledger function dependencies
         working-directory: functions-ledger
         run: npm ci
@@ -408,6 +483,12 @@ jobs:
       - name: Test ledger functions
         working-directory: functions-ledger
         run: npm test
+      - name: Set up Node (root)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: 'npm'
+          cache-dependency-path: package-lock.json
       - name: Set up Java 25 (for Firestore emulator)
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
@@ -422,7 +503,7 @@ jobs:
 
   agy-service:
     needs: changes
-    if: github.head_ref != 'bot/nightly-security-fix' && needs.changes.outputs.agy_service == 'true'
+    if: needs.changes.outputs.agy_service == 'true'
     permissions:
       contents: read
     runs-on: ubuntu-latest
