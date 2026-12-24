@@ -1,6 +1,7 @@
 import { store } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { aiVisionChoreService } from '../services/aiVisionChoreService.js';
+import { guardReplyText } from '../services/companionSafety.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -465,9 +466,10 @@ class ChorePhotoProofModal {
     this.clearInlineNotice();
 
     const state = store.getState();
-    const hero = state.selectedHero;
+    const hero = store.getSelectedHero?.() || state.selectedHero || {};
+    const activePet = store.getActivePet?.() || null;
 
-    const companion = getCompanionCopy(store.getActivePet?.());
+    const companion = getCompanionCopy(activePet);
 
     // Show AI loading state
     const submitBtn = document.getElementById('chore-submit-proof-btn');
@@ -483,18 +485,32 @@ class ChorePhotoProofModal {
         taskTitle: this.task.title,
         heroId: hero.id,
         heroName: hero.name,
-        childAge: 5,
+        ...(Number.isFinite(Number(hero.age)) && Number(hero.age) > 0 ? { childAge: Number(hero.age) } : {}),
+        ...(hero.readingLevel ? { readingLevel: hero.readingLevel } : {}),
+        ...(hero.gameDifficulty ? { gameDifficulty: hero.gameDifficulty } : {}),
+        ...(Array.isArray(hero.interests) ? { interests: hero.interests } : {}),
+        ...(Array.isArray(hero.focusHabits) ? { focusHabits: hero.focusHabits } : {}),
+        petId: activePet?.id,
+        petName: activePet?.name || companion.fullName,
+        ...(activePet?.isCustom === true ? { customPet: activePet } : {}),
         photoDataUrl: this.photoDataUrl,
         householdId: state.household?.syncCode || ''
       });
 
       // Submit into store with photo evidence & +5 bonus tokens!
+      const guardedKidFeedback = typeof analysis?.feedbackForKid === 'string' && analysis.feedbackForKid.trim()
+        ? guardReplyText(analysis.feedbackForKid, {
+            petName: companion.shortName,
+            childName: hero.name || 'Little Hero',
+            heroId: hero.id
+          }).text
+        : analysis?.feedbackForKid;
       const result = store.submitChoreWithPhoto({
         task: this.task,
         photoUrl: analysis.photoUrl,
         aiConfidence: analysis.confidenceScore,
         aiFeedback: analysis.parentRecommendation,
-        kidFeedback: analysis.feedbackForKid,
+        kidFeedback: guardedKidFeedback,
         badgeEarned: analysis.badgeEarned
       });
 

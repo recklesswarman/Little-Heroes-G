@@ -456,14 +456,22 @@ await check('StoryControlsPanel renders remembered friends and removes/clears pe
 
   document.body.setMockHtml(html);
   bindStoryControlsTab(document);
-  document.querySelector('[data-story-remove-friend="Barnaby"]').click();
-  assert.ok(!store.getStoryMemory('hero_a').recurringCharacters.some(c => c.name === 'Barnaby'), 'Barnaby removed from Maya memory');
+  const removeBarnabyBtn = document.querySelector('[data-story-remove-friend="Barnaby"]');
+  removeBarnabyBtn.click();
+  assert.strictEqual(removeBarnabyBtn.dataset.confirmArmed, '1', 'first tap arms remove friend button');
+  assert.ok(store.getStoryMemory('hero_a').recurringCharacters.some(c => c.name === 'Barnaby'), 'Barnaby still present after first tap');
+  removeBarnabyBtn.click();
+  assert.ok(!store.getStoryMemory('hero_a').recurringCharacters.some(c => c.name === 'Barnaby'), 'Barnaby removed from Maya memory on second tap');
   assert.ok(store.getStoryMemory('hero_b').recurringCharacters.some(c => c.name === 'Nova'), 'Leo memory untouched');
 
   // Clear Maya's full story memory
   document.body.setMockHtml(renderStoryControlsTab());
   bindStoryControlsTab(document);
-  document.querySelector('[data-story-clear-memory="hero_a"]').click();
+  const clearMemoryBtn = document.querySelector('[data-story-clear-memory="hero_a"]');
+  clearMemoryBtn.click();
+  assert.strictEqual(clearMemoryBtn.dataset.confirmArmed, '1', 'first tap arms Clear story memory button');
+  assert.ok(store.getStoryMemory('hero_a').ledger.length > 0, 'Maya memory still intact after first tap');
+  clearMemoryBtn.click();
   const { clearedAt, ...remaining } = store.getStoryMemory('hero_a');
   assert.deepStrictEqual(remaining, { ledger: [], recurringCharacters: [] }, 'Maya memory cleared');
   assert.ok(clearedAt > 0, 'the clear is remembered so an older cloud copy cannot restore it');

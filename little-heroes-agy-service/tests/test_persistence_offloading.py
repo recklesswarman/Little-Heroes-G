@@ -235,7 +235,7 @@ class _FakeDocumentRef:
         self._lock = lock
         self._reads = reads
 
-    def collection(self, name: str) -> "_FakeCollectionRef":
+    def collection(self, name: str) -> _FakeCollectionRef:
         return _FakeCollectionRef(
             self._store, f"{self._path}/{name}", self._lock, self._reads
         )
@@ -281,7 +281,7 @@ class _FakeQuery:
         self._direction = direction
         self._limit_n = limit_n
 
-    def order_by(self, field: str, direction: str = "ASCENDING") -> "_FakeQuery":
+    def order_by(self, field: str, direction: str = "ASCENDING") -> _FakeQuery:
         return _FakeQuery(
             self._store,
             self._path,
@@ -292,7 +292,7 @@ class _FakeQuery:
             limit_n=self._limit_n,
         )
 
-    def limit(self, n: int) -> "_FakeQuery":
+    def limit(self, n: int) -> _FakeQuery:
         return _FakeQuery(
             self._store,
             self._path,
