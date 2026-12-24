@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { openShopBattleGear } from '../routing/kidShortcuts.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, getCompanionCopy } from '../utils/userCopy.js';
@@ -1918,7 +1919,7 @@ export function attachHeroHQListeners() {
       e.stopPropagation();
       isWeaponModalOpen = false;
       Sound.whoosh();
-      store.navigate('shop');
+      openShopBattleGear();
     });
   });
 }

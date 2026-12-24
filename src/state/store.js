@@ -3444,9 +3444,14 @@ class Store {
 
   navigate(viewName, params = {}) {
     let targetView = viewName;
-    let requestedSanctuaryDrawer = params?.drawer || null;
+    const rawRequestedDrawer = params?.drawer ?? null;
+    let requestedSanctuaryDrawer = rawRequestedDrawer;
     const requestedWardrobeCategory = params?.wardrobeCategory || null;
     const historyMode = params?.historyMode || 'push';
+
+    const validSanctuaryDrawers = new Set(['feed', 'bath', 'wardrobe', 'roster', 'workout', 'expedition']);
+    const validShopModes = new Set(['real_life', 'digital']);
+    const validShopDigitalFilters = new Set(['all', 'battle_gear', 'hero_pet', 'snacks', 'style_trophies']);
 
     const legacySanctuaryDrawers = {
       pet_bath: 'bath',
@@ -3466,21 +3471,20 @@ class Store {
       targetView = 'hero_hq';
     }
 
+    const hasRequestedSanctuaryDrawer =
+      requestedSanctuaryDrawer !== null &&
+      requestedSanctuaryDrawer !== undefined &&
+      requestedSanctuaryDrawer !== '';
+    const validRequestedSanctuaryDrawer =
+      typeof requestedSanctuaryDrawer === 'string' && validSanctuaryDrawers.has(requestedSanctuaryDrawer)
+        ? requestedSanctuaryDrawer
+        : null;
+
     const resolvedEntry = resolveRouteEntry(targetView);
     const canonicalTarget = resolvedEntry ? resolvedEntry.id : resolveCanonicalView(targetView);
     const preservedAliases = new Set(['ar_battle', 'dental_battle', 'quest_map', 'adventures_map', 'bedtime_sanctuary', 'letters']);
     if (resolvedEntry && !preservedAliases.has(targetView)) {
       targetView = canonicalTarget;
-    }
-
-    if (canonicalTarget === 'pet_sanctuary' && (requestedSanctuaryDrawer || requestedWardrobeCategory)) {
-      const sanct = this.getPetSanctuaryState();
-      if (requestedSanctuaryDrawer) {
-        sanct.activeDrawer = requestedSanctuaryDrawer;
-      }
-      if (requestedWardrobeCategory) {
-        sanct.wardrobeCategory = requestedWardrobeCategory;
-      }
     }
 
     if (this.isGuestPreviewActive()) {
@@ -3547,11 +3551,45 @@ class Store {
     const isBattleTarget = canonicalTarget === 'battle';
     const wasBattleView = canonicalCurrent === 'battle';
 
+    if (canonicalTarget === 'pet_sanctuary' && (hasRequestedSanctuaryDrawer || requestedWardrobeCategory)) {
+      const sanct = this.getPetSanctuaryState();
+      if (hasRequestedSanctuaryDrawer) {
+        sanct.activeDrawer = validRequestedSanctuaryDrawer;
+      }
+      if (requestedWardrobeCategory) {
+        sanct.wardrobeCategory = requestedWardrobeCategory;
+      }
+    }
+
     if (canonicalTarget === 'dance_party') {
       if (params?.arcadeSegment === 'move' || params?.arcadeSegment === 'games') {
         this._pendingArcadeSegment = params.arcadeSegment;
       } else if (canonicalCurrent !== 'dance_party') {
         this._pendingArcadeSegment = null;
+      }
+    }
+
+    let hasPendingShopTarget = false;
+    if (canonicalTarget === 'shop') {
+      const hasShopMode =
+        Boolean(params) &&
+        typeof params === 'object' &&
+        Object.prototype.hasOwnProperty.call(params, 'shopMode') &&
+        params.shopMode !== undefined;
+      const hasDigitalFilter =
+        Boolean(params) &&
+        typeof params === 'object' &&
+        Object.prototype.hasOwnProperty.call(params, 'digitalFilter') &&
+        params.digitalFilter !== undefined;
+
+      if (hasShopMode || hasDigitalFilter) {
+        const shopMode = hasShopMode && validShopModes.has(params.shopMode) ? params.shopMode : 'real_life';
+        const digitalFilter =
+          hasDigitalFilter && validShopDigitalFilters.has(params.digitalFilter) ? params.digitalFilter : 'all';
+        this._pendingShopTarget = { shopMode, digitalFilter };
+        hasPendingShopTarget = true;
+      } else {
+        this._pendingShopTarget = null;
       }
     }
 
@@ -3632,8 +3670,11 @@ class Store {
       if (historyMode === 'replace' || historyMode === 'none') {
         this._syncBrowserRoute(canonicalTarget, { historyMode });
       }
+      if (canonicalTarget === 'shop' && hasPendingShopTarget) {
+        this.notify();
+      }
       if (canonicalTarget === 'pet_sanctuary') {
-        if (requestedSanctuaryDrawer || requestedWardrobeCategory) {
+        if (hasRequestedSanctuaryDrawer || requestedWardrobeCategory) {
           this.notify();
         }
         const hero = this.state.selectedHero;
@@ -3652,6 +3693,12 @@ class Store {
     const seg = this._pendingArcadeSegment || null;
     this._pendingArcadeSegment = null;
     return seg;
+  }
+
+  consumePendingShopTarget() {
+    const target = this._pendingShopTarget || null;
+    this._pendingShopTarget = null;
+    return target;
   }
 
   getSubViewReturnTarget(viewOrAlias = this.state?.activeView) {

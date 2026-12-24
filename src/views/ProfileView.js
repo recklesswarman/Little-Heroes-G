@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { openShopThemes } from '../routing/kidShortcuts.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
@@ -591,7 +592,7 @@ export function attachProfileListeners() {
   if (shopThemesBtn) {
     shopThemesBtn.addEventListener('click', () => {
       Sound.click();
-      store.navigate('shop');
+      openShopThemes();
     });
   }
 

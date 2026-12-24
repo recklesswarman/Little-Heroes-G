@@ -213,6 +213,18 @@ export function getShopItemAffordability(item, hero = {}, activePetSparks = null
 }
 
 export function renderShopView() {
+  const pendingShopTarget = typeof store.consumePendingShopTarget === 'function'
+    ? store.consumePendingShopTarget()
+    : null;
+  if (pendingShopTarget && typeof pendingShopTarget === 'object') {
+    if (pendingShopTarget.shopMode !== undefined && pendingShopTarget.shopMode !== null) {
+      setShopMode(pendingShopTarget.shopMode);
+    }
+    if (pendingShopTarget.digitalFilter !== undefined && pendingShopTarget.digitalFilter !== null) {
+      setShopDigitalFilter(pendingShopTarget.digitalFilter);
+    }
+  }
+
   const state = store.getState();
   const hero = state.selectedHero || {};
   const heroCoins = Math.max(0, safeNumber(hero.coins));
