@@ -207,6 +207,11 @@ function exitStoryStage() {
   resetBedtimeViewState();
 }
 
+export function abandonSession() {
+  exitStoryStage();
+  bedtimeStoryService.stopListening();
+}
+
 if (typeof store.onHeroSwitch === 'function') {
   store.onHeroSwitch(() => {
     resetBedtimeViewState();
@@ -477,20 +482,12 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
       : store.getTaskCompletionsToday('bedtime_brush', hero.id).length > 0) ||
     hero.taskForest?.some(t => (t.id === 'teeth' || t.id === 'bedtime_brush' || t.id === 'brush_teeth_pm') && t.completed)
   );
-  const sleepAliases = typeof store.getTaskAliasGroup === 'function'
-    ? store.getTaskAliasGroup('sleep_on_time')
-    : ['sleep_on_time', 'night_bedtime', 'wp_bedtime', 'bedtime_story', 'sleep'];
-  const isSelectedHero = !hero?.id || hero.id === store.state?.selectedHero?.id;
   const isStoryDone = Boolean(
-    (todaySnapshot && typeof todaySnapshot.getCompletionsToday === 'function'
+    todaySnapshot && typeof todaySnapshot.getCompletionsToday === 'function'
       ? todaySnapshot.getCompletionsToday('bedtime_story').length > 0
       : (typeof store.getTaskCompletionsToday === 'function'
         ? store.getTaskCompletionsToday('bedtime_story', hero?.id).length > 0
-        : false)) ||
-    hero?.habitIslands?.some(h => sleepAliases.includes(h.id) && h.completed) ||
-    (isSelectedHero && store.state?.habitIslands?.some(h => sleepAliases.includes(h.id) && h.completed)) ||
-    hero?.taskForest?.some(t => sleepAliases.includes(t.id) && t.completed) ||
-    (isSelectedHero && store.state?.taskForest?.some(t => sleepAliases.includes(t.id) && t.completed))
+        : false)
   );
   const narrationMode = sanctuary.narrationMode || 'rex';
   const selectedRealmId = sanctuary.selectedRealmId || 'space';

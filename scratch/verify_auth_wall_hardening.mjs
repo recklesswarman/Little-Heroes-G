@@ -93,7 +93,12 @@ store.state.householdSetupStep = 'join';
 store.state.household.syncCode = '';
 
 // 3a. Nonexistent code -> NOT_FOUND without mutating state
-firestoreSync._fetchHouseholdDoc = async () => ({ exists: () => false, data: () => null });
+firestoreSync._fetchHouseholdDoc = async () => {
+  throw new Error('_fetchHouseholdDoc must not be called during single-pass joinHousehold');
+};
+firestoreSync.startSync = (_code, cb) => {
+  cb({ exists: () => false, data: () => null }, null);
+};
 const notFoundRes = await firestoreSync.joinHousehold('HERO-99999999', { requireExisting: true, timeoutMs: 4000 });
 assert(notFoundRes.success === false && notFoundRes.code === 'NOT_FOUND', `Missing doc returns NOT_FOUND (got ${notFoundRes.code})`);
 assert(store.state.household.syncCode === '', 'NOT_FOUND does not mutate state.household.syncCode');
@@ -101,24 +106,20 @@ assert(store.state.isHouseholdConfigured === false, 'NOT_FOUND leaves isHousehol
 
 // 3a2. A code the rules would never accept (a "/" builds a broken path) is rejected before any lookup
 let lookedUp = false;
-firestoreSync._fetchHouseholdDoc = async () => { lookedUp = true; return { exists: () => false, data: () => null }; };
+firestoreSync.startSync = (_code, cb) => { lookedUp = true; cb({ exists: () => false, data: () => null }, null); };
 const slashRes = await firestoreSync.joinHousehold('HERO/../X', { requireExisting: true, timeoutMs: 4000 });
 assert(slashRes.success === false && slashRes.code === 'INVALID_CODE' && !lookedUp, `Malformed code returns INVALID_CODE without a lookup (got ${slashRes.code})`);
 
 // 3b. Timeout -> TIMEOUT without mutating state
-firestoreSync._fetchHouseholdDoc = () => new Promise(() => {});
+firestoreSync.startSync = () => {};
 const timeoutRes = await firestoreSync.joinHousehold('HERO-8K4M9P2X', { requireExisting: true, timeoutMs: 60 });
 assert(timeoutRes.success === false && timeoutRes.code === 'TIMEOUT', `Slow lookup returns TIMEOUT (got ${timeoutRes.code})`);
 assert(store.state.household.syncCode === '', 'TIMEOUT does not mutate state.household.syncCode');
 assert(store.state.isHouseholdConfigured === false, 'TIMEOUT leaves isHouseholdConfigured false');
 
 // 3c. Existing 13-char code -> success
-firestoreSync._fetchHouseholdDoc = async (code) => ({
-  exists: () => code === 'HERO-8K4M9P2X',
-  data: () => ({ householdName: 'The Starlight Family' })
-});
 firestoreSync.startSync = (code, cb) => {
-  cb({ exists: () => true, data: () => ({ householdName: 'The Starlight Family' }) });
+  cb({ exists: () => code === 'HERO-8K4M9P2X', data: () => ({ householdName: 'The Starlight Family' }) }, null);
 };
 const valid13Res = await store.joinExistingHousehold('  hero-8k4m9p2x  ');
 assert(valid13Res.success === true, '13-character whitespace-padded code connects to matching household');
@@ -132,12 +133,8 @@ store.state.isAuthenticated = false;
 store.state.isHouseholdConfigured = false;
 store.state.householdSetupStep = 'join';
 store.state.household.syncCode = '';
-firestoreSync._fetchHouseholdDoc = async (code) => ({
-  exists: () => code === 'HERO-4321',
-  data: () => ({ householdName: 'The Legacy Family' })
-});
 firestoreSync.startSync = (code, cb) => {
-  cb({ exists: () => true, data: () => ({ householdName: 'The Legacy Family' }) });
+  cb({ exists: () => code === 'HERO-4321', data: () => ({ householdName: 'The Legacy Family' }) }, null);
 };
 const validLegacyRes = await store.joinExistingHousehold('hero-4321');
 assert(validLegacyRes.success === true, 'Legacy 9-character HERO-XXXX code remains supported');
@@ -148,7 +145,9 @@ store.state.isAuthenticated = false;
 store.state.isHouseholdConfigured = false;
 store.state.householdSetupStep = 'join';
 store.state.household.syncCode = '';
-firestoreSync._fetchHouseholdDoc = async () => ({ exists: () => false, data: () => null });
+firestoreSync.startSync = (_code, cb) => {
+  cb({ exists: () => false, data: () => null }, null);
+};
 const blockedJoin = await store.joinExistingHousehold('HERO-NOPE1234');
 assert(blockedJoin.success === false && blockedJoin.code === 'NOT_FOUND', 'store.joinExistingHousehold returns NOT_FOUND for missing household');
 assert(store.state.isHouseholdConfigured === false, 'store.joinExistingHousehold keeps isHouseholdConfigured false on failure');

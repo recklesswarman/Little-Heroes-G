@@ -216,6 +216,66 @@ function _writeProfiles(store, shadow) {
   return Promise.all(writes);
 }
 
+function _revertShadow(store, shadow) {
+  shadow.revert();
+  if (typeof store.saveState === 'function') {
+    try { store.saveState(true); } catch (saveErr) { ignoreExpectedError('ledger_revert_save_state', saveErr); }
+  }
+  if (typeof store.notify === 'function') store.notify();
+}
+
+/**
+ * Settle a batch of per-item ledger promises without aborting sibling handling.
+ * When at least one item succeeds (or allowAllFailed is set), failures are reported
+ * individually and the batch resolves so _wrapShadow does not call shadow.revert()
+ * on already committed items. When every item fails, extra failures are reported and
+ * the first error is rethrown so _wrapShadow reverts the uncommitted shadow.
+ */
+async function _settleBatch(promises, opName, { allowAllFailed = false } = {}) {
+  if (!Array.isArray(promises) || promises.length === 0) return [];
+  const results = await Promise.allSettled(promises);
+  const failures = results.filter((r) => r.status === 'rejected');
+  if (failures.length === 0) return results;
+  if (allowAllFailed || failures.length < results.length) {
+    for (const f of failures) {
+      if (_isBenignPurchaseRace(f.reason)) continue;
+      reportError(f.reason, { service: 'ledgerStoreBridge', op: opName });
+    }
+    return results;
+  }
+  for (let i = 1; i < failures.length; i++) {
+    if (_isBenignPurchaseRace(failures[i].reason)) continue;
+    reportError(failures[i].reason, { service: 'ledgerStoreBridge', op: opName });
+  }
+  throw failures[0].reason;
+}
+
+function _runBulkParentApprovals(store, methodName) {
+  const pending = walletService.getPendingApprovals();
+  const multiItem = pending.length > 1;
+  const prevBulk = store.__bulkApprovalContext;
+  const bulkCtx = multiItem ? { suppressRevert: true, firstShadow: null } : null;
+  store.__bulkApprovalContext = bulkCtx;
+  let ops;
+  try {
+    ops = pending.map((req) => {
+      store.__lastLedgerOp = null;
+      const res = store[methodName](req.id);
+      return store.__lastLedgerOp || res;
+    });
+  } finally {
+    store.__bulkApprovalContext = prevBulk;
+  }
+  const op = Promise.allSettled(ops).then((results) => {
+    if (bulkCtx?.firstShadow && results.length > 0 && results.every((r) => r.status === 'rejected')) {
+      _revertShadow(store, bulkCtx.firstShadow);
+    }
+    return results;
+  });
+  store.__lastLedgerOp = op;
+  return op;
+}
+
 /**
  * Ledger mode for an action: the app's own code runs in a shadow (ledgerShadow.js),
  * so the screens, logs, streaks and equipping all happen as in legacy mode, and the
@@ -235,7 +295,12 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
       _showLedgerMessage(this, 'One moment!', 'Your family\'s rewards are being updated. Try again in a few minutes.', 'info', 'hourglass_top');
       return { success: false, error: 'ledger_migrating' };
     }
+    const bulkCtx = this.__bulkApprovalContext;
+    const suppressRevert = Boolean(bulkCtx?.suppressRevert);
     const shadow = runInShadow(this, original, args);
+    if (bulkCtx && !bulkCtx.firstShadow) {
+      bulkCtx.firstShadow = shadow;
+    }
     let pending = null;
     if (shadow.changed || always) {
       try {
@@ -247,11 +312,9 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
     const op = Promise.resolve(pending).then(
       (res) => _writeProfiles(this, shadow).then(() => res),
       (err) => {
-        shadow.revert();
-        if (typeof this.saveState === 'function') {
-          try { this.saveState(true); } catch (saveErr) { ignoreExpectedError('ledger_revert_save_state', saveErr); }
+        if (!suppressRevert) {
+          _revertShadow(this, shadow);
         }
-        if (typeof this.notify === 'function') this.notify();
         throw err;
       }
     );
@@ -1103,32 +1166,34 @@ export function attachLedgerBridge(store) {
   _wrapShadow(store, 'approveParentRequest', function (shadow, reqId) {
     const pending = walletService.getPendingApprovals().find((r) => r.id === reqId || r.requestId === reqId);
     const requestId = pending?.requestId || reqId;
+    const heroId = pending?.heroId || pending?.kidId || undefined;
+    const runOpts = heroId ? { queueOnNetworkError: false, queueKey: heroId } : { queueOnNetworkError: false };
     if (_isRewardRequest(pending)) {
-      return ledgerClient.run('approveReward', { requestId }, { queueOnNetworkError: false });
+      return ledgerClient.run('approveReward', { requestId }, runOpts);
     }
-    return ledgerClient.run('approveTaskPoints', { requestId }, { queueOnNetworkError: false });
+    return ledgerClient.run('approveTaskPoints', { requestId }, runOpts);
   }, { always: true });
 
   _wrapShadow(store, 'rejectParentRequest', function (shadow, reqId) {
     const pending = walletService.getPendingApprovals().find((r) => r.id === reqId || r.requestId === reqId);
     const requestId = pending?.requestId || reqId;
+    const heroId = pending?.heroId || pending?.kidId || undefined;
+    const runOpts = heroId ? { queueOnNetworkError: false, queueKey: heroId } : { queueOnNetworkError: false };
     if (_isRewardRequest(pending)) {
-      return ledgerClient.run('rejectReward', { requestId }, { queueOnNetworkError: false });
+      return ledgerClient.run('rejectReward', { requestId }, runOpts);
     }
-    return ledgerClient.run('rejectTask', { requestId }, { queueOnNetworkError: false });
+    return ledgerClient.run('rejectTask', { requestId }, runOpts);
   }, { always: true });
 
   _wrap(store, 'approveAllPendingRequests', function () {
-    const pending = walletService.getPendingApprovals();
-    return Promise.all(pending.map((req) => this.approveParentRequest(req.id)));
+    return _runBulkParentApprovals(this, 'approveParentRequest');
   });
 
   // "Clear stuck approvals": the pending list comes from the server, so clearing it
   // locally would be undone by the next update. Reject each request on the server
   // instead (a rejected chore reopens for a redo, a reward request is refunded).
   _wrap(store, 'clearAllPendingApprovals', function () {
-    const pending = walletService.getPendingApprovals();
-    return Promise.all(pending.map((req) => this.rejectParentRequest(req.id)));
+    return _runBulkParentApprovals(this, 'rejectParentRequest');
   });
 
   // =========================================================================
@@ -1244,7 +1309,7 @@ export function attachLedgerBridge(store) {
     const heroId = _heroId(this);
     const ids = shadow.newFurnitureIds || [];
     if (ids.length === 0) return null;
-    return Promise.all(ids.map((itemId) => {
+    return _settleBatch(ids.map((itemId) => {
       const clientTxnId = `hq_milestone_${heroId}_${itemId}`;
       return ledgerClient.run('grantItem', {
         heroId,
@@ -1253,7 +1318,7 @@ export function attachLedgerBridge(store) {
         reason: 'hq_milestone',
         uniqueSuffix: clientTxnId
       }, { idemId: clientTxnId });
-    }));
+    }), 'checkHQMilestoneUnlocks');
   });
 
   _wrapShadow(store, 'publishCustomAIFurniture', function (shadow, item) {
@@ -1283,7 +1348,7 @@ export function attachLedgerBridge(store) {
         active: true
       }));
     }
-    return Promise.all(promises);
+    return _settleBatch(promises, 'publishCustomAIFurniture');
   }, { always: true });
 
   _wrapShadow(store, 'startPetExpedition', function (shadow, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
@@ -1408,7 +1473,7 @@ export function attachLedgerBridge(store) {
     }
     const target = petConfig.targetChildProfile || pet?.targetChildProfile || 'all';
     const targets = target === 'all' ? (this.state.heroes || []).map((h) => h.id) : [target];
-    return Promise.all(targets.map((hid) => {
+    return _settleBatch(targets.map((hid) => {
       const clientTxnId = `parent_pet_${hid}_${itemId}`;
       return ledgerClient.run('grantItem', {
         heroId: hid,
@@ -1417,27 +1482,27 @@ export function attachLedgerBridge(store) {
         reason: 'parent_pet',
         uniqueSuffix: clientTxnId
       }, { idemId: clientTxnId });
-    }));
+    }), 'addCustomAIPet');
   }, { always: true });
 
   _wrapShadow(store, 'deleteCustomAIFurniture', function (shadow, furnitureId) {
     const heroes = this.state.heroes || [];
-    return Promise.all(heroes.map((h) => ledgerClient.run('revokeItem', {
+    return _settleBatch(heroes.map((h) => ledgerClient.run('revokeItem', {
       heroId: h.id,
       kind: 'hq_furniture',
       itemId: String(furnitureId),
       clientUuid: `delete_${furnitureId}`
-    }, { queueOnNetworkError: false }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'revokeItem.hq_furniture' }))));
+    }, { queueOnNetworkError: false })), 'revokeItem.hq_furniture', { allowAllFailed: true });
   }, { always: true });
 
   _wrapShadow(store, 'deleteCustomAIFood', function (shadow, foodId) {
     const heroes = this.state.heroes || [];
-    return Promise.all(heroes.map((h) => ledgerClient.run('revokeItem', {
+    return _settleBatch(heroes.map((h) => ledgerClient.run('revokeItem', {
       heroId: h.id,
       kind: 'treat',
       itemId: String(foodId),
       clientUuid: `delete_${foodId}`
-    }, { queueOnNetworkError: false }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'revokeItem.treat' }))));
+    }, { queueOnNetworkError: false })), 'revokeItem.treat', { allowAllFailed: true });
   }, { always: true });
 
   _wrapShadow(store, 'deductPetSparks', function (shadow, petId, amount = 100, heroIdArg = null) {

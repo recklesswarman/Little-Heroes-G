@@ -9,6 +9,7 @@
  */
 
 import { getCatalog } from '../state/storeCatalogs.js';
+import { normalizeStoryProfile as normalizeStoryProfileFallback } from '../state/storeFallbacks.js';
 import {
   mergePictureBookLibrary,
   normalizeStoredPictureBookLibrary,
@@ -82,7 +83,7 @@ export const TRANSACTIONAL_HERO_PROFILE_FIELDS = Object.freeze([
 ]);
 export const TRANSACTIONAL_HERO_PROFILE_FIELD_SET = new Set(TRANSACTIONAL_HERO_PROFILE_FIELDS);
 
-function cloneValue(val) {
+export function cloneValue(val) {
   if (val === undefined) return undefined;
   try {
     return JSON.parse(JSON.stringify(val));
@@ -240,18 +241,7 @@ export function mergeWorldMapProgress(localRaw, remoteRaw, { preferLocal = false
   };
 }
 
-export function normalizeStoryProfileFallback(raw) {
-  const fn = getCatalog('storyControls')?.normalizeStoryProfile;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? {
-        ageBand: raw.ageBand || '5-6',
-        tone: raw.tone || 'calm',
-        pronouns: raw.pronouns || 'they',
-        petPronouns: raw.petPronouns || 'they'
-      }
-    : { ageBand: '5-6', tone: 'calm', pronouns: 'they', petPronouns: 'they' };
-}
+export { normalizeStoryProfileFallback };
 
 export function mergeStoryMemoryProfile(a, b) {
   const fn = getCatalog('storyMemory')?.mergeStoryMemory;

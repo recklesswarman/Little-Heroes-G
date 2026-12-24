@@ -438,6 +438,10 @@ class BedtimeStoryService {
       clearTimeout(this.speechWatchdogTimer);
       this.speechWatchdogTimer = null;
     }
+    if (this.sceneSwitchTimer) {
+      clearTimeout(this.sceneSwitchTimer);
+      this.sceneSwitchTimer = null;
+    }
     if (this.autoAdvanceTimer) {
       if (typeof this.autoAdvanceTimer.cancel === 'function') {
         this.autoAdvanceTimer.cancel();
@@ -456,6 +460,7 @@ class BedtimeStoryService {
     }
     stopCompanionAudio();
     stopStoryAudio();
+    Sound.duckLullaby(false);
     const defaultSec = this._defaultAutoAdvanceSeconds();
     const timerMode = store.getTimerMode?.() || store.getParentSetting?.('timerMode') || 'standard';
     const scaledMs = resolveTimerDurationMs(defaultSec * 1000, timerMode);
@@ -559,8 +564,9 @@ class BedtimeStoryService {
         });
       },
       onExpire: () => {
+        if (currentGeneration !== this.narrationGeneration) return;
         this.cancelAutoAdvance();
-        if (currentGeneration === this.narrationGeneration && typeof onAdvance === 'function') {
+        if (typeof onAdvance === 'function') {
           onAdvance();
         }
       }
@@ -581,7 +587,7 @@ class BedtimeStoryService {
 
     // Build comprehensive child context with anti-repetition memory & daytime accomplishments
     // The service builder (not store.buildChildStoryContext) carries the anti-repetition memory.
-    const avoidTopics = store.getStoryControls().avoidTopics || [];
+    const avoidTopics = store.getUnifiedBlockedTopics();
     const typedWish = typeof customWish === 'string' ? customWish.trim() : '';
     customWish = sanitizeWish(customWish, { avoidTopics });
     if (typedWish && !customWish) {
@@ -1364,7 +1370,8 @@ class BedtimeStoryService {
   async generateBedtimeStory(options = {}) {
     const hero = store.getState().selectedHero;
     const heroId = options.heroId || hero?.id || 'hero_1';
-    options = { ...options, customWish: sanitizeWish(options.customWish) };
+    const avoidTopics = store.getUnifiedBlockedTopics ? store.getUnifiedBlockedTopics() : [];
+    options = { ...options, customWish: sanitizeWish(options.customWish, { avoidTopics }) };
     const context = buildChildStoryContext(heroId, options);
     const realm = getBedtimeRealm(options.realmId || 'space');
     const moral = BEDTIME_MORALS.find(m => m.id === options.moralId) || BEDTIME_MORALS[0];
@@ -1385,6 +1392,7 @@ class BedtimeStoryService {
             petId: context.activePet.id,
             petName: context.activePet.name,
             petBackstory: context.activePet.backstory || '',
+            ...(store.getStoryRequestFields ? store.getStoryRequestFields(heroId) : {}),
             realmId: realm.id,
             moralId: moral.id,
             daytimeAccomplishments: context.daytimeAccomplishments?.taskTitles || [],
