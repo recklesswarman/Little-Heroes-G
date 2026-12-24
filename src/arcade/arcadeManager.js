@@ -6,6 +6,7 @@
 
 import { ARCADE_GAMES_METADATA } from './arcadeMetadata.js';
 import { reportError } from '../services/telemetryService.js';
+import { store } from '../state/store.js';
 
 let activeArcadeModal = null;
 let launchToken = 0;
@@ -20,9 +21,26 @@ export async function launchArcadeGame(gameId, options = {}) {
 
   let ArcadeModal;
   try {
-    ({ ArcadeModal } = await import('./ArcadeModal.js'));
+    const loadModal = typeof options._loadModal === 'function'
+      ? options._loadModal
+      : () => import('./ArcadeModal.js');
+    ({ ArcadeModal } = await loadModal());
   } catch (err) {
     reportError(err, { service: 'arcadeManager', op: 'launchArcadeGame', gameId });
+    if (currentToken === launchToken && typeof store?.showNotice === 'function') {
+      const meta = ARCADE_GAMES_METADATA[gameId];
+      const gameTitle = meta?.title || 'Starlight Arcade';
+      store.showNotice({
+        title: 'Could Not Open Game',
+        message: `${gameTitle} had trouble starting. Check your connection and try again.`,
+        tone: 'warning',
+        actionLabel: 'Try Again',
+        onAction: () => {
+          if (typeof store.closeNotice === 'function') store.closeNotice();
+          launchArcadeGame(gameId, options);
+        }
+      });
+    }
     return null;
   }
 
