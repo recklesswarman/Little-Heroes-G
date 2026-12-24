@@ -6,3 +6,4 @@
 @source '../components/HouseholdLinkModal.js';
 @source '../components/parentAuthPanel.js';
 @source '../utils/formFieldHelpers.js';
+@source '../utils/twoTapConfirm.js';

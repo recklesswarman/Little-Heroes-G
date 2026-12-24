@@ -1533,8 +1533,8 @@ export function renderParentPortalView() {
                     </div>
 
                     <!-- Action Buttons -->
-                    <div class="flex items-center gap-2 w-full sm:w-auto">
-                      <button data-reject-id="${escapeHtml(req.id)}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <button type="button" data-reject-id="${escapeHtml(req.id)}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
                         ✕ Reject (0 Points)
                       </button>
                       
@@ -4762,7 +4762,7 @@ export function attachParentPortalListeners() {
   }
 
   document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    attachTwoTapConfirm(btn, async () => {
       const credentialId = btn.getAttribute('data-passkey-id') || '';
       if (!credentialId || btn.disabled) return;
       Sound.click();
@@ -4806,6 +4806,11 @@ export function attachParentPortalListeners() {
         announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
         store.notify();
       }
+    }, {
+      armedLabel: 'Confirm remove passkey',
+      armedTitle: 'Tap again to permanently remove this passkey',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Remove passkey armed. Activate again to permanently remove this passkey, or press Cancel or Escape.'
     });
   });
 
@@ -5142,9 +5147,14 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.admin-reject-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-reject-id');
+    const id = btn.getAttribute('data-reject-id');
+    attachTwoTapConfirm(btn, () => {
       store.rejectParentRequest(id);
+    }, {
+      armedLabel: 'Confirm reject & claw back',
+      armedTitle: 'Tap again to reject this request and claw back rewards',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Reject and claw back rewards armed. Activate again to confirm, or press Cancel or Escape.'
     });
   });
 
