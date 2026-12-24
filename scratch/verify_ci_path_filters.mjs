@@ -2,7 +2,7 @@
 // Ensures edits to root lint/budget configuration files (eslint.config.js and
 // bundle-budgets.json) always trigger root CI checks and that eslint.config.js
 // triggers Cloudflare Worker lint checks in deploy-worker.yml.
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 
@@ -190,6 +190,83 @@ const extractEventPaths = (workflow, eventName) => {
     /\n\s+- worker\n/.test(testJob) &&
       testJob.includes('WORKER_RESULT: ${{ needs.worker.result }}') &&
       testJob.includes('check_result "worker" "${WORKER_RESULT}"')
+  );
+
+  // Terraform monitoring scope path filter, job definition, and required test aggregator wiring
+  const terraformMonitoringJob = extractJobBlock(ci, 'terraform-monitoring');
+
+  check(
+    'ci.yml: changes job exposes terraform_monitoring output',
+    /outputs:[\s\S]*?\n\s+terraform_monitoring:\s*\$\{\{\s*steps\.filter\.outputs\.terraform_monitoring\s*\}\}/.test(
+      changesJob
+    )
+  );
+  check(
+    'ci.yml: changes job full-suite triggers enable all 7 scopes including terraform_monitoring',
+    (changesJob.match(/emit_outputs true true true true true true true\b/g) || []).length === 4
+  );
+
+  const tfMonitoringPatterns = extractScopeCasePatterns(ci, 'terraform_monitoring');
+  const tfMonitoringRegexes = tfMonitoringPatterns.map(shellGlobToRegExp);
+  const matchesTfMonitoring = (filePath) => tfMonitoringRegexes.some((re) => re.test(filePath));
+
+  check(
+    'ci.yml: extracted terraform_monitoring=true case patterns from changes job',
+    tfMonitoringPatterns.length > 0
+  );
+
+  const expectedTfMonitoringFiles = [
+    'infra/monitoring/slo.tf',
+    'infra/monitoring/uptime.tf',
+    'infra/monitoring/tests/monitoring_plan.tftest.hcl',
+  ];
+  for (const filePath of expectedTfMonitoringFiles) {
+    check(
+      `ci.yml: terraform_monitoring=true case matches "${filePath}"`,
+      matchesTfMonitoring(filePath)
+    );
+  }
+
+  const unexpectedTfMonitoringFiles = [
+    'src/app.js',
+    'functions/src/index.ts',
+    'AGENTS.md',
+  ];
+  for (const filePath of unexpectedTfMonitoringFiles) {
+    check(
+      `ci.yml: terraform_monitoring=true case skips unrelated "${filePath}"`,
+      !matchesTfMonitoring(filePath)
+    );
+  }
+
+  check(
+    'ci.yml: terraform-monitoring job is gated on needs.changes.outputs.terraform_monitoring == \'true\'',
+    /terraform-monitoring:\n\s+needs: changes\n\s+if: github\.head_ref != 'bot\/nightly-security-fix' && needs\.changes\.outputs\.terraform_monitoring == 'true'/.test(
+      ci
+    )
+  );
+  check(
+    'ci.yml: terraform-monitoring job installs pinned Terraform 1.11.4 with SHA-256 verification and runs offline checks without GCP credentials',
+    terraformMonitoringJob.includes('TERRAFORM_VERSION: 1.11.4') &&
+      terraformMonitoringJob.includes('sha256sum -c -') &&
+      terraformMonitoringJob.includes('working-directory: infra/monitoring') &&
+      terraformMonitoringJob.includes('terraform fmt -check -recursive') &&
+      terraformMonitoringJob.includes('terraform init -backend=false -input=false') &&
+      terraformMonitoringJob.includes('terraform validate') &&
+      terraformMonitoringJob.includes('terraform test') &&
+      !terraformMonitoringJob.includes('GOOGLE_APPLICATION_CREDENTIALS') &&
+      !terraformMonitoringJob.includes('FIREBASE_SERVICE_ACCOUNT') &&
+      !terraformMonitoringJob.includes('secrets.')
+  );
+  check(
+    'ci.yml: test aggregator depends on terraform-monitoring and validates TERRAFORM_MONITORING_RESULT',
+    /\n\s+- terraform-monitoring\n/.test(testJob) &&
+      testJob.includes('TERRAFORM_MONITORING_RESULT: ${{ needs.terraform-monitoring.result }}') &&
+      testJob.includes('check_result "terraform-monitoring" "${TERRAFORM_MONITORING_RESULT}"')
+  );
+  check(
+    'ci.yml: redundant standalone .github/workflows/terraform-monitoring.yml workflow is removed',
+    !existsSync(path.join(root, '.github/workflows/terraform-monitoring.yml'))
   );
 }
 
