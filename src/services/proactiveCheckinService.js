@@ -1,7 +1,29 @@
 import { store } from '../state/store.js';
 import { rexUrl, tracedFetch, getBearerAuthHeaders } from './serverApi.js';
+import { guardRexData, householdAvoidTopics } from './companionSafety.js';
+import { buildHeroContextPayload } from '../../shared/heroContextPayload.js';
 
 const AGY_REX_URL = import.meta.env?.VITE_AGY_REX_URL || '';
+
+function isCompanionEnabled(state = store.getState?.() || {}) {
+  if (state?.parentSettings && typeof state.parentSettings.companionEnabled === 'boolean') {
+    return state.parentSettings.companionEnabled;
+  }
+  const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
+  if (rules && typeof rules.companionEnabled === 'boolean') {
+    return rules.companionEnabled;
+  }
+  return true;
+}
+
+function resolveProactivePetMeta(params = null, state = store.getState?.() || {}) {
+  const hero = store.getSelectedHero?.() || state?.selectedHero || {};
+  const activePet = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const petId = String(params?.petId || hero?.activePetId || activePet?.id || 'rex');
+  const rawPetName = String(activePet?.shortName || activePet?.name || 'Rex').trim();
+  const petName = rawPetName.split(/\s+the\s+/i)[0].trim() || 'Rex';
+  return { hero, activePet, petId, petName };
+}
 
 /**
  * Resolves the active household identifier for proactive check-in requests,
@@ -32,23 +54,60 @@ export function isLocalStaticPreviewHost(win = typeof window !== 'undefined' ? w
 
 /**
  * Lightweight eligibility check so callers can skip proactive check-in work
- * on unlinked households or local static preview hosts.
+ * when the companion is disabled, on unlinked households, or on local static preview hosts.
  */
 export function canRunProactiveCheckin(state = store.getState?.() || {}, { params = null, win } = {}) {
+  if (!isCompanionEnabled(state)) return false;
   if (isLocalStaticPreviewHost(win)) return false;
   return Boolean(getProactiveHouseholdId(params, state));
 }
 
 /**
+ * Guards a proactive trigger response's `rex_message` through `guardRexData`
+ * before caching or rendering so blocked topics are replaced and unsafe actions dropped.
+ */
+export function guardProactiveResult(result, { params = null, state = store.getState?.() || {} } = {}) {
+  if (!result || typeof result !== 'object' || !result.rex_message || typeof result.rex_message !== 'object') {
+    return result;
+  }
+  const { hero, petName } = resolveProactivePetMeta(params, state);
+  const childName = params?.heroContext?.childName || params?.heroName || hero?.name || 'Little Hero';
+  const guardedMessage = guardRexData(result.rex_message, {
+    petName,
+    childName,
+    heroId: hero?.id || null
+  });
+  return { ...result, rex_message: guardedMessage };
+}
+
+/**
  * Invokes the Proactive Trigger AGY agent via POST /api/rex/proactive.
- * Depends only on entry-bundle modules (store + serverApi) so DashboardView
- * never pulls in companion voice, map, pet, or static Firebase chunks.
+ * Kept behind DashboardView's deferred dynamic import so cold-start bundles
+ * never pull in companion safety, hero context, voice, map, pet, or Firebase chunks.
  */
 export async function checkProactiveTriggerAGY(params) {
-  const householdId = getProactiveHouseholdId(params);
-  if (isLocalStaticPreviewHost() || !householdId) {
+  const state = store.getState?.() || {};
+  if (!canRunProactiveCheckin(state, { params })) {
     return null;
   }
+  if (params && Object.prototype.hasOwnProperty.call(params, 'triggerType') && !params.triggerType) {
+    return null;
+  }
+  const householdId = getProactiveHouseholdId(params, state);
+  if (!householdId) {
+    return null;
+  }
+  const { hero, petId } = resolveProactivePetMeta(params, state);
+  const companionRules = typeof store.getCompanionRules === 'function'
+    ? store.getCompanionRules(hero?.id || null)
+    : null;
+  const heroContext = params?.heroContext || buildHeroContextPayload({
+    hero,
+    parentSettings: state?.parentSettings || null,
+    companionRules,
+    avoidTopics: householdAvoidTopics()
+  });
+
   const endpoint = rexUrl('/api/rex/proactive');
   try {
     const authHeaders = await getBearerAuthHeaders({ ensureAuth: false });
@@ -56,11 +115,17 @@ export async function checkProactiveTriggerAGY(params) {
     const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ ...(params || {}), householdId }),
+      body: JSON.stringify({
+        ...(params || {}),
+        petId,
+        heroContext,
+        householdId
+      }),
       signal: AbortSignal.timeout(6000)
     });
     if (res.ok) {
-      return await res.json();
+      const data = await res.json();
+      return guardProactiveResult(data, { params: { ...(params || {}), petId, heroContext }, state });
     }
   } catch (err) {
     console.warn('[proactiveCheckinService] AGY Proactive check unavailable:', err?.message || err);

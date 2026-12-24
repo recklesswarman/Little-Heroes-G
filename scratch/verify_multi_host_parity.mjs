@@ -387,7 +387,17 @@ async function probeOnce(ep) {
     `${ep.name} bundle asset returns JavaScript content type (received: ${assetType})`
   );
   const assetCode = await assetRes.text();
-  expect(assetCode.length > 50000, `${ep.name} bundle asset is authentic compiled production JS (${assetCode.length} bytes, >50KB)`);
+  // The entry script is split: its startup code also lives in the modulepreload chunks, so measure them together.
+  const preloadPaths = [...html.matchAll(/<link rel="modulepreload" crossorigin href="([^"]+)">/g)].map((m) => m[1]);
+  let startupBytes = assetCode.length;
+  for (const preloadPath of preloadPaths) {
+    const preloadUrl = new URL(preloadPath, ep.url).href;
+    const preloadRes = await fetchWithRetry(preloadUrl, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const preloadType = preloadRes.headers.get('content-type') || '';
+    expect(preloadRes.status === 200 && !preloadType.includes('text/html'), `${ep.name} preload chunk is served as JavaScript: ${preloadUrl} (${preloadRes.status}, ${preloadType})`);
+    startupBytes += (await preloadRes.text()).length;
+  }
+  expect(startupBytes > 50000, `${ep.name} bundle asset is authentic compiled production JS (${startupBytes} bytes in entry and preload chunks, >50KB)`);
   expect(!assetCode.includes('<!DOCTYPE html>'), `${ep.name} bundle is genuine JavaScript, not HTML 404 rewrite`);
   return passed;
 }

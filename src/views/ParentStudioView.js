@@ -4,6 +4,7 @@ import { sensorPermissionService } from '../services/sensorPermissionService.js'
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { formatSavedLabel } from '../utils/userFacingCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
 import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicService.js';
@@ -44,12 +45,7 @@ function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
 
 function savedLabel() {
   const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
-  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
-  const code = health.lastErrorCode || health.error;
-  return code
-    ? `Saved on this device only. Cloud sync is failing (${code}).`
-    : 'Saved on this device only. Cloud sync is failing.';
+  return formatSavedLabel(health);
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;

@@ -8,11 +8,10 @@
 // The browser only ever talks to this server; the token never reaches it. When the Pi
 // is off or slow, every route answers so the client falls back to Web Speech.
 import {
-  STORY_AUDIO_BATCH_MAX_ITEM_CHARS,
   STORY_AUDIO_BATCH_MAX_ITEMS,
   STORY_AUDIO_ID_RE,
   STORY_AUDIO_MAX_CHARS,
-  STORY_AUDIO_VOICE_RE
+  validateStoryAudioBatchPayload
 } from './storyAudioService.js';
 import { tracedFetch } from './tracedFetch.js';
 import { logger as defaultLogger } from './logger.js';
@@ -261,29 +260,11 @@ export function createPiRelayHandlers({ env = process.env, fetchImpl = globalThi
     res.setHeader('Cache-Control', 'no-store');
     const c = cfg();
     if (!c) return res.json({ status: 'off', items: [] });
-    const texts = req.body?.texts;
-    if (!Array.isArray(texts) || texts.length === 0) {
-      return res.status(400).json({ status: 'bad', error: 'texts array is required' });
+    const validation = validateStoryAudioBatchPayload(req.body);
+    if (!validation.ok) {
+      return res.status(validation.status).json(validation.body);
     }
-    if (texts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
-      return res.status(413).json({ status: 'bad', error: `Batch exceeds maximum of ${STORY_AUDIO_BATCH_MAX_ITEMS} items` });
-    }
-    for (const raw of texts) {
-      if (typeof raw !== 'string') {
-        return res.status(400).json({ status: 'bad', error: 'Each text must be a string' });
-      }
-      if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
-        return res.status(413).json({ status: 'bad', error: `Each batch item must be ${STORY_AUDIO_BATCH_MAX_ITEM_CHARS} characters or fewer` });
-      }
-      if (!raw.trim()) {
-        return res.status(400).json({ status: 'bad', error: 'Each text must be non-empty' });
-      }
-    }
-    const rawVoice = req.body?.voice;
-    if (rawVoice !== undefined && rawVoice !== '' && (typeof rawVoice !== 'string' || !STORY_AUDIO_VOICE_RE.test(rawVoice))) {
-      return res.status(400).json({ status: 'bad', error: 'Invalid voice' });
-    }
-    const voice = typeof rawVoice === 'string' && rawVoice ? rawVoice : undefined;
+    const { texts, voice } = validation;
     const householdCode = typeof req.householdAuth?.householdCode === 'string' ? req.householdAuth.householdCode : '';
     if (!takeSlot('/story-audio/batch', householdCode)) {
       return res.status(429).json({ status: 'off', error: 'Busy', fallback: 'web-speech' });

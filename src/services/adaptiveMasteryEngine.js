@@ -11,6 +11,13 @@ import {
   STANDARD_DESCRIPTIONS,
   getStandardsForGame
 } from '../data/gradeLevelSkillsData.js';
+import {
+  filterSafeChallenges,
+  formatCompanionText,
+  gameSafetyText,
+  personalizeChallenge,
+  scoreInterestAffinity
+} from './offlinePersonalization.js';
 
 const DAY_MS = 86_400_000;
 const REVIEW_INTERVALS_DAYS = [1, 2, 4, 7, 14, 30];
@@ -274,10 +281,21 @@ export function selectAdaptiveChallenges(game, baseDifficulty = 'medium', profil
   const diffKey = TIER_ORDER.includes(baseDifficulty) ? baseDifficulty : 'medium';
   const now = Number(options.now) || Date.now();
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const interests = Array.isArray(options.interests) ? options.interests : [];
+  const avoidTopics = Array.isArray(options.avoidTopics) ? options.avoidTopics : [];
+  const activePet = options.activePet || null;
   const rawPool = getTierChallenges(game, diffKey);
   if (!rawPool.length) return [];
 
-  const targetCount = Math.min(rawPool.length, Math.max(1, Number(options.count) || rawPool.length));
+  const personalizedPool = rawPool.map((item) => personalizeChallenge(item, activePet));
+  const safePool = filterSafeChallenges(personalizedPool, avoidTopics, {
+    domain: getDomainForGame(game),
+    mode: game?.mode || '',
+    tier: diffKey,
+    standards: getStandardsForRealm(game, diffKey)
+  }).map((item) => personalizeChallenge(item, activePet));
+
+  const targetCount = Math.min(safePool.length, Math.max(1, Number(options.count) || safePool.length));
   const p = normalizeHeroProgress(profile);
 
   const struggling = [];
@@ -286,34 +304,42 @@ export function selectAdaptiveChallenges(game, baseDifficulty = 'medium', profil
   const practicing = [];
   const mastered = [];
 
-  rawPool.forEach((item, idx) => {
+  safePool.forEach((item, idx) => {
     const skillKey = getSkillKey(game, item);
     const rec = getSkillRecord(p, skillKey);
-    const tagged = { ...item, _tier: diffKey, _skillKey: skillKey, _sourceIdx: idx };
+    const interestScore = scoreInterestAffinity(item, interests);
+    const tagged = {
+      ...item,
+      _tier: diffKey,
+      _skillKey: skillKey,
+      _sourceIdx: idx,
+      _interestScore: interestScore
+    };
 
     if (rec.a === 0) {
       unseen.push(tagged);
     } else if (rec.m < 65 || (rec.ms > 0 && rec.s === 0)) {
-      struggling.push({ item: tagged, score: rec.m });
+      struggling.push({ item: tagged, score: rec.m, interestScore });
     } else if (rec.nr > 0 && rec.nr <= now) {
-      due.push({ item: tagged, overdue: now - rec.nr });
+      due.push({ item: tagged, overdue: now - rec.nr, interestScore });
     } else if (rec.m >= 80) {
       mastered.push(tagged);
     } else {
-      practicing.push({ item: tagged, score: rec.m });
+      practicing.push({ item: tagged, score: rec.m, interestScore });
     }
   });
 
-  // Sort struggling by lowest mastery first, due by most overdue first
-  struggling.sort((a, b) => a.score - b.score);
-  due.sort((a, b) => b.overdue - a.overdue);
-  practicing.sort((a, b) => a.score - b.score);
+  // Sort struggling by lowest mastery first, due by most overdue first;
+  // break ties non-destructively toward interest-matching challenges.
+  struggling.sort((a, b) => (a.score - b.score) || (b.interestScore - a.interestScore));
+  due.sort((a, b) => (b.overdue - a.overdue) || (b.interestScore - a.interestScore));
+  practicing.sort((a, b) => (a.score - b.score) || (b.interestScore - a.interestScore));
 
   const orderedStruggling = struggling.map((x) => x.item);
   const orderedDue = due.map((x) => x.item);
-  const orderedUnseen = shuffleCopy(unseen, rng);
+  const orderedUnseen = shuffleCopy(unseen, rng).sort((a, b) => (b._interestScore || 0) - (a._interestScore || 0));
   const orderedPracticing = practicing.map((x) => x.item);
-  const orderedMastered = shuffleCopy(mastered, rng);
+  const orderedMastered = shuffleCopy(mastered, rng).sort((a, b) => (b._interestScore || 0) - (a._interestScore || 0));
 
   // Reserve ~20% of slots for mastered review items when mastered items exist
   const masteredQuota = orderedMastered.length > 0
@@ -379,12 +405,36 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
   const p = normalizeHeroProgress(profile);
   const autoAdaptive = options.autoAdaptive !== undefined ? Boolean(options.autoAdaptive) : p.autoAdaptive;
   const rng = typeof options.rng === 'function' ? options.rng : Math.random;
+  const interests = Array.isArray(options.interests) ? options.interests : [];
+  const avoidTopics = Array.isArray(options.avoidTopics) ? options.avoidTopics : [];
+  const activePet = options.activePet || null;
 
   const initialQueue = selectAdaptiveChallenges(game, diffKey, p, {
     now: options.now,
     count: options.count,
-    rng
+    rng,
+    interests,
+    avoidTopics,
+    activePet
   });
+
+  const pickSafeTierCandidate = (tier, usedSet) => {
+    const personalizedTier = getTierChallenges(game, tier).map((c) => personalizeChallenge(c, activePet));
+    const safePool = filterSafeChallenges(personalizedTier, avoidTopics, {
+      domain: getDomainForGame(game),
+      mode: game?.mode || '',
+      tier,
+      standards: getStandardsForRealm(game, tier)
+    }).map((c) => personalizeChallenge(c, activePet));
+    const unused = safePool.filter((c) => !usedSet.has(c.question || c.sentence));
+    if (!unused.length) return null;
+    if (interests.length > 0) {
+      unused.sort((a, b) => scoreInterestAffinity(b, interests) - scoreInterestAffinity(a, interests));
+    }
+    const candidate = unused[0];
+    usedSet.add(candidate.question || candidate.sentence);
+    return candidate;
+  };
 
   const usedStretchQuestions = new Set();
   const usedSupportQuestions = new Set();
@@ -450,10 +500,8 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
           this.tierShift = 'down';
           this.tierShiftMessage = 'Warm-up boost activated to build confidence!';
           steppedDown = true;
-          const lowerPool = getTierChallenges(game, lowerTier);
-          const candidate = lowerPool.find((c) => !usedSupportQuestions.has(c.question || c.sentence));
+          const candidate = pickSafeTierCandidate(lowerTier, usedSupportQuestions);
           if (candidate && this.index + 1 < this.queue.length) {
-            usedSupportQuestions.add(candidate.question || candidate.sentence);
             this.queue[this.index + 1] = {
               ...candidate,
               _tier: lowerTier,
@@ -497,10 +545,8 @@ export function createAdaptiveSession(game, baseDifficulty = 'medium', profile =
             this.tierShiftMessage = '3 in a row! Stretch challenge unlocked!';
             this.streak = 0;
             promoted = true;
-            const upperPool = getTierChallenges(game, upperTier);
-            const candidate = upperPool.find((c) => !usedStretchQuestions.has(c.question || c.sentence));
+            const candidate = pickSafeTierCandidate(upperTier, usedStretchQuestions);
             if (candidate && this.index + 1 < this.queue.length) {
-              usedStretchQuestions.add(candidate.question || candidate.sentence);
               this.queue[this.index + 1] = {
                 ...candidate,
                 _tier: upperTier,
@@ -578,7 +624,9 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
   }
 
   const isDue = dueCount > 0;
-  const focusDescription = STANDARD_DESCRIPTIONS[focusKey] || game.desc || game.subject;
+  const formattedTitle = formatCompanionText(game.title, options.activePet || null);
+  const formattedDesc = formatCompanionText(game.desc || '', options.activePet || null);
+  const focusDescription = STANDARD_DESCRIPTIONS[focusKey] || formattedDesc || game.subject;
   const kidFocusLabel = focusDescription;
   const focusLabel = STANDARD_DESCRIPTIONS[focusKey]
     ? `${focusDescription} (${focusKey})`
@@ -591,10 +639,24 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
   else if (practicedCount === 0) priorityScore += 5;
 
   const domain = getDomainForGame(game);
+  const interests = Array.isArray(options.interests) ? options.interests : [];
+  const avoidTopics = Array.isArray(options.avoidTopics) ? options.avoidTopics : [];
+  let interestScore = 0;
+  if (interests.length > 0) {
+    const safeSample = filterSafeChallenges(getTierChallenges(game, diffKey), avoidTopics, {
+      domain,
+      mode: game?.mode || '',
+      tier: diffKey,
+      standards: skillKeys
+    });
+    const realmText = gameSafetyText({ ...game, title: formattedTitle, desc: formattedDesc }, safeSample);
+    interestScore = scoreInterestAffinity(realmText, interests);
+  }
+
   return {
     gameId: game.id,
-    title: game.title,
-    realm: game.realm || game.title,
+    title: formattedTitle,
+    realm: game.realm || formattedTitle,
     subject: game.subject,
     domain,
     effectiveTier: diffKey,
@@ -608,7 +670,8 @@ export function getRealmMasterySummary(game, difficulty = 'medium', profile = nu
     focusDescription,
     kidFocusLabel,
     focusLabel,
-    priorityScore
+    priorityScore,
+    interestScore
   };
 }
 
@@ -625,6 +688,7 @@ export function getRecommendedNextQuest(games = [], difficulty = 'medium', profi
   summaries.sort((a, b) => {
     if (a.isDue !== b.isDue) return a.isDue ? -1 : 1;
     if (a.priorityScore !== b.priorityScore) return a.priorityScore - b.priorityScore;
+    if ((a.interestScore || 0) !== (b.interestScore || 0)) return (b.interestScore || 0) - (a.interestScore || 0);
     if (a.gradeAligned !== b.gradeAligned) return a.gradeAligned ? -1 : 1;
     return a.title.localeCompare(b.title);
   });

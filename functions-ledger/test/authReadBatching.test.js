@@ -136,7 +136,25 @@ function createWaveInstrumentedDb() {
 
   function applyUpdate(p, data) {
     if (!docs.has(p)) throw new Error(`Document ${p} does not exist`);
-    docs.set(p, { ...cloneValue(docs.get(p)), ...cloneValue(data) });
+    const next = cloneValue(docs.get(p));
+    for (const [k, rawVal] of Object.entries(data)) {
+      const val = cloneValue(rawVal);
+      if (k.includes(".")) {
+        const parts = k.split(".");
+        let cursor = next;
+        for (let i = 0; i < parts.length - 1; i += 1) {
+          const seg = parts[i];
+          if (!cursor[seg] || typeof cursor[seg] !== "object" || Array.isArray(cursor[seg])) {
+            cursor[seg] = {};
+          }
+          cursor = cursor[seg];
+        }
+        cursor[parts[parts.length - 1]] = val;
+      } else {
+        next[k] = val;
+      }
+    }
+    docs.set(p, next);
   }
 
   function applyDelete(p) {
@@ -596,6 +614,38 @@ describe("handleRevokeDevice read batching and projection", () => {
     assert.equal(db.docs.has(`households/${CODE}/members/${OTHER_DEVICE.uid}`), false);
     assert.deepEqual(db.docs.get(`households/${CODE}`).revokedUids, [OTHER_DEVICE.uid]);
     assert.deepEqual(db.docs.get(`households/${CODE}`).revokedDeviceIds, ["dev_other"]);
+    assert.equal(db.docs.get(`households/${CODE}`).devices?.dev_other?.revoked, true);
+    assert.equal(
+      db.docs.get(`households/${CODE}`).devices?.dev_other?.revokedAt,
+      new Date(BASE_NOW).toISOString()
+    );
+  });
+
+  it("preserves sibling device metadata while marking devices.<targetDeviceId>.revoked = true in the same batch", async () => {
+    const db = createWaveInstrumentedDb();
+    await seedAuthoritativeHousehold(db, {
+      devices: {
+        dev_other: { deviceId: "dev_other", name: "Leo's iPad", icon: "tablet_mac", revoked: false },
+        dev_parent: { deviceId: "dev_parent", name: "Mom's MacBook", icon: "laptop_mac", revoked: false }
+      }
+    });
+
+    const res = await dispatchLedgerAction(
+      db,
+      GOOGLE_PARENT,
+      { action: "revokeDevice", code: CODE, args: { targetUid: OTHER_DEVICE.uid, deviceId: "dev_other" } },
+      { nowMs: BASE_NOW }
+    );
+
+    assert.deepEqual(res, { revoked: true });
+    assert.equal(db.stats.batchCommits, 1);
+    const hh = db.docs.get(`households/${CODE}`);
+    assert.equal(db.docs.has(`households/${CODE}/members/${OTHER_DEVICE.uid}`), false);
+    assert.equal(hh.devices.dev_other.revoked, true);
+    assert.equal(hh.devices.dev_other.name, "Leo's iPad");
+    assert.equal(hh.devices.dev_parent.revoked, false);
+    assert.deepEqual(hh.revokedDeviceIds, ["dev_other"]);
+    assert.deepEqual(hh.revokedUids, [OTHER_DEVICE.uid]);
   });
 
   it("skips members query on self-revocation and preserves auth-before-invalid-argument error precedence", async () => {

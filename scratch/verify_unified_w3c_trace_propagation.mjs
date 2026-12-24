@@ -224,7 +224,8 @@ await test('3. All 12 remaining server modules use server/tracedFetch.js with st
 // ============================================================================
 await test('4. functions & functions-ledger parse W3C traceparent, propagate ALS, and strip _trace', async () => {
   // Always verify static source invariants (works in clean root-tests CI without compiled lib/)
-  const fnLoggingSrc = readFileSync('functions/src/logging.ts', 'utf8');
+  const fnLoggingSrc = readFileSync('functions/src/logging.ts', 'utf8') +
+    '\n' + readFileSync('functions/src/functionsLogging.ts', 'utf8');
   assert.match(fnLoggingSrc, /AsyncLocalStorage/, 'functions/src/logging.ts must use AsyncLocalStorage');
   assert.match(fnLoggingSrc, /function runCallableWithTrace\b/, 'functions/src/logging.ts must define runCallableWithTrace');
   assert.match(fnLoggingSrc, /function getActiveTraceContext\b/, 'functions/src/logging.ts must define getActiveTraceContext');
@@ -235,10 +236,11 @@ await test('4. functions & functions-ledger parse W3C traceparent, propagate ALS
     assert.match(src, /runCallableWithTrace\(/, `${fnFile} must wrap onCall handlers in runCallableWithTrace`);
   }
 
-  const ledgerLoggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8');
+  const ledgerLoggingSrc = readFileSync('functions-ledger/src/logging.ts', 'utf8') +
+    '\n' + readFileSync('functions-ledger/src/functionsLogging.ts', 'utf8');
   assert.match(ledgerLoggingSrc, /AsyncLocalStorage/, 'functions-ledger/src/logging.ts must use AsyncLocalStorage');
   assert.match(ledgerLoggingSrc, /function runLedgerCallableWithTrace\b/, 'functions-ledger/src/logging.ts must define runLedgerCallableWithTrace');
-  assert.match(ledgerLoggingSrc, /function getActiveLedgerTraceContext\b/, 'functions-ledger/src/logging.ts must define getActiveLedgerTraceContext');
+  assert.match(ledgerLoggingSrc, /(?:function|const)\s+getActiveLedgerTraceContext\b/, 'functions-ledger/src/logging.ts must define getActiveLedgerTraceContext');
   assert.match(ledgerLoggingSrc, /traceparent/, 'functions-ledger/src/logging.ts must parse W3C traceparent');
 
   // Preserve memory: "256MiB" and preferRest: true in functions-ledger/src/index.ts
