@@ -12,6 +12,7 @@
 @source '../views/WeeklyReportCard.js';
 @source '../components/HeroPersonalizationPanel.js';
 @source '../components/ParentAnalyticsCharts.js';
+@source '../components/parentInsightsFilterBar.js';
 @source '../services/aiDataAssistantService.js';
 @source '../utils/formFieldHelpers.js';
 @source '../utils/parentPortalAsyncHelpers.js';
