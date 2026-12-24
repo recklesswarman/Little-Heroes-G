@@ -37,6 +37,7 @@ export const CI_CHECK_NAMES = new Set([
   'root-lint-build',
   'functions',
   'worker',
+  'terraform-monitoring',
   'test',
   'ledger-emulator',
   'agy-service',
@@ -325,7 +326,7 @@ export async function verifyRebaseTokenAccess({
   repo,
   isSameAsGithubToken = false,
 }) {
-  let actorLogin = null;
+  let actorLogin;
   const userResp = await client.requestRaw('/user');
   if (userResp.ok) {
     actorLogin = typeof userResp.data?.login === 'string' ? userResp.data.login : null;

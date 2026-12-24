@@ -74,7 +74,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -270,7 +270,9 @@ jobs:
           done
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
           # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).
-          GH_TOKEN="$APP_GH_TOKEN" gh pr merge "$pr_number" --squash --match-head-commit "$HEAD_SHA"
+          # Merge with github.token (GH_TOKEN): an App-token merge would fire the push deploy
+          # workflows while the deploy job below also dispatches them, deploying twice.
+          gh pr merge "$pr_number" --squash --match-head-commit "$HEAD_SHA"
           merge_sha=$(gh pr view "$pr_number" --json mergeCommit -q .mergeCommit.oid)
           echo "Merged as $merge_sha"
           echo "merge_sha=$merge_sha" >> "$GITHUB_OUTPUT"
@@ -378,6 +380,15 @@ jobs:
           done
           echo "::error::App Hosting rollout did not finish within 30 minutes"
           exit 1
+
+      - name: Dispatch App Hosting live verification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Merges made with GITHUB_TOKEN do not trigger push workflows, so dispatch verify-apphosting.yml explicitly.
+          gh workflow run verify-apphosting.yml --ref main
 
   report-failure:
     needs: [remediate, ci, merge, deploy]

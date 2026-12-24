@@ -160,8 +160,8 @@ function check(name, fn) {
     );
     assert.match(
       merge,
-      /GH_TOKEN="\$APP_GH_TOKEN" gh pr merge "\$pr_number" --squash --match-head-commit "\$HEAD_SHA"/,
-      'merge job must call gh pr merge with APP_GH_TOKEN'
+      /\n {10}gh pr merge "\$pr_number" --squash --match-head-commit "\$HEAD_SHA"/,
+      'merge job must merge with github.token so push deploys do not duplicate the dispatched ones'
     );
   });
 
