@@ -12,6 +12,7 @@ import { renderAsyncErrorBanner, createRetryableCache } from '../utils/parentPor
 import { isControlBusy } from '../utils/asyncControlA11y.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
+import { formatHomeHubError } from '../utils/userFacingCopy.js';
 
 const STALE_MS = 30 * 1000;
 const statusCache = createRetryableCache({ staleMs: STALE_MS, retryMs: STALE_MS });
@@ -142,10 +143,12 @@ export function renderTabletInternetCard() {
   if (!data) {
     body = `<p class="text-xs text-on-surface-variant font-bold">${view.loading ? 'Checking your Family Internet Filter...' : ''}</p>`;
   } else if (!data.configured) {
+    const formatted = formatHomeHubError(data.error);
     body = renderAsyncErrorBanner({
       id: 'netguard-status-error',
       title: 'Family Internet Filter unavailable',
-      message: data.error || 'This needs the Family Internet Filter on your home network. Is your home hub online?',
+      message: formatted.message,
+      supportDetails: formatted.supportDetails,
       retryButtonId: 'netguard-retry-btn',
       retryLabel: view.loading ? 'Checking...' : 'Retry',
       retryDisabled: view.loading,
@@ -277,7 +280,8 @@ async function load(force = false) {
   try {
     data = await netGuardRequest('status', { includeDevices: true });
   } catch (err) {
-    data = { configured: false, error: err?.message || 'The family Pi did not answer' };
+    const formatted = formatHomeHubError(err);
+    data = { configured: false, error: formatted.supportDetails || 'home-hub-unreachable' };
   } finally {
     view.loading = false;
     statusCache.end('status');
@@ -294,9 +298,9 @@ async function load(force = false) {
       announceStatus('Family Internet Filter connected.', { politeness: 'polite' });
     }
   } else {
-    const errMsg = data?.error || 'Family Internet Filter unavailable';
-    statusCache.recordFailure('status', errMsg);
-    announceStatus(errMsg, { politeness: 'assertive' });
+    const formatted = formatHomeHubError(data?.error);
+    statusCache.recordFailure('status', formatted.supportDetails || formatted.message);
+    announceStatus(formatted.message, { politeness: 'assertive' });
   }
   store.notify?.();
   // Keep each tablet's bedtime in step with its kid's Bedtime Curfew.

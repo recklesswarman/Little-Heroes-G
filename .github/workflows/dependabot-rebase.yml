@@ -38,34 +38,19 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
       # Mint a short-lived GitHub App installation token scoped to this repository
-      # when BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY are configured, matching
-      # nightly-security-fix.yml.
-      - name: Check GitHub App secrets
-        id: app-secrets
-        env:
-          BOT_APP_CLIENT_ID: ${{ secrets.BOT_APP_CLIENT_ID }}
-          BOT_APP_PRIVATE_KEY: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-        run: |
-          if [ -n "$BOT_APP_CLIENT_ID" ] && [ -n "$BOT_APP_PRIVATE_KEY" ]; then
-            echo "configured=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "configured=false" >> "$GITHUB_OUTPUT"
-          fi
-
+      # when BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY are configured, using the
+      # shared composite action.
       - name: Mint GitHub App token
         id: app-token
-        if: steps.app-secrets.outputs.configured == 'true'
-        continue-on-error: true
-        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        uses: ./.github/actions/mint-bot-app-token
         with:
-          client-id: ${{ secrets.BOT_APP_CLIENT_ID }}
-          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-pull-requests: write
+          client_id: ${{ secrets.BOT_APP_CLIENT_ID }}
+          private_key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission_contents: write
+          permission_pull_requests: write
+          notify_on_missing: 'false'
 
       # `@dependabot rebase` comments posted with `GITHUB_TOKEN` authenticate as
       # `github-actions[bot]`, which Dependabot rejects for lacking push access.
@@ -73,6 +58,7 @@ jobs:
       # `PR_AGENT_PUSH_TOKEN`, then the minted GitHub App token, and keep
       # `GITHUB_TOKEN` strictly for read-only repository queries.
       - name: Rebase stale or failing Dependabot PRs
+        id: rebase
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DEPENDABOT_REBASE_TOKEN: ${{ secrets.DEPENDABOT_REBASE_TOKEN || secrets.PR_AGENT_PUSH_TOKEN || steps.app-token.outputs.token }}
@@ -80,3 +66,15 @@ jobs:
           MAIN_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
           DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
         run: node scripts/dependabot-rebase.mjs
+
+      - name: Notify ops when Dependabot PRs were skipped for missing token
+        if: steps.rebase.outputs.missing_token_skipped == 'true'
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Dependabot Auto-Rebase skipped PRs (missing token)"
+          message: "Skipped @dependabot rebase on ${{ steps.rebase.outputs.skipped_count }} PR(s) (${{ steps.rebase.outputs.skipped_prs }}) because no push-capable token is configured. Configure BOT_APP_CLIENT_ID and BOT_APP_PRIVATE_KEY (or DEPENDABOT_REBASE_TOKEN)."
+          priority: default
+          tags: warning,key
