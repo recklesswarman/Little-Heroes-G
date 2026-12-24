@@ -455,8 +455,8 @@ check('Messages sent to the shared announcer are not also live regions on screen
   // Unrelated live regions stay as they were
   const indexHtml = readRepoFile('index.html');
   assert.ok(indexHtml.includes("toast.setAttribute('role', 'status');"));
-  const landingSrc = readRepoFile('src/components/LandingAuthModal.js');
-  assert.ok(landingSrc.includes('id="auth-error-banner" role="alert"'));
+  const welcomeAuthSrc = readRepoFile('src/components/welcomeAuthShell.js');
+  assert.ok(welcomeAuthSrc.includes('id="auth-error-banner" role="alert"'));
 
   // DinoWorkoutView visible overlays must not duplicate the shared live region
   const workoutSrc = readRepoFile('src/views/DinoWorkoutView.js');

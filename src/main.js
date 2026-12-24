@@ -35,6 +35,12 @@ import {
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
+import {
+  renderWelcomeAuthShell,
+  attachWelcomeAuthShellListeners,
+  getEffectiveOnboardingStep,
+  handleWelcomeAuthEscape
+} from './components/welcomeAuthShell.js';
 import { stopRex } from './services/voiceFacade.js';
 import { isOAuthRedirectPending, clearOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
@@ -578,12 +584,40 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         ? 'auth'
         : (state.householdSetupStep || 'auth'));
     syncOnboardingRouteLazy(onboardingStep, { replace: isHandlingPopState });
+    if (onboardingStep === 'auth') {
+      noteModalNotNeeded('landing_auth');
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        content: renderWelcomeAuthShell(),
+        pageTitle: 'Little Hero Adventures',
+        srOnlyHeading: 'auto',
+        showSkipLink: false
+      });
+      attachAppShellListeners(app);
+      attachWelcomeAuthShellListeners();
+      createFinalizeFocus(beforeRenderFocus)('Little Hero Adventures');
+      scheduleCloudBootstrap();
+      return;
+    }
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
-      // The sign-in screen is its own file. If it can't be fetched (offline on a device
-      // that never loaded it), say so instead of spinning forever.
+      requestModal('landing_auth', () => {
+        renderApp();
+        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+          scheduleCloudBootstrap();
+        }
+      });
       const landingFailed = modalLoadFailed('landing_auth');
-      const landingLoadingTitle = landingFailed ? "Can't open sign-in right now" : 'Little Hero Adventures';
+      const landingFallback = getActiveModalFallback(['landing_auth']);
+      const hasMountedAuthShell = Boolean(document.getElementById('landing-auth-modal-root'));
+      // When transitioning from the wave-1 welcome auth shell into a post-login step,
+      // keep the current screen visible unless loading exceeds 250ms or fails.
+      if (!landingFailed && !landingFallback && hasMountedAuthShell) {
+        return;
+      }
+      // Post-login onboarding screens live in their own lazy chunk. If it can't be fetched
+      // (offline on a device that never loaded it), say so instead of spinning forever.
+      const landingLoadingTitle = landingFailed ? "Can't open setup right now" : 'Little Hero Adventures';
       app.innerHTML = renderAppShell({
         mode: 'standalone',
         rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -593,22 +627,21 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         srOnlyHeading: false,
         content: `
           <div class="text-5xl mb-3 ${landingFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
-          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h1>
+          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open setup right now" : 'Opening Little Hero Adventures...'}</h1>
           ${landingFailed ? `
-            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Sign-in opens by itself when the connection is back.</p>
-            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm">Try again</button>
+            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Setup opens by itself when the connection is back.</p>
+            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm cursor-pointer">Try again</button>
           ` : ''}
         `
       });
       attachAppShellListeners(app);
       document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
-        window.location.reload();
-      });
-      requestModal('landing_auth', () => {
-        renderApp();
-        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
-          scheduleCloudBootstrap();
-        }
+        retryModal('landing_auth', () => {
+          renderApp();
+          if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+            scheduleCloudBootstrap();
+          }
+        });
       });
       createFinalizeFocus(beforeRenderFocus)(landingLoadingTitle);
       return;
@@ -1296,7 +1329,7 @@ registerModalDismissHandler('preview-signup', () => {
 });
 registerModalDismissHandler('landing-auth', () => {
   const mod = loadedModal('landing_auth');
-  return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
+  return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : handleWelcomeAuthEscape();
 });
 registerModalDismissHandler('reward', () => {
   const mod = loadedModal('reward');
@@ -1617,12 +1650,17 @@ function scheduleCloudBootstrap() {
 }
 
 const startupState = store.getState();
+const startupOnboardingStep = getEffectiveOnboardingStep(startupState);
 const deferCloudBootstrapForLandingAuth = !isOAuthRedirectPending() &&
   (!startupState.isAuthenticated || !startupState.isHouseholdConfigured) &&
   !isExistingActiveHousehold(startupState) &&
   !FRIDGE_VIEW_NAMES.includes(startupState.activeView) &&
   !isPreviewableView(startupState.activeView) &&
   !DANCE_PARTY_VIEW_NAMES.includes(startupState.activeView);
+const needsPostLoginOnboardingAtBoot = (
+  deferCloudBootstrapForLandingAuth ||
+  (startupState.isHouseholdConfigured && startupState.pendingHouseholdHandoff === true)
+) && startupOnboardingStep !== 'auth';
 
 ensureRouteAnnouncer();
 lastRenderedView = startupState.activeView;
@@ -1630,7 +1668,7 @@ cancelScheduledRender();
 const pendingEntryCss = getPendingEntryStylesheet();
 if (pendingEntryCss) {
   entryStylesReady = false;
-  if (deferCloudBootstrapForLandingAuth) {
+  if (needsPostLoginOnboardingAtBoot) {
     requestModal('landing_auth', () => {
       if (entryStylesReady) {
         renderApp();
