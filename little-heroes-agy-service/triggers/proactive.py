@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import logging
 from pathlib import Path
+import sys
 from typing import Any, Optional
 from pydantic import BaseModel, Field
 
@@ -26,23 +27,18 @@ from gemini_config import resolve_gemini_config
 from schemas import RexAgentResponse
 
 try:
-    from agents.telemetry import (
-        is_budget_stop_reason,
-        log_agy_usage,
-        start_timer,
-    )
+    from agents.structured_runner import run_structured_agent
 except Exception:  # pragma: no cover - standalone import without agents package deps
-    _telemetry_path = Path(__file__).resolve().parent.parent / "agents" / "telemetry.py"
-    _telemetry_spec = importlib.util.spec_from_file_location(
-        "_proactive_telemetry", _telemetry_path
+    _runner_spec = importlib.util.spec_from_file_location(
+        "_proactive_structured_runner",
+        Path(__file__).resolve().parent.parent / "agents" / "structured_runner.py",
     )
-    if _telemetry_spec is None or _telemetry_spec.loader is None:
+    if _runner_spec is None or _runner_spec.loader is None:
         raise
-    _telemetry_mod = importlib.util.module_from_spec(_telemetry_spec)
-    _telemetry_spec.loader.exec_module(_telemetry_mod)
-    is_budget_stop_reason = _telemetry_mod.is_budget_stop_reason
-    log_agy_usage = _telemetry_mod.log_agy_usage
-    start_timer = _telemetry_mod.start_timer
+    _runner_mod = importlib.util.module_from_spec(_runner_spec)
+    sys.modules["_proactive_structured_runner"] = _runner_mod
+    _runner_spec.loader.exec_module(_runner_mod)
+    run_structured_agent = _runner_mod.run_structured_agent
 
 try:
     from agents.pet_catalog import (
@@ -187,6 +183,68 @@ Trigger guidance:
 PROACTIVE_SYSTEM_PROMPT = build_proactive_system_prompt()
 
 
+async def _run_proactive_message(
+    *,
+    trigger_type: str,
+    prompt: str,
+    feature_name: str,
+    suggested_action: str,
+    fallback_message: RexAgentResponse,
+    system_prompt: str,
+    model_name: str,
+    auth_kwargs: dict[str, Any],
+) -> ProactiveTriggerResult:
+    """Execute a proactive structured-output agent turn with degraded fallback."""
+    config = LocalAgentConfig(
+        model=model_name,
+        system_instructions=system_prompt,
+        response_schema=RexAgentResponse,
+        budget_config=types.BudgetConfig(max_model_calls=2, max_output_tokens=300),
+        **auth_kwargs,
+    )
+    result = await run_structured_agent(
+        config,
+        prompt,
+        RexAgentResponse,
+        feature=feature_name,
+        model_name=model_name,
+        target_logger=logger,
+        agent_cls=Agent,
+    )
+    if result.output is not None:
+        result.output.suggested_action = suggested_action
+        return ProactiveTriggerResult(
+            should_notify=True, trigger_type=trigger_type, rex_message=result.output
+        )
+
+    fallback_reason = result.fallback_reason or "empty_structured_output"
+    warning_msg = (
+        "Proactive trigger AI generation failed; using fallback (trigger_type=%s, model_name=%s)"
+        if result.exception is not None
+        else "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)"
+    )
+    logger.warning(
+        warning_msg,
+        trigger_type,
+        model_name,
+        exc_info=result.exception,
+        extra={
+            "event": "proactive_trigger_fallback",
+            "reason": fallback_reason,
+            "trigger_type": trigger_type,
+            "model_name": model_name,
+        },
+    )
+
+    return ProactiveTriggerResult(
+        should_notify=True,
+        trigger_type=trigger_type,
+        rex_message=fallback_message,
+        degraded=True,
+        fallback_reason=fallback_reason,
+    )
+
+
 async def evaluate_proactive_trigger(
     trigger_type: str,
     hero_name: str,
@@ -229,206 +287,38 @@ async def evaluate_proactive_trigger(
             )
 
         # Evening brush pending
-        config = LocalAgentConfig(
-            model=model_name,
-            system_instructions=system_prompt,
-            response_schema=RexAgentResponse,
-            budget_config=types.BudgetConfig(max_model_calls=2, max_output_tokens=300),
-            **auth_kwargs,
-        )
-        prompt = f"Bedtime check-in for {child_name}. Evening teeth not brushed yet. Give a loving 1-sentence prompt in character as {short_name} to do the Sugar Fortress night battle before cozy bedtime!"
-        feature_name = "proactive_bedtime_checkin_agy"
-        fallback_reason = "empty_structured_output"
-        elapsed = start_timer()
-        usage_logged = False
-        resp: Any = None
-        try:
-            async with Agent(config) as agent:
-                resp = await agent.chat(prompt)
-                latency_ms = elapsed()
-                budget_exceeded = is_budget_stop_reason(
-                    getattr(resp, "stop_reason", None)
-                )
-                data = await resp.structured_output() if not budget_exceeded else None
-                if data and not budget_exceeded:
-                    res = RexAgentResponse(**data)
-                    res.suggested_action = "launch:battle"
-                    log_agy_usage(
-                        resp,
-                        feature=feature_name,
-                        model_name=model_name,
-                        latency_ms=latency_ms,
-                        budget_exceeded=False,
-                        fallback_used=False,
-                        outcome="ok",
-                    )
-                    usage_logged = True
-                    return ProactiveTriggerResult(
-                        should_notify=True, trigger_type=trigger_type, rex_message=res
-                    )
-                fallback_reason = (
-                    "budget_exceeded" if budget_exceeded else "empty_structured_output"
-                )
-                log_agy_usage(
-                    resp,
-                    feature=feature_name,
-                    model_name=model_name,
-                    latency_ms=latency_ms,
-                    budget_exceeded=budget_exceeded,
-                    fallback_used=True,
-                    outcome=fallback_reason,
-                )
-                usage_logged = True
-                logger.warning(
-                    "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
-                    trigger_type,
-                    model_name,
-                    extra={
-                        "event": "proactive_trigger_fallback",
-                        "reason": fallback_reason,
-                        "trigger_type": trigger_type,
-                        "model_name": model_name,
-                    },
-                )
-        except Exception as exc:
-            fallback_reason = f"exception:{type(exc).__name__}"
-            if not usage_logged:
-                log_agy_usage(
-                    resp,
-                    feature=feature_name,
-                    model_name=model_name,
-                    latency_ms=elapsed(),
-                    budget_exceeded=False,
-                    fallback_used=True,
-                    outcome="error",
-                    error_code=type(exc).__name__,
-                )
-            logger.warning(
-                "Proactive trigger AI generation failed; using fallback (trigger_type=%s, model_name=%s)",
-                trigger_type,
-                model_name,
-                exc_info=True,
-                extra={
-                    "event": "proactive_trigger_fallback",
-                    "reason": fallback_reason,
-                    "trigger_type": trigger_type,
-                    "model_name": model_name,
-                },
-            )
-
-        return ProactiveTriggerResult(
-            should_notify=True,
+        return await _run_proactive_message(
             trigger_type=trigger_type,
-            rex_message=RexAgentResponse(
+            prompt=f"Bedtime check-in for {child_name}. Evening teeth not brushed yet. Give a loving 1-sentence prompt in character as {short_name} to do the Sugar Fortress night battle before cozy bedtime!",
+            system_prompt=system_prompt,
+            feature_name="proactive_bedtime_checkin_agy",
+            suggested_action="launch:battle",
+            fallback_message=RexAgentResponse(
                 reply=f"Time for our evening brush battle, {child_name}! {short_name} is ready to help protect your pearly whites before bedtime! {emoji}🪥🌙",
                 emotion="curious",
                 voice_tone=fallback_voice_tone,
                 suggested_action="launch:battle",
             ),
-            degraded=True,
-            fallback_reason=fallback_reason,
+            model_name=model_name,
+            auth_kwargs=auth_kwargs,
         )
 
     # ── Morning Streak ───────────────────────────────────────────────
     elif trigger_type == "morning_streak":
-        config = LocalAgentConfig(
-            model=model_name,
-            system_instructions=system_prompt,
-            response_schema=RexAgentResponse,
-            budget_config=types.BudgetConfig(max_model_calls=2, max_output_tokens=300),
-            **auth_kwargs,
-        )
-        prompt = f"Morning greeting for {child_name}. Current streak is {streak} days! Encourage them in character as {short_name} to start the day strong with their morning routine!"
-        feature_name = "proactive_morning_streak_agy"
-        fallback_reason = "empty_structured_output"
-        elapsed = start_timer()
-        usage_logged = False
-        resp = None
-        try:
-            async with Agent(config) as agent:
-                resp = await agent.chat(prompt)
-                latency_ms = elapsed()
-                budget_exceeded = is_budget_stop_reason(
-                    getattr(resp, "stop_reason", None)
-                )
-                data = await resp.structured_output() if not budget_exceeded else None
-                if data and not budget_exceeded:
-                    res = RexAgentResponse(**data)
-                    res.suggested_action = "navigate:quest_map"
-                    log_agy_usage(
-                        resp,
-                        feature=feature_name,
-                        model_name=model_name,
-                        latency_ms=latency_ms,
-                        budget_exceeded=False,
-                        fallback_used=False,
-                        outcome="ok",
-                    )
-                    usage_logged = True
-                    return ProactiveTriggerResult(
-                        should_notify=True, trigger_type=trigger_type, rex_message=res
-                    )
-                fallback_reason = (
-                    "budget_exceeded" if budget_exceeded else "empty_structured_output"
-                )
-                log_agy_usage(
-                    resp,
-                    feature=feature_name,
-                    model_name=model_name,
-                    latency_ms=latency_ms,
-                    budget_exceeded=budget_exceeded,
-                    fallback_used=True,
-                    outcome=fallback_reason,
-                )
-                usage_logged = True
-                logger.warning(
-                    "Proactive trigger returned empty structured output; using fallback (trigger_type=%s, model_name=%s)",
-                    trigger_type,
-                    model_name,
-                    extra={
-                        "event": "proactive_trigger_fallback",
-                        "reason": fallback_reason,
-                        "trigger_type": trigger_type,
-                        "model_name": model_name,
-                    },
-                )
-        except Exception as exc:
-            fallback_reason = f"exception:{type(exc).__name__}"
-            if not usage_logged:
-                log_agy_usage(
-                    resp,
-                    feature=feature_name,
-                    model_name=model_name,
-                    latency_ms=elapsed(),
-                    budget_exceeded=False,
-                    fallback_used=True,
-                    outcome="error",
-                    error_code=type(exc).__name__,
-                )
-            logger.warning(
-                "Proactive trigger AI generation failed; using fallback (trigger_type=%s, model_name=%s)",
-                trigger_type,
-                model_name,
-                exc_info=True,
-                extra={
-                    "event": "proactive_trigger_fallback",
-                    "reason": fallback_reason,
-                    "trigger_type": trigger_type,
-                    "model_name": model_name,
-                },
-            )
-
-        return ProactiveTriggerResult(
-            should_notify=True,
+        return await _run_proactive_message(
             trigger_type=trigger_type,
-            rex_message=RexAgentResponse(
+            prompt=f"Morning greeting for {child_name}. Current streak is {streak} days! Encourage them in character as {short_name} to start the day strong with their morning routine!",
+            system_prompt=system_prompt,
+            feature_name="proactive_morning_streak_agy",
+            suggested_action="navigate:quest_map",
+            fallback_message=RexAgentResponse(
                 reply=f"Good morning, {child_name}! {short_name} is cheering for your awesome {streak}-day streak! Let's conquer today's adventure! {emoji}☀️",
                 emotion="excited",
                 voice_tone=fallback_voice_tone,
                 suggested_action="navigate:quest_map",
             ),
-            degraded=True,
-            fallback_reason=fallback_reason,
+            model_name=model_name,
+            auth_kwargs=auth_kwargs,
         )
 
     # ── Weekly Recap ─────────────────────────────────────────────────

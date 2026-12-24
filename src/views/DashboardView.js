@@ -1537,25 +1537,56 @@ export function attachDashboardListeners() {
       btn.disabled = true;
       clearSpeakingCardHighlight();
 
-      const hero = store.getState().selectedHero;
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero || {};
+      const activePet = store.getActivePet?.() || null;
+      const companion = getCompanionCopy(activePet);
+      const guardCtx = {
+        petName: companion.shortName,
+        childName: hero?.name || 'Little Hero',
+        heroId: hero?.id
+      };
       Sound.click();
 
       // Submit to Gemini subagent verification pipeline
+      let guardReplyFn = null;
       try {
-        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
+        const [{ cloudFunctionsService }, safetyMod] = await Promise.all([
+          import('../services/cloudFunctionsService.js'),
+          import('../services/companionSafety.js')
+        ]);
+        guardReplyFn = safetyMod?.guardReplyText || null;
         const result = await cloudFunctionsService.verifyChoreSubmission({
           heroId: hero?.id,
+          heroName: hero?.name,
+          ...(Number.isFinite(Number(hero?.age)) && Number(hero.age) > 0 ? { childAge: Number(hero.age) } : {}),
+          ...(hero?.readingLevel ? { readingLevel: hero.readingLevel } : {}),
+          ...(hero?.gameDifficulty ? { gameDifficulty: hero.gameDifficulty } : {}),
+          ...(Array.isArray(hero?.interests) ? { interests: hero.interests } : {}),
+          ...(Array.isArray(hero?.focusHabits) ? { focusHabits: hero.focusHabits } : {}),
           taskId: quest.id,
           taskTitle: quest.title,
           evidenceText: `Completed AI Spark Quest: ${quest.description}`,
-          petId: store.getActivePet()?.id || 'rex'
+          petId: activePet?.id || '1',
+          petName: activePet?.name || companion.fullName,
+          ...(activePet?.isCustom === true ? { customPet: activePet } : {})
         });
         store.completeAiQuest(questId, result);
-        speakRex(result.feedbackForKid || quest.petCheer || "Super job on your spark quest!");
+        const rawLine = result?.feedbackForKid || quest.petCheer || "Super job on your spark quest!";
+        const safeLine = guardReplyFn ? guardReplyFn(rawLine, guardCtx).text : rawLine;
+        speakRex(safeLine);
       } catch (subagentErr) {
         console.warn("Subagent verification fallback:", subagentErr);
         store.completeAiQuest(questId);
-        speakRex(quest.petCheer || "Awesome work completing your spark quest!");
+        const rawFallback = quest.petCheer || "Awesome work completing your spark quest!";
+        let safeFallback = rawFallback;
+        try {
+          const fn = guardReplyFn || (await import('../services/companionSafety.js'))?.guardReplyText;
+          if (fn) safeFallback = fn(rawFallback, guardCtx).text;
+        } catch (guardErr) {
+          reportError(guardErr, { service: 'DashboardView', op: 'guardAiQuestFallback', severity: 'warning' });
+          safeFallback = "Awesome work completing your spark quest!";
+        }
+        speakRex(safeFallback);
       } finally {
         aiQuestCompletionsInFlight.delete(questId);
         btn.disabled = false;

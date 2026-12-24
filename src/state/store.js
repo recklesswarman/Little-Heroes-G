@@ -1,6 +1,11 @@
 import { Sound } from '../audio/soundFacade.js';
 import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
+
+let _companionReplyGuard = null;
+export function registerCompanionReplyGuard(fn) {
+  _companionReplyGuard = typeof fn === 'function' ? fn : null;
+}
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -1126,7 +1131,7 @@ class Store {
         // stamp sitting next to this device's stale value.
         stamps[k] = 0;
       }
-      if (Object.prototype.hasOwnProperty.call(ps, k)) {
+      if (Object.hasOwn(ps, k)) {
         nextBaseline[k] = serialized;
       }
     });
@@ -5463,9 +5468,31 @@ class Store {
       `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
+    const companion = getCompanionCopy(this.getActivePet?.());
+    const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
+    let safeKidFeedback = fallbackKidFeedback;
+    if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
+      if (typeof _companionReplyGuard === 'function') {
+        safeKidFeedback = _companionReplyGuard(kidFeedback, {
+          petName: companion.shortName,
+          childName: currentHero.name,
+          heroId: currentHero.id
+        }).text;
+      } else {
+        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
+        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
+        const avoidList = [...storyAvoid, ...ruleAvoid]
+          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+          .filter(Boolean);
+        const lowerFeedback = kidFeedback.toLowerCase();
+        const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
+        safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
+      }
+    }
+
     this.showReward(
-      '📸 Proof Sent to Rex & Parents!',
-      `${kidFeedback || `Rex says: Incredible job, ${currentHero.name}!`} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
+      `📸 Proof Sent to ${companion.shortName} & Parents!`,
+      `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
       totalCoins,
       (task.xp || 20) + 15,
       photoUrl,
@@ -9723,7 +9750,7 @@ class Store {
   // hygieneReminders[kidId].{type}Date, which is still read when there's no new entry.
   getHygieneReminderDate(kidId, type) {
     const byKid = this.state.parentSettings?.hygieneReminderDates?.[kidId];
-    if (byKid && Object.prototype.hasOwnProperty.call(byKid, type)) return byKid[type] || null;
+    if (byKid && Object.hasOwn(byKid, type)) return byKid[type] || null;
     return this.state.hygieneReminders?.[kidId]?.[`${type}Date`] || null;
   }
 
@@ -9757,11 +9784,11 @@ class Store {
       targetHeroId &&
       byHero &&
       typeof byHero === 'object' &&
-      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+      Object.hasOwn(byHero, targetHeroId)
     ) {
       return byHero[targetHeroId] || null;
     }
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+    if (Object.hasOwn(ps, 'bedtimeNarratorPetId')) {
       return ps.bedtimeNarratorPetId || null;
     }
     const sanctuary = targetHeroId

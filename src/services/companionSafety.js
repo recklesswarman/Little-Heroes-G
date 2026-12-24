@@ -3,7 +3,7 @@
 // applied to whatever comes back, whichever service produced it, before a child sees or hears it.
 // A blocked reply becomes a kind fixed line and a reason-code-only entry in the parent safety log.
 
-import { store, UNLIMITED_COMPANION_TURNS } from '../state/store.js';
+import { store, UNLIMITED_COMPANION_TURNS, registerCompanionReplyGuard } from '../state/store.js';
 import { guardChildMessage, guardCompanionReply, safeCompanionLine, cleanTopics, TECHNICAL_REASONS } from '../../shared/storyEngine/companionGuard.js';
 import { reportError } from './telemetryService.js';
 
@@ -97,3 +97,5 @@ export function guardTextField(obj, field, ctx = {}) {
   const checked = guardReplyText(obj[field], ctx);
   return { ...obj, [field]: checked.text };
 }
+
+registerCompanionReplyGuard(guardReplyText);
