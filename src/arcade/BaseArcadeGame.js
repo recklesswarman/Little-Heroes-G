@@ -147,6 +147,9 @@ export class BaseArcadeGame {
     this.paused = false;
     this.lastTime = performance.now();
     if (this.animId) cancelAnimationFrame(this.animId);
+    if (typeof this.options?.onScoreUpdate === 'function') {
+      this.options.onScoreUpdate(0);
+    }
     this.animId = requestAnimationFrame(this.loop);
   }
 
