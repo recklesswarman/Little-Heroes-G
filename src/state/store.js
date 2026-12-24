@@ -116,6 +116,7 @@ import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
+import { createDefaultHero } from './heroDefaults.js';
 
 function recordJourneyCompletion(storeInstance, event) {
   const jc = getCatalog('journeyCoordinator');
@@ -687,148 +688,20 @@ const defaultState = {
   },
 
   // Active Hero Profile (Starts with 0 pets, prompts starter choice at Stage 1)
-  selectedHero: {
-    id: 'hero_1',
-    name: 'Little Hero',
-    title: 'Brave Adventurer',
+  selectedHero: createDefaultHero({
     avatar: KID_AVATARS[0].url,
-    color: '#2ecc71',
-    level: 1,
-    xp: 0,
-    xpNext: 100,
-    points: 0, // ⭐ Points (Parent-approved, spent on Real-Life Rewards)
-    coins: 0,  // 🪙 Tokens (Auto-issued, spent on digital items)
-    tokens: 0,
-    sparks: 0,
-    evolutionSparks: 0,
-    petSparkMap: {},
-    streak: 1,
-    stars: 0,
-    practicedLetters: [],
-    activePetId: null,
-    unlockedPetIds: [],
-    hasChosenStarterPet: false,
-    hasCompletedOnboarding: false,
-    onboardingStage: 'first_quest',
     habitatSlots: 24,
     petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
-    petXpMap: { ...DEFAULT_PET_XP_MAP },
-    gameDifficulty: 'medium', // 'easy' (Toddler 3-4), 'medium' (Kids 5-6), 'hard' (Kids 7-9)
-    readingLevel: 'early', // 'pre_reader' | 'early' | 'independent'
-    interests: [],
-    focusHabits: [],
-    equippedProfileTheme: 'theme_dragon_emerald',
-    unlockedThemes: ['theme_dragon_emerald'],
-    equippedWeapon: 'laser_toothbrush',
-    equippedPetGear: 'cowl_hero',
-    equippedPetGearMap: {},
-    customGearDyesMap: {},
-    inventory: ['laser_toothbrush', 'cowl_hero'],
-    consumables: {
-      'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-    },
-    savedHeroCards: [],
-    screenTimeMinutes: 45,
-    screenTimeUsedToday: 0,
-    screenTimeUsageDate: '',
-    dailyMaxScreenTime: 60,
-    bedtimeCurfew: '20:00',
-    screenTimeRate: 2, // 2 minutes per point
-    isScreenTimePaused: false,
-    screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-    arcadeHighScores: {},
-    arcadeSessionHistory: [],
-    arcadeCoinsEarnedToday: 0,
-    arcadeCoinsLastDate: '',
-    dentalBadges: ['enamel_guardian'],
-    dentalBattleHistory: [],
-    cleanseAlbum: {},
-    brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-    weeklyChallenges: {},
-    unlockedTrophyIds: ['rookie_hero_crest'],
-    featuredTrophyIds: ['rookie_hero_crest'],
-    colosseumBossesDefeated: [],
-    lastBossId: null,
-    bossRotationQueue: [],
-    lastBrushedMorning: null,
-    lastBrushedEvening: null,
-    brushStreak: 0,
-    dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-    hazardRotationQueue: [],
-    lastHazardId: null,
-    flawlessZonesBest: 0
-  },
+    petXpMap: { ...DEFAULT_PET_XP_MAP }
+  }),
 
   heroes: [
-    {
-      id: 'hero_1',
-      name: 'Little Hero',
-      role: 'Brave Adventurer',
+    createDefaultHero({
       avatar: KID_AVATARS[0].url,
-      level: 1,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
-      hasCompletedOnboarding: false,
-      onboardingStage: 'first_quest',
       habitatSlots: 24,
       petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
-      petXpMap: { ...DEFAULT_PET_XP_MAP },
-      streak: 1,
-      stars: 0,
-      practicedLetters: [],
-      completionRate: 100,
-      gameDifficulty: 'medium',
-      readingLevel: 'early',
-      interests: [],
-      focusHabits: [],
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedWeapon: 'laser_toothbrush',
-      equippedPetGear: 'cowl_hero',
-      equippedPetGearMap: {},
-      customGearDyesMap: {},
-      inventory: ['laser_toothbrush', 'cowl_hero'],
-      consumables: {
-        'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-      },
-      savedHeroCards: [],
-      screenTimeMinutes: 45,
-      screenTimeUsedToday: 0,
-      screenTimeUsageDate: '',
-      dailyMaxScreenTime: 60,
-      bedtimeCurfew: '20:00',
-      screenTimeRate: 2,
-      isScreenTimePaused: false,
-      screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-      arcadeHighScores: {},
-      arcadeSessionHistory: [],
-      arcadeCoinsEarnedToday: 0,
-      arcadeCoinsLastDate: '',
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    }
+      petXpMap: { ...DEFAULT_PET_XP_MAP }
+    })
   ],
 
   // Kids Profile Themes Catalog
@@ -9269,7 +9142,7 @@ class Store {
       ? sanitizeReadingLevel(readingLevel, mappedReading)
       : mappedReading;
     const resolvedAgeBand = readingLevelToAgeBand(resolvedReading);
-    const newHero = {
+    const newHero = createDefaultHero({
       id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
       role: role.trim() || 'Adventurer',
@@ -9278,51 +9151,21 @@ class Store {
       points: Number(points) || 0,
       coins: Number(coins) || 0,
       tokens: Number(coins) || 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
       hasCompletedOnboarding: hasCompletedOnboarding === true,
       onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
       onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
-      streak: 1,
-      stars: 0,
-      practicedLetters: [],
-      completionRate: 100,
       gameDifficulty: resolvedDiff,
       readingLevel: resolvedReading,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       interests: sanitizeInterests(interests),
       focusHabits: sanitizeFocusHabits(focusHabits),
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedGear: {},
       equippedWeapon: null,
       equippedPetGear: null,
       inventory: [],
-      consumables: [],
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      consumables: {}
+    });
     this._ensureHeroJourneyFields(newHero, null);
     if (this.state.deletedHeroIds) {
       this.state.deletedHeroIds = this.state.deletedHeroIds.filter((id) => id !== newHero.id);
@@ -9462,47 +9305,15 @@ class Store {
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
-      const freshHero = {
+      const freshHero = createDefaultHero({
         id: 'hero_' + Date.now(),
-        name: 'Little Hero',
-        role: 'Brave Adventurer',
         avatar: KID_AVATARS[0].url,
-        level: 1,
-        points: 0,
-        coins: 0,
-        tokens: 0,
-        sparks: 0,
-        evolutionSparks: 0,
-        petSparkMap: {},
-        activePetId: null,
-        unlockedPetIds: [],
-        hasChosenStarterPet: false,
         habitatSlots: 1,
-        streak: 1,
-        completionRate: 100,
-        gameDifficulty: 'medium',
-        equippedProfileTheme: 'theme_dragon_emerald',
-        unlockedThemes: ['theme_dragon_emerald'],
-        equippedGear: {},
+        equippedWeapon: null,
+        equippedPetGear: null,
         inventory: [],
-        dentalBadges: ['enamel_guardian'],
-        dentalBattleHistory: [],
-        cleanseAlbum: {},
-        brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-        weeklyChallenges: {},
-        unlockedTrophyIds: ['rookie_hero_crest'],
-        featuredTrophyIds: ['rookie_hero_crest'],
-        colosseumBossesDefeated: [],
-        lastBossId: null,
-        bossRotationQueue: [],
-        lastBrushedMorning: null,
-        lastBrushedEvening: null,
-        brushStreak: 0,
-        dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-        hazardRotationQueue: [],
-        lastHazardId: null,
-        flawlessZonesBest: 0
-      };
+        consumables: {}
+      });
       this.state.heroes.push(freshHero);
       this.switchHero(freshHero.id);
     } else if (this.state.selectedHero.id === heroId) {
@@ -9533,46 +9344,15 @@ class Store {
 
   // Remove test kids and reset to clean state
   removeTestKids() {
-    const cleanHero = {
+    const cleanHero = createDefaultHero({
       id: 'hero_' + Date.now(),
-      name: 'Little Hero',
-      role: 'Brave Adventurer',
       avatar: KID_AVATARS[0].url,
-      level: 1,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
-      onboardingStage: 'first_quest',
       habitatSlots: 1,
-      streak: 1,
-      completionRate: 100,
-      gameDifficulty: 'medium',
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      equippedWeapon: null,
+      equippedPetGear: null,
+      inventory: [],
+      consumables: {}
+    });
     this.state.heroes = [cleanHero];
     this.state.pendingApprovals = [];
     this.state.taskLedgerLogs = [];
@@ -10361,23 +10141,11 @@ class Store {
     const safeFocusHabits = sanitizeFocusHabits(focusHabits);
     const safeInterests = sanitizeInterests(interests);
     const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(getPetsDatabase()[0]?.id || '1') : null);
-    return {
+    return createDefaultHero({
       id,
       name: (name || 'Little Hero').trim() || 'Little Hero',
-      title: 'Brave Adventurer',
       avatar: avatar || KID_AVATARS[0].url,
       color,
-      level: 1,
-      xp: 0,
-      xpNext: 100,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      streak: 1,
-      stars: 0,
       activePetId: resolvedPetId,
       unlockedPetIds: resolvedPetId ? [resolvedPetId] : [],
       hasChosenStarterPet: Boolean(resolvedPetId),
@@ -10390,50 +10158,9 @@ class Store {
       readingLevel: safeReadingLevel,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       storyAgeBandOverride: false,
-      pictureBookLibrary: { savedSlugs: [], recentlyOpened: [] },
       focusHabits: safeFocusHabits,
-      interests: safeInterests,
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedGear: {},
-      equippedWeapon: 'laser_toothbrush',
-      equippedPetGear: 'cowl_hero',
-      equippedPetGearMap: {},
-      customGearDyesMap: {},
-      inventory: ['laser_toothbrush', 'cowl_hero'],
-      consumables: {
-        'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-      },
-      savedHeroCards: [],
-      screenTimeMinutes: 45,
-      screenTimeUsedToday: 0,
-      dailyMaxScreenTime: 60,
-      bedtimeCurfew: '20:00',
-      screenTimeRate: 2,
-      isScreenTimePaused: false,
-      screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-      arcadeHighScores: {},
-      arcadeSessionHistory: [],
-      arcadeCoinsEarnedToday: 0,
-      arcadeCoinsLastDate: '',
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      interests: safeInterests
+    });
   }
 
   /**
