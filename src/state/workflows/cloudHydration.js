@@ -12,6 +12,7 @@ import { mergeCustomPets, buildPetList } from '../customPets.js';
 import { getDigitalRewardsCatalog } from '../petFallbacks.js';
 import { DEFAULT_COMPANION_PHRASES } from '../../data/companionPhrasesData.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { createDefaultHero } from '../heroDefaults.js';
 import {
   VALID_ADAPTIVE_DOMAINS,
   normalizeTimestamp,
@@ -899,28 +900,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
 
     if (mergedHeroes.length === 0) {
       // Guarantee at least 1 hero
-      const freshHero = {
+      const freshHero = createDefaultHero({
         id: 'hero_' + Date.now(),
-        name: 'Little Hero',
-        role: 'Brave Adventurer',
         avatar: KID_AVATARS[0]?.url || defaultState.selectedHero.avatar,
-        level: 1,
-        points: 0,
-        coins: 0,
-        tokens: 0,
-        activePetId: null,
-        unlockedPetIds: [],
-        hasChosenStarterPet: false,
-        onboardingStage: 'first_quest',
         habitatSlots: 1,
-        streak: 1,
-        completionRate: 100,
-        gameDifficulty: 'medium',
-        equippedProfileTheme: 'theme_dragon_emerald',
-        unlockedThemes: ['theme_dragon_emerald'],
-        equippedGear: {},
-        inventory: []
-      };
+        equippedWeapon: null,
+        equippedPetGear: null,
+        inventory: [],
+        consumables: {}
+      });
       mergedHeroes.push(freshHero);
     }
 
