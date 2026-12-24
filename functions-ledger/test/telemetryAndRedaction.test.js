@@ -127,6 +127,49 @@ describe("functions-ledger centralized redaction", () => {
     assert.ok(logs[0].msg.includes(`households/${householdTag("HERO-4455")}/wallets/h1`));
     assert.equal(logs[0].payload.uid, uidTag("raw-uid-9"));
   });
+
+  it("redacts the full unified sensitive key set shared with functions", () => {
+    const unifiedKeys = [
+      "pinHash",
+      "pinSalt",
+      "salt",
+      "transcript",
+      "userTranscript",
+      "user_transcript",
+      "transcriptText",
+      "audio",
+      "audioBytes",
+      "audio_bytes",
+      "audioBase64",
+      "audio_base64",
+      "childMessage",
+      "child_message",
+      "userMessage",
+      "user_message",
+      "messageText",
+      "message_text",
+      "text",
+      "prompt",
+      "reply",
+      "response",
+      "clientDataJSON",
+      "authenticatorData",
+      "signature",
+      "publicKey",
+      "childName",
+      "child_name",
+      "kidName",
+      "kid_name",
+      "idToken",
+      "id_token",
+      "x-api-key",
+    ];
+    const input = Object.fromEntries(unifiedKeys.map((k) => [k, `secret_${k}`]));
+    const redacted = redactLedgerFields(input);
+    for (const key of unifiedKeys) {
+      assert.equal(redacted[key], "[REDACTED]", `expected ${key} to be redacted in functions-ledger`);
+    }
+  });
 });
 
 describe("dispatchLedgerAction (ledger callable) telemetry and UID redaction", () => {

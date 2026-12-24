@@ -2323,7 +2323,13 @@ function handleBattleVisibilityChange() {
     wasBattleHiddenAtMs = Date.now();
     secondsRemainingWhenHidden = secondsRemaining;
     battlePhaseWhenHidden = battlePhase;
+    if (typeof hanaBattle3DService?.pauseRenderLoop === 'function') {
+      hanaBattle3DService.pauseRenderLoop();
+    }
     return;
+  }
+  if (typeof hanaBattle3DService?.resumeRenderLoop === 'function') {
+    hanaBattle3DService.resumeRenderLoop();
   }
   const hiddenSinceMs = wasBattleHiddenAtMs;
   wasBattleHiddenAtMs = 0;
@@ -2696,7 +2702,8 @@ function triggerDeflectFlurry() {
   const colState = store.getState().bossColosseum || {};
   const hpPercent = colState.maxHp > 0 ? (colState.currentHp / colState.maxHp) * 100 : 80;
   const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-  getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id)
+  const activeBoss = getBattleBoss(selectedBossId);
+  getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id, null, activeBoss)
     .then(advice => {
       if (advice?.coach_text && isBattleRunning && !isBattlePaused && isDeflectFlurryActive) {
         currentRexCoachText = advice.coach_text;

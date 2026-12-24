@@ -9,7 +9,7 @@
 const entry = (standard, sentence, hint) => ({
   standard,
   sentence,
-  question: 'Read this sentence out loud to Rex!',
+  question: 'Read this sentence out loud to {{companion}}!',
   options: [],
   answer: -1,
   hint
@@ -28,12 +28,12 @@ const EASY = [
   'Do you like it?',
   'She has a box.',
   'We like to play.'
-].map((s) => entry('RF.K.4', s, 'Point to each word and say it. Tap a word to hear Rex say it!'));
+].map((s) => entry('RF.K.4', s, 'Point to each word and say it. Tap a word to hear {{companion}} say it!'));
 
 const MEDIUM = [
   'The cat sat on the mat.',
   'We can go to the park.',
-  'Rex likes to run and jump.',
+  '{{companion}} likes to run and jump.',
   'My dog is big and brown.',
   'I will get the red ball.',
   'She ran down the hill.',
