@@ -92,7 +92,7 @@ export function renderSettingControl(key, settings, { hideLabel = false } = {}) 
       </div>`;
 }
 
-// Rex's bedtime and each kid's Screen Time curfew are separate settings; show both together.
+// Per-child Screen Time curfews override the household default bedtime hour for Rex chat.
 function renderCurfewNote(heroes = []) {
   const kids = (heroes || []).filter(Boolean);
   if (kids.length === 0) return '';
@@ -101,8 +101,13 @@ function renderCurfewNote(heroes = []) {
     if (!Number.isFinite(h)) return 'no curfew';
     return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
   };
-  const list = kids.map((k) => `${escapeHtml(k.name || 'Kid')}: ${k.bedtimeCurfew ? fmt(k.bedtimeCurfew) : 'no curfew'}`).join(' · ');
-  return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
+  const list = kids.map((k) => {
+    const status = k.bedtimeCurfew === ''
+      ? 'no curfew'
+      : (typeof k.bedtimeCurfew === 'string' && k.bedtimeCurfew.trim() ? fmt(k.bedtimeCurfew) : 'household default');
+    return `${escapeHtml(k.name || 'Kid')}: ${status}`;
+  }).join(' · ');
+  return `<span class="text-[10px] text-on-surface-variant">Per-child Screen Time curfews override this household default for Rex chat (set in the Screen Time tab): ${list}</span>`;
 }
 
 function _formatPasskeyDate(iso) {

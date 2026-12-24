@@ -16,6 +16,36 @@ export function householdAvoidTopics() {
   try { return cleanTopics([...story, ...rex]); } catch { return []; }
 }
 
+const BEDTIME_CURFEW_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const BEDTIME_WAKE_MINUTES = 6 * 60; // 6:00 AM wake cutoff (matches getScreenTimeLockReason)
+
+/**
+ * Evaluate whether companion chat is currently inside the bedtime window.
+ * Matches Screen Time curfew math (6:00 AM wake cutoff + midnight wraparound).
+ * An explicit empty-string bedtimeCurfew ("") disables the bedtime block.
+ */
+export function isCompanionBedtimeActive(rules, now = new Date()) {
+  let curfewMinutes = null;
+  if (typeof rules?.bedtimeCurfew === 'string') {
+    const trimmed = rules.bedtimeCurfew.trim();
+    if (trimmed === '') return false;
+    if (BEDTIME_CURFEW_RE.test(trimmed)) {
+      const [ch, cm] = trimmed.split(':').map(Number);
+      curfewMinutes = ch * 60 + cm;
+    }
+  }
+  if (curfewMinutes === null) {
+    const fallbackHour = Number.isInteger(rules?.bedtimeHour) && rules.bedtimeHour >= 0 && rules.bedtimeHour <= 23
+      ? rules.bedtimeHour
+      : 20;
+    curfewMinutes = fallbackHour * 60;
+  }
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  return curfewMinutes >= BEDTIME_WAKE_MINUTES
+    ? (currentMinutes >= curfewMinutes || currentMinutes < BEDTIME_WAKE_MINUTES)
+    : (currentMinutes >= curfewMinutes && currentMinutes < BEDTIME_WAKE_MINUTES);
+}
+
 /**
  * The parent's Rex rules (Safety tab: Parental Rules & Screen-Time Guardrails),
  * checked before any child message is sent to any Rex service.
@@ -24,12 +54,11 @@ export function householdAvoidTopics() {
  */
 export function checkCompanionRules({ heroId = null, petName = 'Rex', childName = 'Little Hero', now = new Date() } = {}) {
   let rules;
-  try { rules = store.getCompanionRules(); } catch { return { ok: true, rules: null }; }
+  try { rules = store.getCompanionRules(heroId); } catch { return { ok: true, rules: null }; }
   if (!rules.companionEnabled) {
     return { ok: false, reason: 'companion_off', reply: `*Shhh...* ${petName} is resting! Ask a grown-up to wake them up!` };
   }
-  const hour = now.getHours();
-  if (hour >= rules.bedtimeHour || hour < 6) {
+  if (isCompanionBedtimeActive(rules, now)) {
     return { ok: false, reason: 'bedtime', reply: `*Yawn...* ${petName} is fast asleep for the night! See you in the morning, ${childName}!` };
   }
   if (rules.maxDailyTurns < UNLIMITED_COMPANION_TURNS && heroId && store.getCompanionTurnsToday(heroId) >= rules.maxDailyTurns) {

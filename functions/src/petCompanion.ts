@@ -39,6 +39,7 @@ export interface ChatWithPetData {
   ageTier?: string;
   childAge?: number;
   clientHour?: number;
+  clientMinute?: number;
   timezoneOffsetMinutes?: number;
   // The household's topics to avoid (from Story Controls). They can only add to the server's own list.
   avoidTopics?: string[];
@@ -46,6 +47,39 @@ export interface ChatWithPetData {
   focusHabits?: string[];
   interests?: string[];
   readingLevel?: string;
+}
+
+const BEDTIME_CURFEW_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+const BEDTIME_WAKE_MINUTES = 6 * 60; // 6:00 AM wake cutoff (matches client Screen Time curfew)
+
+function isBedtimeActive(
+  rules: { bedtimeCurfew?: unknown; bedtimeHour?: unknown },
+  hour: number,
+  minute: number
+): boolean {
+  let curfewMinutes: number | null = null;
+  if (typeof rules.bedtimeCurfew === "string") {
+    const trimmed = rules.bedtimeCurfew.trim();
+    if (trimmed === "") return false;
+    if (BEDTIME_CURFEW_RE.test(trimmed)) {
+      const [ch, cm] = trimmed.split(":").map(Number);
+      curfewMinutes = ch * 60 + cm;
+    }
+  }
+  if (curfewMinutes === null) {
+    const fallbackHour =
+      typeof rules.bedtimeHour === "number" &&
+      Number.isInteger(rules.bedtimeHour) &&
+      rules.bedtimeHour >= 0 &&
+      rules.bedtimeHour <= 23
+        ? rules.bedtimeHour
+        : 20;
+    curfewMinutes = fallbackHour * 60;
+  }
+  const currentMinutes = hour * 60 + minute;
+  return curfewMinutes >= BEDTIME_WAKE_MINUTES
+    ? (currentMinutes >= curfewMinutes || currentMinutes < BEDTIME_WAKE_MINUTES)
+    : (currentMinutes >= curfewMinutes && currentMinutes < BEDTIME_WAKE_MINUTES);
 }
 
 const READING_LEVEL_HINTS: Record<string, string> = {
@@ -139,6 +173,7 @@ export async function handleChatWithPet(
     ageTier,
     childAge,
     clientHour,
+    clientMinute,
     timezoneOffsetMinutes,
     avoidTopics: clientAvoidTopics,
     focusHabits: clientFocusHabits,
@@ -232,6 +267,7 @@ export async function handleChatWithPet(
       companionEnabled?: boolean;
       maxDailyTurns?: number;
       bedtimeHour?: number;
+      bedtimeCurfew?: string;
       restrictedTopics?: string[];
       focusAreas?: string[];
       tone?: string;
@@ -260,9 +296,20 @@ export async function handleChatWithPet(
       return { reply: `*Shhh...* ${pet.name} is currently resting in the ${pet.restingPlace}! Ask Mom or Dad to wake them up!` };
     }
 
-    // GUARDRAIL B: Bedtime Cutoff Rule
-    const currentHour = clientHour !== undefined ? clientHour : (timezoneOffsetMinutes !== undefined ? new Date(Date.now() - timezoneOffsetMinutes * 60000).getUTCHours() : new Date().getHours());
-    if (currentHour >= (parentRules.bedtimeHour ?? 20) || currentHour < 6) {
+    // GUARDRAIL B: Bedtime Cutoff Rule (minute-precision per-child curfew with household bedtimeHour fallback)
+    const hasClientHour =
+      typeof clientHour === "number" && Number.isInteger(clientHour) && clientHour >= 0 && clientHour <= 23;
+    const hasClientMinute =
+      typeof clientMinute === "number" && Number.isInteger(clientMinute) && clientMinute >= 0 && clientMinute <= 59;
+    const hasValidOffset = typeof timezoneOffsetMinutes === "number" && Number.isFinite(timezoneOffsetMinutes);
+    const fallbackDate = hasValidOffset ? new Date(Date.now() - timezoneOffsetMinutes * 60000) : new Date();
+    const currentHour = hasClientHour
+      ? clientHour
+      : (hasValidOffset ? fallbackDate.getUTCHours() : fallbackDate.getHours());
+    const currentMinute = hasClientMinute
+      ? clientMinute
+      : (hasClientHour ? 0 : (hasValidOffset ? fallbackDate.getUTCMinutes() : fallbackDate.getMinutes()));
+    if (isBedtimeActive(parentRules, currentHour, currentMinute)) {
       return { reply: `*Yawn...* ${pet.name} is fast asleep in the ${pet.restingPlace} for the night! See you in the morning, ${childName}!` };
     }
 

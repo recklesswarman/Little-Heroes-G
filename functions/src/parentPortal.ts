@@ -28,6 +28,7 @@ export interface ParentSettings {
   companionEnabled: boolean;
   maxDailyTurns: number;
   bedtimeHour: number; // e.g. 20 for 8 PM
+  bedtimeCurfew?: string; // "" (curfew disabled) or 24-hour "HH:MM" (00:00 to 23:59)
   restrictedTopics: string[];
   focusAreas: string[]; // e.g. ["homework", "cleaning"]
   tone: "gentle" | "energetic" | "focused";
@@ -57,12 +58,14 @@ const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
   "companionEnabled",
   "maxDailyTurns",
   "bedtimeHour",
+  "bedtimeCurfew",
   "restrictedTopics",
   "focusAreas",
   "tone",
   "interests",
   "readingLevel",
 ]);
+const BEDTIME_CURFEW_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const RESTRICTED_TOPIC_RE = /^[A-Za-z0-9 _'-]{1,40}$/;
 const FOCUS_AREA_RE = /^[a-z0-9_-]{1,40}$/;
 const INTEREST_RE = /^[A-Za-z0-9 &'-]{1,24}$/;
@@ -127,6 +130,17 @@ export function validateCompanionSettings(raw: unknown): Partial<ParentSettings>
       throw new HttpsError("invalid-argument", "bedtimeHour must be an integer between 0 and 23.");
     }
     validated.bedtimeHour = val;
+  }
+
+  if ("bedtimeCurfew" in raw) {
+    const val = raw.bedtimeCurfew;
+    if (typeof val !== "string" || (val !== "" && !BEDTIME_CURFEW_RE.test(val))) {
+      throw new HttpsError(
+        "invalid-argument",
+        "bedtimeCurfew must be \"\" or a 24-hour HH:MM string (00:00 to 23:59)."
+      );
+    }
+    validated.bedtimeCurfew = val;
   }
 
   if ("tone" in raw) {
