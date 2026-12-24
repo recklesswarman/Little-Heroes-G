@@ -22,6 +22,7 @@ import { Sound } from '../audio/sfx.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 import { describeLastSeen } from '../utils/describeLastSeen.js';
+import { VOICE_COPY } from '../utils/userFacingCopy.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -773,7 +774,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                 }).join('');
               })()}
             </div>
-            <p class="text-[10px] text-on-surface-variant">When offline or on a static mirror, Rex uses the closest voice built into this device. Rex's live companion voice plays on the app server and your home hub.</p>
+            <p class="text-[10px] text-on-surface-variant">${VOICE_COPY.OFFLINE_VOICE_HELP}</p>
           </div>
 
           <!-- Rex the Dino: chat rules, voice check (rules reach the server on their own) -->
@@ -851,9 +852,9 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                     <span class="px-3 py-1 rounded-full text-[11px] font-headline font-black bg-[#10b981]/15 text-[#10b981] border border-[#10b981]/30">
                       ${companionPhrases.length} Active Phrases
                     </span>
-                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      ${renderIcon('bolt', { className: 'text-sm' })}
-                      <span>Pre-Cache Voices</span>
+                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-2 min-h-[44px] rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+                      ${renderIcon('download', { className: 'text-sm' })}
+                      <span>${VOICE_COPY.DOWNLOAD_OFFLINE_VOICES}</span>
                     </button>
                     <button id="parent-reset-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
                       ${renderIcon('restart_alt', { className: 'text-sm' })}

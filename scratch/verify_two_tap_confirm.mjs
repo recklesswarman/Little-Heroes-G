@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -791,7 +792,7 @@ check('ParentPortalView: .remove-passkey-btn requires two taps, mounts Cancel, a
 });
 
 check('Static regression guard: all six irreversible parent controls stay wired through attachTwoTapConfirm', () => {
-  const rootDir = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+  const rootDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
   const storySrc = fs.readFileSync(path.join(rootDir, 'src/views/StoryControlsPanel.js'), 'utf8');
   const portalSrc = fs.readFileSync(path.join(rootDir, 'src/views/ParentPortalView.js'), 'utf8');
   const modalSrc = fs.readFileSync(path.join(rootDir, 'src/components/HouseholdLinkModal.js'), 'utf8');

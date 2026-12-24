@@ -3,6 +3,13 @@ import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import {
+  VOICE_COPY,
+  formatSavedLabel,
+  formatSyncHealthBadge,
+  formatDeviceReference,
+  renderSupportDetailsDisclosure
+} from '../utils/userFacingCopy.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
@@ -708,12 +715,7 @@ export function studioDeliveryFields() {
 
 export function savedLabel() {
   const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
-  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
-  const code = health.lastErrorCode || health.error;
-  return code
-    ? `Saved on this device only. Cloud sync is failing (${code}).`
-    : 'Saved on this device only. Cloud sync is failing.';
+  return formatSavedLabel(health);
 }
 
 // Show a short confirmation in an element looked up after any re-render.
@@ -2902,6 +2904,11 @@ export function renderParentPortalView() {
               || 1;
             const activeSyncCode = usableHouseholdCode(state.household.syncCode);
             const quotaPaused = isQuotaExhaustedGlobal();
+            const rawSyncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+            const syncBadge = formatSyncHealthBadge(
+              quotaPaused && rawSyncHealth.mode !== 'error' ? { ...rawSyncHealth, mode: 'paused' } : rawSyncHealth,
+              state.household?.lastSync || ''
+            ) || { tone: 'ok', label: state.household?.lastSync || 'Active', diagnostic: '' };
             const myDeviceId = firestoreSync.getDeviceId
               ? firestoreSync.getDeviceId()
               : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
@@ -3023,18 +3030,13 @@ export function renderParentPortalView() {
                       <div class="flex items-center gap-2 flex-wrap">
                         <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
                         ${(() => {
-                          const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                          if (syncHealth.mode === 'error') {
-                            const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-error/20 text-error text-[11px] font-black px-2.5 py-0.5 rounded-full border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                          }
-                          if (syncHealth.mode === 'paused' || quotaPaused) {
-                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-tertiary/20 text-tertiary text-[11px] font-black px-2.5 py-0.5 rounded-full border border-tertiary/30">Sync paused: quota</span>`;
-                          }
-                          if (syncHealth.mode === 'ok') {
-                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-primary/25"><span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                          }
-                          return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-primary/25"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>${escapeHtml(state.household?.lastSync || 'Active')}</span>`;
+                          if (!syncBadge) return '';
+                          const tone = syncBadge.tone === 'error'
+                            ? 'bg-error/20 text-error font-black border-error/30'
+                            : syncBadge.tone === 'paused'
+                              ? 'bg-tertiary/20 text-tertiary font-black border-tertiary/30'
+                              : 'bg-primary/15 text-primary font-bold border-primary/25';
+                          return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${tone}">${escapeHtml(syncBadge.label)}</span>`;
                         })()}
                       </div>
                       <p class="text-xs text-on-surface-variant font-bold mt-1.5 flex flex-wrap items-center gap-2">
@@ -3087,6 +3089,12 @@ export function renderParentPortalView() {
                 ` : ''}
 
                 <!-- Switch or Create Household Disclosure Panel -->
+                ${renderSupportDetailsDisclosure({
+                  id: 'admin-sync-support-details',
+                  details: syncBadge?.diagnostic || '',
+                  className: 'w-full pt-2 border-t border-surface-container-highest/60'
+                })}
+
                 <div id="admin-household-switch-panel" class="${isHouseholdSwitchDisclosureOpen ? '' : 'hidden'} bg-surface-container-low border border-surface-container-highest rounded-2xl p-4 flex flex-col gap-3">
                   <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
                     <div class="flex flex-col gap-2 flex-1 min-w-0">
@@ -3323,6 +3331,11 @@ export function renderParentPortalView() {
                     </article>
                   `).join('')}
                 </div>
+                ${renderSupportDetailsDisclosure({
+                  id: 'connected-devices-support-details',
+                  items: rosterDevices.map((dev) => ({ label: dev.name, value: formatDeviceReference(dev.uid) })),
+                  className: 'pt-2 border-t border-surface-container-highest/60'
+                })}
               </div>
             </div>
             `
@@ -5169,7 +5182,7 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>${escapeHtml(VOICE_COPY.DOWNLOADING_VOICES)}</span>`;
     }
     const show = (icon, label) => {
       if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
@@ -5179,9 +5192,9 @@ export function attachParentPortalListeners() {
       .then((voiceMod) => voiceMod.prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex'))
       .then((count) => {
         if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
-        else show('error', 'Nothing to cache');
+        else show('error', VOICE_COPY.NO_VOICES_TO_DOWNLOAD);
       })
-      .catch(() => show('error', "Couldn't cache voices"));
+      .catch(() => show('error', VOICE_COPY.DOWNLOAD_VOICES_FAILED));
   });
 
   attachTwoTapConfirm(document.getElementById('parent-reset-phrases-btn'), () => {

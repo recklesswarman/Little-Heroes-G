@@ -23,6 +23,7 @@ import {
   clearParentPortalFormDirty,
   markParentPortalFormDirty
 } from '../utils/parentPortalDirtyState.js';
+import { MEAL_PLANNER_COPY } from '../utils/userFacingCopy.js';
 
 let weekOffset = 0;
 const RETRY_MS = 5 * 60 * 1000;
@@ -192,9 +193,12 @@ export function renderMealPlannerTab() {
     <div class="bg-surface-container rounded-3xl p-6 border-2 border-secondary-container card-shadow flex flex-col gap-2">
       <h2 class="font-headline text-lg font-black text-secondary">Connect a recipe or meal app</h2>
       <p class="text-xs text-on-surface-variant">Connect another recipe or meal app to view and update this family planner. Meals added by a connected app show up here and on the Fridge Display, labeled with the app's name.</p>
-      <details class="text-xs text-on-surface-variant mt-1">
-        <summary class="cursor-pointer font-bold text-inverse-surface">Developer integration details</summary>
-        <p class="mt-2">Self-hosted setups can connect external recipe apps using the server's Meal Planner API and the meal sync token configured on your home server (see the project's environment example file for setup details).</p>
+      <details class="group text-xs text-on-surface-variant mt-1">
+        <summary class="list-none [&::-webkit-details-marker]:hidden inline-flex items-center gap-1.5 min-h-[44px] py-2 cursor-pointer font-bold text-inverse-surface select-none">
+          ${renderIcon('chevron_right', { className: 'text-base text-on-surface-variant transition-transform duration-200 group-open:rotate-90' })}
+          <span>${MEAL_PLANNER_COPY.ADVANCED_SETUP_SUMMARY}</span>
+        </summary>
+        <p class="mt-1 pl-5">${MEAL_PLANNER_COPY.ADVANCED_SETUP_BODY}</p>
       </details>
     </div>
   </section>`;
