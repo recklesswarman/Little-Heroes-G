@@ -2696,7 +2696,8 @@ function triggerDeflectFlurry() {
   const colState = store.getState().bossColosseum || {};
   const hpPercent = colState.maxHp > 0 ? (colState.currentHp / colState.maxHp) * 100 : 80;
   const activeQuad = getDentalQuadrant(secondsRemaining, totalDuration);
-  getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id)
+  const activeBoss = getBattleBoss(selectedBossId);
+  getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id, null, activeBoss)
     .then(advice => {
       if (advice?.coach_text && isBattleRunning && !isBattlePaused && isDeflectFlurryActive) {
         currentRexCoachText = advice.coach_text;
