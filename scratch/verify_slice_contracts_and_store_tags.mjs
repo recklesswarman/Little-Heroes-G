@@ -95,9 +95,10 @@ console.log('🧪 Running Slice Contract Enforcement & Store Tag Propagation Tes
 // ---------------------------------------------------------------------------
 // 1. Static guardrails on src/main.js
 // ---------------------------------------------------------------------------
-await test('src/main.js honours slice contracts and keeps the stale-markup safety net', () => {
+await test('src/main.js trusts declared slice contracts for O(1) skipping without fallback renderFn calls', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
+  assert.doesNotMatch(mainSrc, /viewSpec\.renderFn\(\)\s*!==\s*lastMainHtml/, 'must not speculatively run viewSpec.renderFn() on unsubscribed slices');
+  assert.doesNotMatch(mainSrc, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not rebuild view HTML after in-place patches');
   assert.match(mainSrc, /!isShellOnlyUpdate\(changedSlices\)/, 'shell-only updates are not subscribed updates');
 });
 

@@ -78,9 +78,11 @@ function runBaseline(viewKey, renderViewFn) {
   store.state.activeView = viewKey;
   const tracked = createTrackedAppElement();
   let destroyCount = 0;
+  let renderFnCalls = 0;
 
   const renderLegacyFullShell = () => {
     destroyActiveCanvas();
+    renderFnCalls += 1;
     tracked.el.innerHTML = renderAppShell({
       mode: 'standard',
       content: renderViewFn(),
@@ -100,6 +102,7 @@ function runBaseline(viewKey, renderViewFn) {
   renderLegacyFullShell();
   tracked.resetWrites();
   destroyCount = 0;
+  renderFnCalls = 0;
 
   const unsub = store.subscribe(() => {
     renderLegacyFullShell();
@@ -118,6 +121,7 @@ function runBaseline(viewKey, renderViewFn) {
 
   return {
     durationMs,
+    renderFnCalls,
     appInnerHtmlWrites: tracked.getWrites(),
     destroyActiveCanvasCalls: burstDestroyCalls
   };
@@ -127,6 +131,7 @@ function runPostFix(viewKey, viewMod) {
   store.state.activeView = viewKey;
   const tracked = createTrackedAppElement();
   let destroyCount = 0;
+  let renderFnCalls = 0;
   let lastHeaderHtml = null;
 
   // Initial mount
@@ -152,6 +157,7 @@ function runPostFix(viewKey, viewMod) {
     state: store.getState(),
     pageTitle: viewKey,
     setMainContent(html) {
+      renderFnCalls += 1;
       setMainSlotContent(slots.mainSlot, { content: html, pageTitle: viewKey });
     }
   };
@@ -188,6 +194,7 @@ function runPostFix(viewKey, viewMod) {
 
   return {
     durationMs,
+    renderFnCalls,
     appInnerHtmlWrites: tracked.getWrites(),
     destroyActiveCanvasCalls: burstDestroyCalls
   };
@@ -209,10 +216,10 @@ for (const [key, mod, renderFn] of views) {
 
   console.log(`View: ${key}`);
   console.log(
-    `  Baseline : ${baseline.durationMs.toFixed(2)} ms | app.innerHTML writes: ${baseline.appInnerHtmlWrites} | destroyActiveCanvas(): ${baseline.destroyActiveCanvasCalls}`
+    `  Baseline : ${baseline.durationMs.toFixed(2)} ms | renderFn calls: ${baseline.renderFnCalls} | app.innerHTML writes: ${baseline.appInnerHtmlWrites} | destroyActiveCanvas(): ${baseline.destroyActiveCanvasCalls}`
   );
   console.log(
-    `  Post-Fix : ${postFix.durationMs.toFixed(2)} ms | app.innerHTML writes: ${postFix.appInnerHtmlWrites} | destroyActiveCanvas(): ${postFix.destroyActiveCanvasCalls} (${speedup.toFixed(1)}x faster)`
+    `  Post-Fix : ${postFix.durationMs.toFixed(2)} ms | renderFn calls: ${postFix.renderFnCalls} | app.innerHTML writes: ${postFix.appInnerHtmlWrites} | destroyActiveCanvas(): ${postFix.destroyActiveCanvasCalls} (${speedup.toFixed(1)}x faster)`
   );
   console.log('');
 }

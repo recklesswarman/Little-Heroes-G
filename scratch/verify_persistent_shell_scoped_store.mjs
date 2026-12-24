@@ -33,6 +33,10 @@ import * as DancePartyView from '../src/views/DancePartyView.js';
 import * as ParentStudioView from '../src/views/ParentStudioView.js';
 import * as ParentPortalView from '../src/views/ParentPortalView.js';
 import {
+  WorldAdventureMapCanvas,
+  WORLD_MAP_CANVAS_SUBSCRIBED_SLICES
+} from '../src/components/WorldAdventureMapCanvas.js';
+import {
   initAnalyticsCharts,
   updateAnalyticsCharts,
   disposeAnalyticsCharts,
@@ -395,11 +399,102 @@ await test('src/main.js restricts destroyActiveCanvas() to route transitions and
   assert.ok(bridgeSrc.includes("store.notify(['wallet', 'header', 'approvals'])"), 'ledgerStoreBridge wallet update tagged');
 });
 
-await test('src/main.js re-renders when a change the view ignores would alter its markup', () => {
+await test('src/main.js trusts declared slices for O(1) skipping without fallback renderFn() or post-patch HTML rebuilds', () => {
   const src = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(src, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
+  assert.doesNotMatch(src, /viewSpec\.renderFn\(\)\s*!==\s*lastMainHtml/, 'must not run fallback viewSpec.renderFn() on unsubscribed tagged updates');
+  assert.doesNotMatch(src, /if\s*\(!didReplaceMainHtml\)\s*lastMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'must not rebuild full view HTML after in-place patches');
   assert.match(src, /captureFieldDrafts\(app\)/, 'typed drafts in modals survive a modal slot rewrite');
   assert.doesNotMatch(src, /shouldCheckHeader|shouldCheckNav|shouldCheckModals/, 'shell slots are always diffed');
+});
+
+await test('WorldAdventureMapCanvas subscribes with an explicit slice filter and skips unrelated store notifications', () => {
+  const canvasSrc = readFileSync(new URL('../src/components/WorldAdventureMapCanvas.js', import.meta.url), 'utf8');
+  assert.match(
+    canvasSrc,
+    /store\.subscribe\([\s\S]*?WORLD_MAP_CANVAS_SUBSCRIBED_SLICES\s*\)/,
+    'WorldAdventureMapCanvas must pass WORLD_MAP_CANVAS_SUBSCRIBED_SLICES to store.subscribe()'
+  );
+  for (const requiredSlice of ['world_map', 'habits', 'chores', 'domains', 'heroes', 'pets', 'parentSettings']) {
+    assert.ok(
+      WORLD_MAP_CANVAS_SUBSCRIBED_SLICES.includes(requiredSlice),
+      `WORLD_MAP_CANVAS_SUBSCRIBED_SLICES must include "${requiredSlice}"`
+    );
+  }
+
+  const noop = () => {};
+  const mockCtx = new Proxy(
+    {},
+    {
+      get(_target, prop) {
+        if (prop === 'measureText') return () => ({ width: 24 });
+        if (prop === 'createLinearGradient' || prop === 'createRadialGradient') {
+          return () => ({ addColorStop: noop });
+        }
+        return noop;
+      }
+    }
+  );
+  const canvasEl = document.createElement('canvas');
+  canvasEl.getContext = () => mockCtx;
+  canvasEl.getBoundingClientRect = () => ({ width: 800, height: 600, left: 0, top: 0 });
+  canvasEl.parentElement = { clientWidth: 800, clientHeight: 600, getBoundingClientRect: () => ({ width: 800, height: 600 }) };
+
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancelRaf = globalThis.cancelAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = noop;
+
+  const mapCanvas = new WorldAdventureMapCanvas(canvasEl);
+  let renderIfPausedCalls = 0;
+  mapCanvas.renderIfPaused = () => {
+    renderIfPausedCalls += 1;
+  };
+
+  try {
+    // Clear initial dirty flags
+    mapCanvas._waypointsDirty = false;
+    mapCanvas._environmentDirty = false;
+    mapCanvas._dayKeyDirty = false;
+    renderIfPausedCalls = 0;
+
+    // Unrelated notifications must NOT dirty caches or trigger renderIfPaused()
+    store.notify(['sync', 'header']);
+    assert.equal(mapCanvas._waypointsDirty, false, 'sync/header must not set _waypointsDirty');
+    assert.equal(mapCanvas._environmentDirty, false, 'sync/header must not set _environmentDirty');
+    assert.equal(mapCanvas._dayKeyDirty, false, 'sync/header must not set _dayKeyDirty');
+    assert.equal(renderIfPausedCalls, 0, 'sync/header must not call renderIfPaused()');
+
+    store.notify(['wallet', 'header', 'approvals']);
+    assert.equal(mapCanvas._waypointsDirty, false, 'wallet/header/approvals must not set _waypointsDirty');
+    assert.equal(mapCanvas._environmentDirty, false, 'wallet/header/approvals must not set _environmentDirty');
+    assert.equal(mapCanvas._dayKeyDirty, false, 'wallet/header/approvals must not set _dayKeyDirty');
+    assert.equal(renderIfPausedCalls, 0, 'wallet/header/approvals must not call renderIfPaused()');
+
+    // Subscribed slices and untagged notify() MUST mark caches dirty and trigger redraw
+    for (const slices of [['world_map'], ['habits'], null]) {
+      mapCanvas._waypointsDirty = false;
+      mapCanvas._environmentDirty = false;
+      mapCanvas._dayKeyDirty = false;
+      const beforeCalls = renderIfPausedCalls;
+
+      if (slices === null) {
+        store.notify();
+      } else {
+        store.notify(slices);
+      }
+
+      const label = slices ? slices.join(',') : 'untagged';
+      assert.equal(mapCanvas._waypointsDirty, true, `${label} must set _waypointsDirty`);
+      assert.equal(mapCanvas._environmentDirty, true, `${label} must set _environmentDirty`);
+      assert.equal(mapCanvas._dayKeyDirty, true, `${label} must set _dayKeyDirty`);
+      assert.equal(renderIfPausedCalls, beforeCalls + 1, `${label} must call renderIfPaused()`);
+    }
+  } finally {
+    mapCanvas.destroy();
+    destroyActiveCanvas();
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancelRaf;
+  }
 });
 
 console.log(`\nTEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
