@@ -151,23 +151,6 @@ export function completeBedtimeStory(store, storyData) {
     });
   }
 
-  // 1:1 Parity: Mark sleep_on_time aliases in habitIslands and taskForest as completed
-  const aliases = store.getTaskAliasGroup('sleep_on_time');
-  (store.state.habitIslands || []).forEach(h => {
-    if (aliases.includes(h.id)) {
-      h.completed = true;
-      h.pointsApproved = false;
-      store.markDomainDirty('habits');
-    }
-  });
-  (store.state.taskForest || []).forEach(t => {
-    if (aliases.includes(t.id)) {
-      t.completed = true;
-      t.pointsApproved = false;
-      store.markDomainDirty('tasks');
-    }
-  });
-
   // Quiet habit sync: award pet-care bond/pearly gleam for the bedtime habit (sparks already awarded above).
   const activePet = store.getActivePet ? store.getActivePet() : null;
   const petName = activePet?.name || activePet?.shortName || 'Rex';
