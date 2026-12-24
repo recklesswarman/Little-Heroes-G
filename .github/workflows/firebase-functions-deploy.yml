@@ -89,6 +89,14 @@ jobs:
       - name: Run Storage security rules emulator tests
         run: npx --no-install firebase emulators:exec --only firestore,storage --project little-heroes-quest-8842 "node scratch/verify_storage_rules_emulator.mjs"
 
+      - name: Notify failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+
   deploy:
     needs: verify
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')

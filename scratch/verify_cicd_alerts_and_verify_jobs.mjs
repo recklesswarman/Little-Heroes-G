@@ -179,6 +179,44 @@ await check('all deploy, eval, scheduled, security-fix, and verify workflows inv
   }
 });
 
+await check('firebase-functions-deploy.yml verify job invokes ./.github/actions/notify-ntfy on failure() with ops secrets only', () => {
+  const wf = readFileSync('.github/workflows/firebase-functions-deploy.yml', 'utf8');
+  const verifyJobStart = wf.search(/^ {2}verify:\r?\n/m);
+  assert.ok(verifyJobStart >= 0, 'firebase-functions-deploy.yml defines jobs.verify');
+  const afterVerify = wf.slice(verifyJobStart).replace(/^ {2}verify:\r?\n/, '');
+  const nextJobIdx = afterVerify.search(/^ {2}[A-Za-z0-9_-]+:/m);
+  const verifyJobBlock = nextJobIdx >= 0 ? afterVerify.slice(0, nextJobIdx) : afterVerify;
+  assert.ok(
+    verifyJobBlock.includes('./.github/actions/notify-ntfy'),
+    'firebase-functions-deploy.yml verify job uses ./.github/actions/notify-ntfy'
+  );
+  assert.match(
+    verifyJobBlock,
+    /if:\s*failure\(\)/,
+    'firebase-functions-deploy.yml verify job triggers alert on failure()'
+  );
+  assert.ok(
+    verifyJobBlock.includes('secrets.NTFY_URL'),
+    'firebase-functions-deploy.yml verify job passes secrets.NTFY_URL'
+  );
+  assert.ok(
+    verifyJobBlock.includes('secrets.NTFY_OPS_TOPIC'),
+    'firebase-functions-deploy.yml verify job passes secrets.NTFY_OPS_TOPIC'
+  );
+  assert.ok(
+    verifyJobBlock.includes('secrets.NTFY_OPS_TOKEN'),
+    'firebase-functions-deploy.yml verify job passes secrets.NTFY_OPS_TOKEN'
+  );
+  assert.ok(
+    !verifyJobBlock.includes('secrets.NTFY_TOPIC'),
+    'firebase-functions-deploy.yml verify job must not reference family secrets.NTFY_TOPIC'
+  );
+  assert.ok(
+    !verifyJobBlock.includes('secrets.NTFY_TOKEN'),
+    'firebase-functions-deploy.yml verify job must not reference family secrets.NTFY_TOKEN'
+  );
+});
+
 await check('deploy-pi.yml defines alert-deploy-failure with needs: deploy and if: failure()', () => {
   const wf = readFileSync('.github/workflows/deploy-pi.yml', 'utf8');
   assert.match(wf, /alert-deploy-failure:\n\s+needs:\s*deploy\n\s+if:\s*failure\(\)/);
