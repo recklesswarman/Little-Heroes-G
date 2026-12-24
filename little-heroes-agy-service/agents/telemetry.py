@@ -11,7 +11,8 @@ import json
 import logging
 import sys
 import time
-from typing import Any, Callable, Optional
+from typing import Any
+from collections.abc import Callable
 
 _DEFAULT_LOGGER = logging.getLogger("little_heroes.agy.telemetry")
 
@@ -56,7 +57,7 @@ def start_timer(clock: Callable[[], float] = time.monotonic) -> Callable[[], int
     return _elapsed_ms
 
 
-def extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
+def extract_agy_token_counts(response: Any) -> dict[str, int | None]:
     """Safely extract token counts from an AGY response without raising."""
     usage = getattr(response, "usage", None) or getattr(
         response, "usage_metadata", None
@@ -69,7 +70,7 @@ def extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
             "totalTokenCount": None,
         }
 
-    def _read_int(*keys: str) -> Optional[int]:
+    def _read_int(*keys: str) -> int | None:
         for key in keys:
             val = (
                 usage.get(key) if isinstance(usage, dict) else getattr(usage, key, None)
@@ -100,7 +101,7 @@ def extract_agy_token_counts(response: Any) -> dict[str, Optional[int]]:
     }
 
 
-def serialize_stop_reason(stop_reason: Any) -> Optional[str]:
+def serialize_stop_reason(stop_reason: Any) -> str | None:
     """Serialize an AGY StopReason enum or string into a short string."""
     if stop_reason is None:
         return None
@@ -131,14 +132,14 @@ def log_agy_usage(
     *,
     feature: str,
     model_name: str,
-    latency_ms: Optional[float] = None,
-    budget_exceeded: Optional[bool] = None,
+    latency_ms: float | None = None,
+    budget_exceeded: bool | None = None,
     fallback_used: bool = False,
-    input_mode: Optional[str] = None,
-    outcome: Optional[str] = None,
-    error_code: Optional[str] = None,
-    target_logger: Optional[logging.Logger] = None,
-) -> Optional[dict[str, Any]]:
+    input_mode: str | None = None,
+    outcome: str | None = None,
+    error_code: str | None = None,
+    target_logger: logging.Logger | None = None,
+) -> dict[str, Any] | None:
     """Emit one canonical structured JSON `gemini_usage` log for a Python AGY call.
 
     Elevates severity to WARNING whenever budget_exceeded is True, fallback_used is True,
@@ -162,7 +163,7 @@ def log_agy_usage(
         )
         severity = "WARNING" if is_warning else "INFO"
 
-        normalized_latency: Optional[int] = None
+        normalized_latency: int | None = None
         if isinstance(latency_ms, (int, float)) and not isinstance(latency_ms, bool):
             normalized_latency = max(0, int(round(latency_ms)))
 

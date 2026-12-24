@@ -27,7 +27,7 @@ export const ADVENTURE_GAMES = [
         { question: "Which animal starts with the 'D' sound for Duck?", options: ["🦆 Duck", "🐱 Kitty", "🐸 Frog"], answer: 0, hint: "Listen to the 'D-D' quacking sound!" },
         { question: "Can you find the big letter 'A' for Apple?", options: ["🅰️ Letter A", "🅱️ Letter B", "©️ Letter C"], answer: 0, hint: "Look for the pointy letter that looks like a tent!" },
         { question: "Which animal says 'Moo' and starts with 'M'?", options: ["🐮 Cow", "🐶 Puppy", "🐷 Piggy"], answer: 0, hint: "Mmm-moo! The cow in the barn!" },
-        { question: "Which one is Sparky the Dragon?", options: ["🐉 Dragon", "🍎 Apple", "⭐ Star"], answer: 0, hint: "The friendly blue dragon with wings!" },
+        { question: "Which one is {{companion}}?", options: ["{{companionEmoji}} {{companion}}", "🍎 Apple", "⭐ Star"], answer: 0, hint: "Look for your friendly companion {{companion}}!" },
         { question: "Which word starts with 'S' like Sun?", options: ["☀️ Sun", "🌙 Moon", "☁️ Cloud"], answer: 0, hint: "S-S-Sun in the sunny blue sky!" },
         { question: "Which animal says 'Woof' and starts with 'D' for Dog?", options: ["🐶 Dog", "🐱 Cat", "🐟 Fish"], answer: 0, hint: "Woof woof! D-D-Dog!" },
         { question: "Can you find the letter 'B' for Ball?", options: ["🅱️ Letter B", "🅰️ Letter A", "©️ Letter C"], answer: 0, hint: "B-B-Ball bounces!" },
@@ -40,7 +40,7 @@ export const ADVENTURE_GAMES = [
       medium: [
         { question: "Which word starts with the 'D' sound like Dragon?", options: ["🐉 Dragon", "🍎 Apple", "🌳 Tree"], answer: 0, hint: "D-D-Dragon!" },
         { question: "Which animal starts with the letter 'B'?", options: ["🐱 Cat", "🐻 Bear", "🐸 Frog"], answer: 1, hint: "B-B-Bear loves honey!" },
-        { question: "Which letter makes the 'S' sound in Sparky?", options: ["Letter S", "Letter M", "Letter T"], answer: 0, hint: "Sssss like a snake or Sparky!" },
+        { question: "Help {{companion}} find the letter that makes the 'S' sound in Star!", options: ["Letter S", "Letter M", "Letter T"], answer: 0, hint: "Sssss like a shining star!" },
         { question: "Which two words rhyme?", options: ["Cat & Hat 🎩", "Dog & Sun ☀️", "Tree & Rock 🪨"], answer: 0, hint: "They both end with the '-at' sound!" },
         { question: "What is the ending sound in the word 'BED'?", options: ["'D' Sound", "'B' Sound", "'T' Sound"], answer: 0, hint: "Be-d... listen to the last letter!" },
         { question: "Which pair of words rhymes with each other?", options: ["Sun & Fun ☀️", "Dog & Tree 🌳", "Star & Moon 🌙"], answer: 0, hint: "They both end with the '-un' sound!" },
@@ -94,7 +94,7 @@ export const ADVENTURE_GAMES = [
         { question: "Which number is bigger, 3 or 7?", options: ["7", "3", "They are equal"], answer: 0, hint: "7 comes after 3 when you count!" }
       ],
       medium: [
-        { question: "If Sparky has 3 coins and finds 4 more, how many does he have?", options: ["6 Coins", "7 Coins", "8 Coins"], answer: 1, hint: "3 + 4 = 7 shiny coins!" },
+        { question: "If {{companion}} has 3 coins and finds 4 more, how many coins now?", options: ["6 Coins", "7 Coins", "8 Coins"], answer: 1, hint: "3 + 4 = 7 shiny coins!" },
         { question: "Count the cosmic stars: ⭐ ⭐ ⭐ ⭐ ⭐", options: ["4 Stars", "5 Stars", "6 Stars"], answer: 1, hint: "Count each star: 1, 2, 3, 4, 5!" },
         { question: "What is 10 minus 2 space gems?", options: ["8 Gems", "7 Gems", "9 Gems"], answer: 0, hint: "Start at 10 and count backwards by 2!" },
         { question: "Which number is an EVEN number?", options: ["6", "7", "9"], answer: 0, hint: "Even numbers can be split into two equal teams!" },
@@ -103,12 +103,12 @@ export const ADVENTURE_GAMES = [
         { question: "What is 9 minus 3 moon rocks?", options: ["5 Rocks", "6 Rocks", "7 Rocks"], answer: 1, hint: "Start at 9 and count back 3!" },
         { question: "Which number is an ODD number?", options: ["7", "8", "10"], answer: 0, hint: "Odd numbers can't split into two equal teams!" },
         { question: "What number comes next: 5, 10, 15, __?", options: ["18", "20", "25"], answer: 1, hint: "Skip count by 5s!" },
-        { question: "Sparky counted 12 stars, then 6 flew away. How many are left?", options: ["5 Stars", "6 Stars", "7 Stars"], answer: 1, hint: "12 - 6 = 6 stars!" },
+        { question: "{{companion}} counted 12 stars, then 6 flew away. How many are left?", options: ["5 Stars", "6 Stars", "7 Stars"], answer: 1, hint: "12 - 6 = 6 stars!" },
         { question: "What is 6 plus 6 cosmic coins?", options: ["11 Coins", "12 Coins", "13 Coins"], answer: 1, hint: "6 + 6 = 12 shiny coins!" },
         { question: "Which group of numbers is in the correct counting order?", options: ["3, 4, 5, 6", "6, 4, 3, 5", "5, 3, 6, 4"], answer: 0, hint: "Counting order always goes up one at a time!" }
       ],
       hard: [
-        { question: "Sparky has 14 coins and buys an apple for 6 coins. How many are left?", options: ["8 Coins", "7 Coins", "9 Coins"], answer: 0, hint: "14 - 6 = 8 coins." },
+        { question: "{{companion}} has 14 coins and buys an apple for 6 coins. How many are left?", options: ["8 Coins", "7 Coins", "9 Coins"], answer: 0, hint: "14 - 6 = 8 coins." },
         { question: "What is 5 multiplied by 4?", options: ["20", "25", "15"], answer: 0, hint: "Five groups of four equal twenty!" },
         { question: "What number comes next in the sequence: 4, 8, 12, __?", options: ["14", "16", "18"], answer: 1, hint: "Add 4 each step: 12 + 4 = 16!" },
         { question: "What is half of 50 space tokens?", options: ["25", "20", "30"], answer: 0, hint: "25 + 25 = 50!" },

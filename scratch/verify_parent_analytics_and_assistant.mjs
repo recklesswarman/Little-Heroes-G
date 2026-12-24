@@ -82,9 +82,15 @@ async function runAsyncTests() {
     const html = renderAnalyticsChartsSection('all', '7d');
     assert(html.includes('id="chart-routine-consistency"'), 'Must contain routine consistency chart container');
     assert(html.includes('id="chart-screentime-balance"'), 'Must contain screen time balance chart container');
-    assert(html.includes('data-analytics-timeframe="7d"'), 'Must contain 7d timeframe button');
-    assert(html.includes('data-analytics-timeframe="30d"'), 'Must contain 30d timeframe button');
-    assert(html.includes('data-analytics-kid="all"'), 'Must contain All Kids selector pill');
+    assert(html.includes('id="insights-shared-filter-bar"'), 'Must contain shared insights filter bar container');
+    assert(html.includes('id="analytics-kid-pill-bar" role="group" aria-label="Filter insights by child"'), 'Kid pill bar must expose role="group" and aria-label');
+    assert(html.includes('id="analytics-timeframe-bar" role="group" aria-label="Filter insights by timeframe"'), 'Timeframe bar must expose role="group" and aria-label');
+    assert(html.includes('data-analytics-kid="all" aria-pressed="true"'), 'All Children button must expose aria-pressed="true" when selected');
+    assert(html.includes('All Children ('), 'All Children button must use the shared All Children label');
+    assert(html.includes('data-analytics-timeframe="7d" aria-pressed="true"'), '7d timeframe button must expose aria-pressed="true" when selected');
+    assert(html.includes('data-analytics-timeframe="30d" aria-pressed="false"'), '30d timeframe button must expose aria-pressed="false" when unselected');
+    assert(html.includes('Last 7 Days'), '7d timeframe button must use the shared Last 7 Days label');
+    assert(html.includes('Last 30 Days'), '30d timeframe button must use the shared Last 30 Days label');
   });
 
   test('renderAnalyticsChartsSection outputs ARIA region landmarks, img roles, and 7-day/30-day daily data tables', () => {

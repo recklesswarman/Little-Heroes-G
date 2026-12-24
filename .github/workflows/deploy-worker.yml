@@ -71,8 +71,15 @@ jobs:
           node scratch/verify_worker_contract.mjs
           node scratch/verify_cloudflare_worker_origin.mjs
 
-      - name: Notify failure via ntfy
-        if: failure()
+  alert-check-failure:
+    needs: check
+    if: failure() && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Notify check failure via ntfy
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}

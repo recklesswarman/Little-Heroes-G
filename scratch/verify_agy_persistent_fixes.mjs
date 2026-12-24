@@ -40,7 +40,7 @@ console.log('✅ PASS: firestore_store.py persists rex facts even when household
 
 // 3. Verify main.py accepts childId and raises HTTPException 503
 const mainCode = fs.readFileSync('little-heroes-agy-service/main.py', 'utf8');
-assert(mainCode.includes('childId: Optional[str]'), 'main.py RexChatRequest must accept childId');
+assert(mainCode.includes('childId: str | None'), 'main.py RexChatRequest must accept childId');
 assert(mainCode.includes('HTTPException'), 'main.py must import and use HTTPException');
 assert(mainCode.includes('status_code=503'), 'main.py rex_chat must raise status_code 503 on unhandled error');
 console.log('✅ PASS: main.py accepts childId alias and raises 503 on service outage');

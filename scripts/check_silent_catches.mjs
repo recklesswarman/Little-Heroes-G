@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Static lint check (run by `npm run lint`, so CI runs it) over all production
-// JS, MJS, and TS paths (src/, server/, server.js, cloudflare-worker/,
+// JS, MJS, and TS paths (src/, server/, server.js, redirect/, cloudflare-worker/,
 // functions-ledger/src/, functions/src/) that flags:
 //  - empty `catch` blocks, including comment-only ones,
 //  - silent `.catch(() => {})` / `.catch(function() {})` calls,
@@ -23,6 +23,7 @@ export const DEFAULT_SCAN_TARGETS = Object.freeze([
   path.resolve(repoRoot, 'src'),
   path.resolve(repoRoot, 'server'),
   path.resolve(repoRoot, 'server.js'),
+  path.resolve(repoRoot, 'redirect'),
   path.resolve(repoRoot, 'cloudflare-worker'),
   path.resolve(repoRoot, 'functions-ledger/src'),
   path.resolve(repoRoot, 'functions/src')
