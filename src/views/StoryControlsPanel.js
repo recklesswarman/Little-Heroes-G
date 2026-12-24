@@ -16,6 +16,10 @@ import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacter
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
 import { renderBedtimeNarratorSection, scheduleRexRulesSync } from './SettingsTabPanel.js';
+import {
+  clearParentPortalFormDirty,
+  markParentPortalFormDirty
+} from '../utils/parentPortalDirtyState.js';
 export { getSelectedBedtimeNarratorHeroId, setSelectedBedtimeNarratorHeroId } from './SettingsTabPanel.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
@@ -112,7 +116,7 @@ export function checkStoryLooks(heroes = store.getState().heroes || []) {
   // Only sheets without a saved result: re-rendering for a result that was already on screen is not needed.
   const jobs = heroes.filter((h) => h?.id && !getSheetCheck(heroSheetLook(h))).map((h) => checkCharacterSheet(heroSheetLook(h)).catch(() => null));
   return Promise.all(jobs).then((checks) => {
-    if (checks.some((c) => c && !c.ok)) store.notify();
+    if (checks.some((c) => c && !c.ok)) store.notify(['stories']);
     return checks;
   });
 }
@@ -264,17 +268,25 @@ export function bindStoryControlsTab(root = document) {
     });
   });
 
+  const avoidInput = q('#story-avoid-input');
+  const syncAvoidDirty = () => {
+    markParentPortalFormDirty('story-avoid', Boolean(avoidInput?.value?.trim()));
+  };
+  avoidInput?.addEventListener('input', syncAvoidDirty);
+  avoidInput?.addEventListener('change', syncAvoidDirty);
+
   const addTopic = () => {
     const input = q('#story-avoid-input');
     const topic = cleanTopic(input?.value || '');
     if (!topic) return;
+    clearParentPortalFormDirty('story-avoid');
     store.addBlockedTopic(topic);
     Sound.click();
     scheduleRexRulesSync();
     refresh();
   };
   q('#story-avoid-add')?.addEventListener('click', addTopic);
-  q('#story-avoid-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTopic(); } });
+  avoidInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTopic(); } });
   root.querySelectorAll('[data-story-remove-topic]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-topic');
     store.removeBlockedTopic(t);
@@ -288,6 +300,13 @@ export function bindStoryControlsTab(root = document) {
     refresh();
   });
 
+  const ideaInput = q('#story-idea-input');
+  const syncIdeaDirty = () => {
+    markParentPortalFormDirty('story-idea', Boolean(ideaInput?.value?.trim()));
+  };
+  ideaInput?.addEventListener('input', syncIdeaDirty);
+  ideaInput?.addEventListener('change', syncIdeaDirty);
+
   const addIdea = () => {
     const input = q('#story-idea-input');
     const msg = q('#story-idea-msg');
@@ -295,12 +314,13 @@ export function bindStoryControlsTab(root = document) {
     if (!result.ok) { if (msg) msg.textContent = result.reason; return; }
     const c = store.getStoryControls();
     if (c.parentIdeas.length >= IDEAS_MAX) { if (msg) msg.textContent = `You can keep up to ${IDEAS_MAX} ideas. Remove one first.`; return; }
+    clearParentPortalFormDirty('story-idea');
     store.updateStoryControls({ parentIdeas: [...c.parentIdeas, result.text] });
     Sound.click();
     refresh();
   };
   q('#story-idea-add')?.addEventListener('click', addIdea);
-  q('#story-idea-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addIdea(); } });
+  ideaInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addIdea(); } });
   root.querySelectorAll('[data-story-remove-idea]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-idea');
     store.updateStoryControls({ parentIdeas: store.getStoryControls().parentIdeas.filter(x => x !== t) });
