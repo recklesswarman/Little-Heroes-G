@@ -533,6 +533,152 @@ function cloneJourneyValue(val) {
   }
 }
 
+function deepCloneHeroFieldValue(val) {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => deepCloneHeroFieldValue(item));
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = deepCloneHeroFieldValue(v);
+  }
+  return out;
+}
+
+// Canonical schema for per-hero screen-time, arcade, pet wardrobe, and hero card fields
+// derived from defaultState.selectedHero. Every hero switch, hero sync, mirror update,
+// and addHero call derives defaults and deep-clone semantics from this single spec.
+export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
+  // Screen-time governance (8 fields)
+  screenTimeMinutes: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 45,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 45;
+    }
+  }),
+  screenTimeUsedToday: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 0,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
+    }
+  }),
+  screenTimeUsageDate: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => '',
+    clone: (val) => (typeof val === 'string' ? val : '')
+  }),
+  dailyMaxScreenTime: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 60,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 60;
+    }
+  }),
+  bedtimeCurfew: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => '20:00',
+    clone: (val) => (typeof val === 'string' ? val : '20:00')
+  }),
+  screenTimeRate: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 2,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 2;
+    }
+  }),
+  isScreenTimePaused: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => false,
+    clone: (val) => Boolean(val)
+  }),
+  screenTimeLockMessage: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
+    clone: (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
+  }),
+
+  // Arcade progression (4 fields)
+  arcadeHighScores: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  arcadeSessionHistory: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => [],
+    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
+  }),
+  arcadeCoinsEarnedToday: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => 0,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
+    }
+  }),
+  arcadeCoinsLastDate: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => '',
+    clone: (val) => (typeof val === 'string' ? val : '')
+  }),
+
+  // Pet wardrobe & hero cards (3 fields; also mirrored onto existing top-level store.state keys)
+  equippedPetGearMap: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  customGearDyesMap: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  savedHeroCards: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => [],
+    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
+  })
+});
+
+export function createDefaultPerHeroSyncFields() {
+  const out = {};
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    out[key] = spec.defaultValue();
+  }
+  return out;
+}
+
+export function extractPerHeroSyncFields(primarySource, fallbackSource = null) {
+  const out = {};
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    const raw = primarySource?.[key] !== undefined
+      ? primarySource[key]
+      : (fallbackSource?.[key] !== undefined ? fallbackSource[key] : spec.defaultValue());
+    out[key] = spec.clone(raw);
+  }
+  return out;
+}
+
+function syncPerHeroTopLevelMirrors(stateObj, hero) {
+  if (!stateObj || typeof stateObj !== 'object') return;
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    if (!spec.mirrorToTopLevelState) continue;
+    const raw = hero?.[key] !== undefined ? hero[key] : spec.defaultValue();
+    stateObj[key] = spec.clone(raw);
+  }
+}
+
+export function getDefaultSelectedHeroKeys() {
+  return Object.keys(defaultState.selectedHero);
+}
+
 function createDefaultHeroWorldMapProgress() {
   return {
     discoveredSecrets: [],
@@ -1369,14 +1515,15 @@ class Store {
               if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
               if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
             });
-            // Screen Time Bank Migration
+            // Screen Time Bank, Arcade, and Wardrobe Migration
             if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
             if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
+            if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
             if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
             if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
             if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
             if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
-            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
+            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
             // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
             h.storyMemory = normalizeStoryMemory(h.storyMemory);
             // Per-child story profile (reading level, tone, pronouns). Always reconciled.
@@ -1385,9 +1532,13 @@ class Store {
             if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
               h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
             }
-            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') h.arcadeHighScores = {};
+            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
+            if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
             if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
             if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
+            if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
+            if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
+            if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
           });
         }
 
@@ -1436,19 +1587,24 @@ class Store {
           });
           if (parsed.selectedHero.screenTimeMinutes === undefined) parsed.selectedHero.screenTimeMinutes = 45;
           if (parsed.selectedHero.screenTimeUsedToday === undefined) parsed.selectedHero.screenTimeUsedToday = 0;
+          if (parsed.selectedHero.screenTimeUsageDate === undefined) parsed.selectedHero.screenTimeUsageDate = '';
           if (parsed.selectedHero.dailyMaxScreenTime === undefined) parsed.selectedHero.dailyMaxScreenTime = 60;
           if (parsed.selectedHero.bedtimeCurfew === undefined) parsed.selectedHero.bedtimeCurfew = '20:00';
           if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
           if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
-          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
+          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
           if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
             parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
           }
-          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object') parsed.selectedHero.arcadeHighScores = {};
+          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object' || Array.isArray(parsed.selectedHero.arcadeHighScores)) parsed.selectedHero.arcadeHighScores = {};
+          if (!Array.isArray(parsed.selectedHero.arcadeSessionHistory)) parsed.selectedHero.arcadeSessionHistory = [];
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
           if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
+          if (!parsed.selectedHero.equippedPetGearMap || typeof parsed.selectedHero.equippedPetGearMap !== 'object' || Array.isArray(parsed.selectedHero.equippedPetGearMap)) parsed.selectedHero.equippedPetGearMap = {};
+          if (!parsed.selectedHero.customGearDyesMap || typeof parsed.selectedHero.customGearDyesMap !== 'object' || Array.isArray(parsed.selectedHero.customGearDyesMap)) parsed.selectedHero.customGearDyesMap = {};
+          if (!Array.isArray(parsed.selectedHero.savedHeroCards)) parsed.selectedHero.savedHeroCards = [];
         }
 
         // Overlay lightweight view-navigation state persisted by navigate()
@@ -2581,6 +2737,10 @@ class Store {
     stateObj.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
     stateObj.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
 
+    // Mirror active hero's pet wardrobe, custom gear dyes, and saved hero cards
+    // onto existing top-level keys (preserving the strict 78-key store.state invariant).
+    syncPerHeroTopLevelMirrors(stateObj, hero);
+
     if (stateObj.bossColosseum && typeof stateObj.bossColosseum === 'object') {
       stateObj.bossColosseum.bossesDefeated = [...hero.colosseumBossesDefeated];
     }
@@ -2758,6 +2918,7 @@ class Store {
       role: sHero.title || sHero.role || 'Adventurer',
       title: sHero.title || sHero.role || 'Adventurer',
       avatar: sHero.avatar,
+      color: sHero.color || listHero?.color || '#2ecc71',
       level: sHero.level ?? 1,
       xp: bal('xp') ?? 0,
       xpNext: sHero.xpNext || 100,
@@ -2790,9 +2951,9 @@ class Store {
       equippedGear: Array.isArray(sHero.equippedGear) ? [...sHero.equippedGear] : { ...(sHero.equippedGear || {}) },
       equippedWeapon: sHero.equippedWeapon !== undefined ? sHero.equippedWeapon : null,
       equippedPetGear: sHero.equippedPetGear !== undefined ? sHero.equippedPetGear : null,
-      equippedPetGearMap: { ...(sHero.equippedPetGearMap || this.state.equippedPetGearMap || {}) },
-      customGearDyesMap: { ...(sHero.customGearDyesMap || this.state.customGearDyesMap || {}) },
-      savedHeroCards: [...(sHero.savedHeroCards || this.state.savedHeroCards || [])],
+      // Flush all schema-tracked screen-time, arcade, pet wardrobe, and hero card fields
+      // with deep clones so nested maps/arrays never share references across heroes.
+      ...extractPerHeroSyncFields(sHero, listHero),
       inventory: Array.isArray(sHero.inventory) ? [...sHero.inventory] : [],
       consumables: Array.isArray(sHero.consumables) ? [...sHero.consumables] : { ...(sHero.consumables || {}) },
       aiQuests: [...(sHero.aiQuests || this.state.heroAiQuestsMap?.[heroId] || this.state.aiQuests || [])],
@@ -8460,9 +8621,16 @@ class Store {
     const stored = (this.state.heroes || []).find((x) => x && x.id === h.id);
     if (stored) this.rollScreenTimeDay(stored);
     if (h !== stored) this.rollScreenTimeDay(h);
-    // The object the caller holds (usually selectedHero) can be newer than the
-    // copy in heroes[] (e.g. a pause toggled on the selected kid), so it wins.
-    const src = stored && stored !== h ? { ...stored, ...h } : h;
+    // Merge stored hero data with defined fields on the caller's hero object
+    // (usually selectedHero) so defined updates on h win without undefined fields
+    // clobbering stored rules.
+    let src = h;
+    if (stored && stored !== h) {
+      src = { ...stored };
+      for (const [k, v] of Object.entries(h)) {
+        if (v !== undefined) src[k] = v;
+      }
+    }
     if (src.isScreenTimePaused) return 'paused';
     const capNum = Number(src.dailyMaxScreenTime);
     const cap = src.dailyMaxScreenTime !== undefined && src.dailyMaxScreenTime !== null && Number.isFinite(capNum) ? capNum : 60;
@@ -8485,7 +8653,10 @@ class Store {
 
   getScreenTimeLockMessage(hero = null) {
     const h = hero || this.state.selectedHero;
-    const customMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    const stored = h ? (this.state.heroes || []).find((x) => x && x.id === h.id) : null;
+    const heroMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    const storedMsg = typeof stored?.screenTimeLockMessage === 'string' ? stored.screenTimeLockMessage.trim() : '';
+    const customMsg = heroMsg || storedMsg;
     if (customMsg && customMsg !== DEFAULT_SCREEN_TIME_LOCK_MESSAGE) {
       return customMsg;
     }
@@ -8519,8 +8690,13 @@ class Store {
 
   getArcadeHighScores(gameId, hero = null) {
     const h = hero || this.state.selectedHero;
-    if (!h || !h.arcadeHighScores) return [];
-    const list = h.arcadeHighScores[gameId];
+    if (!h) return [];
+    const stored = (this.state.heroes || []).find((x) => x && x.id === h.id);
+    const scoresMap = (h.arcadeHighScores && typeof h.arcadeHighScores === 'object' && !Array.isArray(h.arcadeHighScores))
+      ? h.arcadeHighScores
+      : stored?.arcadeHighScores;
+    if (!scoresMap || typeof scoresMap !== 'object') return [];
+    const list = scoresMap[gameId];
     return Array.isArray(list) ? [...list] : [];
   }
 
@@ -8543,10 +8719,10 @@ class Store {
       currentScores.push(score);
       currentScores.sort((a, b) => b - a);
       h.arcadeHighScores[gameId] = currentScores.slice(0, 3);
-      // Sync into this.state.heroes as well
+      // Sync deep-cloned high scores into this.state.heroes as well
       const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-      if (matchedHero) {
-        matchedHero.arcadeHighScores = { ...h.arcadeHighScores };
+      if (matchedHero && matchedHero !== h) {
+        matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
       }
     }
 
@@ -8633,13 +8809,14 @@ class Store {
       }
     }
 
-    // Match in this.state.heroes
+    // Match in this.state.heroes with deep-cloned arcade collections
     const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-    if (matchedHero) {
+    if (matchedHero && matchedHero !== h) {
       matchedHero.coins = h.coins;
+      matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
       matchedHero.arcadeCoinsEarnedToday = h.arcadeCoinsEarnedToday;
       matchedHero.arcadeCoinsLastDate = h.arcadeCoinsLastDate;
-      matchedHero.arcadeSessionHistory = [...h.arcadeSessionHistory];
+      matchedHero.arcadeSessionHistory = deepCloneHeroFieldValue(h.arcadeSessionHistory);
     }
 
     this.saveState(false, false, ['dance_party', 'arcade', 'analytics', 'wallet', 'header']);
@@ -9095,6 +9272,7 @@ class Store {
       this.state.selectedHero.name = hero.name;
       this.state.selectedHero.title = hero.role;
       this.state.selectedHero.avatar = hero.avatar;
+      this.state.selectedHero.color = hero.color || '#2ecc71';
       this.state.selectedHero.level = hero.level || 1;
       this.state.selectedHero.points = hero.points || 0;
       this.state.selectedHero.coins = hero.coins || 0;
@@ -9131,7 +9309,9 @@ class Store {
       this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
       this.state.selectedHero.equippedProfileTheme = hero.equippedProfileTheme || 'theme_dragon_emerald';
-      this.state.selectedHero.unlockedThemes = hero.unlockedThemes || ['theme_dragon_emerald'];
+      this.state.selectedHero.unlockedThemes = Array.isArray(hero.unlockedThemes)
+        ? [...hero.unlockedThemes]
+        : ['theme_dragon_emerald'];
       // This kid's own pet training level/XP, hunger/hygiene/joy/energy, bond
       // levels, and sanctuary state -- never the other kid's, whose data was
       // just flushed out (above) into their own heroes[] record instead.
@@ -9204,6 +9384,10 @@ class Store {
         : { ...(hero.equippedGear || {}) };
       this.state.selectedHero.equippedWeapon = hero.equippedWeapon !== undefined ? hero.equippedWeapon : null;
       this.state.selectedHero.equippedPetGear = hero.equippedPetGear !== undefined ? hero.equippedPetGear : null;
+      // Hydrate all schema-tracked screen-time, arcade, pet wardrobe, and hero card fields
+      // from the incoming hero (or safe defaults) using deep clones while preserving
+      // this.state.selectedHero reference identity.
+      Object.assign(this.state.selectedHero, extractPerHeroSyncFields(hero));
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
@@ -9303,6 +9487,7 @@ class Store {
       equippedGear: {},
       equippedWeapon: null,
       equippedPetGear: null,
+      ...createDefaultPerHeroSyncFields(),
       inventory: [],
       consumables: [],
       dentalBadges: ['enamel_guardian'],
