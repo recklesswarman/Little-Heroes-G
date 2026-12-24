@@ -179,26 +179,30 @@ function checkStoryLooksOnce() {
   storyLooksChecked = true;
   const runCheck = () => {
     storyLooksCheckTimer = null;
-    const heroes = store.getState()?.heroes || [];
-    if (!heroes.some((h) => h?.id)) return;
-    Promise.all([
-      loadTabModule('characterSheet', { notify: false }),
-      loadTabModule('storySheetLook', { notify: false })
-    ])
-      .then(([sheetMod, lookMod]) => {
-        if (!sheetMod || !lookMod) return;
-        const jobs = heroes
-          .filter((h) => h?.id && !sheetMod.getSheetCheck(lookMod.heroSheetLook(h)))
-          .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
-        return Promise.all(jobs).then((checks) => {
-          if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
-            store.notify();
-          }
+    try {
+      const heroes = store.getState()?.heroes || [];
+      if (!heroes.some((h) => h?.id)) return;
+      Promise.all([
+        loadTabModule('characterSheet', { notify: false }),
+        loadTabModule('storySheetLook', { notify: false })
+      ])
+        .then(([sheetMod, lookMod]) => {
+          if (!sheetMod || !lookMod) return;
+          const jobs = heroes
+            .filter((h) => h?.id && !sheetMod.getSheetCheck(lookMod.heroSheetLook(h)))
+            .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
+          return Promise.all(jobs).then((checks) => {
+            if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
+              store.notify();
+            }
+          });
+        })
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
         });
-      })
-      .catch((err) => {
-        reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
-      });
+    } catch (err) {
+      reportError(err, { service: 'ParentPortalView', op: 'checkStoryLooks' });
+    }
   };
   storyLooksCheckTimer = setTimeout(runCheck, 250);
   if (typeof storyLooksCheckTimer?.unref === 'function') {
