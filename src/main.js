@@ -41,7 +41,11 @@ import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 
 // Views
-import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
+import {
+  renderDashboardView,
+  attachDashboardListeners,
+  ensureDashboardPetGearCatalog
+} from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession, hasViewLifecycle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
@@ -786,6 +790,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   // Determine whether #main-content needs a DOM update before capturing focus/drafts.
   // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
   // re-renders when the view's markup would differ, so nothing on screen goes stale.
+  let nextMainHtml = null;
   let shouldUpdateMain = isMainViewMount || changedSlices == null;
   let viewIgnoresChange = false;
   if (!shouldUpdateMain) {
@@ -797,7 +802,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     if (subscribed) {
       shouldUpdateMain = true;
     } else {
-      shouldUpdateMain = viewSpec.renderFn() !== lastMainHtml;
+      nextMainHtml = viewSpec.renderFn();
+      shouldUpdateMain = nextMainHtml !== lastMainHtml;
       viewIgnoresChange = usesLifecycle && shouldUpdateMain;
     }
   }
@@ -1016,11 +1022,18 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     if (mountedViewMod && typeof mountedViewMod.update === 'function') {
       mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
       // Patched in place (charts): remember the markup this state renders to.
-      if (!didReplaceMainHtml) lastMainHtml = viewSpec.renderFn();
+      if (!didReplaceMainHtml) lastMainHtml = nextMainHtml ?? viewSpec.renderFn();
     } else {
-      setMainContent(viewSpec.renderFn());
-      viewSpec.attachFn();
+      const renderedMainHtml = nextMainHtml ?? viewSpec.renderFn();
+      if (renderedMainHtml !== lastMainHtml) {
+        setMainContent(renderedMainHtml);
+        viewSpec.attachFn();
+      }
     }
+  }
+
+  if (resolvedCanonicalView === 'dashboard' && state.isAuthReady) {
+    ensureDashboardPetGearCatalog(state);
   }
 
   if (didReplaceMainHtml || didUpdateModals) {
