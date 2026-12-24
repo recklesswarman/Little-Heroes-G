@@ -12,6 +12,7 @@ import {
   setActiveAdminTab,
   focusHouseholdDevicesHub
 } from '../src/views/ParentPortalView.js';
+import { PARENT_INVITES_ENABLED } from '../src/config/parentInvites.js';
 
 let passed = 0;
 let failed = 0;
@@ -108,9 +109,9 @@ await test('Expanded Household & Devices renders unified sync bar, 15m invite pa
   assert.ok(html.includes('id="admin-join-household-btn"'), 'Join Another Household button rendered');
   assert.ok(html.includes('id="admin-create-household-btn"'), 'Create New Household button rendered');
   assert.ok(html.includes('id="admin-signout-household-btn"'), 'Sign Out / Switch Family button rendered');
-  assert.ok(html.includes('id="admin-pair-device-panel"'), 'Pair New Device (15m Invite) panel rendered');
-  assert.ok(html.includes('id="admin-generate-invite-btn"'), 'Generate Invite button rendered');
-  assert.ok(html.includes('id="admin-revoke-invites-btn"'), 'Revoke Invites button rendered');
+  for (const id of ['admin-pair-device-panel', 'admin-generate-invite-btn', 'admin-revoke-invites-btn']) {
+    assert.equal(html.includes(`id="${id}"`), PARENT_INVITES_ENABLED, `${id} renders only when parent invites are on`);
+  }
 
   // Server-backed roster enriched with friendly names from state.devices, excluding revoked client-only entries
   assert.ok(html.includes('Mom&#39;s MacBook'), 'This Device friendly name enriched from state.devices');
@@ -122,7 +123,7 @@ await test('Expanded Household & Devices renders unified sync bar, 15m invite pa
   assert.ok(!html.includes('revoke-device-btn'), 'Legacy client revoke-device-btn must not render');
 });
 
-await test('Inline 15m invite generator calls createInviteToken and displays code and expiry', async () => {
+if (PARENT_INVITES_ENABLED) await test('Inline 15m invite generator calls createInviteToken and displays code and expiry', async () => {
   seedParentState();
   focusHouseholdDevicesHub();
   appRoot.innerHTML = renderParentPortalView();

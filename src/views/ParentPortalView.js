@@ -3138,7 +3138,7 @@ export function renderParentPortalView() {
                     : ''
               }
 
-              <!-- 2. Inline Pair New Device (15m Invite) Panel -->
+              ${PARENT_INVITES_ENABLED ? `<!-- 2. Inline Pair New Device (15m Invite) Panel -->
               <div id="admin-pair-device-panel" class="bg-surface-container-low border border-surface-container-highest rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
                 <div class="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
                   <div class="flex items-center gap-3 min-w-0">
@@ -3181,7 +3181,7 @@ export function renderParentPortalView() {
                 ? `<p id="admin-invite-error" ${alertLiveRegionAttrs()} class="text-xs font-bold text-error px-1">${escapeHtml(hubInviteState.error)}</p>`
                 : hubInviteState.status
                   ? `<p id="admin-invite-status" ${statusLiveRegionAttrs()} class="text-xs font-bold text-primary px-1">${escapeHtml(hubInviteState.status)}</p>`
-                  : ''}
+                  : ''}` : ''}
 
               <!-- Parent Administrators & Access Control Card -->
               <div class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest flex flex-col gap-4">
