@@ -176,7 +176,7 @@ export function clearImageGenCache() {
 
 function recordImageOutcome(logTarget, { outcome, provider, latencyMs, fallbackUsed, hasReferenceImages = false }) {
   try {
-    if (Object.prototype.hasOwnProperty.call(imageGenStats, outcome)) {
+    if (Object.hasOwn(imageGenStats, outcome)) {
       imageGenStats[outcome] += 1;
     }
     const fields = {
@@ -481,7 +481,7 @@ export function generateStorybookSvgDataUri({ realmId, realmName, chapterNumber,
     dino:  ['#09141e', '#23180c', '#f39c12']
   };
 
-  const safeRealmId = typeof realmId === 'string' && Object.prototype.hasOwnProperty.call(bgColors, realmId)
+  const safeRealmId = typeof realmId === 'string' && Object.hasOwn(bgColors, realmId)
     ? realmId
     : 'space';
   const colors = bgColors[safeRealmId];
