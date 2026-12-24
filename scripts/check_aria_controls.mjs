@@ -200,7 +200,7 @@ function parseTagAttributes(attrsText) {
     if (attrsText[i] === '=') {
       i += 1;
       while (i < len && /\s/.test(attrsText[i])) i += 1;
-      let val = '';
+      let val;
       if (attrsText[i] === '"' || attrsText[i] === '\'') {
         const q = attrsText[i];
         i += 1;

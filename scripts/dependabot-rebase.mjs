@@ -323,7 +323,7 @@ export async function verifyRebaseTokenAccess({
   repo,
   isSameAsGithubToken = false,
 }) {
-  let actorLogin = null;
+  let actorLogin;
   const userResp = await client.requestRaw('/user');
   if (userResp.ok) {
     actorLogin = typeof userResp.data?.login === 'string' ? userResp.data.login : null;
