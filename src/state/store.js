@@ -2500,6 +2500,15 @@ class Store {
     });
   }
 
+  _clearPetSanctuaryDrawers(...targets) {
+    for (const s of targets) {
+      if (s && typeof s === 'object') {
+        s.activeDrawer = null;
+        delete s.wardrobeCategory;
+      }
+    }
+  }
+
   syncActiveHeroMirrorsToState(stateObj = this.state, { resetTransientDrawers = false } = {}) {
     if (!stateObj) return;
     const hero = this._getActiveHeroForMirror(stateObj);
@@ -2549,18 +2558,7 @@ class Store {
       stateObj.heroHQ.hqTheme = hq.hqTheme;
     }
     if (shouldResetDrawers) {
-      if (hero.petSanctuary && typeof hero.petSanctuary === 'object') {
-        hero.petSanctuary.activeDrawer = null;
-        delete hero.petSanctuary.wardrobeCategory;
-      }
-      if (stateObj.selectedHero?.petSanctuary && typeof stateObj.selectedHero.petSanctuary === 'object') {
-        stateObj.selectedHero.petSanctuary.activeDrawer = null;
-        delete stateObj.selectedHero.petSanctuary.wardrobeCategory;
-      }
-      if (stateObj.petSanctuary && typeof stateObj.petSanctuary === 'object') {
-        stateObj.petSanctuary.activeDrawer = null;
-        delete stateObj.petSanctuary.wardrobeCategory;
-      }
+      this._clearPetSanctuaryDrawers(hero.petSanctuary, stateObj.selectedHero?.petSanctuary, stateObj.petSanctuary);
     }
 
     // Mirror active hero's worldMapProgress onto top-level worldAdventureMap
@@ -3616,14 +3614,7 @@ class Store {
         }
       }
       if (canonicalCurrent === 'pet_sanctuary' && canonicalTarget !== 'pet_sanctuary') {
-        if (this.state.selectedHero?.petSanctuary && typeof this.state.selectedHero.petSanctuary === 'object') {
-          this.state.selectedHero.petSanctuary.activeDrawer = null;
-          delete this.state.selectedHero.petSanctuary.wardrobeCategory;
-        }
-        if (this.state.petSanctuary && typeof this.state.petSanctuary === 'object') {
-          this.state.petSanctuary.activeDrawer = null;
-          delete this.state.petSanctuary.wardrobeCategory;
-        }
+        this._clearPetSanctuaryDrawers(this.state.selectedHero?.petSanctuary, this.state.petSanctuary);
       }
       if (wasBattleView && !isBattleTarget) {
         const col = this.getBossColosseumState();
@@ -9184,14 +9175,7 @@ class Store {
     const targetHero = this.state.heroes.find((h) => h.id === heroId);
     const willChangeHero = Boolean(previousHeroId && targetHero?.id && previousHeroId !== targetHero.id);
     if (willChangeHero) {
-      if (this.state.selectedHero?.petSanctuary && typeof this.state.selectedHero.petSanctuary === 'object') {
-        this.state.selectedHero.petSanctuary.activeDrawer = null;
-        delete this.state.selectedHero.petSanctuary.wardrobeCategory;
-      }
-      if (this.state.petSanctuary && typeof this.state.petSanctuary === 'object') {
-        this.state.petSanctuary.activeDrawer = null;
-        delete this.state.petSanctuary.wardrobeCategory;
-      }
+      this._clearPetSanctuaryDrawers(this.state.selectedHero?.petSanctuary, this.state.petSanctuary);
     }
     // 1. Sync outgoing selectedHero state back into heroes array first
     this.syncSelectedHeroWithHeroes();
