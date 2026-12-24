@@ -1,17 +1,23 @@
-// Verifies that the bot PR push workflow (nightly-security-fix.yml)
-// authenticates pushes and PR mutations with a SHA-pinned, repo-scoped, least-privilege
-// GitHub App installation token, falls back safely to github.token with a warning when
-// App secrets are absent, broadens the nightly pre-merge cancel loop to all non-completed
-// pull_request runs with force-cancel, and preserves job-level branch guards and
-// pull_request_target prohibitions.
+// Verifies that the shared GitHub App token composite action
+// (.github/actions/mint-bot-app-token/action.yml) and bot PR workflow
+// (nightly-security-fix.yml) authenticate pushes and PR mutations with a
+// SHA-pinned, repo-scoped, least-privilege GitHub App installation token,
+// fall back safely to github.token with a warning, step summary, and ntfy ops
+// alert when App secrets are absent, track every head SHA produced during a
+// nightly run for multi-SHA force-cancel cleanup, and preserve job-level branch
+// guards and pull_request_target prohibitions.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readWorkflow = (name) =>
   readFileSync(path.join(root, '.github/workflows', name), 'utf8').replace(/\r\n/g, '\n');
+const readAction = (name) =>
+  readFileSync(path.join(root, '.github/actions', name, 'action.yml'), 'utf8').replace(/\r\n/g, '\n');
 
 const jobBlock = (wf, name) => {
   const jobs = wf.slice(wf.indexOf('\njobs:'));
@@ -38,48 +44,135 @@ function check(name, fn) {
   }
 }
 
-// 1. nightly-security-fix.yml: SHA-pinned App token, least-privilege scope, fallback warning, broadened force-cancel
+// 1. Shared composite action: .github/actions/mint-bot-app-token/action.yml
+{
+  const action = readAction('mint-bot-app-token');
+
+  check('mint-bot-app-token/action.yml: is a SHA-pinned, least-privilege composite action with required inputs/outputs', () => {
+    assert.match(action, /using:\s*composite/);
+    assert.match(action, SHA_PINNED_APP_TOKEN_RE);
+    assert.match(action, /id:\s*app-secrets/);
+    assert.match(action, /id:\s*app-token/);
+    assert.match(action, /if:\s*steps\.app-secrets\.outputs\.configured == 'true'/);
+    assert.match(action, /continue-on-error:\s*true/);
+    assert.match(action, /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/);
+    assert.match(action, /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/);
+    assert.match(action, /permission-contents:\s*\$\{\{\s*inputs\.permission_contents\s*\}\}/);
+    assert.match(action, /permission-pull-requests:\s*\$\{\{\s*inputs\.permission_pull_requests\s*\}\}/);
+    assert.doesNotMatch(action, /permission-workflows:/, 'shared action must never request workflows permission');
+    for (const inputName of [
+      'client_id',
+      'private_key',
+      'permission_contents',
+      'permission_pull_requests',
+      'require_token',
+      'notify_on_missing',
+      'ntfy_url',
+      'ntfy_topic',
+      'ntfy_token',
+    ]) {
+      assert.match(action, new RegExp(`\\n  ${inputName}:\\n`), `missing input: ${inputName}`);
+    }
+    assert.match(action, /\noutputs:\n(?:[\s\S]*?\n)?  token:\n/);
+    assert.match(action, /\noutputs:\n(?:[\s\S]*?\n)?  used_app_token:\n/);
+    assert.match(action, /uses:\s*\.\/\.github\/actions\/notify-ntfy/);
+    assert.match(action, /GITHUB_STEP_SUMMARY/);
+  });
+
+  check('mint-bot-app-token/action.yml: missing secrets emit warning, set used_app_token=false, and write step summary when notify_on_missing=true', () => {
+    const marker = '    - name: Record token status and write missing-token summary\n';
+    const stepStart = action.indexOf(marker);
+    assert.ok(stepStart !== -1, 'missing result step');
+    const runMarker = '      run: |\n';
+    const runStart = action.indexOf(runMarker, stepStart);
+    assert.ok(runStart !== -1, 'missing bash run block');
+    const nextStep = action.indexOf('\n    - name:', runStart);
+    const rawBlock = action.slice(runStart + runMarker.length, nextStep === -1 ? undefined : nextStep);
+    const script = rawBlock
+      .split('\n')
+      .map((line) => (line.startsWith('        ') ? line.slice(8) : line))
+      .join('\n');
+
+    const tmpDir = mkdtempSync(path.join(os.tmpdir(), 'mint-bot-app-token-'));
+    const outputFile = path.join(tmpDir, 'github_output');
+    const summaryFile = path.join(tmpDir, 'github_summary.md');
+    try {
+      const stdout = execFileSync('bash', ['-c', script], {
+        env: {
+          PATH: process.env.PATH,
+          MINTED_TOKEN: '',
+          SECRETS_CONFIGURED: 'false',
+          NOTIFY_ON_MISSING: 'true',
+          GITHUB_OUTPUT: outputFile,
+          GITHUB_STEP_SUMMARY: summaryFile,
+        },
+        encoding: 'utf8',
+      });
+      assert.match(stdout, /::warning::[^\n]*BOT_APP_CLIENT_ID/);
+      assert.match(readFileSync(outputFile, 'utf8'), /^used_app_token=false$/m);
+      const summary = readFileSync(summaryFile, 'utf8');
+      assert.match(summary, /GitHub App Token Unavailable/);
+      assert.match(summary, /BOT_APP_CLIENT_ID/);
+      assert.match(summary, /BOT_APP_PRIVATE_KEY/);
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+}
+
+// 2. nightly-security-fix.yml: shared action in remediate & merge, App token for update-branch & merge, multi-SHA force-cancel
 {
   const wf = readWorkflow('nightly-security-fix.yml');
   const remediate = jobBlock(wf, 'remediate');
   const merge = jobBlock(wf, 'merge');
 
-  check('nightly-security-fix.yml: remediate mints a SHA-pinned GitHub App token with continue-on-error fallback', () => {
-    assert.match(remediate, SHA_PINNED_APP_TOKEN_RE);
-    assert.match(remediate, /id:\s*app-secrets/);
+  check('nightly-security-fix.yml: remediate invokes shared mint-bot-app-token action with ops alerting and least-privilege scopes', () => {
     assert.match(remediate, /id:\s*app-token/);
-    assert.match(remediate, /if:\s*steps\.app-secrets\.outputs\.configured == 'true'/);
-    assert.match(remediate, /continue-on-error:\s*true/);
+    assert.match(remediate, /uses:\s*\.\/\.github\/actions\/mint-bot-app-token/);
+    assert.match(remediate, /client_id:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/);
+    assert.match(remediate, /private_key:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/);
+    assert.match(remediate, /permission_contents:\s*write/);
+    assert.match(remediate, /permission_pull_requests:\s*write/);
+    assert.match(remediate, /notify_on_missing:\s*'true'/);
+    assert.match(remediate, /ntfy_topic:\s*\$\{\{\s*secrets\.NTFY_OPS_TOPIC\s*\}\}/);
+    assert.match(remediate, /ntfy_token:\s*\$\{\{\s*secrets\.NTFY_OPS_TOKEN\s*\}\}/);
+    assert.match(remediate, /used_app_token:\s*\$\{\{\s*steps\.app-token\.outputs\.used_app_token\s*\}\}/);
+    assert.doesNotMatch(remediate, /permission-workflows:/, 'nightly-security-fix must not request workflows permission');
   });
 
-  check('nightly-security-fix.yml: App token is scoped to current repo with contents + pull-requests write only', () => {
-    const tokenStep = remediate.slice(
-      remediate.indexOf('id: app-token'),
-      remediate.indexOf('- name: Checkout main')
-    );
-    assert.match(tokenStep, /client-id:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/);
-    assert.match(tokenStep, /private-key:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/);
-    assert.match(tokenStep, /owner:\s*\$\{\{\s*github\.repository_owner\s*\}\}/);
-    assert.match(tokenStep, /repositories:\s*\$\{\{\s*github\.event\.repository\.name\s*\}\}/);
-    assert.match(tokenStep, /permission-contents:\s*write/);
-    assert.match(tokenStep, /permission-pull-requests:\s*write/);
-    assert.doesNotMatch(tokenStep, /permission-workflows:/, 'nightly-security-fix must not request workflows permission');
-  });
-
-  check('nightly-security-fix.yml: checkout and PR commit steps use minted token with github.token fallback and warning', () => {
-    const tokenPos = remediate.indexOf('actions/create-github-app-token@');
-    const checkoutPos = remediate.indexOf('actions/checkout@');
-    assert.ok(tokenPos !== -1 && checkoutPos > tokenPos, 'App token must be minted before checkout');
+  check('nightly-security-fix.yml: remediate checkout and PR commit steps use minted token with github.token fallback', () => {
+    const tokenPos = remediate.indexOf('./.github/actions/mint-bot-app-token');
+    const checkoutMainPos = remediate.indexOf('- name: Checkout main');
+    assert.ok(tokenPos !== -1 && checkoutMainPos > tokenPos, 'App token must be minted before Checkout main');
     assert.match(remediate, /token:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/);
     assert.match(remediate, /GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/);
-    assert.match(remediate, /::warning::[^\n]*github\.token/);
   });
 
-  check('nightly-security-fix.yml: merge job broadens cancel loop to all non-completed pull_request runs and uses force-cancel', () => {
+  check('nightly-security-fix.yml: merge job mints App token via shared action and uses it for update-branch and gh pr merge', () => {
+    assert.match(merge, /uses:\s*\.\/\.github\/actions\/mint-bot-app-token/);
+    assert.match(merge, /notify_on_missing:\s*'true'/);
+    assert.match(merge, /GH_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/);
+    assert.match(merge, /APP_GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/);
     assert.match(
       merge,
-      /actions\/runs\?head_sha=\$\{HEAD_SHA\}&event=pull_request&per_page=100/,
-      'merge job must query pull_request runs for HEAD_SHA'
+      /GH_TOKEN="\$APP_GH_TOKEN" gh api --method PUT "repos\/\$\{GITHUB_REPOSITORY\}\/pulls\/\$\{pr_number\}\/update-branch"/,
+      'merge job must call update-branch with APP_GH_TOKEN'
+    );
+    assert.match(
+      merge,
+      /GH_TOKEN="\$APP_GH_TOKEN" gh pr merge "\$pr_number" --squash --match-head-commit "\$HEAD_SHA"/,
+      'merge job must call gh pr merge with APP_GH_TOKEN'
+    );
+  });
+
+  check('nightly-security-fix.yml: merge job tracks all head SHAs and force-cancels all non-completed pull_request runs across them', () => {
+    assert.match(merge, /tracked_shas=\("\$HEAD_SHA"\)/, 'merge job must initialize tracked_shas with initial HEAD_SHA');
+    assert.match(merge, /tracked_shas\+=\("\$HEAD_SHA"\)/, 'merge job must append post-update-branch HEAD_SHA to tracked_shas');
+    assert.match(merge, /for sha in "\$\{tracked_shas\[@\]\}"; do/, 'merge job must iterate over all tracked_shas');
+    assert.match(
+      merge,
+      /actions\/runs\?head_sha=\$\{sha\}&event=pull_request&per_page=100/,
+      'merge job must query pull_request runs for each tracked sha'
     );
     assert.match(
       merge,
@@ -96,15 +189,10 @@ function check(name, fn) {
       /actions\/runs\/\$\{run_id\}\/force-cancel/,
       'merge job must invoke force-cancel when falling back to github.token'
     );
-    assert.match(
-      merge,
-      /gh pr merge "\$pr_number" --squash --match-head-commit "\$HEAD_SHA"/,
-      'nightly-security-fix must continue merging via PR'
-    );
   });
 }
 
-// 2. Preserved job-level branch guards and no pull_request_target
+// 3. Preserved job-level branch guards and no pull_request_target
 {
   for (const [file, jobName] of [
     ['ci.yml', 'changes'],
