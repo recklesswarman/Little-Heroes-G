@@ -512,15 +512,27 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
   }
 
   // 7. Unlock Trophy Relic in HQ (structured object matching ShopView.js expectations)
-  if (!store.state.recentlyUnlocked) store.state.recentlyUnlocked = [];
-  const alreadyInRecent = store.state.recentlyUnlocked.some((r) => r === trophyRelic || r?.id === trophyRelic);
+  let targetRecentlyUnlocked;
+  if (currentHero) {
+    if (typeof store._ensureHeroJourneyFields === 'function') {
+      store._ensureHeroJourneyFields(currentHero);
+    }
+    if (!Array.isArray(currentHero.recentlyUnlocked)) {
+      currentHero.recentlyUnlocked = [];
+    }
+    targetRecentlyUnlocked = currentHero.recentlyUnlocked;
+  } else {
+    if (!Array.isArray(store.state.recentlyUnlocked)) store.state.recentlyUnlocked = [];
+    targetRecentlyUnlocked = store.state.recentlyUnlocked;
+  }
+  const alreadyInRecent = targetRecentlyUnlocked.some((r) => r === trophyRelic || r?.id === trophyRelic);
   if (!alreadyInRecent) {
     const displayTrophy = getTrophiesForDisplay(
       { ...store.state, selectedHero: currentHero },
       store.getHeroHQProgressionStats(currentHero?.id)
     ).find((t) => t.id === trophyRelic);
     const trophyTitle = displayTrophy?.title || `${boss.name} Trophy`;
-    store.state.recentlyUnlocked.unshift({
+    targetRecentlyUnlocked.unshift({
       id: trophyRelic,
       title: trophyTitle,
       name: trophyTitle,
@@ -529,6 +541,9 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
       image: `/assets/rewards/${trophyRelic}.svg`,
       assetUrl: `/assets/rewards/${trophyRelic}.svg`
     });
+    if (targetRecentlyUnlocked.length > 100) {
+      targetRecentlyUnlocked.length = 100;
+    }
   }
   if (store.state.heroHQ && store.state.heroHQ.unlockedFurnitureIds) {
     if (!store.state.heroHQ.unlockedFurnitureIds.includes(trophyRelic)) {
@@ -574,6 +589,9 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     heroInArray.lastBrushedEvening = currentHero.lastBrushedEvening;
     heroInArray.dentalHabits = { ...currentHero.dentalHabits };
     heroInArray.flawlessZonesBest = currentHero.flawlessZonesBest;
+    if (Array.isArray(currentHero.recentlyUnlocked)) {
+      heroInArray.recentlyUnlocked = currentHero.recentlyUnlocked.slice(0, 100);
+    }
   }
 
   store.checkAndAwardHabitBounties('brush_teeth', currentHero);
@@ -595,6 +613,9 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
 
   speakCompanion(`ROAR! You cleansed ${boss.name}! Your smile is gleaming like diamond armor!`);
 
+  if (typeof store.syncSelectedHeroWithHeroes === 'function') {
+    store.syncSelectedHeroWithHeroes();
+  }
   store.syncActiveHeroMirrorsToState();
   store.completeOnboarding({ save: false });
   store.saveState();

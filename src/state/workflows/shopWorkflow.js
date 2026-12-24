@@ -501,10 +501,17 @@ export function feedPetConsumableSnack(store, snackId) {
   stats.joy = Math.min(100, (stats.joy || 50) + 20);
   stats.energy = Math.min(100, (stats.energy || 50) + 15);
 
-  if (store.state.petSanctuary) {
-    store.state.petSanctuary.hunger = Math.min(100, (store.state.petSanctuary.hunger || 50) + 35);
-    store.state.petSanctuary.joy = Math.min(100, (store.state.petSanctuary.joy || 50) + 20);
-    store.state.petSanctuary.energy = Math.min(100, (store.state.petSanctuary.energy || 50) + 15);
+  const sanct = store.getPetSanctuaryState();
+  if (sanct) {
+    if (!sanct.petNeedsMap) sanct.petNeedsMap = {};
+    if (!sanct.petNeedsMap[pId]) {
+      sanct.petNeedsMap[pId] = { hunger: 70, hygiene: 80, joy: 80, energy: 80 };
+    }
+    const needs = sanct.petNeedsMap[pId];
+    needs.hunger = Math.min(100, (needs.hunger ?? 50) + 35);
+    needs.joy = Math.min(100, (needs.joy ?? 50) + 20);
+    needs.energy = Math.min(100, (needs.energy ?? 50) + 15);
+    store.touchPetNeeds(sanct, pId);
   }
 
   store.addPetXP(pId, 15);
