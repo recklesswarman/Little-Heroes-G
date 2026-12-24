@@ -612,6 +612,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         renderApp();
         if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
           scheduleCloudBootstrap();
+          scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
         }
       });
       createFinalizeFocus(beforeRenderFocus)(landingLoadingTitle);
@@ -1604,6 +1605,49 @@ function waitForEntryStylesheet(link, timeoutMs = 2500) {
   });
 }
 
+const DEFERRED_GOOGLE_FONT_SPECS = [
+  { metaName: 'lh-google-fonts-text', linkId: 'lh-google-fonts-text-css' },
+  { metaName: 'lh-google-fonts-icons', linkId: 'lh-google-fonts-icons-css' }
+];
+let deferredGoogleFontsInjected = false;
+let deferredGoogleFontsScheduled = false;
+
+/** Injects Google Fonts stylesheets once from deferred <meta> tags after initial mount and load. */
+function loadDeferredGoogleFonts() {
+  if (typeof document === 'undefined' || !document.head) return false;
+  if (deferredGoogleFontsInjected) return true;
+  let injectedAny = false;
+  for (const { metaName, linkId } of DEFERRED_GOOGLE_FONT_SPECS) {
+    if (document.getElementById(linkId)) {
+      injectedAny = true;
+      continue;
+    }
+    const meta = document.querySelector?.(`meta[name="${metaName}"]`);
+    const href = meta?.getAttribute?.('content')?.trim();
+    if (!href || href.startsWith('%')) continue;
+    try {
+      const link = document.createElement('link');
+      link.id = linkId;
+      link.rel = 'stylesheet';
+      link.href = href;
+      document.head.appendChild(link);
+      injectedAny = true;
+    } catch (err) {
+      console.warn('[fonts] could not inject deferred Google Fonts:', err?.message || err);
+    }
+  }
+  if (injectedAny) {
+    deferredGoogleFontsInjected = true;
+  }
+  return injectedAny;
+}
+
+function scheduleDeferredGoogleFonts() {
+  if (deferredGoogleFontsScheduled) return;
+  deferredGoogleFontsScheduled = true;
+  scheduleOnLoadOrIdle(() => loadDeferredGoogleFonts());
+}
+
 function onInitialRenderComplete() {
   initialRenderCompleted = true;
   scheduleAfterFirstPaint(() => {
@@ -1616,6 +1660,11 @@ function onInitialRenderComplete() {
 
     // Defer non-critical background services until after first paint and window.load/idle
     scheduleOnLoadOrIdle(() => initDeferredBackgroundServices());
+
+    // Defer Google Fonts until after mount/load (and after LandingAuthModal settles on unauthenticated loads)
+    if (!deferCloudBootstrapForLandingAuth || loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+      scheduleDeferredGoogleFonts();
+    }
   });
 }
 
@@ -1649,6 +1698,7 @@ if (pendingEntryCss) {
         renderApp();
         if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
           scheduleCloudBootstrap();
+          scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
         }
       }
     });
