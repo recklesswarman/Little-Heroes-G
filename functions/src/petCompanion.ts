@@ -303,8 +303,8 @@ export async function handleChatWithPet(
       typeof clientMinute === "number" && Number.isInteger(clientMinute) && clientMinute >= 0 && clientMinute <= 59;
     const hasValidOffset = typeof timezoneOffsetMinutes === "number" && Number.isFinite(timezoneOffsetMinutes);
     const fallbackDate = hasValidOffset ? new Date(Date.now() - timezoneOffsetMinutes * 60000) : new Date();
-    const currentHour = hasClientHour
-      ? clientHour
+    const currentHour =
+      hasClientHour && clientHour !== undefined ? clientHour
       : (hasValidOffset ? fallbackDate.getUTCHours() : fallbackDate.getHours());
     const currentMinute = hasClientMinute
       ? clientMinute
