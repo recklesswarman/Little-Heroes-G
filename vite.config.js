@@ -737,6 +737,9 @@ export default defineConfig({
                 if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
+                if (/[\\/]shared[\\/](?:petPersonas\.js|heroContextPayload\.js)$/.test(id)) {
+                  return false;
+                }
                 return /[\\/](?:src|shared)[\\/]/.test(id) || /modulepreload-polyfill|preload-helper/.test(id);
               }
             },

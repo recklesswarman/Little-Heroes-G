@@ -35,13 +35,23 @@ import {
   attachLiveRexShellListener
 } from './components/modalRegistry.js';
 import { isOnboardingWizardAllowedView } from './components/onboardingWizardViews.js';
+import {
+  renderWelcomeAuthShell,
+  attachWelcomeAuthShellListeners,
+  getEffectiveOnboardingStep,
+  handleWelcomeAuthEscape
+} from './components/welcomeAuthShell.js';
 import { stopRex } from './services/voiceFacade.js';
 import { isOAuthRedirectPending, clearOAuthRedirectPending } from './utils/oauthRedirectPending.js';
 import { ensureModelViewerIfUsed } from './utils/modelViewerLoader.js';
 import { ensureAndikaIfUsed, ensureAtkinsonHyperlegible } from './utils/readingFontLoader.js';
 
 // Views
-import { renderDashboardView, attachDashboardListeners } from './views/DashboardView.js';
+import {
+  renderDashboardView,
+  attachDashboardListeners,
+  ensureDashboardPetGearCatalog
+} from './views/DashboardView.js';
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession, hasViewLifecycle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
@@ -578,12 +588,43 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         ? 'auth'
         : (state.householdSetupStep || 'auth'));
     syncOnboardingRouteLazy(onboardingStep, { replace: isHandlingPopState });
+    if (onboardingStep === 'auth') {
+      noteModalNotNeeded('landing_auth');
+      app.innerHTML = renderAppShell({
+        mode: 'standalone',
+        content: renderWelcomeAuthShell(),
+        pageTitle: 'Little Hero Adventures',
+        srOnlyHeading: 'auto',
+        showSkipLink: false
+      });
+      attachAppShellListeners(app);
+      attachWelcomeAuthShellListeners();
+      createFinalizeFocus(beforeRenderFocus)('Little Hero Adventures');
+      scheduleCloudBootstrap();
+      // The welcome screen never loads landing_auth, so ask for the deferred fonts here.
+      scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
+      return;
+    }
     const landingAuth = loadedModal('landing_auth');
     if (!landingAuth) {
-      // The sign-in screen is its own file. If it can't be fetched (offline on a device
-      // that never loaded it), say so instead of spinning forever.
+      requestModal('landing_auth', () => {
+        renderApp();
+        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+          scheduleCloudBootstrap();
+          scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
+        }
+      });
       const landingFailed = modalLoadFailed('landing_auth');
-      const landingLoadingTitle = landingFailed ? "Can't open sign-in right now" : 'Little Hero Adventures';
+      const landingFallback = getActiveModalFallback(['landing_auth']);
+      const hasMountedAuthShell = Boolean(document.getElementById('landing-auth-modal-root'));
+      // When transitioning from the wave-1 welcome auth shell into a post-login step,
+      // keep the current screen visible unless loading exceeds 250ms or fails.
+      if (!landingFailed && !landingFallback && hasMountedAuthShell) {
+        return;
+      }
+      // Post-login onboarding screens live in their own lazy chunk. If it can't be fetched
+      // (offline on a device that never loaded it), say so instead of spinning forever.
+      const landingLoadingTitle = landingFailed ? "Can't open setup right now" : 'Little Hero Adventures';
       app.innerHTML = renderAppShell({
         mode: 'standalone',
         rootClass: 'min-h-screen bg-slate-950 flex flex-col select-none animate-fade-in font-body',
@@ -593,22 +634,22 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
         srOnlyHeading: false,
         content: `
           <div class="text-5xl mb-3 ${landingFailed ? '' : 'animate-bounce'}" role="img" aria-label="Rex">🦖</div>
-          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open sign-in right now" : 'Opening Little Hero Adventures...'}</h1>
+          <h1 class="font-headline text-xl font-black text-white tracking-tight">${landingFailed ? "Can't open setup right now" : 'Opening Little Hero Adventures...'}</h1>
           ${landingFailed ? `
-            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Sign-in opens by itself when the connection is back.</p>
-            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm">Try again</button>
+            <p class="text-sm text-slate-300 mt-2 max-w-xs">Check the internet connection. Setup opens by itself when the connection is back.</p>
+            <button id="landing-retry-btn" type="button" class="mt-4 min-h-[44px] px-5 py-2 rounded-xl bg-primary text-on-primary font-headline font-black text-sm cursor-pointer">Try again</button>
           ` : ''}
         `
       });
       attachAppShellListeners(app);
       document.getElementById('landing-retry-btn')?.addEventListener('click', () => {
-        window.location.reload();
-      });
-      requestModal('landing_auth', () => {
-        renderApp();
-        if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
-          scheduleCloudBootstrap();
-        }
+        retryModal('landing_auth', () => {
+          renderApp();
+          if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+            scheduleCloudBootstrap();
+            scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
+          }
+        });
       });
       createFinalizeFocus(beforeRenderFocus)(landingLoadingTitle);
       return;
@@ -786,6 +827,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   // Determine whether #main-content needs a DOM update before capturing focus/drafts.
   // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
   // re-renders when the view's markup would differ, so nothing on screen goes stale.
+  let nextMainHtml = null;
   let shouldUpdateMain = isMainViewMount || changedSlices == null;
   let viewIgnoresChange = false;
   if (!shouldUpdateMain) {
@@ -797,7 +839,8 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     if (subscribed) {
       shouldUpdateMain = true;
     } else {
-      shouldUpdateMain = viewSpec.renderFn() !== lastMainHtml;
+      nextMainHtml = viewSpec.renderFn();
+      shouldUpdateMain = nextMainHtml !== lastMainHtml;
       viewIgnoresChange = usesLifecycle && shouldUpdateMain;
     }
   }
@@ -908,7 +951,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     const feedbackNoticeHtml = renderLazyModal('feedback_notice', Boolean(state.feedbackNotice), 'renderFeedbackNoticeModal');
     const feedbackNoticeIsModal = !isParentView && typeof feedbackNoticeHtml === 'string' && feedbackNoticeHtml.trim() !== '';
     const parentLockHtml = loadedModal('parent_lock')?.renderParentLockModal() || '';
-    const householdLinkHtml = loadedModal('household_link')?.renderHouseholdLinkModal() || '';
+    const householdLinkHtml = isParentView ? '' : (loadedModal('household_link')?.renderHouseholdLinkModal() || '');
     const petSelectionHtml = renderLazyModal('pet_selection', Boolean(state.petSelectionModal?.isOpen), 'renderPetSelectionModal');
     const canShowOnboardingWizard = !isDirectPreview && isOnboardingWizardAllowedView(resolvedView);
     const needsOnboardingWizard = canShowOnboardingWizard && Boolean(state.selectedHero) && state.selectedHero.hasCompletedOnboarding !== true;
@@ -974,7 +1017,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       loadedModal('reward')?.attachRewardModalListeners();
       if (!isParentView) loadedModal('feedback_notice')?.attachFeedbackNoticeModalListeners();
       loadedModal('parent_lock')?.attachParentLockListeners();
-      loadedModal('household_link')?.attachHouseholdLinkModalListeners();
+      if (!isParentView) loadedModal('household_link')?.attachHouseholdLinkModalListeners();
       loadedModal('pet_selection')?.attachPetSelectionModalListeners();
       if (canShowOnboardingWizard) loadedModal('onboarding_wizard')?.attachOnboardingWizardModalListeners();
       loadedModal('pet_locker')?.attachPetLockerModalListeners();
@@ -1016,11 +1059,18 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     if (mountedViewMod && typeof mountedViewMod.update === 'function') {
       mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
       // Patched in place (charts): remember the markup this state renders to.
-      if (!didReplaceMainHtml) lastMainHtml = viewSpec.renderFn();
+      if (!didReplaceMainHtml) lastMainHtml = nextMainHtml ?? viewSpec.renderFn();
     } else {
-      setMainContent(viewSpec.renderFn());
-      viewSpec.attachFn();
+      const renderedMainHtml = nextMainHtml ?? viewSpec.renderFn();
+      if (renderedMainHtml !== lastMainHtml) {
+        setMainContent(renderedMainHtml);
+        viewSpec.attachFn();
+      }
     }
+  }
+
+  if (resolvedCanonicalView === 'dashboard' && state.isAuthReady) {
+    ensureDashboardPetGearCatalog(state);
   }
 
   if (didReplaceMainHtml || didUpdateModals) {
@@ -1296,7 +1346,7 @@ registerModalDismissHandler('preview-signup', () => {
 });
 registerModalDismissHandler('landing-auth', () => {
   const mod = loadedModal('landing_auth');
-  return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : false;
+  return mod?.handleLandingAuthEscape ? mod.handleLandingAuthEscape() : handleWelcomeAuthEscape();
 });
 registerModalDismissHandler('reward', () => {
   const mod = loadedModal('reward');
@@ -1426,6 +1476,22 @@ function initDeferredBackgroundServices() {
     .then(({ registerServiceWorker }) => registerServiceWorker())
     .catch((err) => ignoreExpectedError('pwa_sw_register_lazy_load_failed', err));
 }
+window.addEventListener('open-household-modal', (ev) => {
+  if (!store.isParentUnlocked()) return;
+  ev.stopImmediatePropagation?.();
+  if (store.getState().activeView !== 'admin') {
+    store.navigate('admin');
+  }
+  import('./views/ParentPortalView.js')
+    .then(({ focusHouseholdDevicesHub }) => {
+      if (typeof focusHouseholdDevicesHub === 'function') {
+        focusHouseholdDevicesHub();
+      }
+    })
+    .catch((err) => {
+      reportError(err, { service: 'main', op: 'focusHouseholdDevicesHub' });
+    });
+});
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
 subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'header'])));
@@ -1591,6 +1657,49 @@ function waitForEntryStylesheet(link, timeoutMs = 2500) {
   });
 }
 
+const DEFERRED_GOOGLE_FONT_SPECS = [
+  { metaName: 'lh-google-fonts-text', linkId: 'lh-google-fonts-text-css' },
+  { metaName: 'lh-google-fonts-icons', linkId: 'lh-google-fonts-icons-css' }
+];
+let deferredGoogleFontsInjected = false;
+let deferredGoogleFontsScheduled = false;
+
+/** Injects Google Fonts stylesheets once from deferred <meta> tags after initial mount and load. */
+function loadDeferredGoogleFonts() {
+  if (typeof document === 'undefined' || !document.head) return false;
+  if (deferredGoogleFontsInjected) return true;
+  let injectedAny = false;
+  for (const { metaName, linkId } of DEFERRED_GOOGLE_FONT_SPECS) {
+    if (document.getElementById(linkId)) {
+      injectedAny = true;
+      continue;
+    }
+    const meta = document.querySelector?.(`meta[name="${metaName}"]`);
+    const href = meta?.getAttribute?.('content')?.trim();
+    if (!href || href.startsWith('%')) continue;
+    try {
+      const link = document.createElement('link');
+      link.id = linkId;
+      link.rel = 'stylesheet';
+      link.href = href;
+      document.head.appendChild(link);
+      injectedAny = true;
+    } catch (err) {
+      console.warn('[fonts] could not inject deferred Google Fonts:', err?.message || err);
+    }
+  }
+  if (injectedAny) {
+    deferredGoogleFontsInjected = true;
+  }
+  return injectedAny;
+}
+
+function scheduleDeferredGoogleFonts() {
+  if (deferredGoogleFontsScheduled) return;
+  deferredGoogleFontsScheduled = true;
+  scheduleOnLoadOrIdle(() => loadDeferredGoogleFonts());
+}
+
 function onInitialRenderComplete() {
   initialRenderCompleted = true;
   scheduleAfterFirstPaint(() => {
@@ -1603,6 +1712,11 @@ function onInitialRenderComplete() {
 
     // Defer non-critical background services until after first paint and window.load/idle
     scheduleOnLoadOrIdle(() => initDeferredBackgroundServices());
+
+    // Defer Google Fonts until after mount/load (and after LandingAuthModal settles on unauthenticated loads)
+    if (!deferCloudBootstrapForLandingAuth || loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
+      scheduleDeferredGoogleFonts();
+    }
   });
 }
 
@@ -1617,12 +1731,17 @@ function scheduleCloudBootstrap() {
 }
 
 const startupState = store.getState();
+const startupOnboardingStep = getEffectiveOnboardingStep(startupState);
 const deferCloudBootstrapForLandingAuth = !isOAuthRedirectPending() &&
   (!startupState.isAuthenticated || !startupState.isHouseholdConfigured) &&
   !isExistingActiveHousehold(startupState) &&
   !FRIDGE_VIEW_NAMES.includes(startupState.activeView) &&
   !isPreviewableView(startupState.activeView) &&
   !DANCE_PARTY_VIEW_NAMES.includes(startupState.activeView);
+const needsPostLoginOnboardingAtBoot = (
+  deferCloudBootstrapForLandingAuth ||
+  (startupState.isHouseholdConfigured && startupState.pendingHouseholdHandoff === true)
+) && startupOnboardingStep !== 'auth';
 
 ensureRouteAnnouncer();
 lastRenderedView = startupState.activeView;
@@ -1630,12 +1749,13 @@ cancelScheduledRender();
 const pendingEntryCss = getPendingEntryStylesheet();
 if (pendingEntryCss) {
   entryStylesReady = false;
-  if (deferCloudBootstrapForLandingAuth) {
+  if (needsPostLoginOnboardingAtBoot) {
     requestModal('landing_auth', () => {
       if (entryStylesReady) {
         renderApp();
         if (loadedModal('landing_auth') || modalLoadFailed('landing_auth')) {
           scheduleCloudBootstrap();
+          scheduleAfterFirstPaint(scheduleDeferredGoogleFonts);
         }
       }
     });

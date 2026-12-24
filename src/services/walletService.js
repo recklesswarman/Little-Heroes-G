@@ -342,6 +342,14 @@ export function getMembers() {
   return Array.from(_membersByUid.values());
 }
 
+export function removeMemberLocal(uid) {
+  const key = String(uid || '').trim();
+  if (!key || !_membersByUid.has(key)) return false;
+  _membersByUid.delete(key);
+  _notify();
+  return true;
+}
+
 export function getInventoryForHero(heroId) {
   if (!heroId) return [];
   const prefix = `${heroId}__`;
@@ -983,6 +991,7 @@ export const walletService = {
   applyOptimisticApproval,
   clearOptimisticApproval,
   getMembers,
+  removeMemberLocal,
   getInventoryForHero,
   heroOwnsItem,
   hasPendingLock,
