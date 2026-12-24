@@ -24,6 +24,29 @@ import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
+const FOAM_POOL_CAPACITY = 100;
+const GLOW_SPRITE_SIZE = 64;
+const GLOW_SPRITE_CORE_RADIUS = 14;
+const GLOW_SPRITE_SCALE = (GLOW_SPRITE_SIZE * 0.5) / GLOW_SPRITE_CORE_RADIUS;
+const VICTORY_AURA_BUCKETS = 12;
+
+function createEmptyFoamParticle() {
+  return {
+    x: 0,
+    y: 0,
+    z: 0,
+    vx: 0,
+    vy: 0,
+    vz: 0,
+    radius: 0,
+    alpha: 0,
+    isLaser: false,
+    color: '#ffffff',
+    glowColor: '#bae6fd',
+    life: 0
+  };
+}
+
 class HanaBattle3DService {
   constructor() {
     this.canvas = null;
@@ -94,6 +117,11 @@ class HanaBattle3DService {
 
     // 3D Particles & Geometry Entities
     this.foamParticles = [];
+    this._foamFreePool = Array.from({ length: FOAM_POOL_CAPACITY }, createEmptyFoamParticle);
+    this._foamEvictCursor = 0;
+    this._renderCache = null;
+    this._glowSpriteCache = new Map();
+    this._dropShadowSprite = null;
     this.candyShards = [];
     this.caramelBombs = [];
     this.sparkles = [];
@@ -207,8 +235,9 @@ class HanaBattle3DService {
     this.deflectTimer = 0;
     this.caramelBombs = [];
     this.candyShards = [];
-    this.foamParticles = [];
+    this._releaseAllFoamParticles();
     this.sparkles = [];
+    this.invalidateRenderCache();
     this.shockwaves = [];
     this.counterAttackProjectiles = [];
     this.hazardImpactParticles = [];
@@ -256,6 +285,350 @@ class HanaBattle3DService {
       p.intact = true;
       p.cracks = 0;
     });
+  }
+
+  invalidateRenderCache() {
+    this._renderCache = null;
+  }
+
+  _clearOffscreenSprites() {
+    if (this._glowSpriteCache) {
+      for (const sprite of this._glowSpriteCache.values()) {
+        if (sprite) {
+          sprite.width = 0;
+          sprite.height = 0;
+        }
+      }
+      this._glowSpriteCache.clear();
+    }
+    if (this._dropShadowSprite) {
+      this._dropShadowSprite.width = 0;
+      this._dropShadowSprite.height = 0;
+      this._dropShadowSprite = null;
+    }
+  }
+
+  _releaseAllFoamParticles() {
+    if (!Array.isArray(this._foamFreePool)) {
+      this._foamFreePool = [];
+    }
+    if (Array.isArray(this.foamParticles)) {
+      while (this.foamParticles.length > 0) {
+        const p = this.foamParticles.pop();
+        if (p && this._foamFreePool.length < FOAM_POOL_CAPACITY) {
+          this._foamFreePool.push(p);
+        }
+      }
+    } else {
+      this.foamParticles = [];
+    }
+    while (this._foamFreePool.length < FOAM_POOL_CAPACITY) {
+      this._foamFreePool.push(createEmptyFoamParticle());
+    }
+    this._foamEvictCursor = 0;
+  }
+
+  _spawnFoamParticle(x, y, z, vx, vy, vz, radius, alpha, isLaser, color, glowColor, life) {
+    if (!Array.isArray(this.foamParticles)) {
+      this.foamParticles = [];
+    }
+    if (!Array.isArray(this._foamFreePool)) {
+      this._foamFreePool = [];
+    }
+    let p;
+    if (this.foamParticles.length < FOAM_POOL_CAPACITY) {
+      p = this._foamFreePool.length > 0 ? this._foamFreePool.pop() : createEmptyFoamParticle();
+      this.foamParticles.push(p);
+    } else {
+      const idx = this._foamEvictCursor % this.foamParticles.length;
+      this._foamEvictCursor = (idx + 1) % this.foamParticles.length;
+      p = this.foamParticles[idx];
+    }
+    p.x = x;
+    p.y = y;
+    p.z = z;
+    p.vx = vx;
+    p.vy = vy;
+    p.vz = vz;
+    p.radius = radius;
+    p.alpha = alpha;
+    p.isLaser = isLaser;
+    p.color = color;
+    p.glowColor = glowColor;
+    p.life = life;
+    return p;
+  }
+
+  _getGlowSprite(color, glowColor, withWhiteCore = true) {
+    const key = `${color}|${glowColor}|${withWhiteCore ? '1' : '0'}`;
+    if (this._glowSpriteCache && this._glowSpriteCache.has(key)) {
+      return this._glowSpriteCache.get(key);
+    }
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return null;
+    }
+    try {
+      const offscreen = document.createElement('canvas');
+      if (!offscreen || typeof offscreen.getContext !== 'function') return null;
+      offscreen.width = GLOW_SPRITE_SIZE;
+      offscreen.height = GLOW_SPRITE_SIZE;
+      const sctx = offscreen.getContext('2d');
+      if (!sctx || typeof sctx.createRadialGradient !== 'function') return null;
+
+      const half = GLOW_SPRITE_SIZE * 0.5;
+      const glowGrad = sctx.createRadialGradient(half, half, GLOW_SPRITE_CORE_RADIUS * 0.35, half, half, half);
+      glowGrad.addColorStop(0, glowColor);
+      glowGrad.addColorStop(0.45, glowColor);
+      glowGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      sctx.globalAlpha = 0.72;
+      sctx.fillStyle = glowGrad;
+      sctx.beginPath();
+      sctx.arc(half, half, half, 0, Math.PI * 2);
+      sctx.fill();
+
+      sctx.globalAlpha = 1;
+      sctx.fillStyle = color;
+      sctx.beginPath();
+      sctx.arc(half, half, GLOW_SPRITE_CORE_RADIUS, 0, Math.PI * 2);
+      sctx.fill();
+
+      if (withWhiteCore) {
+        sctx.fillStyle = '#ffffff';
+        sctx.beginPath();
+        sctx.arc(half, half, GLOW_SPRITE_CORE_RADIUS * 0.45, 0, Math.PI * 2);
+        sctx.fill();
+      }
+
+      if (this._glowSpriteCache) {
+        if (this._glowSpriteCache.size >= 24) {
+          const oldestKey = this._glowSpriteCache.keys().next().value;
+          const oldestSprite = this._glowSpriteCache.get(oldestKey);
+          if (oldestSprite) {
+            oldestSprite.width = 0;
+            oldestSprite.height = 0;
+          }
+          this._glowSpriteCache.delete(oldestKey);
+        }
+        this._glowSpriteCache.set(key, offscreen);
+      }
+      return offscreen;
+    } catch (e) {
+      ignoreExpectedError('offscreen glow sprite unavailable in headless environment', e);
+      return null;
+    }
+  }
+
+  _getDropShadowSprite() {
+    if (this._dropShadowSprite) return this._dropShadowSprite;
+    if (typeof document === 'undefined' || typeof document.createElement !== 'function') {
+      return null;
+    }
+    try {
+      const offscreen = document.createElement('canvas');
+      if (!offscreen || typeof offscreen.getContext !== 'function') return null;
+      offscreen.width = GLOW_SPRITE_SIZE;
+      offscreen.height = GLOW_SPRITE_SIZE;
+      const sctx = offscreen.getContext('2d');
+      if (!sctx || typeof sctx.createRadialGradient !== 'function') return null;
+
+      const half = GLOW_SPRITE_SIZE * 0.5;
+      const grad = sctx.createRadialGradient(half, half, half * 0.25, half, half, half);
+      grad.addColorStop(0, 'rgba(0, 0, 0, 0.48)');
+      grad.addColorStop(0.65, 'rgba(0, 0, 0, 0.24)');
+      grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      sctx.fillStyle = grad;
+      sctx.beginPath();
+      sctx.arc(half, half, half, 0, Math.PI * 2);
+      sctx.fill();
+
+      this._dropShadowSprite = offscreen;
+      return offscreen;
+    } catch (e) {
+      ignoreExpectedError('offscreen drop shadow sprite unavailable in headless environment', e);
+      return null;
+    }
+  }
+
+  _ensureRenderCache(ctx, w, h) {
+    if (!ctx) return null;
+    const isVictory = Boolean(this.isVictory);
+    const bossColor = this.bossData?.color || '';
+    const weaponDefBoost = Math.min(1.45, Math.max(1.0, this.weaponMultiplier || 1.0));
+    const existing = this._renderCache;
+    if (
+      existing &&
+      existing.ctx === ctx &&
+      existing.w === w &&
+      existing.h === h &&
+      existing.isVictory === isVictory &&
+      existing.bossColor === bossColor &&
+      existing.weaponDefBoost === weaponDefBoost
+    ) {
+      return existing;
+    }
+
+    const canLinear = typeof ctx.createLinearGradient === 'function';
+    const canRadial = typeof ctx.createRadialGradient === 'function';
+
+    // 1. Skybox gradient
+    let skyGrad = isVictory ? '#047857' : '#0f172a';
+    if (canLinear) {
+      skyGrad = ctx.createLinearGradient(0, 0, 0, h);
+      if (isVictory) {
+        skyGrad.addColorStop(0, '#064e3b');
+        skyGrad.addColorStop(0.5, '#047857');
+        skyGrad.addColorStop(1, '#065f46');
+      } else {
+        skyGrad.addColorStop(0, '#0f172a');
+        skyGrad.addColorStop(0.4, '#1e1b4b');
+        skyGrad.addColorStop(0.8, '#0f2b48');
+        skyGrad.addColorStop(1, '#081a2e');
+      }
+    }
+
+    // 2. Floating tooth platform gradients
+    const pw = Math.min(220, w * 0.52);
+    const ph = pw * 0.44;
+    let platformBaseGrad = '#93c5fd';
+    if (canLinear) {
+      platformBaseGrad = ctx.createLinearGradient(0, 0, 0, ph * 0.7);
+      platformBaseGrad.addColorStop(0, '#e0f2fe');
+      platformBaseGrad.addColorStop(0.6, '#93c5fd');
+      platformBaseGrad.addColorStop(1, '#3b82f6');
+    }
+    let platformTopGrad = '#f0f9ff';
+    if (canRadial) {
+      platformTopGrad = ctx.createRadialGradient(0, -ph * 0.1, 10, 0, 0, pw * 0.5);
+      platformTopGrad.addColorStop(0, '#ffffff');
+      platformTopGrad.addColorStop(0.7, '#f0f9ff');
+      platformTopGrad.addColorStop(1, '#bae6fd');
+    }
+
+    // 3. Boss aura gradient (battle mode) & pre-built unit-radius victory rainbow aura gradients
+    const baseRadius = Math.min(68, w * 0.15);
+    let bossAuraGrad = bossColor ? `${bossColor}66` : 'rgba(245, 158, 11, 0.4)';
+    let victoryAuraGrads = null;
+    if (isVictory) {
+      victoryAuraGrads = [];
+      for (let b = 0; b < VICTORY_AURA_BUCKETS; b++) {
+        const hue = Math.floor((b * 360) / VICTORY_AURA_BUCKETS);
+        if (canRadial) {
+          const g = ctx.createRadialGradient(0, 0, 0.06, 0, 0, 1);
+          g.addColorStop(0, `hsla(${hue}, 90%, 65%, 0.85)`);
+          g.addColorStop(0.35, `hsla(${(hue + 60) % 360}, 90%, 60%, 0.6)`);
+          g.addColorStop(0.7, `hsla(${(hue + 120) % 360}, 85%, 55%, 0.3)`);
+          g.addColorStop(1, 'transparent');
+          victoryAuraGrads.push(g);
+        } else {
+          victoryAuraGrads.push(`hsla(${hue}, 90%, 65%, 0.5)`);
+        }
+      }
+    } else if (canRadial) {
+      bossAuraGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, baseRadius * 1.6);
+      bossAuraGrad.addColorStop(0, bossColor ? `${bossColor}66` : 'rgba(245, 158, 11, 0.4)');
+      bossAuraGrad.addColorStop(1, 'transparent');
+    }
+
+    // 4. Clean tooth unit-radius aura gradient
+    let cleanToothAuraGrad = 'rgba(56, 189, 248, 0.35)';
+    if (canRadial) {
+      cleanToothAuraGrad = ctx.createRadialGradient(0, 0, 0.08, 0, 0, 1);
+      cleanToothAuraGrad.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
+      cleanToothAuraGrad.addColorStop(0.5, 'rgba(52, 211, 153, 0.25)');
+      cleanToothAuraGrad.addColorStop(1, 'transparent');
+    }
+
+    // 5. Warrior tooth body & shield gradients (regular + captain)
+    const buildToothSet = (tw) => {
+      const th = tw * 1.25;
+      const hw = tw * 0.5;
+      const hh = th * 0.5;
+      let pearly = '#f0f9ff';
+      let stainHeavy = '#fde68a';
+      let stainLight = '#fef9c3';
+      if (canLinear) {
+        pearly = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        pearly.addColorStop(0, '#ffffff');
+        pearly.addColorStop(0.5, '#f0f9ff');
+        pearly.addColorStop(1, '#bae6fd');
+
+        stainHeavy = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        stainHeavy.addColorStop(0, '#fef3c7');
+        stainHeavy.addColorStop(0.6, '#fde68a');
+        stainHeavy.addColorStop(1, '#d97706');
+
+        stainLight = ctx.createLinearGradient(-hw, -hh, hw, hh);
+        stainLight.addColorStop(0, '#ffffff');
+        stainLight.addColorStop(0.7, '#fef9c3');
+        stainLight.addColorStop(1, '#fde047');
+      }
+
+      const raisedR = tw * 0.95 * weaponDefBoost;
+      const loweredR = tw * 0.55 * weaponDefBoost;
+      let shieldRaised = 'rgba(52, 211, 153, 0.45)';
+      let shieldLowered = 'rgba(56, 189, 248, 0.25)';
+      if (canRadial) {
+        shieldRaised = ctx.createRadialGradient(-raisedR * 0.2, -raisedR * 0.2, 2, 0, 0, raisedR);
+        shieldRaised.addColorStop(0, 'rgba(255, 255, 255, 0.7)');
+        shieldRaised.addColorStop(0.4, 'rgba(52, 211, 153, 0.45)');
+        shieldRaised.addColorStop(0.85, 'rgba(34, 211, 238, 0.35)');
+        shieldRaised.addColorStop(1, 'rgba(16, 185, 129, 0.15)');
+
+        shieldLowered = ctx.createRadialGradient(-loweredR * 0.2, -loweredR * 0.2, 2, 0, 0, loweredR);
+        shieldLowered.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
+        shieldLowered.addColorStop(0.6, 'rgba(56, 189, 248, 0.25)');
+        shieldLowered.addColorStop(1, 'rgba(59, 130, 246, 0.1)');
+      }
+
+      return { pearly, stainHeavy, stainLight, shieldRaised, shieldLowered };
+    };
+
+    const baseSize = Math.min(34, w * 0.075);
+    const toothGradients = {
+      regular: buildToothSet(baseSize),
+      captain: buildToothSet(baseSize * 1.25)
+    };
+
+    // 6. Procedural hazard unit-radius gradients (fire & acid)
+    let hazardFireGrad = '#f97316';
+    let hazardAcidGrad = '#84cc16';
+    let mintyShieldGrad = 'rgba(56, 189, 248, 0.28)';
+    if (canRadial) {
+      hazardFireGrad = ctx.createRadialGradient(-0.2, -0.2, 0.08, 0, 0, 1);
+      hazardFireGrad.addColorStop(0, '#fef08a');
+      hazardFireGrad.addColorStop(0.5, '#f97316');
+      hazardFireGrad.addColorStop(1, '#dc2626');
+
+      hazardAcidGrad = ctx.createRadialGradient(-0.2, -0.2, 0.08, 0, 0, 1);
+      hazardAcidGrad.addColorStop(0, '#ecfccb');
+      hazardAcidGrad.addColorStop(0.55, '#84cc16');
+      hazardAcidGrad.addColorStop(1, '#4d7c0f');
+
+      mintyShieldGrad = ctx.createRadialGradient(0, 0, 0.25, 0, 0, 1);
+      mintyShieldGrad.addColorStop(0, 'rgba(224, 242, 254, 0.12)');
+      mintyShieldGrad.addColorStop(0.7, 'rgba(56, 189, 248, 0.28)');
+      mintyShieldGrad.addColorStop(1, 'rgba(186, 230, 253, 0.55)');
+    }
+
+    this._renderCache = {
+      ctx,
+      w,
+      h,
+      isVictory,
+      bossColor,
+      weaponDefBoost,
+      skyGrad,
+      platformBaseGrad,
+      platformTopGrad,
+      bossAuraGrad,
+      victoryAuraGrads,
+      cleanToothAuraGrad,
+      toothGradients,
+      hazardFireGrad,
+      hazardAcidGrad,
+      mintyShieldGrad
+    };
+    return this._renderCache;
   }
 
   setFinaleMode(active = true) {
@@ -387,6 +760,7 @@ class HanaBattle3DService {
 
     this.canvas.width = this.width * this.dpr;
     this.canvas.height = this.height * this.dpr;
+    this.invalidateRenderCache();
 
     if (this.ctx) {
       if (typeof this.ctx.setTransform === 'function') {
@@ -472,6 +846,7 @@ class HanaBattle3DService {
     if (!combatWeapon) {
       this.equippedWeapon = null;
       this.weaponMultiplier = 1.0;
+      this.invalidateRenderCache();
       return;
     }
     this.equippedWeapon = combatWeapon.weapon || combatWeapon;
@@ -479,6 +854,7 @@ class HanaBattle3DService {
     if (combatWeapon.hasWeapon || this.equippedWeapon) {
       this.hasLaserEquipped = true;
     }
+    this.invalidateRenderCache();
   }
 
   loadImage(src) {
@@ -645,6 +1021,7 @@ class HanaBattle3DService {
         p.cracks = 0;
       }
     });
+    this.invalidateRenderCache();
   }
 
   updateState({
@@ -877,24 +1254,20 @@ class HanaBattle3DService {
       const vy = (targetY - originY) * 0.05 - 1.8;
       const randColor = rainbowColors[Math.floor(Math.random() * rainbowColors.length)];
 
-      this.foamParticles.push({
-        x: originX + spreadX,
-        y: originY,
-        z: -20,
-        vx: vx + (Math.random() - 0.5) * 1.6,
-        vy: vy + (Math.random() - 0.5) * 1.6,
-        vz: 1.8 + Math.random() * 2.2,
-        radius: (hasLaser ? 8 : 7) + Math.random() * 6,
-        alpha: 0.95,
-        isLaser: hasLaser,
-        color: hasLaser ? '#22d3ee' : randColor,
-        glowColor: hasLaser ? '#06b6d4' : '#bae6fd',
-        life: 1.0
-      });
-    }
-
-    if (this.foamParticles.length > 100) {
-      this.foamParticles.splice(0, this.foamParticles.length - 100);
+      this._spawnFoamParticle(
+        originX + spreadX,
+        originY,
+        -20,
+        vx + (Math.random() - 0.5) * 1.6,
+        vy + (Math.random() - 0.5) * 1.6,
+        1.8 + Math.random() * 2.2,
+        (hasLaser ? 8 : 7) + Math.random() * 6,
+        0.95,
+        hasLaser,
+        hasLaser ? '#22d3ee' : randColor,
+        hasLaser ? '#06b6d4' : '#bae6fd',
+        1.0
+      );
     }
   }
 
@@ -912,24 +1285,20 @@ class HanaBattle3DService {
     for (let i = 0; i < splashCount; i++) {
       const angle = Math.random() * Math.PI * 2;
       const speed = 2.5 + Math.random() * 5.5;
-      this.foamParticles.push({
-        x: bx,
-        y: by,
-        z: 30 + Math.random() * 20,
-        vx: Math.cos(angle) * speed,
-        vy: Math.sin(angle) * speed,
-        vz: Math.random() * 3,
-        radius: 5 + Math.random() * 6,
-        alpha: 0.95,
-        isLaser: false,
-        color: mintColors[Math.floor(Math.random() * mintColors.length)],
-        glowColor: '#bae6fd',
-        life: 1.0
-      });
-    }
-
-    if (this.foamParticles.length > 100) {
-      this.foamParticles.splice(0, this.foamParticles.length - 100);
+      this._spawnFoamParticle(
+        bx,
+        by,
+        30 + Math.random() * 20,
+        Math.cos(angle) * speed,
+        Math.sin(angle) * speed,
+        Math.random() * 3,
+        5 + Math.random() * 6,
+        0.95,
+        false,
+        mintColors[Math.floor(Math.random() * mintColors.length)],
+        '#bae6fd',
+        1.0
+      );
     }
   }
 
@@ -1084,20 +1453,20 @@ class HanaBattle3DService {
 
     // Spawn effervescent minty foam wave bubbles across the playfield
     for (let i = 0; i < 40; i++) {
-      this.foamParticles.push({
-        x: Math.random() * this.width,
-        y: this.height * (0.3 + Math.random() * 0.6),
-        z: 15 + Math.random() * 45,
-        vx: (Math.random() - 0.5) * 4,
-        vy: -3 - Math.random() * 5,
-        vz: (Math.random() - 0.5) * 2,
-        radius: 6 + Math.random() * 10,
-        alpha: 0.95,
-        isLaser: false,
-        color: i % 2 === 0 ? '#e0f2fe' : '#67e8f9',
-        glowColor: '#22d3ee',
-        life: 1.25
-      });
+      this._spawnFoamParticle(
+        Math.random() * this.width,
+        this.height * (0.3 + Math.random() * 0.6),
+        15 + Math.random() * 45,
+        (Math.random() - 0.5) * 4,
+        -3 - Math.random() * 5,
+        (Math.random() - 0.5) * 2,
+        6 + Math.random() * 10,
+        0.95,
+        false,
+        i % 2 === 0 ? '#e0f2fe' : '#67e8f9',
+        '#22d3ee',
+        1.25
+      );
     }
 
     Object.keys(this.armorPlates).forEach(k => this.onArmorFracture(k));
@@ -1286,6 +1655,7 @@ class HanaBattle3DService {
    */
   onCleanseVictory() {
     this.isVictory = true;
+    this.invalidateRenderCache();
     this.bossHp = 0;
     this.cleanseRevealStartMs = performance.now();
     this.caramelBombs = []; // Clear active hazard projectiles on victory
@@ -1424,6 +1794,7 @@ class HanaBattle3DService {
     const ctx = this.ctx;
     const w = this.width;
     const h = this.height;
+    this._ensureRenderCache(ctx, w, h);
 
     // 1. Whimsical Cartoon Pastel Arena Skybox & Clouds
     this.renderCartoonSkybox(ctx, w, h, dt);
@@ -1522,19 +1893,9 @@ class HanaBattle3DService {
   renderCartoonSkybox(ctx, w, h, dt) {
     ctx.clearRect(0, 0, w, h);
 
-    // Whimsical starry bubble sky gradient
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-    if (this.isVictory) {
-      skyGrad.addColorStop(0, '#064e3b');
-      skyGrad.addColorStop(0.5, '#047857');
-      skyGrad.addColorStop(1, '#065f46');
-    } else {
-      skyGrad.addColorStop(0, '#0f172a');
-      skyGrad.addColorStop(0.4, '#1e1b4b');
-      skyGrad.addColorStop(0.8, '#0f2b48');
-      skyGrad.addColorStop(1, '#081a2e');
-    }
-    ctx.fillStyle = skyGrad;
+    // Whimsical starry bubble sky gradient (cached per viewport & victory state)
+    const cache = this._ensureRenderCache(ctx, w, h);
+    ctx.fillStyle = cache ? cache.skyGrad : (this.isVictory ? '#047857' : '#0f172a');
     ctx.fillRect(0, 0, w, h);
 
     // Twinkling stars in sky
@@ -1550,9 +1911,12 @@ class HanaBattle3DService {
     }
     ctx.restore();
 
-    // Floating background ambient rainbow soap bubbles
+    // Floating background ambient rainbow soap bubbles (single outer save/restore)
     ctx.save();
-    this.bgBubbles.forEach(b => {
+    ctx.lineWidth = 1.5;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+    for (let i = 0; i < this.bgBubbles.length; i++) {
+      const b = this.bgBubbles[i];
       b.y -= b.speed * dt;
       if (b.y < -20) {
         b.y = h + 20;
@@ -1560,20 +1924,16 @@ class HanaBattle3DService {
       }
       const bx = b.x + Math.sin(this.clock * b.wobbleSpeed + b.wobbleOffset) * 12;
 
-      ctx.save();
       ctx.strokeStyle = `hsla(${b.hue + this.clock * 20}, 85%, 75%, ${b.alpha})`;
-      ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.arc(bx, b.y, b.radius, 0, Math.PI * 2);
       ctx.stroke();
 
       // Specular highlight
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
       ctx.beginPath();
       ctx.arc(bx - b.radius * 0.35, b.y - b.radius * 0.35, b.radius * 0.3, 0, Math.PI * 2);
       ctx.fill();
-      ctx.restore();
-    });
+    }
     ctx.restore();
 
     // Soft floating candy clouds
@@ -1613,12 +1973,9 @@ class HanaBattle3DService {
     ctx.ellipse(0, ph * 0.9, pw * 0.7, ph * 0.28, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Platform Root / Molar Base (Depth)
-    const baseGrad = ctx.createLinearGradient(0, 0, 0, ph * 0.7);
-    baseGrad.addColorStop(0, '#e0f2fe');
-    baseGrad.addColorStop(0.6, '#93c5fd');
-    baseGrad.addColorStop(1, '#3b82f6');
-    ctx.fillStyle = baseGrad;
+    // Platform Root / Molar Base (Depth) - cached gradient
+    const cache = this._ensureRenderCache(ctx, w, h);
+    ctx.fillStyle = cache ? cache.platformBaseGrad : '#93c5fd';
     ctx.beginPath();
     ctx.moveTo(-pw * 0.5, 0);
     ctx.bezierCurveTo(-pw * 0.5, ph * 0.6, -pw * 0.2, ph * 0.75, 0, ph * 0.65);
@@ -1633,12 +1990,8 @@ class HanaBattle3DService {
     ctx.ellipse(0, 0, pw * 0.5, ph * 0.32, 0, 0, Math.PI * 2);
     ctx.stroke();
 
-    // Pearly Enamel Top Surface
-    const topGrad = ctx.createRadialGradient(0, -ph * 0.1, 10, 0, 0, pw * 0.5);
-    topGrad.addColorStop(0, '#ffffff');
-    topGrad.addColorStop(0.7, '#f0f9ff');
-    topGrad.addColorStop(1, '#bae6fd');
-    ctx.fillStyle = topGrad;
+    // Pearly Enamel Top Surface (cached gradient)
+    ctx.fillStyle = cache ? cache.platformTopGrad : '#f0f9ff';
     ctx.beginPath();
     ctx.ellipse(0, 0, pw * 0.5 - 2, ph * 0.32 - 2, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -1665,19 +2018,18 @@ class HanaBattle3DService {
     ctx.save();
     ctx.translate(mx, my);
 
-    // Heroic Golden Frame with sparkles
-    ctx.shadowColor = '#fbbf24';
-    ctx.shadowBlur = 16;
+    // Heroic Golden Frame with soft layered halo
+    ctx.beginPath();
+    ctx.roundRect(-mirrorW * 0.5, -mirrorH * 0.5, mirrorW, mirrorH, 18);
+    ctx.strokeStyle = 'rgba(251, 191, 36, 0.24)';
+    ctx.lineWidth = 10;
+    ctx.stroke();
 
     ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
     ctx.strokeStyle = '#f59e0b';
     ctx.lineWidth = 3;
-
-    ctx.beginPath();
-    ctx.roundRect(-mirrorW * 0.5, -mirrorH * 0.5, mirrorW, mirrorH, 18);
     ctx.fill();
     ctx.stroke();
-    ctx.shadowBlur = 0;
 
     // Crown Star Crest on top
     ctx.fillStyle = '#fbbf24';
@@ -1748,25 +2100,23 @@ class HanaBattle3DService {
     ctx.scale(breatheScaleX, breatheScaleY);
 
     const baseRadius = Math.min(68, w * 0.15);
+    const cache = this._ensureRenderCache(ctx, w, h);
 
     // Dynamic Rainbow Cleanse Aura (during victory) or Boss Theme Aura (during battle)
     if (this.isVictory) {
-      const rainbowHue = Math.floor((this.clock * 75) % 360);
       const auraPulse = 1 + Math.sin(this.clock * 4.5) * 0.12;
-      const auraGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, baseRadius * 2.3 * auraPulse);
-      auraGrad.addColorStop(0, `hsla(${rainbowHue}, 90%, 65%, 0.85)`);
-      auraGrad.addColorStop(0.35, `hsla(${(rainbowHue + 60) % 360}, 90%, 60%, 0.6)`);
-      auraGrad.addColorStop(0.7, `hsla(${(rainbowHue + 120) % 360}, 85%, 55%, 0.3)`);
-      auraGrad.addColorStop(1, 'transparent');
+      const auraRadius = baseRadius * 2.3 * auraPulse;
+      const bucketIdx = Math.floor(((this.clock * 75) % 360) / (360 / VICTORY_AURA_BUCKETS)) % VICTORY_AURA_BUCKETS;
+      const auraGrad = cache?.victoryAuraGrads?.[bucketIdx] || 'rgba(52, 211, 153, 0.45)';
+      ctx.save();
+      ctx.scale(auraRadius, auraRadius);
       ctx.fillStyle = auraGrad;
       ctx.beginPath();
-      ctx.arc(0, 0, baseRadius * 2.3 * auraPulse, 0, Math.PI * 2);
+      ctx.arc(0, 0, 1, 0, Math.PI * 2);
       ctx.fill();
+      ctx.restore();
     } else {
-      const auraGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, baseRadius * 1.6);
-      auraGrad.addColorStop(0, this.bossData.color ? `${this.bossData.color}66` : 'rgba(245, 158, 11, 0.4)');
-      auraGrad.addColorStop(1, 'transparent');
-      ctx.fillStyle = auraGrad;
+      ctx.fillStyle = cache ? cache.bossAuraGrad : 'rgba(245, 158, 11, 0.4)';
       ctx.beginPath();
       ctx.arc(0, 0, baseRadius * 1.6, 0, Math.PI * 2);
       ctx.fill();
@@ -1776,14 +2126,17 @@ class HanaBattle3DService {
     // mechanical effect, purely dramatic (see triggerDodgeWarning()).
     if (dodgeWarningAlpha > 0) {
       const dodgeRingPulse = 1 + Math.sin(this.clock * 18) * 0.08;
+      const dodgeRadius = baseRadius * 1.18 * dodgeRingPulse;
       ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, dodgeRadius, 0, Math.PI * 2);
+      ctx.globalAlpha = dodgeWarningAlpha * 0.28;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 16;
+      ctx.stroke();
       ctx.globalAlpha = dodgeWarningAlpha * 0.8;
       ctx.strokeStyle = '#f97316';
       ctx.lineWidth = 6;
-      ctx.shadowColor = '#ef4444';
-      ctx.shadowBlur = 24;
-      ctx.beginPath();
-      ctx.arc(0, 0, baseRadius * 1.18 * dodgeRingPulse, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
@@ -1814,12 +2167,19 @@ class HanaBattle3DService {
     }
 
     if (bossImg && bossImg.complete && bossImg.naturalWidth > 0) {
-      ctx.save();
-      // Drop shadow on platform
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-      ctx.shadowBlur = 18;
-      ctx.shadowOffsetY = 8;
+      // Soft drop shadow beneath portrait (pre-rendered sprite or translucent fallback)
+      const shadowSprite = this._getDropShadowSprite();
+      const shadowR = baseRadius * 1.2;
+      if (shadowSprite) {
+        ctx.drawImage(shadowSprite, -shadowR, 8 - shadowR, shadowR * 2, shadowR * 2);
+      } else {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+        ctx.beginPath();
+        ctx.arc(0, 8, baseRadius * 1.04, 0, Math.PI * 2);
+        ctx.fill();
+      }
 
+      ctx.save();
       ctx.beginPath();
       ctx.arc(0, 0, baseRadius, 0, Math.PI * 2);
       ctx.clip();
@@ -1845,16 +2205,15 @@ class HanaBattle3DService {
       ctx.stroke();
 
       if (this.isVictory) {
-        // Sparkling Victory Halo with celestial gold shimmer
-        ctx.save();
-        ctx.shadowColor = 'rgba(251, 191, 36, 0.8)';
-        ctx.shadowBlur = 12;
-        ctx.strokeStyle = '#fef08a';
-        ctx.lineWidth = 3.5;
+        // Sparkling Victory Halo with layered celestial gold shimmer
         ctx.beginPath();
         ctx.ellipse(0, -baseRadius * 1.18, baseRadius * 0.5, 9, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(251, 191, 36, 0.35)';
+        ctx.lineWidth = 9;
         ctx.stroke();
-        ctx.restore();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
       }
     } else {
       this.renderProceduralBossFallback(ctx, baseRadius);
@@ -2276,24 +2635,25 @@ class HanaBattle3DService {
       b.trail.push({ x: b.x, y: b.y, radius: drawRadius });
       if (b.trail.length > 7) b.trail.shift();
 
-      // Render neon motion trail behind projectile
+      // Render neon motion trail behind projectile (layered translucent strokes, no shadowBlur)
       if (b.trail.length > 1) {
         ctx.save();
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
         const trailColor = haz?.color || b.color || '#fbbf24';
+        ctx.strokeStyle = trailColor;
         for (let t = 0; t < b.trail.length - 1; t++) {
           const pt1 = b.trail[t];
           const pt2 = b.trail[t + 1];
           const trailAlpha = ((t + 1) / b.trail.length) * 0.45;
-          ctx.strokeStyle = trailColor;
-          ctx.globalAlpha = trailAlpha;
-          ctx.lineWidth = pt2.radius * 0.75;
-          ctx.shadowColor = trailColor;
-          ctx.shadowBlur = 10;
           ctx.beginPath();
           ctx.moveTo(pt1.x, pt1.y);
           ctx.lineTo(pt2.x, pt2.y);
+          ctx.globalAlpha = trailAlpha * 0.35;
+          ctx.lineWidth = pt2.radius * 1.15;
+          ctx.stroke();
+          ctx.globalAlpha = trailAlpha;
+          ctx.lineWidth = pt2.radius * 0.75;
           ctx.stroke();
         }
         ctx.restore();
@@ -2301,12 +2661,20 @@ class HanaBattle3DService {
 
       ctx.save();
       ctx.translate(b.x, b.y);
-      ctx.rotate(b.rot);
 
-      // 3D Drop Shadow on Platform
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-      ctx.shadowBlur = 12 * depthScale;
-      ctx.shadowOffsetY = 6 * depthScale;
+      // 3D Drop Shadow on Platform (pre-rendered shadow sprite or translucent ellipse)
+      const bombShadowSprite = this._getDropShadowSprite();
+      const shadowR = drawRadius * 1.25;
+      if (bombShadowSprite) {
+        ctx.drawImage(bombShadowSprite, -shadowR, 6 * depthScale - shadowR, shadowR * 2, shadowR * 2);
+      } else {
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+        ctx.beginPath();
+        ctx.arc(0, 6 * depthScale, drawRadius * 1.05, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.rotate(b.rot);
 
       const img = haz?.image ? (this.imageCache[haz.image] || this.loadImage(haz.image)) : null;
       if (img && img.complete && img.naturalWidth > 0) {
@@ -2593,8 +2961,14 @@ class HanaBattle3DService {
 
       ctx.save();
       ctx.translate(p.x, p.y);
-      ctx.shadowColor = p.glow;
-      ctx.shadowBlur = 14;
+
+      const projGlowSprite = this._getGlowSprite(p.color || '#38bdf8', p.glow || p.color || '#38bdf8', false);
+      if (projGlowSprite) {
+        const glowHalf = p.radius * 2.1;
+        ctx.globalAlpha = 0.55;
+        ctx.drawImage(projGlowSprite, -glowHalf, -glowHalf, glowHalf * 2, glowHalf * 2);
+        ctx.globalAlpha = 1;
+      }
 
       if (p.type === 'laser_beam') {
         const angle = Math.atan2(p.vy, p.vx);
@@ -2687,19 +3061,22 @@ class HanaBattle3DService {
    * Arched Front Line of 5 Animated 3D Enamel Warrior Teeth Army
    */
   renderWarriorTeethArmy(ctx, w, h, dt) {
-    // Arched Enamel Defense Line connecting beam
+    const cache = this._ensureRenderCache(ctx, w, h);
+
+    // Arched Enamel Defense Line connecting beam (soft layered stroke halo)
     ctx.save();
     ctx.beginPath();
-    ctx.strokeStyle = this.isVictory ? 'rgba(52, 211, 153, 0.55)' : 'rgba(56, 189, 248, 0.35)';
-    ctx.lineWidth = 2.5;
-    ctx.shadowColor = this.isVictory ? '#34d399' : '#38bdf8';
-    ctx.shadowBlur = 8;
     this.warriorTeeth.forEach((t, i) => {
       const px = t.xRatio * w;
       const py = t.yRatio * h + Math.sin(this.clock * 3 + i) * 3;
       if (i === 0) ctx.moveTo(px, py);
       else ctx.lineTo(px, py);
     });
+    ctx.strokeStyle = this.isVictory ? 'rgba(52, 211, 153, 0.2)' : 'rgba(56, 189, 248, 0.16)';
+    ctx.lineWidth = 7;
+    ctx.stroke();
+    ctx.strokeStyle = this.isVictory ? 'rgba(52, 211, 153, 0.55)' : 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 2.5;
     ctx.stroke();
     ctx.restore();
 
@@ -2747,13 +3124,15 @@ class HanaBattle3DService {
       if (isTargetZone && !this.isVictory) {
         ctx.save();
         const haloPulse = 1 + Math.sin(this.clock * 7) * 0.14;
+        const haloRadius = tw * 1.18 * haloPulse;
         const haloColor = this.isScrubbing ? 'rgba(0, 210, 255, 0.85)' : 'rgba(241, 196, 15, 0.75)';
+        ctx.beginPath();
+        ctx.arc(0, -th * 0.05, haloRadius, 0, Math.PI * 2);
+        ctx.strokeStyle = this.isScrubbing ? 'rgba(0, 210, 255, 0.28)' : 'rgba(241, 196, 15, 0.24)';
+        ctx.lineWidth = this.isScrubbing ? 9 : 6;
+        ctx.stroke();
         ctx.strokeStyle = haloColor;
         ctx.lineWidth = this.isScrubbing ? 3.2 : 2.2;
-        ctx.shadowColor = this.isScrubbing ? '#00d2ff' : '#f1c40f';
-        ctx.shadowBlur = this.isScrubbing ? 14 : 8;
-        ctx.beginPath();
-        ctx.arc(0, -th * 0.05, tw * 1.18 * haloPulse, 0, Math.PI * 2);
         ctx.stroke();
 
         ctx.fillStyle = this.isScrubbing ? '#00d2ff' : '#f1c40f';
@@ -2763,18 +3142,17 @@ class HanaBattle3DService {
         ctx.restore();
       }
 
-      // Gleaming pearly aura when 100% clean
+      // Gleaming pearly aura when 100% clean (cached unit-radius gradient)
       const isPearly = tooth.cleanPct >= 100;
       if (isPearly) {
         ctx.save();
         const auraPulse = 1 + Math.sin(this.clock * 5 + idx) * 0.15;
-        const auraGrad = ctx.createRadialGradient(0, -th * 0.2, 5, 0, -th * 0.2, tw * 1.6 * auraPulse);
-        auraGrad.addColorStop(0, 'rgba(56, 189, 248, 0.45)');
-        auraGrad.addColorStop(0.5, 'rgba(52, 211, 153, 0.25)');
-        auraGrad.addColorStop(1, 'transparent');
-        ctx.fillStyle = auraGrad;
+        const auraR = tw * 1.6 * auraPulse;
+        ctx.translate(0, -th * 0.2);
+        ctx.scale(auraR, auraR);
+        ctx.fillStyle = cache ? cache.cleanToothAuraGrad : 'rgba(56, 189, 248, 0.35)';
         ctx.beginPath();
-        ctx.arc(0, -th * 0.2, tw * 1.6 * auraPulse, 0, Math.PI * 2);
+        ctx.arc(0, 0, 1, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
@@ -2786,6 +3164,9 @@ class HanaBattle3DService {
       ctx.fill();
 
       // Tooth Body (Molar shape with roots)
+      const toothSet = cache
+        ? (tooth.isCaptain ? cache.toothGradients.captain : cache.toothGradients.regular)
+        : null;
       ctx.save();
       ctx.beginPath();
       const hw = tw * 0.5;
@@ -2800,27 +3181,15 @@ class HanaBattle3DService {
       ctx.closePath();
 
       if (isPearly) {
-        const pearlyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-        pearlyGrad.addColorStop(0, '#ffffff');
-        pearlyGrad.addColorStop(0.5, '#f0f9ff');
-        pearlyGrad.addColorStop(1, '#bae6fd');
-        ctx.fillStyle = pearlyGrad;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 10;
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.28)';
+        ctx.lineWidth = 7;
+        ctx.stroke();
+        ctx.fillStyle = toothSet ? toothSet.pearly : '#f0f9ff';
       } else {
         const dirtyRatio = Math.max(0, 1 - (tooth.cleanPct / 100));
-        const stainGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
-        if (dirtyRatio > 0.5) {
-          stainGrad.addColorStop(0, '#fef3c7');
-          stainGrad.addColorStop(0.6, '#fde68a');
-          stainGrad.addColorStop(1, '#d97706');
-        } else {
-          stainGrad.addColorStop(0, '#ffffff');
-          stainGrad.addColorStop(0.7, '#fef9c3');
-          stainGrad.addColorStop(1, '#fde047');
-        }
-        ctx.fillStyle = stainGrad;
-        ctx.shadowBlur = 0;
+        ctx.fillStyle = toothSet
+          ? (dirtyRatio > 0.5 ? toothSet.stainHeavy : toothSet.stainLight)
+          : (dirtyRatio > 0.5 ? '#fde68a' : '#fef9c3');
       }
       ctx.fill();
       ctx.strokeStyle = isPearly ? '#38bdf8' : '#d97706';
@@ -2926,30 +3295,25 @@ class HanaBattle3DService {
       ctx.save();
       ctx.translate(shieldX, shieldY);
 
-      const shieldGrad = ctx.createRadialGradient(-shieldR * 0.2, -shieldR * 0.2, 2, 0, 0, shieldR);
-      if (shieldRaised) {
-        shieldGrad.addColorStop(0, 'rgba(255, 255, 255, 0.7)');
-        shieldGrad.addColorStop(0.4, 'rgba(52, 211, 153, 0.45)');
-        shieldGrad.addColorStop(0.85, 'rgba(34, 211, 238, 0.35)');
-        shieldGrad.addColorStop(1, 'rgba(16, 185, 129, 0.15)');
-        ctx.strokeStyle = 'rgba(52, 211, 153, 0.95)';
-        ctx.lineWidth = 2.8;
-        ctx.shadowColor = '#34d399';
-        ctx.shadowBlur = 12;
-      } else {
-        shieldGrad.addColorStop(0, 'rgba(255, 255, 255, 0.4)');
-        shieldGrad.addColorStop(0.6, 'rgba(56, 189, 248, 0.25)');
-        shieldGrad.addColorStop(1, 'rgba(59, 130, 246, 0.1)');
-        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
-        ctx.lineWidth = 1.8;
-        ctx.shadowBlur = 0;
-      }
-
-      ctx.fillStyle = shieldGrad;
+      ctx.fillStyle = toothSet
+        ? (shieldRaised ? toothSet.shieldRaised : toothSet.shieldLowered)
+        : (shieldRaised ? 'rgba(52, 211, 153, 0.45)' : 'rgba(56, 189, 248, 0.25)');
       ctx.beginPath();
       ctx.arc(0, 0, shieldR, 0, Math.PI * 2);
       ctx.fill();
-      ctx.stroke();
+
+      if (shieldRaised) {
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.28)';
+        ctx.lineWidth = 8;
+        ctx.stroke();
+        ctx.strokeStyle = 'rgba(52, 211, 153, 0.95)';
+        ctx.lineWidth = 2.8;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.lineWidth = 1.8;
+        ctx.stroke();
+      }
 
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.lineWidth = 1.5;
@@ -2974,8 +3338,18 @@ class HanaBattle3DService {
         ctx.save();
         ctx.translate(-tw * 0.48, th * 0.05);
         if (tooth.fireFlash > 0) {
-          ctx.shadowColor = '#22d3ee';
-          ctx.shadowBlur = 18;
+          const flashSprite = this._getGlowSprite('#22d3ee', '#06b6d4', false);
+          const flashR = tw * 0.75;
+          if (flashSprite) {
+            ctx.globalAlpha = Math.min(1, tooth.fireFlash) * 0.75;
+            ctx.drawImage(flashSprite, -flashR, -flashR, flashR * 2, flashR * 2);
+            ctx.globalAlpha = 1;
+          } else {
+            ctx.fillStyle = 'rgba(34, 211, 238, 0.35)';
+            ctx.beginPath();
+            ctx.arc(0, 0, tw * 0.55, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         ctx.font = `${Math.round(tw * 0.65)}px sans-serif`;
         ctx.textAlign = 'center';
@@ -2991,24 +3365,24 @@ class HanaBattle3DService {
         ctx.font = 'bold 11px sans-serif';
         const tWidth = ctx.measureText(badgeText).width + 18;
         const tHeight = 20;
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.5;
-        ctx.shadowColor = '#38bdf8';
-        ctx.shadowBlur = 6;
         ctx.beginPath();
         if (typeof ctx.roundRect === 'function') {
           ctx.roundRect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight, 10);
         } else {
           ctx.rect(-tWidth * 0.5, -tHeight * 0.5, tWidth, tHeight);
         }
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.3)';
+        ctx.lineWidth = 4.5;
+        ctx.stroke();
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
         ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 1.5;
         ctx.stroke();
 
         ctx.fillStyle = '#38bdf8';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.shadowBlur = 0;
         ctx.fillText(badgeText, 0, 0);
         ctx.restore();
       }
@@ -3408,30 +3782,38 @@ class HanaBattle3DService {
         break;
       }
       case 'cinnamon_fireballs': {
-        const fireGrad = ctx.createRadialGradient(-drawRadius * 0.2, -drawRadius * 0.2, 2, 0, 0, drawRadius);
-        fireGrad.addColorStop(0, '#fef08a');
-        fireGrad.addColorStop(0.5, '#f97316');
-        fireGrad.addColorStop(1, '#dc2626');
-        ctx.fillStyle = fireGrad;
-        ctx.beginPath();
-        ctx.arc(0, 0, drawRadius, 0, Math.PI * 2);
-        ctx.fill();
+        const cache = this._ensureRenderCache(ctx, this.width, this.height);
+        if (drawRadius > 0) {
+          ctx.save();
+          ctx.scale(drawRadius, drawRadius);
+          ctx.fillStyle = cache ? cache.hazardFireGrad : '#f97316';
+          ctx.beginPath();
+          ctx.arc(0, 0, 1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.strokeStyle = '#fbbf24';
         ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, drawRadius, 0, Math.PI * 2);
         ctx.stroke();
         break;
       }
       case 'sour_apple_acid_drops': {
-        const acidGrad = ctx.createRadialGradient(-drawRadius * 0.2, -drawRadius * 0.2, 2, 0, 0, drawRadius);
-        acidGrad.addColorStop(0, '#ecfccb');
-        acidGrad.addColorStop(0.55, '#84cc16');
-        acidGrad.addColorStop(1, '#4d7c0f');
-        ctx.fillStyle = acidGrad;
-        ctx.beginPath();
-        ctx.arc(0, 0, drawRadius * 0.92, 0, Math.PI * 2);
-        ctx.fill();
+        const cache = this._ensureRenderCache(ctx, this.width, this.height);
+        if (drawRadius > 0) {
+          ctx.save();
+          ctx.scale(drawRadius, drawRadius);
+          ctx.fillStyle = cache ? cache.hazardAcidGrad : '#84cc16';
+          ctx.beginPath();
+          ctx.arc(0, 0, 0.92, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
         ctx.strokeStyle = '#bef264';
         ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, drawRadius * 0.92, 0, Math.PI * 2);
         ctx.stroke();
         break;
       }
@@ -3500,8 +3882,14 @@ class HanaBattle3DService {
    * 3D Foam & Neon Laser Particles
    */
   renderFoamParticles(ctx, dt) {
-    for (let i = this.foamParticles.length - 1; i >= 0; i--) {
-      const p = this.foamParticles[i];
+    const particles = this.foamParticles;
+    if (!particles || particles.length === 0) return;
+
+    // Pass 1: Update positions/lifetimes and compact expired particles via swap-and-pop (no splice)
+    let hasLaser = false;
+    let hasBubble = false;
+    for (let i = particles.length - 1; i >= 0; i--) {
+      const p = particles[i];
       p.x += p.vx;
       p.y += p.vy;
       p.z += p.vz;
@@ -3509,26 +3897,31 @@ class HanaBattle3DService {
       p.alpha = Math.max(0, p.life);
 
       if (p.life <= 0) {
-        this.foamParticles.splice(i, 1);
+        const lastIdx = particles.length - 1;
+        if (i !== lastIdx) {
+          particles[i] = particles[lastIdx];
+        }
+        particles.pop();
+        if (this._foamFreePool && this._foamFreePool.length < FOAM_POOL_CAPACITY) {
+          this._foamFreePool.push(p);
+        }
         continue;
       }
+      if (p.isLaser) hasLaser = true;
+      else hasBubble = true;
+    }
 
-      ctx.save();
-      ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = p.color;
+    if (particles.length === 0) return;
 
-      if (p.isLaser) {
-        ctx.shadowColor = p.glowColor;
-        ctx.shadowBlur = 12;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
-        ctx.fill();
+    const prevAlpha = ctx.globalAlpha;
 
-        ctx.fillStyle = '#ffffff';
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.radius * 0.45, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
+    // Pass 2: Batched non-laser rainbow bubbles (no per-particle save/restore)
+    if (hasBubble) {
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (p.isLaser) continue;
+        ctx.globalAlpha = p.alpha;
+        ctx.fillStyle = p.color;
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -3539,8 +3932,41 @@ class HanaBattle3DService {
         ctx.arc(p.x - p.radius * 0.3, p.y - p.radius * 0.3, p.radius * 0.35, 0, Math.PI * 2);
         ctx.fill();
       }
-      ctx.restore();
     }
+
+    // Pass 3: Batched laser foam sprites (pre-rendered offscreen glow sprites, zero shadowBlur)
+    if (hasLaser) {
+      for (let i = 0; i < particles.length; i++) {
+        const p = particles[i];
+        if (!p.isLaser) continue;
+        const sprite = this._getGlowSprite(p.color, p.glowColor, true);
+        if (sprite && typeof ctx.drawImage === 'function') {
+          const halfDraw = p.radius * GLOW_SPRITE_SCALE;
+          ctx.globalAlpha = p.alpha;
+          ctx.drawImage(sprite, p.x - halfDraw, p.y - halfDraw, halfDraw * 2, halfDraw * 2);
+        } else {
+          // Headless / mock-context fallback: layered translucent circles with zero shadowBlur
+          ctx.globalAlpha = p.alpha * 0.32;
+          ctx.fillStyle = p.glowColor;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius * 1.75, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.globalAlpha = p.alpha;
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.radius * 0.45, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    ctx.globalAlpha = prevAlpha;
   }
 
   /**
@@ -3642,27 +4068,30 @@ class HanaBattle3DService {
     const r = Math.min(180, w * 0.38);
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
-    ctx.lineWidth = 3.5;
-    ctx.shadowColor = '#34d399';
-    ctx.shadowBlur = 20;
-
-    // Arc dome
+    // Arc dome with soft multi-stroke halo (zero shadowBlur)
     ctx.beginPath();
     ctx.arc(cx, cy, r, Math.PI * 1.1, Math.PI * 1.9);
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.18)';
+    ctx.lineWidth = 14;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.35)';
+    ctx.lineWidth = 8;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(52, 211, 153, 0.85)';
+    ctx.lineWidth = 3.5;
     ctx.stroke();
 
-    // Shimmering geodesic lines
+    // Shimmering geodesic lines (batched in one path)
     ctx.lineWidth = 1.4;
     ctx.strokeStyle = 'rgba(167, 243, 208, 0.65)';
+    ctx.beginPath();
     for (let a = Math.PI * 1.15; a <= Math.PI * 1.85; a += 0.15) {
       const x1 = cx + Math.cos(a) * r;
       const y1 = cy + Math.sin(a) * r;
-      ctx.beginPath();
       ctx.moveTo(x1, y1);
       ctx.lineTo(cx, cy + 20);
-      ctx.stroke();
     }
+    ctx.stroke();
 
     ctx.restore();
   }
@@ -3682,22 +4111,33 @@ class HanaBattle3DService {
     const pulse = 1 + Math.sin(this.clock * 6) * 0.03 + (shield.absorbPulse || 0) * 0.08;
     const r = Math.min(205, w * 0.42) * pulse;
     const integrityRatio = Math.max(0.25, (shield.integrity || 1) / (shield.maxIntegrity || 3));
+    const cache = this._ensureRenderCache(ctx, w, h);
 
+    // Fill using cached unit-radius gradient scaled by barrier radius
+    if (r > 0) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(r, r);
+      ctx.globalAlpha = integrityRatio;
+      ctx.fillStyle = cache ? cache.mintyShieldGrad : 'rgba(56, 189, 248, 0.28)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 1, Math.PI * 1.05, Math.PI * 1.95);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Soft multi-stroke frosty blue halo (zero shadowBlur)
     ctx.save();
-    const grad = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
-    grad.addColorStop(0, `rgba(224, 242, 254, ${0.12 * integrityRatio})`);
-    grad.addColorStop(0.7, `rgba(56, 189, 248, ${0.28 * integrityRatio})`);
-    grad.addColorStop(1, `rgba(186, 230, 253, ${0.55 * integrityRatio})`);
-
-    ctx.fillStyle = grad;
-    ctx.strokeStyle = `rgba(224, 242, 254, ${0.65 + 0.3 * integrityRatio})`;
-    ctx.lineWidth = 3 + integrityRatio * 2;
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 22;
-
     ctx.beginPath();
     ctx.arc(cx, cy, r, Math.PI * 1.05, Math.PI * 1.95);
-    ctx.fill();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.16 * integrityRatio})`;
+    ctx.lineWidth = 16;
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(56, 189, 248, ${0.32 * integrityRatio})`;
+    ctx.lineWidth = 9;
+    ctx.stroke();
+    ctx.strokeStyle = `rgba(224, 242, 254, ${0.65 + 0.3 * integrityRatio})`;
+    ctx.lineWidth = 3 + integrityRatio * 2;
     ctx.stroke();
     ctx.restore();
   }
@@ -3773,6 +4213,8 @@ class HanaBattle3DService {
       this.splineApp = null;
     }
     this.resetBattleState();
+    this.invalidateRenderCache();
+    this._clearOffscreenSprites();
     this.videoElement = null;
     this.canvas = null;
     this.ctx = null;
