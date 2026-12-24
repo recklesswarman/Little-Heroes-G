@@ -10,6 +10,7 @@ import {
   renderToggleGroup,
   attachTabListKeyboard,
   announceStatus,
+  alertLiveRegionAttrs,
   statusLiveRegionAttrs,
   logLiveRegionAttrs,
   buildLabelInName
@@ -39,7 +40,9 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
-import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
+import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
@@ -238,6 +241,13 @@ let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, 
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
+let isHouseholdSwitchDisclosureOpen = false;
+let hubInviteState = { token: null, expiresAtMs: null, error: null, status: null };
+let isGeneratingHubInvite = false;
+let isRevokingHubInvites = false;
+let isJoiningHouseholdHub = false;
+let hubJoinFeedback = { error: '', status: '' };
+let householdModalRedirectWired = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
 let newRewardHeroIds = [];
@@ -572,6 +582,32 @@ export function setActiveAdminTab(tab) {
     activeAdminTab = 'approvals';
   }
 }
+
+export function focusHouseholdDevicesHub() {
+  setActiveAdminTab('kids');
+  isHouseholdDevicesExpanded = true;
+  if (typeof walletService.ensureMembers === 'function') {
+    walletService.ensureMembers();
+  }
+  store.notify();
+  setTimeout(() => {
+    const hubEl = document.getElementById('admin-household-devices-hub');
+    const toggleEl = document.getElementById('admin-household-devices-toggle');
+    (hubEl || toggleEl)?.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'start' });
+    toggleEl?.focus?.();
+  }, 60);
+}
+
+function ensureHouseholdModalRedirect() {
+  if (householdModalRedirectWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  householdModalRedirectWired = true;
+  window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
+    focusHouseholdDevicesHub();
+  });
+}
+
+ensureHouseholdModalRedirect();
 
 function formatTaskHeroLabel(hero) {
   const name = String(hero?.name || 'Hero').trim() || 'Hero';
@@ -2766,17 +2802,68 @@ export function renderParentPortalView() {
             }).join('')}
           </div>
 
-          <!-- Collapsed Household & Devices Accordion -->
-          <div class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
+          <!-- Consolidated Household & Devices Hub -->
+          ${(() => {
+            if (typeof walletService.ensureMembers === 'function') {
+              walletService.ensureMembers();
+            }
+            const serverMembers = typeof walletService.getMembers === 'function' ? walletService.getMembers() : [];
+            const activeDeviceCount = serverMembers.length
+              || Object.values(state.devices || {}).filter(d => d && !d.revoked).length
+              || 1;
+            const activeSyncCode = usableHouseholdCode(state.household.syncCode);
+            const quotaPaused = isQuotaExhaustedGlobal();
+            const myDeviceId = firestoreSync.getDeviceId
+              ? firestoreSync.getDeviceId()
+              : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
+            const myUid = String(state.household?.parentUser?.uid || '').trim();
+
+            const rosterDevices = serverMembers.length > 0
+              ? serverMembers.map((m) => {
+                  const memberUid = String(m.uid || '').trim();
+                  const memberDeviceId = String(m.deviceId || '').trim();
+                  const isThisDevice = Boolean((myUid && memberUid === myUid) || (myDeviceId && memberDeviceId && memberDeviceId === myDeviceId));
+                  const clientDev = memberDeviceId ? state.devices?.[memberDeviceId] : null;
+                  const friendlyFallback = isThisDevice ? getDeviceFriendlyName() : 'Hero Device';
+                  const devName = clientDev?.name || m.deviceLabel || friendlyFallback;
+                  const devIcon = clientDev?.icon || getDeviceIcon(devName);
+                  const roleLabel = m.role === 'parent' ? 'Parent Admin' : 'Family Device';
+                  const lastSeenStr = describeLastSeen(m.lastSeenAt || clientDev?.lastSeen);
+                  return {
+                    uid: memberUid,
+                    deviceId: memberDeviceId,
+                    name: devName,
+                    icon: devIcon,
+                    roleLabel,
+                    lastSeenStr,
+                    isThisDevice
+                  };
+                }).sort((a, b) => Number(b.isThisDevice) - Number(a.isThisDevice))
+              : (() => {
+                  const clientSelf = myDeviceId ? state.devices?.[myDeviceId] : null;
+                  const selfName = clientSelf?.name || getDeviceFriendlyName();
+                  return [{
+                    uid: myUid || 'this_device',
+                    deviceId: myDeviceId || 'this_device',
+                    name: selfName,
+                    icon: clientSelf?.icon || getDeviceIcon(selfName),
+                    roleLabel: 'Parent Admin',
+                    lastSeenStr: describeLastSeen(clientSelf?.lastSeen),
+                    isThisDevice: true
+                  }];
+                })();
+
+            return `
+          <div id="admin-household-devices-hub" class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
             <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
-              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
+              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" aria-controls="admin-household-devices-panel" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
                     ${renderIcon('home', { className: 'text-lg', filled: true })}
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(state.household.syncCode)} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(activeSyncCode || state.household.syncCode || 'Not linked')} • ${(state.household.parents || []).length} Admin(s) • ${activeDeviceCount} Device(s)</p>
                   </div>
                 </div>
                 ${renderIcon('expand_more', { className: `text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}` })}
@@ -2835,63 +2922,109 @@ export function renderParentPortalView() {
             ${
               isHouseholdDevicesExpanded
                 ? `
-            <div class="px-4 pb-5 pt-2 flex flex-col gap-5 border-t border-surface-container-highest/60">
-              <!-- Household Management Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div class="flex items-center gap-3.5">
-                  <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                    ${renderIcon('home', { filled: true })}
-                  </div>
-                  <div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
-                      <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
-                      ${(() => {
-                        const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                        if (syncHealth.mode === 'error') {
-                          const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                          return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                        }
-                        if (syncHealth.mode === 'paused') {
-                          return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
-                        }
-                        if (syncHealth.mode === 'ok') {
-                          return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                        }
-                        return '';
-                      })()}
+            <div id="admin-household-devices-panel" class="px-4 sm:px-6 pb-6 pt-3 flex flex-col gap-5 border-t border-surface-container-highest/60">
+              <!-- 1. Top Household Sync Bar -->
+              <div class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest flex flex-col gap-4">
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                  <div class="flex items-start sm:items-center gap-3.5 min-w-0">
+                    <div class="w-12 h-12 rounded-2xl bg-secondary/15 border border-secondary/30 text-secondary flex items-center justify-center text-2xl shrink-0">
+                      ${renderIcon('home', { filled: true })}
                     </div>
-                    <p class="text-xs text-on-surface-variant font-bold mt-0.5">
-                      Sync Code: <span class="text-secondary font-black tracking-wider">${escapeHtml(state.household.syncCode)}</span> • ${escapeHtml(state.household.linkedDevices || 1)} Device(s) Linked
-                    </p>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
+                        ${(() => {
+                          const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+                          if (syncHealth.mode === 'error') {
+                            const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
+                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-error/20 text-error text-[11px] font-black px-2.5 py-0.5 rounded-full border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
+                          }
+                          if (syncHealth.mode === 'paused' || quotaPaused) {
+                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-tertiary/20 text-tertiary text-[11px] font-black px-2.5 py-0.5 rounded-full border border-tertiary/30">Sync paused: quota</span>`;
+                          }
+                          if (syncHealth.mode === 'ok') {
+                            return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-primary/25"><span class="w-1.5 h-1.5 rounded-full bg-primary animate-pulse"></span>${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
+                          }
+                          return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 bg-primary/15 text-primary text-[11px] font-bold px-2.5 py-0.5 rounded-full border border-primary/25"><span class="w-1.5 h-1.5 rounded-full bg-primary"></span>${escapeHtml(state.household?.lastSync || 'Active')}</span>`;
+                        })()}
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold mt-1.5 flex flex-wrap items-center gap-2">
+                        <span>Sync Code:</span>
+                        <span id="admin-household-sync-code" class="font-mono text-sm font-black text-inverse-surface bg-surface-container-lowest px-2.5 py-0.5 rounded-lg border border-surface-container-highest tracking-wider">${escapeHtml(activeSyncCode || 'Not linked yet')}</span>
+                        <span class="text-on-surface-variant/60">·</span>
+                        <span>${activeDeviceCount} Active ${activeDeviceCount === 1 ? 'Device' : 'Devices'}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button id="admin-copy-sync-code-btn" type="button" class="touch-target-min min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all">
+                      ${renderIcon('content_copy', { className: 'text-sm text-primary' })}
+                      <span data-copy-label="true">Copy Code</span>
+                    </button>
+                    <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="min-h-[44px] ${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary text-on-primary hover:brightness-110'} font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                      ${syncNowStatus === 'verifying'
+                        ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
+                        : syncNowStatus === 'verified'
+                          ? `${renderIcon('check_circle', { className: 'text-sm' })}<span>Verified In Sync!</span>`
+                          : syncNowStatus === 'error'
+                            ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
+                            : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
+                    </button>
+                    <button id="admin-household-switch-toggle" type="button" aria-expanded="${isHouseholdSwitchDisclosureOpen ? 'true' : 'false'}" aria-controls="admin-household-switch-panel" class="min-h-[44px] text-secondary hover:bg-secondary/10 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1 transition-colors">
+                      <span>Switch or Create Household</span>
+                      ${renderIcon('expand_more', { className: `text-base transition-transform duration-200 ${isHouseholdSwitchDisclosureOpen ? 'rotate-180' : ''}` })}
+                    </button>
+                    <div class="inline-flex flex-wrap items-center gap-1.5">
+                      <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                        ${renderIcon('mop', { className: 'text-sm' })}
+                        <span>Remove Test Kids</span>
+                      </button>
+                    </div>
+                    <div class="inline-flex items-center gap-1.5">
+                      <button id="admin-signout-household-btn" type="button" class="min-h-[44px] bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all" title="Disconnect device from household and return to sign-in">
+                        ${renderIcon('logout', { className: 'text-sm' })}
+                        <span>Sign Out / Switch Family</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                  <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    ${renderIcon('add_home', { className: 'text-sm' })}
-                    Create New Household
-                  </button>
-                  <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    ${syncNowStatus === 'verifying'
-                      ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
-                      : syncNowStatus === 'verified'
-                        ? `${renderIcon('check_circle', { className: 'text-sm text-primary' })}<span>Verified In Sync!</span>`
-                        : syncNowStatus === 'error'
-                          ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
-                          : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
-                  </button>
-                  <div class="inline-flex flex-wrap items-center gap-1.5">
-                    <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                      ${renderIcon('mop', { className: 'text-sm' })}
-                      <span>Remove Test Kids</span>
-                    </button>
+                ${quotaPaused ? `
+                  <div class="bg-amber-500/15 border border-amber-500/40 rounded-xl p-3 text-xs text-amber-200 flex items-start gap-2">
+                    ${renderIcon('warning', { className: 'text-base text-amber-300 shrink-0 mt-0.5' })}
+                    <span><strong>Saved on Device:</strong> Cloud sync is paused for today. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
                   </div>
-                  <div class="inline-flex items-center gap-1.5">
-                    <button id="admin-signout-household-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                      ${renderIcon('logout', { className: 'text-sm' })}
-                      <span>Sign Out / Switch Family</span>
-                    </button>
+                ` : ''}
+
+                <!-- Switch or Create Household Disclosure Panel -->
+                <div id="admin-household-switch-panel" class="${isHouseholdSwitchDisclosureOpen ? '' : 'hidden'} bg-surface-container-low border border-surface-container-highest rounded-2xl p-4 flex flex-col gap-3">
+                  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                    <div class="flex flex-col gap-2 flex-1 min-w-0">
+                      <div>
+                        <p class="font-headline text-xs font-black text-inverse-surface">Join Another Household</p>
+                        <p class="text-[11px] text-on-surface-variant font-bold">Enter a family sync code to switch this device to another household.</p>
+                      </div>
+                      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input id="admin-join-household-input" type="text" aria-label="Household Sync Code" placeholder="Enter sync code (e.g. HERO-4821)" class="flex-1 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                        ${PARENT_INVITES_ENABLED ? `
+                          <input id="admin-join-invite-input" type="text" aria-label="Parent Invite Code" placeholder="Invite code (optional)" class="sm:w-44 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                        ` : ''}
+                        <div class="inline-flex items-center gap-1.5">
+                          <button id="admin-join-household-btn" type="button" ${isJoiningHouseholdHub ? 'disabled' : ''} class="min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl active:scale-95 transition-all whitespace-nowrap ${isJoiningHouseholdHub ? 'opacity-60 pointer-events-none' : ''}">
+                            ${isJoiningHouseholdHub ? 'Joining...' : 'Join Another Household'}
+                          </button>
+                        </div>
+                      </div>
+                      ${hubJoinFeedback.error ? `<p id="admin-join-household-error" ${alertLiveRegionAttrs()} class="text-xs font-bold text-error">${escapeHtml(hubJoinFeedback.error)}</p>` : ''}
+                      ${hubJoinFeedback.status ? `<p id="admin-join-household-status" ${statusLiveRegionAttrs()} class="text-xs font-bold text-primary">${escapeHtml(hubJoinFeedback.status)}</p>` : ''}
+                    </div>
+                    <div class="shrink-0 pt-2 lg:pt-0 lg:pl-3 lg:border-l border-surface-container-highest flex items-center">
+                      <button id="admin-create-household-btn" type="button" class="w-full sm:w-auto min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-secondary/40 flex items-center justify-center gap-1.5 active:scale-95 transition-colors">
+                        ${renderIcon('add_home', { className: 'text-sm' })}
+                        <span>Create New Household</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2916,8 +3049,53 @@ export function renderParentPortalView() {
                     : ''
               }
 
+              <!-- 2. Inline Pair New Device (15m Invite) Panel -->
+              <div id="admin-pair-device-panel" class="bg-surface-container-low border border-surface-container-highest rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-xl bg-secondary/15 border border-secondary/30 text-secondary flex items-center justify-center shrink-0">
+                      ${renderIcon('key', { className: 'text-xl', filled: true })}
+                    </div>
+                    <div class="min-w-0">
+                      <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface">Pair New Device (15m Invite)</h3>
+                      ${hubInviteState.token && hubInviteState.expiresAtMs
+                        ? `<p id="admin-invite-expiry-text" class="text-xs text-on-surface-variant font-bold mt-0.5">Single-use invite expires at ${escapeHtml(new Date(hubInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>`
+                        : `<p class="text-xs text-on-surface-variant font-bold mt-0.5">Generate a single-use 15-minute invite code to pair a new family phone or tablet.</p>`}
+                    </div>
+                  </div>
+
+                  ${hubInviteState.token ? `
+                    <div class="flex items-center gap-2.5 bg-surface-container-lowest border border-primary/40 rounded-xl px-3.5 py-2 shrink-0">
+                      <code id="admin-active-invite-code" class="font-mono text-sm font-black text-primary tracking-wider select-all">${escapeHtml(hubInviteState.token)}</code>
+                      <button id="admin-copy-invite-btn" type="button" class="touch-target-min min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg inline-flex items-center gap-1 active:scale-95 transition-colors">
+                        ${renderIcon('content_copy', { className: 'text-sm text-primary' })}
+                        <span data-copy-label="true">Copy Code</span>
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button id="admin-generate-invite-btn" type="button" ${isGeneratingHubInvite ? 'disabled' : ''} class="touch-target-min min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap ${isGeneratingHubInvite ? 'opacity-60 pointer-events-none' : ''}">
+                    ${renderIcon('key', { className: 'text-sm' })}
+                    <span>${isGeneratingHubInvite ? 'Generating...' : 'Generate Invite'}</span>
+                  </button>
+                  <div class="inline-flex items-center gap-1.5">
+                    <button id="admin-revoke-invites-btn" type="button" ${isRevokingHubInvites ? 'disabled' : ''} class="touch-target-min min-h-[44px] bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap ${isRevokingHubInvites ? 'opacity-60 pointer-events-none' : ''}" title="Invalidate all active invite codes">
+                      ${renderIcon('delete', { className: 'text-sm' })}
+                      <span>${isRevokingHubInvites ? 'Revoking...' : 'Revoke Invites'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              ${hubInviteState.error
+                ? `<p id="admin-invite-error" ${alertLiveRegionAttrs()} class="text-xs font-bold text-error px-1">${escapeHtml(hubInviteState.error)}</p>`
+                : hubInviteState.status
+                  ? `<p id="admin-invite-status" ${statusLiveRegionAttrs()} class="text-xs font-bold text-primary px-1">${escapeHtml(hubInviteState.status)}</p>`
+                  : ''}
+
               <!-- Parent Administrators & Access Control Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+              <div class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest flex flex-col gap-4">
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
@@ -2932,7 +3110,7 @@ export function renderParentPortalView() {
                     </div>
                   </div>
 
-                  <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                  <button id="admin-add-parent-btn" class="min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
                     ${renderIcon('person_add', { className: 'text-sm' })}
                     Add Parent User
                   </button>
@@ -2994,111 +3172,67 @@ export function renderParentPortalView() {
                 </div>
               </div>
 
-              <!-- Connected Household Devices & Session Management Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-                  <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      ${renderIcon('devices', { filled: true })}
-                    </div>
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
-                          Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
-                        </h3>
-                        <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
-                      </div>
-                      <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
-                    </div>
-                  </div>
+              <!-- 3. Connected Household Devices (Server-Backed Roster) -->
+              <div id="admin-connected-devices-section" class="flex flex-col gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
+                    Connected Household Devices (${rosterDevices.length})
+                  </h3>
+                  <span class="text-xs text-on-surface-variant font-bold">Verified household sessions</span>
                 </div>
 
-                <!-- Devices Grid -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${(() => {
-                    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
-                    const allDevs = { ...(state.devices || {}) };
-                    if (!allDevs[myDeviceId]) {
-                      allDevs[myDeviceId] = {
-                        deviceId: myDeviceId,
-                        name: 'Hero Device (This Device)',
-                        lastSeen: new Date().toISOString(),
-                        revoked: false
-                      };
-                    }
-                    const devEntries = Object.entries(allDevs);
-                    return devEntries.map(([devId, dev]) => {
-                      const isThisDevice = devId === myDeviceId;
-                      const isRevoked = dev?.revoked === true;
-                      const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
-                      const devName = dev?.name || friendlyFallback;
-                      const devIcon = dev?.icon || getDeviceIcon(devName);
-                      let lastSeenStr = 'Just now';
-                      if (dev?.lastSeen) {
-                        const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
-                        if (!isNaN(diffMs) && diffMs > 0) {
-                          const diffSec = Math.floor(diffMs / 1000);
-                          if (diffSec < 60) lastSeenStr = 'Just now';
-                          else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
-                          else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
-                          else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
-                        }
-                      }
-
-                      return `
-                        <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
-                          <div class="flex items-start justify-between gap-2 min-w-0">
-                            <div class="flex items-center gap-3 min-w-0">
-                              <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                ${renderIcon(devIcon)}
-                              </div>
-                              <div class="flex flex-col min-w-0">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
-                                  ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
-                                </div>
-                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${escapeHtml(devId)}">ID: ${escapeHtml(devId.length > 18 ? devId.substring(0, 16) + '…' : devId)}</span>
-                                <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
-                              </div>
-                            </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  ${rosterDevices.map((dev) => `
+                    <article class="${dev.isThisDevice ? 'bg-surface-container-high border-primary/50' : 'bg-surface-container-low border-surface-container-highest'} border rounded-2xl p-5 flex flex-col justify-between gap-4" data-device-card-uid="${escapeHtml(dev.uid)}">
+                      <div class="flex flex-col gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="w-11 h-11 rounded-xl ${dev.isThisDevice ? 'bg-primary/15 border border-primary/30 text-primary' : 'bg-surface-container-high border border-surface-container-highest text-inverse-surface'} flex items-center justify-center text-xl shrink-0">
+                            ${renderIcon(dev.icon)}
                           </div>
-
-                          <div class="flex flex-wrap items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
-                            <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
-                              <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
-                              ${isRevoked ? 'Logged Out' : 'Active Session'}
+                          ${dev.isThisDevice ? `
+                            <span class="px-2.5 py-1 rounded-full bg-primary/15 text-primary text-[11px] font-black border border-primary/30">
+                              This Device
                             </span>
-
-                            <div class="flex flex-wrap items-center justify-end gap-1.5">
-                              ${!isRevoked ? `
-                                <button 
-                                  type="button"
-                                  data-revoke-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 min-h-[36px] rounded-lg active:scale-95 transition-all flex items-center gap-1"
-                                  title="Log this device out of the household"
-                                >
-                                  ${renderIcon('logout', { className: 'text-xs' })}
-                                  <span>${isThisDevice ? 'Log Out This Device' : 'Log Out'}</span>
-                                </button>
-                              ` : `
-                                <button 
-                                  type="button"
-                                  data-remove-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="remove-device-btn text-[11px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2.5 py-1.5 min-h-[36px] rounded-lg hover:bg-surface-container-highest transition-all"
-                                  title="Remove this device from the list"
-                                >
-                                  ${renderIcon('delete', { className: 'text-xs' })}
-                                  <span>Remove</span>
-                                </button>
-                              `}
-                            </div>
-                          </div>
+                          ` : ''}
                         </div>
-                      `;
-                    }).join('');
-                  })()}
+                        <div class="min-w-0">
+                          <h4 class="font-headline text-base font-black text-inverse-surface truncate">${escapeHtml(dev.name)}</h4>
+                          <p class="text-xs text-on-surface-variant font-bold mt-0.5">${escapeHtml(dev.roleLabel)}</p>
+                        </div>
+                        <div class="pt-3 border-t border-surface-container-highest/70 flex items-center justify-between gap-2 text-[11px]">
+                          <span class="text-on-surface-variant font-bold truncate">${escapeHtml(dev.lastSeenStr)}</span>
+                          <span class="inline-flex items-center gap-1.5 font-bold text-primary shrink-0">
+                            <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                            Active Session
+                          </span>
+                        </div>
+                        ${!dev.isThisDevice ? `
+                          <div data-revoke-error-for="${escapeHtml(dev.uid)}" role="alert" class="text-xs font-bold text-error hidden"></div>
+                        ` : ''}
+                      </div>
+
+                      <div class="flex flex-col gap-1.5">
+                        ${dev.isThisDevice ? `
+                          <button
+                            type="button"
+                            class="signout-this-device-btn touch-target-min w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black active:scale-95 transition-all"
+                          >
+                            Log Out This Device
+                          </button>
+                        ` : `
+                          <button
+                            type="button"
+                            data-revoke-member-uid="${escapeHtml(dev.uid)}"
+                            data-revoke-member-device="${escapeHtml(dev.deviceId)}"
+                            data-device-name="${escapeHtml(dev.name)}"
+                            class="revoke-ledger-member-btn touch-target-min w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black active:scale-95 transition-all"
+                          >
+                            <span>Revoke</span>
+                          </button>
+                        `}
+                      </div>
+                    </article>
+                  `).join('')}
                 </div>
               </div>
             </div>
@@ -3106,6 +3240,8 @@ export function renderParentPortalView() {
                 : ''
             }
           </div>
+            `;
+          })()}
 
         </section>
       `
@@ -3918,7 +4054,7 @@ export function renderParentPortalView() {
           : ''
       }
 
-      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
+      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Household Devices Summary) -->
       ${
         activeAdminTab === 'security'
           ? (() => {
@@ -4809,23 +4945,61 @@ export function attachParentPortalListeners() {
     });
   });
 
+  const manageDevicesFromSecurityBtn = document.getElementById('security-manage-devices-btn');
+  if (manageDevicesFromSecurityBtn) {
+    manageDevicesFromSecurityBtn.addEventListener('click', () => {
+      Sound.click();
+      focusHouseholdDevicesHub();
+    });
+  }
+
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
       const targetUid = btn.getAttribute('data-revoke-member-uid') || '';
       const deviceId = btn.getAttribute('data-revoke-member-device') || '';
-      const errorEl = document.querySelector(`[data-revoke-error-for="${CSS.escape(targetUid)}"]`);
+      const escapedUid = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(targetUid)
+        : targetUid.replace(/["\\]/g, '\\$&');
+      const errorEl = document.querySelector(`[data-revoke-error-for="${escapedUid}"]`);
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        Sound.hit();
+        const offlineMsg = 'You are offline. Connect to the internet to revoke a remote device.';
+        if (errorEl) {
+          errorEl.textContent = offlineMsg;
+          errorEl.classList.remove('hidden');
+        }
+        announceStatus(offlineMsg, { politeness: 'assertive' });
+        return;
+      }
       Sound.click();
       try {
         await ledgerClient.run('revokeDevice', { targetUid, deviceId }, { queueOnNetworkError: false });
+        if (deviceId) {
+          const st = store.getState();
+          if (st.devices && st.devices[deviceId]) {
+            st.devices[deviceId].revoked = true;
+          }
+        }
+        if (typeof walletService.removeMemberLocal === 'function') {
+          walletService.removeMemberLocal(targetUid);
+        }
         Sound.fanfare();
+        announceStatus('Device revoked from household.', { politeness: 'polite' });
+        store.notify();
       } catch (err) {
         Sound.hit();
+        const errMsg = err?.message || 'Could not remove this device. Try again.';
         if (errorEl) {
-          errorEl.textContent = err?.message || 'Could not remove this device. Try again.';
+          errorEl.textContent = errMsg;
           errorEl.classList.remove('hidden');
         }
+        announceStatus(errMsg, { politeness: 'assertive' });
       }
-    }, { armedLabel: 'Tap again' });
+    }, { armedLabel: 'Tap again to revoke', armedClass: 'bg-error/30 border-error text-error' });
   });
 
   // Rex the Dino Live AI Settings Listeners (Server-Side Managed)
@@ -7043,11 +7217,214 @@ export function attachParentPortalListeners() {
     syncNowRetryBtn.addEventListener('click', runCloudSyncNow);
   }
 
-  // LINK / DEVICE SYNC
+  // LINK / DEVICE SYNC — focus & expand unified Household & Devices hub
   const linkHouseholdBtn = document.getElementById('admin-link-household-btn');
   if (linkHouseholdBtn) {
     linkHouseholdBtn.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('open-household-modal'));
+      Sound.click();
+      focusHouseholdDevicesHub();
+    });
+  }
+
+  // COPY SYNC CODE
+  const copySyncCodeBtn = document.getElementById('admin-copy-sync-code-btn');
+  if (copySyncCodeBtn) {
+    copySyncCodeBtn.addEventListener('click', () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code) {
+        Sound.hit();
+        announceStatus('This device has no household code yet. Create or join a household first.', { politeness: 'polite' });
+        return;
+      }
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'ParentPortalView', op: 'copyHouseholdCode' });
+        Sound.hit();
+        announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(code))
+        .then(() => {
+          Sound.fanfare();
+          const label = copySyncCodeBtn.querySelector?.('[data-copy-label]') || copySyncCodeBtn;
+          label.textContent = 'Copied!';
+          announceStatus('Household code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            label.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'copyHouseholdCode' });
+          Sound.hit();
+          announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        });
+    });
+  }
+
+  // SWITCH OR CREATE HOUSEHOLD DISCLOSURE TOGGLE
+  const switchToggleBtn = document.getElementById('admin-household-switch-toggle');
+  if (switchToggleBtn) {
+    switchToggleBtn.addEventListener('click', () => {
+      isHouseholdSwitchDisclosureOpen = !isHouseholdSwitchDisclosureOpen;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  // JOIN ANOTHER HOUSEHOLD (two-tap confirm for destructive household switch)
+  const joinHouseholdHubBtn = document.getElementById('admin-join-household-btn');
+  if (joinHouseholdHubBtn) {
+    attachTwoTapConfirm(joinHouseholdHubBtn, async () => {
+      if (isJoiningHouseholdHub) return;
+      const codeInput = document.getElementById('admin-join-household-input');
+      const inviteInput = document.getElementById('admin-join-invite-input');
+      const code = String(codeInput?.value || '').trim().toUpperCase();
+      const inviteToken = String(inviteInput?.value || '').trim();
+      if (!code) {
+        Sound.hit();
+        hubJoinFeedback = { error: 'Please enter a household sync code.', status: '' };
+        announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+        store.notify();
+        return;
+      }
+      isJoiningHouseholdHub = true;
+      hubJoinFeedback = { error: '', status: '' };
+      Sound.click();
+      store.notify();
+      try {
+        const res = await firestoreSync.joinHousehold(code, inviteToken);
+        if (res?.success && !res.isNew) {
+          Sound.fanfare();
+          isHouseholdSwitchDisclosureOpen = false;
+          hubJoinFeedback = { error: '', status: `Linked to household ${code}.` };
+          store.showNotice({
+            title: 'Household Linked!',
+            message: `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
+        } else {
+          Sound.hit();
+          hubJoinFeedback = {
+            error: res?.error || (PARENT_INVITES_ENABLED
+              ? 'Please check the household code and invite code and try again.'
+              : 'Please check the household code and try again.'),
+            status: ''
+          };
+          announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+        }
+      } catch (err) {
+        Sound.hit();
+        hubJoinFeedback = {
+          error: err?.message || 'Could not link household right now. Please try again.',
+          status: ''
+        };
+        announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+      } finally {
+        isJoiningHouseholdHub = false;
+        store.notify();
+      }
+    }, {
+      armedLabel: 'Tap again to join',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
+    });
+  }
+
+  // INLINE 15m INVITE GENERATOR
+  const generateInviteHubBtn = document.getElementById('admin-generate-invite-btn');
+  if (generateInviteHubBtn) {
+    generateInviteHubBtn.addEventListener('click', async () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code || isGeneratingHubInvite) return;
+      isGeneratingHubInvite = true;
+      hubInviteState = { ...hubInviteState, error: null, status: null };
+      Sound.click();
+      store.notify();
+      try {
+        const res = await ledgerClient.createInviteToken(code);
+        Sound.fanfare();
+        hubInviteState = {
+          token: res.inviteToken,
+          expiresAtMs: res.expiresAtMs,
+          error: null,
+          status: null
+        };
+      } catch (err) {
+        Sound.hit();
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Sign in with your parent account or try again to generate an invite code.',
+          status: null
+        };
+      } finally {
+        isGeneratingHubInvite = false;
+        store.notify();
+      }
+    });
+  }
+
+  const revokeInvitesHubBtn = document.getElementById('admin-revoke-invites-btn');
+  if (revokeInvitesHubBtn) {
+    attachTwoTapConfirm(revokeInvitesHubBtn, async () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code || isRevokingHubInvites) return;
+      isRevokingHubInvites = true;
+      Sound.click();
+      store.notify();
+      try {
+        await ledgerClient.revokeInviteTokens(code);
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: null,
+          status: 'All active invite codes have been revoked.'
+        };
+      } catch (err) {
+        Sound.hit();
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Could not revoke invite codes.',
+          status: null
+        };
+      } finally {
+        isRevokingHubInvites = false;
+        store.notify();
+      }
+    }, {
+      armedLabel: 'Tap again to revoke',
+      armedClass: 'bg-error/30 border-error text-error'
+    });
+  }
+
+  const copyInviteHubBtn = document.getElementById('admin-copy-invite-btn');
+  if (copyInviteHubBtn) {
+    copyInviteHubBtn.addEventListener('click', () => {
+      const token = hubInviteState?.token || '';
+      if (!token) return;
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'ParentPortalView', op: 'copyInviteCode' });
+        Sound.hit();
+        announceStatus('Could not copy invite code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(token))
+        .then(() => {
+          Sound.fanfare();
+          const label = copyInviteHubBtn.querySelector?.('[data-copy-label]') || copyInviteHubBtn;
+          label.textContent = 'Copied!';
+          announceStatus('Invite code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            label.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'copyInviteCode' });
+          Sound.hit();
+          announceStatus('Could not copy invite code automatically', { politeness: 'polite' });
+        });
     });
   }
 
@@ -7075,32 +7452,14 @@ export function attachParentPortalListeners() {
     });
   }
 
-  // LOG OUT / REVOKE DEVICE FROM HOUSEHOLD
-  document.querySelectorAll('.revoke-device-btn').forEach((btn) => {
-    const devId = btn.getAttribute('data-revoke-device');
-    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : '');
-    const isSelf = devId === myDeviceId;
+  // LOG OUT THIS DEVICE (self-device logout routes through store.signOutHousehold())
+  document.querySelectorAll('.signout-this-device-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
       Sound.click();
-      await store.revokeDevice(devId);
-      if (!isSelf) {
-        store.notify();
-      }
+      await store.signOutHousehold();
     }, {
-      armedLabel: 'Tap again to confirm',
+      armedLabel: 'Tap again to log out',
       armedClass: 'bg-error/30 border-error text-error'
-    });
-  });
-
-  // REMOVE / DISMISS OLD OR REVOKED DEVICE FROM HOUSEHOLD LIST
-  document.querySelectorAll('.remove-device-btn').forEach((btn) => {
-    const devId = btn.getAttribute('data-remove-device');
-    attachTwoTapConfirm(btn, async () => {
-      Sound.click();
-      await store.removeDevice(devId);
-    }, {
-      armedLabel: 'Tap again to remove',
-      armedClass: 'bg-error/25 border-error/60 text-error'
     });
   });
 
