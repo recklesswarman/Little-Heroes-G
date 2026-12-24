@@ -38,14 +38,122 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-        run: node scripts/verify-main-branch-ruleset.mjs
+        run: |
+          set -euo pipefail
+          report_file="${RUNNER_TEMP}/main-ruleset-drift-report.txt"
+          set +e
+          node scripts/verify-main-branch-ruleset.mjs >"$report_file" 2>&1
+          status=$?
+          set -e
+          cat "$report_file"
+          exit "$status"
+
+      - name: Upload drift report artifact
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: main-ruleset-drift-report
+          path: ${{ runner.temp }}/main-ruleset-drift-report.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  alert:
+    needs: verify
+    if: always() && (needs.verify.result == 'failure' || needs.verify.result == 'success')
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        if: needs.verify.result == 'failure'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download drift report artifact
+        if: needs.verify.result == 'failure'
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: main-ruleset-drift-report
+          path: ${{ runner.temp }}/main-ruleset-drift
 
       - name: Notify failure via ntfy
-        if: failure()
+        if: needs.verify.result == 'failure'
         uses: ./.github/actions/notify-ntfy
         with:
           ntfy_url: ${{ secrets.NTFY_URL }}
           ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
           ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
           title: "Main branch ruleset drift detected"
-          message: "Live GitHub rulesets on main diverged from .github/rulesets/main-merge-queue.json. Run ./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G with admin credentials."
+          message: "Live GitHub rulesets on main diverged from .github/rulesets/main-merge-queue.json. Run the Apply main branch ruleset workflow or ./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G with admin credentials."
+
+      - name: Open or update deduplicated drift alert issue
+        if: always() && needs.verify.result == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALERT_LABEL: main-ruleset-drift
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          DRIFT_REPORT_PATH: ${{ runner.temp }}/main-ruleset-drift/main-ruleset-drift-report.txt
+        run: |
+          set -euo pipefail
+          if [ -s "${DRIFT_REPORT_PATH}" ]; then
+            drift_details="$(cat "${DRIFT_REPORT_PATH}")"
+          else
+            drift_details="Verification failed before a drift report was produced. Inspect the workflow run logs for details."
+          fi
+
+          issue_body="$(cat <<EOF
+          Live GitHub branch ruleset configuration on \`main\` does not match \`.github/rulesets/main-merge-queue.json\`.
+
+          **Failing workflow run:** ${RUN_URL}
+
+          ### Mismatch report
+          \`\`\`text
+          ${drift_details}
+          \`\`\`
+
+          ### Remediation
+          1. Trigger the **Apply main branch ruleset** workflow (\`.github/workflows/apply-main-ruleset.yml\`) with \`dry_run=false\` (requires the \`RULESET_ADMIN_TOKEN\` repository secret), **or**
+          2. Run locally with repository admin credentials:
+             \`\`\`bash
+             ./scripts/apply-main-merge-queue-ruleset.sh ${GH_REPO}
+             \`\`\`
+
+          This issue will close automatically once \`Verify main branch ruleset\` passes.
+          EOF
+          )"
+
+          open_issue="$(gh issue list --state open --label "${ALERT_LABEL}" --limit 1 --json number,url -q '.[0] // empty')"
+          if [ -z "${open_issue}" ]; then
+            gh label create "${ALERT_LABEL}" --color D93F0B --description "Alert opened when live main branch rulesets drift from .github/rulesets/main-merge-queue.json" --force
+            gh issue create \
+              --title "Main branch ruleset drift detected" \
+              --label "${ALERT_LABEL}" \
+              --body "${issue_body}"
+          else
+            issue_num="$(jq -r '.number' <<< "${open_issue}")"
+            issue_url="$(jq -r '.url' <<< "${open_issue}")"
+            gh issue edit "${issue_num}" --body "${issue_body}" >/dev/null
+            echo "Updated existing drift alert issue #${issue_num} (deduplicated): ${issue_url}"
+          fi
+
+      - name: Auto-close drift alert issue on passing verification
+        if: needs.verify.result == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALERT_LABEL: main-ruleset-drift
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          open_issues="$(gh issue list --state open --label "${ALERT_LABEL}" --limit 10 --json number -q '.[].number')"
+          if [ -z "${open_issues}" ]; then
+            echo "No open ${ALERT_LABEL} issues to close."
+            exit 0
+          fi
+          while IFS= read -r issue_num; do
+            [ -n "${issue_num}" ] || continue
+            gh issue close "${issue_num}" --comment "Closing automatically: \`Verify main branch ruleset\` passed with zero mismatches in ${RUN_URL}."
+          done <<< "${open_issues}"

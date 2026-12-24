@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -143,12 +145,27 @@ function createMockFetch({ branchRules, rulesets, detailsById = {}, failPath = n
 
 const expectedRuleset = loadExpectedRuleset();
 
+function extractJobBlock(wf, jobName) {
+  const jobsSection = wf.slice(wf.indexOf('\njobs:'));
+  const match = jobsSection.match(
+    new RegExp(`\\n  ${jobName}:\\n([\\s\\S]*?)(?=\\n  [A-Za-z][\\w-]*:\\n|$)`)
+  );
+  return match ? match[1] : '';
+}
+
+function extractPermissions(block) {
+  const match = block.match(/(?:^|\n)    permissions:\n((?: {6}(?:[\w-]+: \w+|#.*)\n?)+)/);
+  if (!match) return null;
+  return Object.fromEntries(
+    [...match[1].matchAll(/ {6}([\w-]+): (\w+)/g)].map((m) => [m[1], m[2]])
+  );
+}
+
 // 1. Static workflow & documentation guardrails
 {
   const wf = readRepoFile('.github/workflows/verify-main-ruleset.yml');
   const head = wf.slice(0, wf.indexOf('\njobs:'));
   assert.match(head, /^permissions:\n  contents: read\n/m, 'workflow-level permissions must be contents: read');
-  assert.doesNotMatch(wf, /:\s*write\b/, 'verify-main-ruleset.yml must never request write permissions');
   assert.match(head, /schedule:\n(?:\s*#.*\n)*\s*-\s*cron:\s*["'][^"']+["']/, 'workflow must run on a daily schedule');
   assert.match(head, /push:\n\s+branches:\s*\["main"\]/, 'workflow must trigger on push to main');
   for (const requiredPath of [
@@ -159,19 +176,79 @@ const expectedRuleset = loadExpectedRuleset();
     assert.ok(head.includes(requiredPath), `workflow push.paths must include ${requiredPath}`);
   }
   assert.match(head, /\bworkflow_dispatch:/, 'workflow must support workflow_dispatch');
-  assert.match(wf, /timeout-minutes:\s*\d+/, 'workflow job must declare timeout-minutes');
-  assert.match(wf, /uses:\s*\.\/\.github\/actions\/notify-ntfy/, 'workflow must alert via notify-ntfy on failure');
-  assert.match(wf, /ntfy_url:\s*\$\{\{\s*secrets\.NTFY_URL\s*\}\}/, 'workflow must pass NTFY_URL');
-  assert.match(wf, /ntfy_topic:\s*\$\{\{\s*secrets\.NTFY_OPS_TOPIC\s*\}\}/, 'workflow must pass NTFY_OPS_TOPIC');
-  assert.match(wf, /ntfy_token:\s*\$\{\{\s*secrets\.NTFY_OPS_TOKEN\s*\}\}/, 'workflow must pass NTFY_OPS_TOKEN');
-  assert.match(wf, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/, 'workflow must use read-only github.token via env');
-  assert.match(wf, /run:\s*node scripts\/verify-main-branch-ruleset\.mjs\b/, 'workflow must invoke scripts/verify-main-branch-ruleset.mjs');
+
+  const verifyJob = extractJobBlock(wf, 'verify');
+  assert.ok(verifyJob, 'verify-main-ruleset.yml must define a verify job');
+  assert.deepEqual(
+    extractPermissions(verifyJob),
+    { contents: 'read' },
+    'verify job must only request contents: read'
+  );
+  assert.doesNotMatch(verifyJob, /:\s*write\b/, 'verify job must never request write permissions');
+  assert.match(verifyJob, /timeout-minutes:\s*\d+/, 'verify job must declare timeout-minutes');
+  assert.match(verifyJob, /GITHUB_TOKEN:\s*\$\{\{\s*github\.token\s*\}\}/, 'verify job must use read-only github.token via env');
+  assert.match(verifyJob, /node scripts\/verify-main-branch-ruleset\.mjs\b/, 'verify job must invoke scripts/verify-main-branch-ruleset.mjs');
+  assert.match(verifyJob, /actions\/upload-artifact@[0-9a-f]{40}/, 'verify job must upload drift report artifact with pinned action');
+  assert.match(verifyJob, /name:\s*main-ruleset-drift-report\b/, 'verify job must name the drift report artifact');
+
+  const alertJob = extractJobBlock(wf, 'alert');
+  assert.ok(alertJob, 'verify-main-ruleset.yml must define a dependent alert job');
+  assert.match(alertJob, /(?:^|\n)    needs: verify\n/, 'alert job must depend on verify');
+  assert.deepEqual(
+    extractPermissions(alertJob),
+    { contents: 'read', issues: 'write' },
+    'alert job must only request contents: read and issues: write'
+  );
+  assert.match(alertJob, /timeout-minutes:\s*\d+/, 'alert job must declare timeout-minutes');
+  assert.match(alertJob, /actions\/download-artifact@[0-9a-f]{40}/, 'alert job must download drift report artifact with pinned action');
+  assert.match(alertJob, /name:\s*main-ruleset-drift-report\b/, 'alert job must reference the matching drift report artifact');
+  assert.match(alertJob, /uses:\s*\.\/\.github\/actions\/notify-ntfy/, 'alert job must attempt notify-ntfy on failure');
+  assert.match(alertJob, /ntfy_url:\s*\$\{\{\s*secrets\.NTFY_URL\s*\}\}/, 'alert job must pass NTFY_URL');
+  assert.match(alertJob, /ntfy_topic:\s*\$\{\{\s*secrets\.NTFY_OPS_TOPIC\s*\}\}/, 'alert job must pass NTFY_OPS_TOPIC');
+  assert.match(alertJob, /ntfy_token:\s*\$\{\{\s*secrets\.NTFY_OPS_TOKEN\s*\}\}/, 'alert job must pass NTFY_OPS_TOKEN');
+  assert.match(alertJob, /ALERT_LABEL:\s*main-ruleset-drift\b/, 'alert job must use main-ruleset-drift label');
+  assert.match(alertJob, /gh issue list --state open --label/, 'alert job must check for an existing open drift issue');
+  assert.match(alertJob, /gh issue create\b/, 'alert job must create a drift issue when none is open');
+  assert.match(alertJob, /gh issue edit\b/, 'alert job must update an existing open drift issue without duplicating');
+  assert.match(alertJob, /gh issue close\b/, 'alert job must auto-close open drift issues when verify passes');
 
   const ciYml = readRepoFile('.github/workflows/ci.yml');
   assert.ok(
     !ciYml.includes('verify-main-branch-ruleset.mjs'),
     'drift check must stay separate from ci.yml so pending applies do not turn CI red'
   );
+
+  // Static guardrails for reconciliation workflow (.github/workflows/apply-main-ruleset.yml)
+  const applyWf = readRepoFile('.github/workflows/apply-main-ruleset.yml');
+  const applyHead = applyWf.slice(0, applyWf.indexOf('\njobs:'));
+  assert.match(applyHead, /^permissions:\n  contents: read\n/m, 'apply-main-ruleset.yml workflow-level permissions must be contents: read');
+  assert.doesNotMatch(applyWf, /:\s*write\b/, 'apply-main-ruleset.yml must not request GITHUB_TOKEN write permissions (live mutation uses RULESET_ADMIN_TOKEN)');
+  assert.doesNotMatch(applyHead, /\bpull_request(?:_target)?:/, 'apply-main-ruleset.yml must never run on pull requests');
+  assert.match(applyHead, /push:\n\s+branches:\s*\["main"\]/, 'apply-main-ruleset.yml must trigger on push to main');
+  assert.ok(applyHead.includes('.github/rulesets/main-merge-queue.json'), 'apply-main-ruleset.yml push.paths must include .github/rulesets/main-merge-queue.json');
+  assert.match(
+    applyHead,
+    /workflow_dispatch:\n\s+inputs:\n\s+dry_run:\n[\s\S]*?\btype:\s*boolean\n[\s\S]*?\bdefault:\s*true\b/,
+    'apply-main-ruleset.yml must expose workflow_dispatch boolean input dry_run defaulting to true'
+  );
+  assert.match(
+    applyHead,
+    /^concurrency:\n  group:\s*"?apply-main-ruleset"?\n  cancel-in-progress:\s*false\b/m,
+    'apply-main-ruleset.yml must declare explicit concurrency with cancel-in-progress: false'
+  );
+  const reconcileJob = extractJobBlock(applyWf, 'reconcile');
+  assert.ok(reconcileJob, 'apply-main-ruleset.yml must define a reconcile job');
+  assert.deepEqual(extractPermissions(reconcileJob), { contents: 'read' }, 'reconcile job must keep contents: read');
+  assert.match(reconcileJob, /timeout-minutes:\s*\d+/, 'reconcile job must declare timeout-minutes');
+  assert.match(reconcileJob, /RULESET_ADMIN_TOKEN:\s*\$\{\{\s*secrets\.RULESET_ADMIN_TOKEN\s*\}\}/, 'reconcile job must gate live mutation on RULESET_ADMIN_TOKEN secret');
+  assert.match(reconcileJob, /::warning::[^\n]*RULESET_ADMIN_TOKEN/, 'reconcile job must warn and skip cleanly when RULESET_ADMIN_TOKEN is unset');
+  assert.match(reconcileJob, /\.\/scripts\/apply-main-merge-queue-ruleset\.sh --dry-run\b/, 'reconcile job must support --dry-run preview');
+
+  const agentsMd = readRepoFile('AGENTS.md');
+  assert.ok(agentsMd.includes('.github/workflows/apply-main-ruleset.yml'), 'AGENTS.md must document apply-main-ruleset.yml');
+  assert.ok(agentsMd.includes('RULESET_ADMIN_TOKEN'), 'AGENTS.md must document RULESET_ADMIN_TOKEN');
+  assert.ok(agentsMd.includes('main-ruleset-drift'), 'AGENTS.md must document main-ruleset-drift issue alerts');
+  assert.ok(agentsMd.includes('--dry-run'), 'AGENTS.md must document --dry-run preview');
 }
 
 // 2. Matching ruleset (summary list + detail fetch) passes with GET-only calls
@@ -403,6 +480,114 @@ const expectedRuleset = loadExpectedRuleset();
         logger: createSilentLogger(),
       }),
     /GitHub API GET .*\/rulesets.*failed \(403\)/
+  );
+}
+
+// 7. Apply script --dry-run preview makes zero write API calls and prints planned changes
+{
+  const applyScriptPath = path.join(repoRoot, 'scripts/apply-main-merge-queue-ruleset.sh');
+  const applyScriptContent = readRepoFile('scripts/apply-main-merge-queue-ruleset.sh');
+  assert.match(applyScriptContent, /verify-main-branch-ruleset\.mjs/, 'apply script must run verify-main-branch-ruleset.mjs after live apply');
+  execFileSync('bash', ['-n', applyScriptPath], { cwd: repoRoot, stdio: 'pipe' });
+
+  const runDryRunWithMockGh = (scenario) => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ruleset-dry-run-'));
+    const logPath = path.join(tmpDir, 'gh-calls.log');
+    const mockGhPath = path.join(tmpDir, 'gh');
+    const mockGh = `#!/usr/bin/env bash
+set -euo pipefail
+echo "$*" >> "${logPath}"
+for arg in "$@"; do
+  if [ "$arg" = "PUT" ] || [ "$arg" = "POST" ] || [ "$arg" = "DELETE" ]; then
+    echo "UNEXPECTED WRITE CALL: $*" >&2
+    exit 99
+  fi
+done
+endpoint=""
+jq_expr=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    api) shift ;;
+    --jq) jq_expr="$2"; shift 2 ;;
+    --method|--input) shift 2 ;;
+    *)
+      if [ -z "$endpoint" ]; then
+        endpoint="$1"
+      fi
+      shift
+      ;;
+  esac
+done
+case "$endpoint" in
+  repos/recklesswarman/Little-Heroes-G/rulesets)
+    if [ "${scenario}" = "create" ]; then
+      payload='[{"id":29395804,"name":"lock","target":"branch","enforcement":"active"}]'
+    else
+      payload='[{"id":420001,"name":"Protect main","target":"branch","enforcement":"active"},{"id":999999,"name":"lock","target":"branch","enforcement":"active"}]'
+    fi
+    ;;
+  repos/recklesswarman/Little-Heroes-G/rulesets/29395804)
+    payload='{"id":29395804,"name":"lock","conditions":{"ref_name":{"include":[],"exclude":[]}}}'
+    ;;
+  repos/recklesswarman/Little-Heroes-G/rulesets/999999)
+    payload='{"id":999999,"name":"lock","conditions":{"ref_name":{"include":["refs/heads/release/*"],"exclude":[]}}}'
+    ;;
+  repos/recklesswarman/Little-Heroes-G/rules/branches/main)
+    if [ "${scenario}" = "create" ]; then
+      payload='[]'
+    else
+      payload='[{"type":"deletion"},{"type":"non_fast_forward"},{"type":"pull_request"},{"type":"required_status_checks"}]'
+    fi
+    ;;
+  *)
+    echo "Unexpected mock gh endpoint: $endpoint" >&2
+    exit 98
+    ;;
+esac
+if [ -n "$jq_expr" ]; then
+  printf '%s' "$payload" | jq -r "$jq_expr"
+else
+  printf '%s\n' "$payload"
+fi
+`;
+    fs.writeFileSync(mockGhPath, mockGh, { mode: 0o755 });
+    try {
+      const stdout = execFileSync(
+        'bash',
+        [applyScriptPath, '--dry-run', 'recklesswarman/Little-Heroes-G'],
+        {
+          cwd: repoRoot,
+          env: { ...process.env, PATH: `${tmpDir}:${process.env.PATH}` },
+          encoding: 'utf8',
+        }
+      );
+      const calls = fs.existsSync(logPath)
+        ? fs.readFileSync(logPath, 'utf8').trim().split('\n').filter(Boolean)
+        : [];
+      return { stdout, calls };
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  };
+
+  // Case A: missing Protect main + zero-target lock #29395804
+  const createRun = runDryRunWithMockGh('create');
+  assert.match(createRun.stdout, /\[dry-run\] Would create ruleset \(Protect main\)/);
+  assert.match(createRun.stdout, /\[dry-run\] Would remove unused zero-target 'lock' ruleset #29395804/);
+  assert.match(createRun.stdout, /zero write API calls were made/);
+  assert.ok(createRun.calls.length > 0, 'dry-run should query live ruleset state');
+  assert.ok(
+    createRun.calls.every((line) => !/--method\s+(PUT|POST|DELETE)\b/.test(line)),
+    `dry-run must never issue write API calls, saw: ${createRun.calls.join(' | ')}`
+  );
+
+  // Case B: existing Protect main #420001 + targeted lock #999999
+  const updateRun = runDryRunWithMockGh('update');
+  assert.match(updateRun.stdout, /\[dry-run\] Would update existing ruleset #420001 \(Protect main\)/);
+  assert.doesNotMatch(updateRun.stdout, /Would remove unused zero-target 'lock' ruleset #999999/);
+  assert.ok(
+    updateRun.calls.every((line) => !/--method\s+(PUT|POST|DELETE)\b/.test(line)),
+    `dry-run update must never issue write API calls, saw: ${updateRun.calls.join(' | ')}`
   );
 }
 
