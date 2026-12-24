@@ -93,6 +93,7 @@ export class ArcadeModal {
     this.lastRewardResult = null;
 
     this.handleResize = this.handleResize.bind(this);
+    this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     this.screenTimeTimer = null;
   }
 
@@ -109,7 +110,23 @@ export class ArcadeModal {
     this.renderModal();
     this._engineLoadPromise = this.initCanvasAndGame();
     window.addEventListener('resize', this.handleResize);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.startScreenTimeTracking();
+  }
+
+  handleVisibilityChange() {
+    if (this.isClosed || this.isGameOver || !this.gameInstance || typeof document === 'undefined') return;
+    if (document.hidden) {
+      if (typeof this.gameInstance.pause === 'function') {
+        this.gameInstance.pause();
+      }
+    } else if (!this.isPaused) {
+      if (typeof this.gameInstance.resume === 'function') {
+        this.gameInstance.resume();
+      }
+    }
   }
 
   // Every minute of play counts toward the kid's daily cap and spends banked
@@ -149,6 +166,9 @@ export class ArcadeModal {
       this.gameInstance = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     if (this.modalEl) {
       if (this.modalEl.parentNode) {
         this.modalEl.parentNode.removeChild(this.modalEl);

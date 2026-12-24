@@ -2323,7 +2323,13 @@ function handleBattleVisibilityChange() {
     wasBattleHiddenAtMs = Date.now();
     secondsRemainingWhenHidden = secondsRemaining;
     battlePhaseWhenHidden = battlePhase;
+    if (typeof hanaBattle3DService?.pauseRenderLoop === 'function') {
+      hanaBattle3DService.pauseRenderLoop();
+    }
     return;
+  }
+  if (typeof hanaBattle3DService?.resumeRenderLoop === 'function') {
+    hanaBattle3DService.resumeRenderLoop();
   }
   const hiddenSinceMs = wasBattleHiddenAtMs;
   wasBattleHiddenAtMs = 0;
