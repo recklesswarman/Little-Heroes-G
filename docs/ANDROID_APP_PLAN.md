@@ -19,8 +19,8 @@ While the Android app is being built, the family can use the web app, the Androi
 | App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
 | After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. Its three main jobs are approvals, rewards and shop, and security and access. |
 | Parent alerts | Approval requests only | No other alert goes to the parent's phone (section 7). |
-| Kids' alerts | Approvals, new shop items, messages from the parent | The parent can message all kids or one kid (section 7). |
-| Bedtime | One setting, 9 PM to 7 AM | It locks games on the kids' tablets and holds alerts on every device (section 7). |
+| Kids' alerts | Approved or rejected quests, new shop items, messages from the parent | The parent can message all kids or one kid, and kids can answer (section 7). |
+| Bedtime | One setting for every kid, every night, 9 PM to 7 AM | It locks games on the kids' tablets and holds alerts on every device (section 7). |
 | End state | Everyone uses the Android app | Building each feature twice is temporary (section 5). |
 | Tablet lock | No screen pinning | The kids' tablets already have Family Link, which controls their apps and time. |
 
@@ -53,13 +53,13 @@ These came out of reading the current code. Each is backward compatible: the web
 |---|---|---|
 | S1 | Confirm the household's `domainSyncMode` is `subcollections` | Otherwise chores, habits and logs sit as whole lists inside one household document, and two apps editing them can overwrite each other. If it is not set, run `scripts/ledger/split_domains.mjs` (dry run, then apply) first. The wallet switch and this split are separate switches. |
 | S2 | Let `recordActivity` accept when the chore was actually done | The server stamps the day when the call *arrives* (`functions-ledger/src/handler.ts`). A chore done offline at 8 pm and sent at 7 am counts as the next day, and for once-a-day habits it uses up that day's claim. Add an optional `occurredAt`, accepted only within a short past window and never in the future; the day comes from it. |
-| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests and the kid of approvals. New shop items and parent messages (S9) use the same sender. It checks the household's bedtime (S8) before sending. Tokens live in a server-only path and are deleted when a device is revoked. |
+| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests and the kid of approvals and rejections. New shop items and parent messages (S9) use the same sender. It checks the household's bedtime (S8) before sending. Tokens live in a server-only path and are deleted when a device is revoked. |
 | S4 | Passkeys: accept the Android app's origin | `getRpParams` in `functions-ledger/src/passkeys.ts` only accepts `https:` origins that match the site. Android sends `android:apk-key-hash:...`. Allow only our own signing keys, for the existing site ID, so a parent's web passkey also works in the app. |
 | S5 | Serve `/.well-known/assetlinks.json` | Needed for S4 and for links that open the app. It needs an explicit route in `server.js`, because Express static serving skips dot-folders by default and the fallback would return the web page instead. |
 | S6 | Register the Android app in the Firebase project | Creates its Google sign-in client. Signing key fingerprints are added for debug, release and Play. |
 | S7 | A minimum supported app version | A phone can run an old build for months; the web always updates. The app checks a small public config value and asks for an update when its version is too old. |
 | S8 | One household bedtime with a start and an end | Today there are separate values: each kid's `bedtimeCurfew` (8 PM unless changed), an end fixed at 6 AM in `src/state/store.js`, a morning time per tablet for the Pi's internet filter, and Rex's bedtime hour. Add one start and end on the household, and make the web, the Pi filter, Rex and the push sender read it. Until the web change ships, web games would still open at 6 AM. |
-| S9 | Messages from the parent to kids | Nothing like this exists today. Add a `sendKidMessage` ledger action that needs a parent session and takes one kid or all kids and up to 200 characters. Messages are saved per kid, can be read only by the household, and are removed after 30 days. |
+| S9 | Messages from the parent to kids | Nothing like this exists today. Add a `sendKidMessage` ledger action that needs a parent session and takes one kid or all kids and up to 200 characters. Messages are saved per kid, can be read only by the household, and are removed after 30 days. Add a `replyToMessage` action for the kid's session: a heart or a thumbs up, one per message, on the kid's own messages only. |
 
 Rules for the Android app when it writes to Firestore:
 
@@ -162,27 +162,28 @@ The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only b
 | Parent Portal | Four tabs: Inbox, Rewards, Security, More. More holds every other section | High (8,567 lines on the web today) |
 | Parent Studio | Compose, parents only | High |
 
-**Sketches:** [eight parent phone screens and three kids' tablet screens](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) (private to the owner until shared).
+**Sketches:** [eight parent phone screens and seven kids' tablet screens](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) (private to the owner until shared).
 - *Parent Portal:* approved. New compared with the web: Undo after approving or rejecting, a Send a message page, one alerts and bedtime page, and Approve on the lock screen behind a fingerprint. For Undo, the app waits a few seconds before sending the decision, so nothing has to be reversed in the wallet.
-- *Kids' daily screen:* awaiting feedback. Habits and chores share one Today list instead of two tabs, and Spark quests move to an Extra quests tab. Each quest has a large picture that reads itself aloud. The parent's latest message shows beside Rex.
+- *Kids' daily screen:* approved. Habits and chores share one Today list instead of two tabs, and Spark quests move to an Extra quests tab. Each quest has a large picture that reads itself aloud. The parent's latest message shows beside Rex, with a heart and a thumbs up to answer it.
+- *Brushing battle:* awaiting feedback. Same rules as the web: the length the parent picked (2 minutes by default), five parts (top right, top left, bottom right, bottom left, tongue), Magic Mirror with the camera or Hero Shield without it, coins right away and gold points after approval. The screen is simpler: a large timer, a picture of the mouth that shows where to brush, and one optional Bubble blast button instead of Blast, Deflect and Shield. Attacks are blocked by brushing, so kids don't need a free hand.
 
 Details that shape the work:
 
 - Most web "3D" characters are drawn with 2D canvas math, not 3D files. They port to Compose's canvas function by function, with no artwork to recreate.
 - The 47 real 3D models can be reused. They store textures as WebP through a glTF extension, so milestone 0 tests them in Filament and converts them at build time if needed.
 - Spline scenes have no native plan. Android uses the models or canvas version instead.
-- Brushing analysis keeps its promise: camera and microphone data never leave the device.
+- Brushing analysis runs on the tablet: camera and microphone data never leave it. The web also takes voice commands in the battle through the browser's speech recognition, which can send audio to the browser maker. Android uses on-device speech recognition only, and turns voice commands off on a tablet that doesn't support it.
 - PhET math simulations are web pages by nature, so they open in a locked-down web view: only the four simulations listed in `shared/phetSims.js` load, from the server's copies when it has them or from `phet.colorado.edu`, as on the web. Every other address is blocked, and the view has no camera, microphone, file or sign-in access.
 
 ## 7. The four early features
 
 **Push notifications.** Alert text contains no photos or chat with Rex.
 - *Parent's phone:* new approval requests only. Names are hidden on the lock screen unless the parent allows them. Approve on the alert first asks for the phone's fingerprint and then a valid parent session, so nobody can approve from a locked phone.
-- *Kids' tablets:* a quest or reward was approved, something new is in the shop, or the parent sent a message. Each kid gets only their own approvals and the shop items meant for them. Several new shop items added close together make one alert. A rejected quest shows in the app but sends no alert.
+- *Kids' tablets:* a quest or reward was approved, something new is in the shop, or the parent sent a message. Each kid gets only their own approvals and the shop items meant for them. Several new shop items added close together make one alert. A rejected quest sends a kind alert, such as "One more try: Make the bed needs another look".
 
-**Messages from the parent.** The Inbox has a Message button. The parent picks all kids or one kid, then types or taps a ready-made line. The message arrives as an alert and also shows on the kid's daily screen, where a tap reads it aloud. It works one way: kids cannot reply.
+**Messages from the parent.** The Inbox has a Message button. The parent picks all kids or one kid, then types or taps a ready-made line. The message arrives as an alert and also shows on the kid's daily screen, where a tap reads it aloud. Kids answer with a heart or a thumbs up. The answer shows on the parent's message page and sends no alert, because the parent's phone only alerts for approval requests.
 
-**Bedtime.** One household setting (S8), 9 PM to 7 AM to start with, changeable by the parent. During bedtime games are locked on the kids' tablets and alerts wait on every device. On the web today the curfew locks only the arcade games; quests, brushing and bedtime stories stay open, and Android starts with the same rule (section 12). At 7 AM the parent gets one alert with the total waiting, and kids get what was held. The Pi's ntfy alerts don't follow this setting, so the parent turns ntfy off on the phone once push is proven. Until then both can arrive.
+**Bedtime.** One household setting (S8), 9 PM to 7 AM to start with, changeable by the parent. During bedtime games are locked on the kids' tablets and alerts wait on every device. On the web today the curfew locks only the arcade games; quests, brushing and bedtime stories stay open, and Android does the same. At 7 AM the parent gets one alert with the total waiting, and kids get what was held. The Pi's ntfy alerts don't follow this setting, so the parent turns ntfy off on the phone once push is proven. Until then both can arrive.
 
 **Offline.** Section 4.
 
@@ -268,9 +269,9 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 Defaults are used unless you say otherwise.
 
 1. **Free limited distribution account.** Only the owner can open it. Default: during milestone 0. A full account can replace it before a public launch; Google allows moving from limited to full, but not back.
-2. **One bedtime for every kid, every night.** Default: yes, the same 9 PM to 7 AM for all kids, weekends included.
-3. **Kids answering messages.** Default: no replies.
-4. **What bedtime locks.** Default: arcade games only, as on the web. The other choice is everything except brushing and bedtime stories.
+2. **An alert when a kid answers a message.** Default: no, it only shows in the app.
+3. **One button in the brushing battle.** Default: yes, Bubble blast only.
+4. **The next sketch.** Suggested: the kids' shop.
 
 ## Sources
 
