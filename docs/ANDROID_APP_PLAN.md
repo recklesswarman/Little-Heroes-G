@@ -100,6 +100,24 @@ The family needs only Android 16 and 17. The minimum stays at Android 12 so a la
 | Tablets ignore orientation locks, with no opt-out | Every screen, games included, adapts to its window. Screenshot tests cover several sizes. |
 | Widget pictures have a memory limit, and going over it throws an error | Widgets use icons and small, pre-sized hero pictures, with a text-only fallback. |
 
+**Permissions.** The app asks for each one the first time it is needed, never at start-up.
+
+| Permission | Asked when | If the answer is no |
+|---|---|---|
+| Notifications | Right after sign-in on a device, with a sentence on what the alerts are | The app works, without alerts |
+| Camera | The first photo proof, or the first Magic Mirror battle | Pick a photo instead; battles use Hero Shield |
+| Microphone | The first Magic Mirror battle | Battles run on the camera alone |
+
+- After a second no, Android stops showing the question. The app then offers a button to Android's settings and doesn't ask again. On kids' tablets, Family Link may leave that choice to the parent.
+- A permission can be taken away at any time, so the app checks before every use and remembers nothing.
+- Existing photos come through Android's photo picker, which needs no permission. The app never asks for location, contacts or file access.
+- Only the main screen can be opened by other apps. A test lists every permission and every screen or service open to other apps, so a library can't add one unnoticed.
+
+**Camera.** One shared CameraX module serves both uses:
+
+- *Photo proof:* back camera, photo only, no sound. The file stays in the app's private storage until it is uploaded, then it is deleted.
+- *Magic Mirror:* front camera, preview plus small frames to measure movement, as on the web (64 by 48 pixels). No frame is saved or sent, and no face recognition is used. If the tablet gets hot, it measures fewer frames before the picture slows down.
+
 **Modules**
 
 ```
@@ -250,7 +268,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 | Unit and golden tests | Shared rules match the web exactly |
 | Firebase emulator tests | Ledger, security rules, offline replay, two devices at once |
 | Screenshot tests | Compose preview screenshots: phone and tablet sizes, both orientations, large text |
-| UI tests | Sign-in, finish chore, approve, reject, redeem. Run on Robolectric, which needs no Android emulator |
+| UI tests | Sign-in, finish chore, approve, reject, redeem, and saying no to each permission. Run on Robolectric, which needs no Android emulator |
 | Real devices | Camera, microphone, voice, push, frame rate |
 
 - **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.
