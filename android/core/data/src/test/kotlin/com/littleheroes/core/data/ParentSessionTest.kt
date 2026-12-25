@@ -162,6 +162,16 @@ class ParentSessionTest {
     }
 
     @Test
+    fun `a clock that was set back doesn't make the wait endless`() = runTest {
+        val setup = Setup(this).apply { serverUnlocksWith1234() }
+        setup.device.wrongPins = WrongPins(5, START.plusSeconds(365 * 24 * 60 * 60L))
+        assertEquals(Reason.TooManyTries, reasonOf { setup.services.unlock.unlockWithPin("1234") })
+        advanceTimeBy(60_001)
+        setup.services.unlock.unlockWithPin("1234")
+        assertNotNull(setup.services.unlock.unlockedUntil.value)
+    }
+
+    @Test
     fun `the unlock screen can say what is waiting`() = runTest {
         val setup = Setup(this)
         val unlock = setup.services.unlock

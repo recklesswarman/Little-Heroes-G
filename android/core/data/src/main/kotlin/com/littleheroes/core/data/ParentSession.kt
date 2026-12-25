@@ -154,9 +154,10 @@ internal class ParentSession(
     private fun waitLeft(): Int? {
         val wrong = device.wrongPins
         val wait = WAITS.getOrNull(wrong.count - FREE_TRIES) ?: if (wrong.count < FREE_TRIES) return null else WAITS.last()
-        // A clock that was set back must not make the wait longer.
-        val gone = Duration.between(wrong.lastAt, now()).coerceAtLeast(Duration.ZERO)
-        return wait.minus(gone).takeIf { it > Duration.ZERO }?.let { ((it.toMillis() + 59_999) / 60_000).toInt() }
+        // A clock that was set back would never reach the end, so the wait starts again from now.
+        val last = minOf(wrong.lastAt, now())
+        if (last != wrong.lastAt) device.wrongPins = wrong.copy(lastAt = last)
+        return wait.minus(Duration.between(last, now())).takeIf { it > Duration.ZERO }?.let { ((it.toMillis() + 59_999) / 60_000).toInt() }
     }
 
     override suspend fun passkeyRequestJson(): String = try {
