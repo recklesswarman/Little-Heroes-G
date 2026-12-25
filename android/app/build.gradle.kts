@@ -45,10 +45,21 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:data"))
     implementation(project(":core:design"))
+    implementation(project(":feature:inbox"))
+    implementation(project(":feature:rewards"))
+    implementation(project(":feature:security"))
+    implementation(project(":feature:signin"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
+    implementation(libs.androidx.lifecycle.runtime.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.compose)
+    implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+    implementation(libs.androidx.navigation3.runtime)
+    implementation(libs.androidx.navigation3.ui)
 
+    testImplementation(project(":core:testing"))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.compose.ui.test.junit4)
