@@ -1,4 +1,139 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="inbox_title">Inbox</string>
+    <string name="inbox_nothing_waiting">Nothing waiting</string>
+    <plurals name="inbox_waiting">
+        <item quantity="one">%d request waiting for you</item>
+        <item quantity="other">%d requests waiting for you</item>
+    </plurals>
+    <string name="inbox_message">Message</string>
+    <string name="inbox_message_label">Send a message to the kids</string>
+    <string name="inbox_loading">Loading requests</string>
+    <string name="inbox_caught_up">All caught up</string>
+    <string name="inbox_caught_up_detail">New requests from the kids show up here.</string>
+    <string name="inbox_cant_load">Can\'t load requests</string>
+    <string name="inbox_offline">You\'re offline</string>
+    <string name="inbox_offline_detail">New requests show up when you\'re back online.</string>
+    <string name="inbox_offline_banner">You\'re offline. This list may be out of date, and answers can\'t be sent yet.</string>
+
+    <string name="inbox_a_kid">A kid</string>
+    <string name="inbox_who_when">%1$s, %2$s</string>
+    <string name="inbox_wants_to_spend">%s wants to spend</string>
+    <string name="inbox_plus">+%s</string>
+    <string name="inbox_minus">\u2212%s</string>
+    <plurals name="inbox_earns">
+        <item quantity="one">earns %s gold point</item>
+        <item quantity="other">earns %s gold points</item>
+    </plurals>
+    <plurals name="inbox_costs">
+        <item quantity="one">costs %s gold point</item>
+        <item quantity="other">costs %s gold points</item>
+    </plurals>
+    <string name="inbox_see_photo">See the photo</string>
+    <string name="inbox_see_photo_label">See the photo of %1$s from %2$s</string>
+
+    <string name="inbox_approve">Approve</string>
+    <string name="inbox_approve_reward">Approve reward</string>
+    <string name="inbox_reject">Reject</string>
+    <string name="inbox_approve_label">Approve %1$s for %2$s</string>
+    <string name="inbox_approve_reward_label">Approve the reward %1$s for %2$s</string>
+    <string name="inbox_reject_label">Reject %1$s for %2$s</string>
+    <string name="inbox_approve_all">Approve all %d</string>
+
+    <string name="inbox_approved_for">Approved for %s</string>
+    <string name="inbox_approved_all">Approved all %d</string>
+    <string name="inbox_rejected">Rejected, no points moved</string>
+    <string name="inbox_undo">Undo</string>
+    <string name="inbox_ok">OK</string>
+    <string name="inbox_back_in_list">“%1$s” is back in the list. %2$s</string>
+    <plurals name="inbox_back_in_list_many">
+        <item quantity="one">%1$d request is back in the list. %2$s</item>
+        <item quantity="other">%1$d requests are back in the list. %2$s</item>
+    </plurals>
+
+    <string name="inbox_why_offline">There is no connection, or it is too weak. Try again.</string>
+    <string name="inbox_why_cancelled">You closed the unlock screen.</string>
+    <string name="inbox_why_not_allowed">This device isn\'t allowed to do that.</string>
+    <string name="inbox_why_too_many">Too many tries. Wait a few minutes.</string>
+    <string name="inbox_why_unknown">Something went wrong. Try again.</string>
+
+    <string name="inbox_just_now">just now</string>
+    <plurals name="inbox_minutes_ago_short">
+        <item quantity="one">%d min ago</item>
+        <item quantity="other">%d min ago</item>
+    </plurals>
+    <plurals name="inbox_minutes_ago">
+        <item quantity="one">%d minute ago</item>
+        <item quantity="other">%d minutes ago</item>
+    </plurals>
+    <plurals name="inbox_hours_ago">
+        <item quantity="one">%d hour ago</item>
+        <item quantity="other">%d hours ago</item>
+    </plurals>
+    <plurals name="inbox_days_ago">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+
+    <string name="request_title">Request</string>
+    <string name="request_gone">Already answered</string>
+    <string name="request_gone_detail">Someone answered this request, or it was taken back.</string>
+    <string name="request_done">%s says it\'s done</string>
+    <string name="request_wants">%s wants to spend points</string>
+    <string name="request_sent_photo">Sent %s with a photo</string>
+    <string name="request_sent">Sent %s</string>
+    <string name="request_done_earlier">Done %s, while the device was offline</string>
+    <string name="request_photo_label">Photo of %1$s from %2$s</string>
+    <string name="request_photo_open">Open full screen</string>
+    <string name="request_photo_whole">See the whole photo</string>
+    <string name="request_photo_failed">The photo didn\'t load. You can still decide.</string>
+    <string name="request_photo_loading">Loading the photo</string>
+    <string name="request_try_again">Try again</string>
+    <string name="request_close">Close</string>
+    <string name="request_check">Photo check: %d%% sure it\'s done.</string>
+    <string name="request_check_unsure">Photo check</string>
+    <string name="request_you_decide">You decide.</string>
+    <string name="request_points">Gold points if you approve</string>
+    <string name="request_coins">Coins, already paid</string>
+    <string name="request_approve_points">Approve %s</string>
+
+    <string name="message_title">Send a message</string>
+    <string name="message_who">Who is it for?</string>
+    <string name="message_all_kids">All kids</string>
+    <string name="message_text">Your message</string>
+    <string name="message_placeholder">Write something short</string>
+    <plurals name="message_left">
+        <item quantity="one">%d character left</item>
+        <item quantity="other">%d characters left</item>
+    </plurals>
+    <string-array name="message_lines">
+        <item>Dinner is ready</item>
+        <item>Great job today</item>
+        <item>Time to brush</item>
+        <item>Come downstairs</item>
+    </string-array>
+    <string name="message_hint">Kids can tap the message to hear it.</string>
+    <string name="message_hint_bedtime">Kids can tap the message to hear it. Between %1$s and %2$s it waits until morning.</string>
+    <string name="message_send_all">Send to all kids</string>
+    <string name="message_send_one">Send to %s</string>
+    <string name="message_sent_all">Sent to all kids</string>
+    <string name="message_sent_one">Sent to %s</string>
+    <string name="message_held">%1$s. It\'s bedtime, so the alert waits until %2$s.</string>
+    <string name="message_write_first">Write a message first</string>
+    <string name="message_pick_kid">Pick who it\'s for first</string>
+    <string name="message_no_kids">The kids\' names haven\'t loaded yet. Try again in a moment.</string>
+    <string name="message_not_sent">Not sent. %s</string>
+    <string name="message_kid_gone">That kid isn\'t in the family anymore.</string>
+    <string name="message_recent">Recent messages</string>
+    <string name="message_quote">To “%1$s”, %2$s</string>
+    <string name="message_quote_unanswered">“%1$s”, %2$s</string>
+    <string name="message_no_answer">No answer yet</string>
+    <string name="message_no_answer_from">No answer yet from %s</string>
+    <string name="message_reply_heart">%s sent a heart</string>
+    <string name="message_reply_thumbs_up">%s sent a thumbs up</string>
+    <string name="message_reply_smile">%s sent a smile</string>
+    <string name="message_reply_laugh">%s sent a laugh</string>
+    <string name="message_reply_party">%s sent a party popper</string>
+    <string name="message_reply_hug">%s sent a hug</string>
+    <string name="message_reply_other">%s answered</string>
 </resources>
