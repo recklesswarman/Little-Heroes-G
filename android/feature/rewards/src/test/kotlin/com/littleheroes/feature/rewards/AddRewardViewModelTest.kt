@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -61,7 +63,7 @@ class AddRewardViewModelTest {
         val form = open()
         val gate = CompletableDeferred<Unit>().also { services.gate = it }
         form.edit { it.copy(name = " Zoo day ", price = "90", category = RewardCategory.Outing, icon = "park") }
-        form.toggleKid("hero_2")
+        form.chooseKid("hero_2")
         form.add()
         form.add()
         runCurrent()
@@ -93,14 +95,14 @@ class AddRewardViewModelTest {
     @Test
     fun pickingEveryKidMeansAllKids() = runTest(main) {
         val form = open()
-        form.toggleKid("hero_1")
+        form.chooseKid("hero_1")
         runCurrent()
         assertEquals(setOf("hero_1"), form.state.value.draft.heroIds)
-        form.toggleKid("hero_2")
+        form.chooseKid("hero_2")
         runCurrent()
         assertEquals(emptySet<String>(), form.state.value.draft.heroIds)
-        form.toggleKid("hero_1")
-        form.toggleKid("hero_1")
+        form.chooseKid("hero_1")
+        form.chooseKid("hero_1")
         runCurrent()
         assertEquals(emptySet<String>(), form.state.value.draft.heroIds)
     }
@@ -121,5 +123,27 @@ class AddRewardViewModelTest {
         form.reset()
         runCurrent()
         assertEquals(AddRewardUiState(kids = form.state.value.kids), form.state.value)
+    }
+
+    @Test
+    fun everyTryOfOneFormHasTheSameIdAndTheNextFormAnother() = runTest(main) {
+        val savedState = SavedStateHandle()
+        val form = open(savedState)
+        form.edit { it.copy(name = "Zoo day") }
+        services.failWith = Reason.Offline
+        form.add()
+        runCurrent()
+        val reopened = open(savedState)
+        services.failWith = null
+        reopened.add()
+        runCurrent()
+        reopened.reset()
+        reopened.edit { it.copy(name = "Zoo day") }
+        reopened.add()
+        runCurrent()
+        val (first, retry, next) = services.clientIds
+        assertNotNull(first)
+        assertEquals(first, retry)
+        assertNotEquals(first, next)
     }
 }

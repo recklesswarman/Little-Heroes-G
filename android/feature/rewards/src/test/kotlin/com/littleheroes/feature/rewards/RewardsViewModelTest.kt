@@ -1,8 +1,12 @@
 package com.littleheroes.feature.rewards
 
 import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.GearBonus
+import com.littleheroes.core.data.GearBonusKind
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.ShopItem
+import com.littleheroes.core.data.ShopItemKind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,9 +40,9 @@ class RewardsViewModelTest {
     @After
     fun tearDown() = Dispatchers.resetMain()
 
-    private fun saver() = PriceSaver(services.rewards, CoroutineScope(SupervisorJob() + main))
+    private fun saver() = ChangeSaver(services.rewards, CoroutineScope(SupervisorJob() + main))
 
-    private fun TestScope.open(prices: PriceSaver = saver()): RewardsViewModel {
+    private fun TestScope.open(prices: ChangeSaver = saver()): RewardsViewModel {
         val model = RewardsViewModel(services, prices)
         backgroundScope.launch { model.state.collect {} }
         runCurrent()
@@ -76,7 +80,7 @@ class RewardsViewModelTest {
         assertEquals(60, model.row().price)
         assertEquals(emptyList<String>(), services.saves)
 
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(listOf("r1 60"), services.saves)
         assertEquals(60, model.row().price)
     }
@@ -114,10 +118,10 @@ class RewardsViewModelTest {
         assertEquals(55, model.row().price)
         assertEquals(90, model.row("r2").price)
 
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(listOf("r1 55"), services.saves)
         services.priceFromElsewhere("r1", 200)
-        advanceTimeBy(PriceSaver.CATCH_UP_MS + 1)
+        advanceTimeBy(ChangeSaver.CATCH_UP_MS + 1)
         assertEquals(200, model.row().price)
     }
 
@@ -127,7 +131,7 @@ class RewardsViewModelTest {
         val first = CompletableDeferred<Unit>()
         services.gate = first
         model.step(model.row(), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
 
         services.gate = null
         model.step(model.row(), up = true)
@@ -171,10 +175,10 @@ class RewardsViewModelTest {
         val model = open()
         services.gate = CompletableDeferred()
         model.step(model.row("r1"), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         services.gate = null
         model.step(model.row("r2"), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(listOf("r2 85"), services.saves)
     }
 
@@ -183,16 +187,16 @@ class RewardsViewModelTest {
         val model = open()
         services.failWith = Reason.Offline
         model.step(model.row(), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(50, model.row().price)
-        assertEquals(Reason.Offline, model.row().problem?.reason)
-        assertNull(model.row("r2").problem)
+        assertEquals(Reason.Offline, model.row().problems[Field.Price]?.reason)
+        assertTrue(model.row("r2").problems.isEmpty())
 
         services.failWith = null
         model.step(model.row(), up = true)
         runCurrent()
-        assertNull(model.row().problem)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertTrue(model.row().problems.isEmpty())
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(listOf("r1 55"), services.saves)
     }
 
@@ -203,7 +207,7 @@ class RewardsViewModelTest {
         services.gate = first
         services.failWith = Reason.Offline
         model.step(model.row(), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
 
         services.gate = null
         services.failWith = null
@@ -211,8 +215,8 @@ class RewardsViewModelTest {
         first.complete(Unit)
         runCurrent()
         assertEquals(60, model.row().price)
-        assertNull(model.row().problem)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertTrue(model.row().problems.isEmpty())
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(listOf("r1 60"), services.saves)
     }
 
@@ -232,7 +236,7 @@ class RewardsViewModelTest {
         val model = open()
         services.listFollows = false
         model.step(model.row(), up = true)
-        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
         assertEquals(1, services.saves.size)
         assertEquals(55, model.row().price)
         services.priceFromElsewhere("r1", 55)
@@ -270,16 +274,17 @@ class RewardsViewModelTest {
         assertEquals("52", item.state.value.priceText)
 
         for (wrong in listOf("", "0", "-5", "4.5", "100001", "ten")) {
-            item.type(wrong)
+            item.typePrice(wrong)
             services.priceFromElsewhere("r1", services.list.value.first().costPoints + 1)
             runCurrent()
             assertEquals(wrong, item.state.value.priceText)
             assertTrue(wrong, item.state.value.priceIsWrong)
-            assertFalse(wrong, item.savePrice())
+            assertFalse(wrong, item.saveTyped())
         }
-        item.type(" 125 ")
+        item.typePrice(" 125 ")
         runCurrent()
-        assertTrue(item.savePrice())
+        assertTrue(item.saveTyped())
+        item.reset()
         runCurrent()
         assertEquals(listOf("r1 125"), services.saves)
     }
@@ -318,5 +323,176 @@ class RewardsViewModelTest {
         item.remove()
         runCurrent()
         assertTrue(item.state.value.gone)
+    }
+
+    private fun TestScope.openItem(key: String, part: Part = Part.Real, saver: ChangeSaver = saver()): ItemViewModel {
+        val item = ItemViewModel(services, saver, part, key)
+        backgroundScope.launch { item.state.collect {} }
+        runCurrent()
+        return item
+    }
+
+    @Test
+    fun quickKidTapsBecomeOneSave() = runTest(main) {
+        val item = openItem("Reward:r1")
+        item.chooseKid("hero_1")
+        item.chooseKid("hero_1")
+        item.chooseKid("hero_2")
+        runCurrent()
+        assertEquals(listOf("Otis"), item.state.value.row?.kidNames)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 for [hero_2]"), services.saves)
+    }
+
+    @Test
+    fun everyKidIsSavedAsNoOneInParticular() = runTest(main) {
+        val item = openItem("Reward:r2")
+        item.chooseKid("hero_2")
+        item.reset()
+        runCurrent()
+        assertEquals(listOf("r2 for []"), services.saves)
+        assertNull(item.state.value.row?.kidNames)
+        item.chooseAllKids()
+        item.reset()
+        runCurrent()
+        assertEquals("nothing changed, so nothing is saved", 1, services.saves.size)
+    }
+
+    @Test
+    fun aFailedAssignmentGoesBackAndSaysWhy() = runTest(main) {
+        val saver = saver()
+        val item = openItem("Reward:r2", saver = saver)
+        services.failWith = Reason.NotAllowed
+        item.chooseAllKids()
+        runCurrent()
+        assertNull(item.state.value.row?.kidNames)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
+        assertEquals(listOf("Juniper"), item.state.value.row?.kidNames)
+        assertEquals(mapOf(Field.Kids to Problem(Reason.NotAllowed, null)), open(saver).row("r2").problems)
+    }
+
+    @Test
+    fun differentChangesToOneItemAllArriveInOrder() = runTest(main) {
+        val saver = saver()
+        val model = open(saver)
+        val item = openItem("Reward:r1", saver = saver)
+        val first = CompletableDeferred<Unit>()
+        services.gate = first
+        model.step(model.row(), up = true)
+        model.saveNow()
+        runCurrent()
+        services.gate = null
+        item.chooseKid("hero_1")
+        item.reset()
+        model.step(model.row(), up = true)
+        model.saveNow()
+        runCurrent()
+        assertEquals(emptyList<String>(), services.saves)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("r1 55", "r1 for [hero_1]", "r1 60"), services.saves)
+        assertEquals(60, model.row().price)
+        assertEquals(setOf("hero_1"), model.row().heroIds)
+    }
+
+    @Test
+    fun anAssignmentIsNotReplacedByAnUpdateFromAnotherDevice() = runTest(main) {
+        val item = openItem("Reward:r1")
+        item.chooseKid("hero_1")
+        services.list.value = services.list.value.map { it.copy(heroIds = setOf("hero_2")) }
+        runCurrent()
+        assertEquals(setOf("hero_1"), item.state.value.row?.heroIds)
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 for [hero_1]"), services.saves)
+    }
+
+    @Test
+    fun aBonusIsCheckedAndSavedAsOne() = runTest(main) {
+        val item = openItem("Gear:g1", Part.Shop)
+        assertEquals("15", item.state.value.bonusText)
+        for (wrong in listOf("", "-1", "201", "1.5")) {
+            item.typeBonus(wrong)
+            runCurrent()
+            assertTrue(wrong, item.state.value.bonusIsWrong)
+            assertFalse(wrong, item.saveTyped())
+        }
+        item.chooseBonus(GearBonusKind.Joy)
+        item.typeBonus("0")
+        assertTrue(item.saveTyped())
+        item.reset()
+        runCurrent()
+        assertEquals(listOf("g1 Joy 0"), services.saves)
+        assertEquals(GearBonus(GearBonusKind.Joy, 0), item.state.value.row?.bonus)
+    }
+
+    @Test
+    fun aFailedBonusGoesBackAndSaysWhy() = runTest(main) {
+        val item = openItem("Gear:g1", Part.Shop)
+        services.failWith = Reason.Offline
+        item.typeBonus("90")
+        runCurrent()
+        assertTrue(item.saveTyped())
+        advanceTimeBy(ChangeSaver.PAUSE_MS + 1)
+        assertEquals("15", item.state.value.bonusText)
+        assertEquals(Reason.Offline, item.state.value.row?.problems?.get(Field.Bonus)?.reason)
+    }
+
+    @Test
+    fun onlyGearHasABonus() = runTest(main) {
+        assertNull(openItem("Theme:t1", Part.Shop).state.value.row?.bonus)
+        assertNull(openItem("Reward:r1").state.value.row?.bonus)
+    }
+
+    private fun RewardsViewModel.ready(part: Part) = state.value.of(part) as PartState.Ready
+    private fun PartState.Ready.titles() = rows.map { it.item.title }
+
+    @Test
+    fun rewardsCanBeFilteredByKid() = runTest(main) {
+        val model = open()
+        assertEquals(listOf(null, "Juniper", "Otis"), model.ready(Part.Real).pills.map { it.name })
+        model.choose(Part.Real, "hero_1")
+        runCurrent()
+        assertEquals(listOf("Movie night", "Trip to the park"), model.ready(Part.Real).titles())
+        model.choose(Part.Real, "hero_2")
+        runCurrent()
+        assertEquals(listOf("Movie night"), model.ready(Part.Real).titles())
+        assertEquals(2, model.ready(Part.Real).anywhere)
+        model.choose(Part.Real, "someone who left")
+        runCurrent()
+        assertNull(model.ready(Part.Real).chosen)
+        assertEquals(2, model.ready(Part.Real).rows.size)
+    }
+
+    private val shopRows = listOf(
+        ShopItem("1", ShopItemKind.Gear, "Star cape", 40, "Capes", GearBonus()),
+        ShopItem("2", ShopItemKind.Gear, "Berry", 5, "Snacks"),
+        ShopItem("3", ShopItemKind.Gear, "Star sword", 90, "Weapons"),
+        ShopItem("4", ShopItemKind.Gear, "Old hat", 9),
+        ShopItem("5", ShopItemKind.Theme, "Ocean", 60),
+        ShopItem("6", ShopItemKind.Pet, "Star fox", 60),
+    ).map { PriceRow(Priced.Shop(it), it.costCoins) }
+
+    @Test
+    fun shopCategoriesFollowTheWebsOrderAndAreCounted() {
+        val state = shopState(shopRows + shopRows[1], "", null)
+        assertEquals(
+            listOf(null to 7, "Weapons" to 1, "Snacks" to 2, "Capes" to 1, "Gear" to 1, PETS to 1, THEMES to 1),
+            state.pills.map { it.id to it.count },
+        )
+    }
+
+    @Test
+    fun searchLooksWhereTheWebLooks() {
+        fun find(query: String, category: String? = null) = shopState(shopRows, query, category).titles()
+        assertEquals(listOf("Star cape", "Star sword", "Star fox"), find(" STAR "))
+        assertEquals(listOf("Berry"), find("snack"))
+        assertEquals(listOf("Ocean"), find("profile theme"))
+        assertEquals(listOf("Star sword"), find("star", "Weapons"))
+        assertEquals(6, find("  ").size)
+
+        val nothing = shopState(shopRows, "berry", "Weapons")
+        assertEquals(emptyList<String>(), nothing.titles())
+        assertEquals(1, nothing.anywhere)
+        assertEquals(6, shopState(shopRows, "", "Gone").rows.size)
     }
 }

@@ -2,6 +2,7 @@ package com.littleheroes.feature.rewards
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -16,7 +17,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,6 +32,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.GearBonusKind
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
@@ -63,25 +64,39 @@ internal fun ItemPage(
         }
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             Panel {
-                if (row.item is Priced.Reward) About(row) else Text(row.who(), style = MaterialTheme.typography.bodyLarge)
-                OutlinedTextField(
+                if (row.item is Priced.Reward) About(row.item) else Text(row.who(), style = MaterialTheme.typography.bodyLarge)
+                TypedField(
                     value = state.priceText,
-                    onValueChange = actions::type,
-                    modifier = Modifier.fillMaxWidth(),
-                    label = {
-                        Text(stringResource(if (row.item is Priced.Reward) R.string.rewards_price_points else R.string.rewards_price_coins))
-                    },
-                    isError = state.priceIsWrong,
-                    supportingText = if (state.priceIsWrong) {
-                        { Text(stringResource(R.string.rewards_price_check, row.item.maxPrice)) }
-                    } else {
-                        null
-                    },
+                    onValue = actions::typePrice,
+                    label = stringResource(if (row.item is Priced.Reward) R.string.rewards_price_points else R.string.rewards_price_coins),
+                    problem = stringResource(R.string.rewards_price_check, row.item.maxPrice).takeIf { state.priceIsWrong },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onDone() }),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.medium,
                 )
+                NotSaved(row, Field.Price)
+            }
+            // With one kid there is nothing to choose.
+            if (row.item is Priced.Reward && state.kids.size > 1) {
+                Panel {
+                    Question(R.string.rewards_who)
+                    KidChips(state.kids, row.heroIds, onAll = actions::chooseAllKids, onKid = actions::chooseKid)
+                    NotSaved(row, Field.Kids)
+                }
+            }
+            row.bonus?.let { bonus ->
+                Panel {
+                    Question(R.string.rewards_bonus)
+                    TypedField(
+                        value = state.bonusText,
+                        onValue = actions::typeBonus,
+                        label = stringResource(R.string.rewards_bonus_percent),
+                        problem = stringResource(R.string.rewards_bonus_check, MAX_BONUS).takeIf { state.bonusIsWrong },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { onDone() }),
+                    )
+                    BonusKinds(bonus.kind, actions::chooseBonus)
+                    NotSaved(row, Field.Bonus)
+                }
             }
             MainButton(stringResource(R.string.rewards_done), onDone, Modifier.fillMaxWidth())
             if (row.item is Priced.Reward) {
@@ -100,22 +115,35 @@ internal fun ItemPage(
 }
 
 @Composable
-private fun About(row: PriceRow) {
-    val reward = (row.item as Priced.Reward).reward
+private fun About(item: Priced.Reward) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Icon(
-            painterResource(RewardIcon.named(reward.icon).drawable),
+            painterResource(RewardIcon.named(item.reward.icon).drawable),
             contentDescription = null,
             modifier = Modifier.size(32.dp),
             tint = MaterialTheme.colorScheme.secondary,
         )
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (reward.description.isNotBlank()) Text(reward.description, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                stringResource(R.string.rewards_for, row.who()),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        if (item.reward.description.isNotBlank()) {
+            Text(item.reward.description, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
+@Composable
+private fun BonusKinds(chosen: GearBonusKind, onChoose: (GearBonusKind) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        GearBonusKind.entries.forEach { kind ->
+            val label = when (kind) {
+                GearBonusKind.Coins -> R.string.rewards_bonus_coins
+                GearBonusKind.Xp -> R.string.rewards_bonus_xp
+                GearBonusKind.Defense -> R.string.rewards_bonus_defense
+                GearBonusKind.Damage -> R.string.rewards_bonus_damage
+                GearBonusKind.Speed -> R.string.rewards_bonus_speed
+                GearBonusKind.Joy -> R.string.rewards_bonus_joy
+                GearBonusKind.Energy -> R.string.rewards_bonus_energy
+                GearBonusKind.Hygiene -> R.string.rewards_bonus_hygiene
+            }
+            Choice(stringResource(label), kind == chosen, { onChoose(kind) })
         }
     }
 }

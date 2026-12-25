@@ -17,6 +17,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTouchHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
@@ -29,9 +30,12 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.GearBonus
+import com.littleheroes.core.data.GearBonusKind
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ShopItem
@@ -139,11 +143,11 @@ class RewardsTabTest {
         show()
         press("Type a price for Movie night, now 50 gold points")
         compose.onNodeWithText("Pick the film.").assertIsDisplayed()
-        compose.onNode(hasSetTextAction()).performTextReplacement("0")
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("0")
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithText("Use a whole number from 1 to 100,000.").assertIsDisplayed()
         savePicture("item-wrong-price")
-        compose.onNode(hasSetTextAction()).performTextReplacement("73")
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("73")
         compose.onNodeWithText("Done").performClick()
         compose.onNodeWithContentDescription("Type a price for Movie night, now 73 gold points").assertIsDisplayed()
         assertEquals(listOf("setRewardCost r1 73"), services.calls)
@@ -153,7 +157,7 @@ class RewardsTabTest {
     fun goingBackKeepsATypedPrice() {
         show()
         press("Type a price for Movie night, now 50 gold points")
-        compose.onNode(hasSetTextAction()).performTextReplacement("73")
+        compose.onNode(hasSetTextAction()).performScrollTo().performTextReplacement("73")
         pressBack()
         assertEquals(listOf("setRewardCost r1 73"), services.calls)
         compose.onNodeWithText("Movie night").assertIsDisplayed()
@@ -239,6 +243,98 @@ class RewardsTabTest {
     }
 
     @Test
+    fun theShopCanBeSearchedAndFiltered() {
+        show()
+        compose.onNodeWithText("Digital shop").performClick()
+        val search = hasSetTextAction() and hasText("Search the shop")
+        compose.onNode(search).performTextInput("cape")
+        compose.onNodeWithText("1 item found").assertIsDisplayed()
+        compose.onNodeWithText("Ocean theme").assertDoesNotExist()
+        compose.onNodeWithText("Star cape").performClick()
+        pressBack()
+        compose.onNodeWithText("Ocean theme").assertDoesNotExist()
+
+        compose.onNodeWithText("Profile themes (1)").performClick().assertIsSelected()
+        compose.onNodeWithText("No item matches “cape” in Profile themes.").assertIsDisplayed()
+        savePicture("nothing-found")
+        compose.onNodeWithText("Show 1 match in all categories").performClick()
+        compose.onNodeWithText("Star cape").assertIsDisplayed()
+
+        compose.onNodeWithContentDescription("Clear search").performClick()
+        compose.onNodeWithText("Ocean theme").assertIsDisplayed()
+        compose.onNode(search).performTextInput("zebra")
+        compose.onNodeWithText("No item matches “zebra”.").assertIsDisplayed()
+        compose.activityRule.scenario.recreate()
+        show()
+        compose.onNodeWithText("zebra").assertIsDisplayed()
+    }
+
+    @Test
+    fun anEmptyKidFilterSaysWhy() {
+        rewards.value = listOf(FamilyReward("r2", "Trip to the park", 80, "Outing", "park", "", setOf("hero_1")))
+        show()
+        val otis = compose.onNode(hasText("Otis") and hasClickAction())
+        otis.performClick().assertIsSelected().assertTouchHeightIsEqualTo(48.dp)
+        compose.onNodeWithText("Nothing for Otis yet").assertIsDisplayed()
+        compose.onNodeWithText("You have 1 reward, but it is not for Otis.").assertIsDisplayed()
+        savePicture("empty-kid")
+        compose.onNodeWithText("Show all kids’ rewards").performClick()
+        compose.onNodeWithText("Trip to the park").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRewardCanBeGivenToOtherKids() {
+        show()
+        compose.onNodeWithText("Trip to the park").performClick()
+        compose.onNodeWithText("Juniper").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Otis").performScrollTo().performClick()
+        compose.onNodeWithText("All kids").assertIsSelected()
+        pressBack()
+        assertEquals(listOf("setRewardHeroes r2 []"), services.calls)
+    }
+
+    @Test
+    fun leavingTheTabSavesWhoARewardIsForAtOnce() {
+        show()
+        compose.onNodeWithText("Movie night").performClick()
+        compose.onNodeWithText("Otis").performScrollTo().performClick()
+        isOpen = false
+        compose.waitForIdle()
+        assertEquals(listOf("setRewardHeroes r1 [hero_2]"), services.calls)
+    }
+
+    @Test
+    fun gearBonusesCanBeChanged() {
+        show()
+        compose.onNodeWithText("Digital shop").performClick()
+        compose.onNodeWithText("Star cape").performClick()
+        compose.onNodeWithText("Extra coin drops").performScrollTo().assertIsSelected()
+        compose.onNodeWithText("Happiness & joy").performScrollTo().performClick().assertIsSelected()
+        val percent = hasSetTextAction() and hasText("Bonus in percent")
+        compose.onNode(percent).performScrollTo().performTextReplacement("201")
+        compose.onNodeWithText("Done").performScrollTo().performClick()
+        compose.onNodeWithText("Use a whole number from 0 to 200.").performScrollTo().assertIsDisplayed()
+        savePicture("gear-wrong-bonus")
+        compose.onNode(percent).performTextReplacement("40")
+        compose.onNodeWithText("Done").performScrollTo().performClick()
+        compose.onNodeWithText("Ocean theme").assertIsDisplayed().performClick()
+        assertEquals("setGearBonus g1 Joy 40", services.calls.last())
+        compose.onNodeWithText("Bonus in percent").assertDoesNotExist()
+    }
+
+    @Test
+    fun aFailedAssignmentSaysWhyOnThePage() {
+        services.failWith = Reason.Offline
+        show()
+        compose.onNodeWithText("Movie night").performClick()
+        compose.onNodeWithText("Otis").performScrollTo().performClick()
+        letPass(1_000)
+        compose.onNodeWithText("Who it is for was not changed.", substring = true).performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("All kids").assertIsSelected()
+        savePicture("kids-failed")
+    }
+
+    @Test
     fun emptyListsSayWhatToExpect() {
         rewards.value = emptyList()
         shopItems.value = emptyList()
@@ -282,8 +378,8 @@ class RewardsTabTest {
             FamilyReward("e", LONG_NAME, 100_000, "Outing", "rocket", "Bring boots. ".repeat(10)),
         )
         shopItems.value = listOf(
-            ShopItem("g1", ShopItemKind.Gear, "Dragon wings", 90),
-            ShopItem("g2", ShopItemKind.Gear, "Moon helmet", 45),
+            ShopItem("g1", ShopItemKind.Gear, "Dragon wings", 90, "Avatar Gear", GearBonus(GearBonusKind.Speed, 25)),
+            ShopItem("g2", ShopItemKind.Gear, "Moon helmet", 45, "Accessories"),
             ShopItem("t1", ShopItemKind.Theme, "Ocean theme", 150),
             ShopItem("t2", ShopItemKind.Theme, "Forest theme", 150),
         )
@@ -293,6 +389,11 @@ class RewardsTabTest {
         savePicture("list-$name")
         compose.onNodeWithText("Digital shop").performClick()
         savePicture("shop-$name")
+        if (name != "small-window") {
+            compose.onNodeWithText("Dragon wings").performClick()
+            savePicture("gear-$name")
+            pressBack()
+        }
         compose.onNodeWithText("Real-life").performClick()
         if (name == "small-window") return
 

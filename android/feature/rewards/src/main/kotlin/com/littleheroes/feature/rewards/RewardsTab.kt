@@ -71,6 +71,8 @@ fun RewardsTab(services: HeroServices, modifier: Modifier = Modifier) {
                 onOpen = { open(Page.Item(part, it.item.key)) },
                 onAdd = { open(Page.Add) },
                 onTryAgain = list::tryAgain,
+                onSearch = list::search,
+                onFilter = { list.choose(part, it) },
                 modifier = modifier,
             )
         }
@@ -86,6 +88,8 @@ fun RewardsTab(services: HeroServices, modifier: Modifier = Modifier) {
                     open(Page.Main)
                     if (added != null) {
                         part = Part.Real
+                        // A filter for another kid would hide the new reward.
+                        list.choose(Part.Real, null)
                         notice = texts.getString(R.string.rewards_added, added)
                     }
                 },
@@ -103,9 +107,9 @@ fun RewardsTab(services: HeroServices, modifier: Modifier = Modifier) {
                 item.reset()
                 open(Page.Main)
             }
-            // Going back keeps a good price, because price changes save by themselves.
+            // Going back keeps good numbers, because changes save by themselves.
             val back = {
-                item.savePrice()
+                item.saveTyped()
                 leave()
             }
             BackHandler(onBack = back)
@@ -113,7 +117,7 @@ fun RewardsTab(services: HeroServices, modifier: Modifier = Modifier) {
                 state = state,
                 actions = item,
                 onBack = back,
-                onDone = { if (item.savePrice()) leave() },
+                onDone = { if (item.saveTyped()) leave() },
                 onGone = { title ->
                     leave()
                     if (title != null) notice = texts.getString(R.string.rewards_removed, title)

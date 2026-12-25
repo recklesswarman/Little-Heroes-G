@@ -13,16 +13,20 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.HorizontalDivider
@@ -43,12 +47,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,6 +78,8 @@ internal fun RewardsPage(
     onOpen: (PriceRow) -> Unit,
     onAdd: () -> Unit,
     onTryAgain: () -> Unit,
+    onSearch: (String) -> Unit,
+    onFilter: (String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
@@ -95,7 +103,8 @@ internal fun RewardsPage(
             }
         }
 
-        Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxSize()) {
+        // The keyboard only shrinks the list. It must not make the window count as short.
+        Column(Modifier.widthIn(max = PAGE_WIDTH).fillMaxSize().imePadding()) {
             if (!isShort) top()
             key(part) {
                 LazyColumn(
@@ -110,10 +119,13 @@ internal fun RewardsPage(
                     when (state) {
                         PartState.Loading -> item(key = "loading") { Loading() }
                         is PartState.Failed -> item(key = "failed") { Failed(state.problem, onTryAgain) }
-                        is PartState.Ready -> if (state.rows.isEmpty()) {
-                            item(key = "empty") { Empty(part) }
-                        } else {
-                            rows(state.rows, part, isNarrow, onStep, onOpen)
+                        is PartState.Ready -> {
+                            item(key = "filters") { Filters(state, part, onSearch, onFilter) }
+                            if (state.rows.isEmpty()) {
+                                item(key = "empty") { Empty(state, part, onFilter) }
+                            } else {
+                                rows(state.rows, part, isNarrow, onStep, onOpen)
+                            }
                         }
                     }
                     if (isShort) item(key = "add") { add() }
@@ -216,14 +228,7 @@ private fun Row(row: PriceRow, isNarrow: Boolean, onStep: (Boolean) -> Unit, onO
                 PriceButtons(row, onStep, onOpen)
             }
         }
-        if (row.problem != null) {
-            Text(
-                stringResource(R.string.rewards_price_not_saved, row.problem.text()),
-                Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
+        Field.entries.forEach { NotSaved(row, it) }
     }
 }
 
@@ -318,7 +323,85 @@ private fun Failed(problem: Problem, onTryAgain: () -> Unit) {
 }
 
 @Composable
-private fun Empty(part: Part) = when (part) {
-    Part.Real -> EmptyState(stringResource(R.string.rewards_empty_real_title), stringResource(R.string.rewards_empty_real))
-    Part.Shop -> EmptyState(stringResource(R.string.rewards_empty_shop_title), stringResource(R.string.rewards_empty_shop))
+private fun Filters(state: PartState.Ready, part: Part, onSearch: (String) -> Unit, onFilter: (String?) -> Unit) {
+    // Nothing to look through in an empty shop.
+    val canSearch = part == Part.Shop && (state.rows.isNotEmpty() || state.query.isNotEmpty())
+    if (!canSearch && state.pills.isEmpty()) return
+    Column(Modifier.padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (canSearch) {
+            TypedField(
+                value = state.query,
+                onValue = onSearch,
+                label = stringResource(R.string.rewards_search),
+                modifier = Modifier.padding(horizontal = 16.dp),
+                clearLabel = stringResource(R.string.rewards_search_clear),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            )
+        }
+        if (state.pills.isNotEmpty()) {
+            // One line that scrolls sideways, because the shop can have a dozen categories.
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.pills, key = { it.id.orEmpty() }) { pill ->
+                    Choice(pill.words(part), pill.id == state.chosen, { onFilter(pill.id) })
+                }
+            }
+        }
+        if (state.query.isNotBlank() && state.rows.isNotEmpty()) {
+            Text(
+                pluralStringResource(R.plurals.rewards_found, state.rows.size, state.rows.size),
+                Modifier.padding(horizontal = 20.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Pill.words(part: Part, withCount: Boolean = true): String {
+    val words = name ?: when (id) {
+        THEMES -> stringResource(R.string.rewards_filter_themes)
+        PETS -> stringResource(R.string.rewards_filter_pets)
+        else -> stringResource(if (part == Part.Real) R.string.rewards_all_kids else R.string.rewards_filter_all)
+    }
+    return if (count == null || !withCount) words else stringResource(R.string.rewards_filter_count, words, count)
+}
+
+/** Says why there is nothing: no items at all, or none that fit the filter. */
+@Composable
+private fun Empty(state: PartState.Ready, part: Part, onFilter: (String?) -> Unit) {
+    val chosen = state.pills.find { it.id == state.chosen && it.id != null }?.words(part = part, withCount = false)
+    val query = state.query.trim()
+    val anywhere = state.anywhere
+    Column(
+        Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        when {
+            query.isNotEmpty() -> EmptyState(
+                stringResource(R.string.rewards_nothing_found),
+                if (chosen == null) {
+                    stringResource(R.string.rewards_no_match, query)
+                } else {
+                    stringResource(R.string.rewards_no_match_in, query, chosen)
+                },
+            )
+            chosen != null && part == Part.Real -> EmptyState(
+                stringResource(R.string.rewards_empty_kid_title, chosen),
+                pluralStringResource(R.plurals.rewards_empty_kid, anywhere, anywhere, chosen),
+            )
+            part == Part.Real -> EmptyState(stringResource(R.string.rewards_empty_real_title), stringResource(R.string.rewards_empty_real))
+            else -> EmptyState(stringResource(R.string.rewards_empty_shop_title), stringResource(R.string.rewards_empty_shop))
+        }
+        if (chosen != null && anywhere > 0) {
+            SideButton(
+                if (part == Part.Real) {
+                    stringResource(R.string.rewards_show_all_kids)
+                } else {
+                    pluralStringResource(R.plurals.rewards_show_matches, anywhere, anywhere)
+                },
+                onClick = { onFilter(null) },
+            )
+        }
+    }
 }

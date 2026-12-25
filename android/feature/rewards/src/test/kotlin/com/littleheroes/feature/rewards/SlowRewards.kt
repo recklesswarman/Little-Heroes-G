@@ -1,6 +1,7 @@
 package com.littleheroes.feature.rewards
 
 import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.GearBonus
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.NewReward
@@ -21,6 +22,7 @@ internal class SlowRewards(private val fake: FakeHeroServices = FakeHeroServices
     /** False when the live list lags behind the server's answer. */
     var listFollows = true
     val saves = mutableListOf<String>()
+    val clientIds = mutableListOf<String?>()
 
     val list = MutableStateFlow(
         listOf(
@@ -51,7 +53,16 @@ internal class SlowRewards(private val fake: FakeHeroServices = FakeHeroServices
             answer("${item.id} $costCoins")
             fake.rewards.setShopItemCost(item, costCoins)
         }
+        override suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>) {
+            answer("$rewardId for ${heroIds.sorted()}")
+            if (listFollows) list.value = list.value.map { if (it.id == rewardId) it.copy(heroIds = heroIds) else it }
+        }
+        override suspend fun setGearBonus(item: ShopItem, bonus: GearBonus) {
+            answer("${item.id} ${bonus.kind} ${bonus.percent}")
+            fake.rewards.setGearBonus(item, bonus)
+        }
         override suspend fun addReward(reward: NewReward) {
+            clientIds += reward.clientId
             answer("add ${reward.title} ${reward.costPoints} ${reward.category} ${reward.icon} ${reward.heroIds}")
         }
         override suspend fun removeReward(rewardId: String) {

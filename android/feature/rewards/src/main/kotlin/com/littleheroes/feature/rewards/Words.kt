@@ -1,8 +1,16 @@
 package com.littleheroes.feature.rewards
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ShopItemKind
 
@@ -46,5 +54,22 @@ internal fun PriceRow.who(): String = when (item) {
             ShopItemKind.Theme -> R.string.rewards_kind_theme
             ShopItemKind.Pet -> R.string.rewards_kind_pet
         },
+    )
+}
+
+/** Says why the last change to [field] was undone. Shows nothing when it wasn't. */
+@Composable
+internal fun NotSaved(row: PriceRow, field: Field) {
+    val problem = row.problems[field] ?: return
+    val words = when (field) {
+        Field.Price -> R.string.rewards_price_not_saved
+        Field.Kids -> R.string.rewards_kids_not_saved
+        Field.Bonus -> R.string.rewards_bonus_not_saved
+    }
+    Text(
+        stringResource(words, problem.text()),
+        Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.error,
     )
 }

@@ -14,13 +14,12 @@ import com.littleheroes.core.data.NewReward
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.io.Serializable
+import java.util.UUID
 
 /** The server cuts longer names. */
 internal const val MAX_NAME = 120
@@ -72,12 +71,11 @@ internal class AddRewardViewModel(services: HeroServices, private val savedState
     private val draft = savedState.getStateFlow(DRAFT, Draft())
     private val progress = MutableStateFlow(Progress())
 
-    // Without the kids' names the reward can still be made for all of them.
-    private val kids = services.family.kids
-        .onStart { emit(emptyList()) }
-        .catch { e -> if (e is HeroException) emit(emptyList()) else throw e }
+    /** One per form and kept with it, so every retry is known to be the same reward. */
+    private val clientId: String
+        get() = savedState[CLIENT_ID] ?: UUID.randomUUID().toString().also { savedState[CLIENT_ID] = it }
 
-    val state: StateFlow<AddRewardUiState> = combine(draft, progress, kids) { draft, progress, kids ->
+    val state: StateFlow<AddRewardUiState> = combine(draft, progress, services.kidsOrNone()) { draft, progress, kids ->
         AddRewardUiState(draft, kids, progress.showChecks, progress.saving, progress.problem, progress.addedName)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), AddRewardUiState(draft.value))
 
@@ -89,13 +87,7 @@ internal class AddRewardViewModel(services: HeroServices, private val savedState
 
     fun chooseAllKids() = edit { it.copy(heroIds = emptySet()) }
 
-    /** Same as the web: picking every kid, or none, means all kids. */
-    fun toggleKid(id: String) = edit { draft ->
-        val all = state.value.kids.map { it.id }.toSet()
-        val now = draft.heroIds intersect all
-        val next = if (id in now) now - id else now + id
-        draft.copy(heroIds = if (next.size == all.size) emptySet() else next)
-    }
+    fun chooseKid(id: String) = edit { it.copy(heroIds = toggleKid(it.heroIds, id, state.value.kids)) }
 
     /** Returns false when something still needs fixing. A second tap does nothing. */
     fun add(): Boolean {
@@ -112,6 +104,7 @@ internal class AddRewardViewModel(services: HeroServices, private val savedState
             icon = draft.icon,
             description = draft.description.trim(),
             heroIds = stillHere(draft.heroIds),
+            clientId = clientId,
         )
         progress.value = Progress(saving = true)
         viewModelScope.launch {
@@ -135,11 +128,13 @@ internal class AddRewardViewModel(services: HeroServices, private val savedState
     /** The page closed. The next visit starts with an empty form. */
     fun reset() {
         savedState[DRAFT] = Draft()
+        savedState.remove<String>(CLIENT_ID)
         progress.value = Progress()
     }
 
     companion object {
         private const val DRAFT = "draft"
+        private const val CLIENT_ID = "clientId"
 
         fun factory(services: HeroServices): ViewModelProvider.Factory = viewModelFactory {
             initializer { AddRewardViewModel(services, createSavedStateHandle()) }

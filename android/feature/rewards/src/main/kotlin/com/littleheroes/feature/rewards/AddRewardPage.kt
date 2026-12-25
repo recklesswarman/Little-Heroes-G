@@ -16,11 +16,8 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,13 +36,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.littleheroes.core.data.Kid
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
@@ -115,7 +109,7 @@ internal fun AddRewardPage(
             }
             Panel {
                 Question(R.string.rewards_who)
-                KidChips(state.kids, draft.heroIds, onAll = form::chooseAllKids, onKid = form::toggleKid)
+                KidChips(state.kids, draft.heroIds, onAll = form::chooseAllKids, onKid = form::chooseKid)
                 Question(R.string.rewards_category)
                 Categories(draft.category) { category -> form.edit { it.copy(category = category) } }
                 Question(R.string.rewards_icon)
@@ -167,36 +161,20 @@ private fun Field(
     keyboard: KeyboardType = KeyboardType.Text,
     isLast: Boolean = false,
 ) {
-    OutlinedTextField(
+    TypedField(
         value = value,
-        onValueChange = onValue,
-        modifier = Modifier.fillMaxWidth().focusRequester(focus),
-        label = { Text(stringResource(label)) },
-        placeholder = example?.let { { Text(it) } },
-        isError = problem != null,
-        supportingText = problem?.let { { Text(it) } },
+        onValue = onValue,
+        label = stringResource(label),
+        modifier = Modifier.focusRequester(focus),
+        problem = problem,
+        example = example,
+        singleLine = !isLast,
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.Sentences,
             keyboardType = keyboard,
             imeAction = if (isLast) ImeAction.Done else ImeAction.Next,
         ),
-        singleLine = !isLast,
-        shape = MaterialTheme.shapes.medium,
     )
-}
-
-@Composable
-private fun Question(@StringRes text: Int) =
-    Text(stringResource(text), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-
-@Composable
-private fun KidChips(kids: List<Kid>, chosen: Set<String>, onAll: () -> Unit, onKid: (String) -> Unit) {
-    val isAll = kids.none { it.id in chosen }
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Choice(stringResource(R.string.rewards_all_kids), isAll, onAll)
-        // With one kid there is nothing to choose.
-        if (kids.size > 1) kids.forEach { kid -> Choice(kid.name, kid.id in chosen, { onKid(kid.id) }) }
-    }
 }
 
 @Composable
@@ -212,27 +190,6 @@ private fun Categories(chosen: RewardCategory, onChoose: (RewardCategory) -> Uni
             Choice(stringResource(label), category == chosen, { onChoose(category) })
         }
     }
-}
-
-@Composable
-private fun Choice(text: String, isOn: Boolean, onClick: () -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    FilterChip(
-        selected = isOn,
-        onClick = onClick,
-        label = { Text(text, Modifier.padding(vertical = 8.dp), style = MaterialTheme.typography.titleSmall) },
-        leadingIcon = if (isOn) {
-            { Icon(painterResource(R.drawable.rewards_check), contentDescription = null, modifier = Modifier.size(18.dp)) }
-        } else {
-            null
-        },
-        shape = MaterialTheme.shapes.small,
-        colors = FilterChipDefaults.filterChipColors(
-            selectedContainerColor = colors.secondary,
-            selectedLabelColor = colors.onSecondary,
-            selectedLeadingIconColor = colors.onSecondary,
-        ),
-    )
 }
 
 @Composable
