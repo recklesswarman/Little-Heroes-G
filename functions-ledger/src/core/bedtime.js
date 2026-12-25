@@ -41,3 +41,15 @@ export function minutesInTimeZone(nowMs, timeZone) {
   const part = (type) => Number(parts.find((p) => p.type === type).value);
   return part("hour") * 60 + part("minute");
 }
+
+/** The moment (ms) the bedtime going on at `nowMs` ends, or null when it isn't bedtime. */
+export function bedtimeEndsAt(bedtime, nowMs, timeZone) {
+  const minutesNow = minutesInTimeZone(nowMs, timeZone);
+  if (!isBedtimeAt(bedtime, minutesNow)) return null;
+  const end = minutesOfTime(normalizeBedtime(bedtime).end);
+  const minuteStart = nowMs - (nowMs % 60000);
+  const guess = minuteStart + ((end - minutesNow + 1440) % 1440) * 60000;
+  // The clocks may change in between: move back or forward to the end time on that day.
+  const off = ((minutesInTimeZone(guess, timeZone) - end + 720 + 1440) % 1440) - 720;
+  return guess - off * 60000;
+}

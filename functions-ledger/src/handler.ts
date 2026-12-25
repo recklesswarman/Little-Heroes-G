@@ -29,6 +29,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -104,6 +105,8 @@ async function applyExtraWrites(
       tx.delete(ref);
     } else {
       tx.set(ref, w.data || {}, { merge: false });
+      const alert = w.collection === "approval_requests" ? approvalAlert(w.data || {}) : null;
+      if (alert) queueAlert(tx, hRef, alert, Date.parse(String(w.data?.resolvedAt ?? w.data?.createdAt)));
     }
   }
 }
@@ -433,7 +436,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -642,6 +645,13 @@ async function dispatchLedgerActionInner(
     return handleReplyToMessage(db, code, auth, args, nowMs);
   }
 
+  if (action === "registerPush") {
+    return handleRegisterPush(db, code, auth, args, nowMs);
+  }
+  if (action === "unregisterPush") {
+    return handleUnregisterPush(db, code, auth, args);
+  }
+
   // --- Household creation ---
   if (action === "createHousehold") {
     if (!isRealAccount(auth)) {
@@ -744,7 +754,8 @@ async function dispatchLedgerActionInner(
     const entry = {
       itemId,
       kind,
-      title: String(args.title || itemId).trim().slice(0, 120),
+      // A price change sends no title, and must not replace the saved one.
+      ...(args.title ? { title: String(args.title).trim().slice(0, 120) } : {}),
       costCoins: assertBoundedInt(args.costCoins ?? 0, "costCoins"),
       costSparks: assertBoundedInt(args.costSparks ?? 0, "costSparks"),
       costPoints: assertBoundedInt(args.costPoints ?? 0, "costPoints"),
@@ -762,7 +773,23 @@ async function dispatchLedgerActionInner(
       active: args.active !== false,
       updatedAt: nowIso
     };
-    await hRef.collection("catalog").doc(docId).set(entry, { merge: true });
+    const catRef = hRef.collection("catalog").doc(docId);
+    if (args.announce !== true) {
+      await catRef.set(entry, { merge: true });
+      return { saved: true, docId, entry };
+    }
+    // A new shop item: tell the kids it is for, once.
+    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
+      ? args.heroIds.slice(0, 20).map((id) => String(id))
+      : [null];
+    await db.runTransaction(async (tx) => {
+      const isNew = !(await tx.get(catRef)).exists;
+      tx.set(catRef, entry, { merge: true });
+      if (!isNew || !entry.active) return;
+      for (const heroId of forHeroIds) {
+        queueAlert(tx, hRef, { to: "kid", heroId, kind: "shop", text: entry.title ?? itemId, refId: docId }, nowMs);
+      }
+    });
     return { saved: true, docId, entry };
   }
 

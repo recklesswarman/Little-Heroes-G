@@ -25,6 +25,7 @@ export const FIRESTORE_EMULATOR_SCRIPTS = [
   'scratch/verify_ledger_read_batching.mjs',
   'scratch/verify_ledger_reconcile_nightly.mjs',
   'scratch/verify_family_actions_emulator.mjs',
+  'scratch/verify_push_alerts_emulator.mjs',
 ];
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);

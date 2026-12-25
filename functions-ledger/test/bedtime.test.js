@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { DEFAULT_BEDTIME, isBedtimeAt, minutesInTimeZone, minutesOfTime, normalizeBedtime } from "../src/core/bedtime.js";
+import { DEFAULT_BEDTIME, bedtimeEndsAt, isBedtimeAt, minutesInTimeZone, minutesOfTime, normalizeBedtime } from "../src/core/bedtime.js";
 import { plan } from "../src/core/core.js";
 
 const at = (time) => minutesOfTime(time);
@@ -26,6 +26,20 @@ test("the household's clock follows its time zone and daylight saving", () => {
   assert.equal(minutesInTimeZone(Date.parse("2026-12-26T02:00:00Z"), "America/New_York"), at("21:00"));
   assert.equal(minutesInTimeZone(Date.parse("2026-07-26T02:00:00Z"), "America/New_York"), at("22:00"));
   assert.equal(minutesInTimeZone(Date.parse("2026-12-26T05:00:00Z"), "America/New_York"), 0);
+});
+
+test("bedtime ends at the set time, also on nights the clocks change", () => {
+  const ends = (iso, bedtime = null) => {
+    const ms = bedtimeEndsAt(bedtime, Date.parse(iso), "America/New_York");
+    return ms === null ? null : new Date(ms).toISOString();
+  };
+  assert.equal(ends("2026-12-26T01:59:59Z"), null);
+  assert.equal(ends("2026-12-26T02:00:30Z"), "2026-12-26T12:00:00.000Z");
+  assert.equal(ends("2026-12-26T11:59:59Z"), "2026-12-26T12:00:00.000Z");
+  assert.equal(ends("2026-12-26T12:00:00Z"), null);
+  assert.equal(ends("2027-03-14T03:00:00Z"), "2027-03-14T11:00:00.000Z", "clocks go forward");
+  assert.equal(ends("2027-11-07T03:00:00Z"), "2027-11-07T12:00:00.000Z", "clocks go back");
+  assert.equal(ends("2026-12-26T03:00:00Z", { enabled: false }), null);
 });
 
 test("a late chore counts toward the newer day's cap instead of resetting it", () => {
