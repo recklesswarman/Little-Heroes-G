@@ -28,6 +28,8 @@ import {
   handleRemovePasskey,
   handleListPasskeys
 } from "./passkeys";
+import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -44,6 +46,8 @@ import * as curvesMod from "./core/curves.js";
 import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
+/** How late a chore done offline can arrive and still count for the day it was done. */
+const MAX_LATE_MS = 72 * 60 * 60 * 1000;
 
 export interface DispatchOptions {
   nowMs?: number;
@@ -74,6 +78,22 @@ function assertBoundedInt(val: unknown, label: string, min = 0, max = MAX_BOUND)
   return num;
 }
 
+/**
+ * When a chore was really done, for one sent later from an offline queue. Null means now.
+ * A clock that runs fast is treated as now, so a chore is never credited to a future day.
+ */
+function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
+  if (raw === undefined || raw === null) return null;
+  const ms = typeof raw === "string" ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(ms)) {
+    throw new HttpsError("invalid-argument", "occurredAt must be an ISO date and time");
+  }
+  if (nowMs - ms > MAX_LATE_MS) {
+    throw new HttpsError("invalid-argument", "occurredAt is too long ago");
+  }
+  return ms >= nowMs ? null : ms;
+}
+
 async function applyExtraWrites(
   tx: Transaction,
   hRef: FirebaseFirestore.DocumentReference,
@@ -85,6 +105,8 @@ async function applyExtraWrites(
       tx.delete(ref);
     } else {
       tx.set(ref, w.data || {}, { merge: false });
+      const alert = w.collection === "approval_requests" ? approvalAlert(w.data || {}) : null;
+      if (alert) queueAlert(tx, hRef, alert, Date.parse(String(w.data?.resolvedAt ?? w.data?.createdAt)));
     }
   }
 }
@@ -414,9 +436,12 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
   if (LEDGER_AUTH_ACTIONS.has(action)) return "auth";
+  if (LEDGER_FAMILY_ACTIONS.has(action)) return "family";
   if (action === "createHousehold" || action === "upsertCatalog" || action === "upsertRewardRules") return "admin";
   return "unknown";
 }
@@ -609,6 +634,24 @@ async function dispatchLedgerActionInner(
     return handleListPasskeys(db, code, auth, args, nowMs);
   }
 
+  // --- Bedtime & messages ---
+  if (action === "setBedtime") {
+    return handleSetBedtime(db, code, auth, args, nowMs);
+  }
+  if (action === "sendKidMessage") {
+    return handleSendKidMessage(db, code, auth, args, nowMs);
+  }
+  if (action === "replyToMessage") {
+    return handleReplyToMessage(db, code, auth, args, nowMs);
+  }
+
+  if (action === "registerPush") {
+    return handleRegisterPush(db, code, auth, args, nowMs);
+  }
+  if (action === "unregisterPush") {
+    return handleUnregisterPush(db, code, auth, args);
+  }
+
   // --- Household creation ---
   if (action === "createHousehold") {
     if (!isRealAccount(auth)) {
@@ -711,7 +754,8 @@ async function dispatchLedgerActionInner(
     const entry = {
       itemId,
       kind,
-      title: String(args.title || itemId).trim().slice(0, 120),
+      // A price change sends no title, and must not replace the saved one.
+      ...(args.title ? { title: String(args.title).trim().slice(0, 120) } : {}),
       costCoins: assertBoundedInt(args.costCoins ?? 0, "costCoins"),
       costSparks: assertBoundedInt(args.costSparks ?? 0, "costSparks"),
       costPoints: assertBoundedInt(args.costPoints ?? 0, "costPoints"),
@@ -729,7 +773,23 @@ async function dispatchLedgerActionInner(
       active: args.active !== false,
       updatedAt: nowIso
     };
-    await hRef.collection("catalog").doc(docId).set(entry, { merge: true });
+    const catRef = hRef.collection("catalog").doc(docId);
+    if (args.announce !== true) {
+      await catRef.set(entry, { merge: true });
+      return { saved: true, docId, entry };
+    }
+    // A new shop item: tell the kids it is for, once.
+    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
+      ? args.heroIds.slice(0, 20).map((id) => String(id))
+      : [null];
+    await db.runTransaction(async (tx) => {
+      const isNew = !(await tx.get(catRef)).exists;
+      tx.set(catRef, entry, { merge: true });
+      if (!isNew || !entry.active) return;
+      for (const heroId of forHeroIds) {
+        queueAlert(tx, hRef, { to: "kid", heroId, kind: "shop", text: entry.title ?? itemId, refId: docId }, nowMs);
+      }
+    });
     return { saved: true, docId, entry };
   }
 
@@ -830,6 +890,8 @@ async function dispatchLedgerActionInner(
     if (!heroId || !activityType || (!isHabitOrTask && !clientCycleId)) {
       throw new HttpsError("invalid-argument", "heroId, activityType, and cycleId are required");
     }
+    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs);
+    const doneAtMs = occurredAtMs ?? nowMs;
 
     const walletRef = hRef.collection("wallets").doc(heroId);
     const householdConfigRef = hRef.collection("ledger_config").doc("household");
@@ -894,7 +956,7 @@ async function dispatchLedgerActionInner(
           existing = wave1Snaps[4];
           genericSnap = wave1Snaps[5];
           specificSnap = includeSpecific ? wave1Snaps[6] : null;
-          day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
+          day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(householdConfigSnap));
         } else {
           // Wave 1: fetch all upfront documents in a single batch.
           const wave1Refs: FirebaseFirestore.DocumentReference[] = [
@@ -924,7 +986,7 @@ async function dispatchLedgerActionInner(
           }
 
           const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
-          day = formatDayInTimeZone(nowMs, timeZone);
+          day = formatDayInTimeZone(doneAtMs, timeZone);
           const specificRule = specificSnap?.exists ? specificSnap.data() : null;
 
           // Habits and brushing are once per household day per kid. Any other chore that
@@ -1028,6 +1090,7 @@ async function dispatchLedgerActionInner(
           existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
           photoProof,
+          occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),
           curves,
           txnId,
           now: nowIso,
