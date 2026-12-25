@@ -11,6 +11,7 @@ Families can use the web app, the Android app, or both at once. Both use the sam
 | App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one exception (PhET simulations, section 6). |
 | Distribution | Family now, Google Play later | Private installs first. Child-privacy choices are made now so a public launch needs no redesign. |
 | Users | Kids and parents, by role | One app that opens in kid mode or parent mode. |
+| Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
 | Devices | Regular Android phones and tablets | All of the family's devices run Android 16, and the phone is moving to Android 17. Amazon Fire is out of scope. |
 | Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
@@ -200,7 +201,14 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 
 ## 9. Family now, Play later
 
-**Now.** Use Google Play's internal testing track: automatic updates, no public listing. It needs a Play developer account, which the family doesn't have yet. Until one exists, builds are installed directly from a private link. If a kid's supervised Google account can't join the test (milestone 0 checks), install the file directly.
+**Now: a private link.** No Play account is needed.
+
+- **Where it lives:** a download page inside the web app, shown only after a parent signs in. This GitHub repo is public, so builds are never attached to its releases or left as public build files.
+- **Kids' tablets (Family Link):** in the parent's Family Link app, open the child, then *Signed-in devices*, pick the tablet and turn on *Apps from unknown sources*. Install, then turn it off again. Whether updates need it back on is a milestone 0 check.
+- **Updates:** the app tells a parent when a new version is ready and opens the download page. Android asks before each install.
+- **Google's developer checks:** from January 2027 Google starts blocking apps from unregistered developers, first in seven app stores and then for all install sources over several months. A free *limited distribution* account covers up to 50 devices with no government ID. It needs 2-Step Verification, a Google payments profile and a contact email. Registering `com.littleheroes.app` there early avoids a later block.
+- **One signing key from the first install.** Android refuses updates signed with a different key, and reinstalling would lose chores still waiting to send. The same key is given to Google Play later. It is kept as a protected GitHub environment secret, with a backup held by the owner.
+- **No Google sign-in for kids.** Tablets join with the household code, so supervised accounts don't affect signing in.
 
 Google is also requiring developers of apps installed *outside* Play to be verified. That has started in some countries and expands worldwide in 2027. A free limited account covers up to 50 devices.
 
@@ -226,7 +234,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 - **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.
 - **Accessibility:** 48 dp touch targets, TalkBack labels, reduced motion, captions for spoken prompts.
 - **CI:** a path-filtered `android` job in `ci.yml`, included in the required `test` check, with `scratch/verify_ci_path_filters.mjs`, `AGENTS.md` and `CLAUDE.md` updated to match. Changes to shared data or the ledger also run Android's tests.
-- **Release:** a workflow on `main` signs and uploads to the internal track. The upload key is stored as a protected GitHub environment secret.
+- **Release:** a workflow on `main` signs the build and puts it in private storage behind the parent download page (section 9). Google Play's internal track replaces this once there is a Play account.
 - **Order:** server changes deploy before the app that needs them, and stay compatible with older app versions.
 
 ## 11. Main risks
@@ -245,8 +253,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 Defaults are used unless you say otherwise.
 
 1. **Tablet models.** Android 16 settles the software, but game speed depends on the hardware. Default: assume a mid-range tablet with 4 GB of memory.
-2. **When to open a Play developer account.** Default: before milestone 2, as a personal account. Personal accounts face extra testing steps before a public launch.
-3. **Kids' Google accounts.** Whether the tablets use supervised (Family Link) accounts affects how the app is installed.
+2. **Free limited distribution account.** Only the owner can open it. Default: during milestone 0. A full account can replace it before a public launch; Google allows moving from limited to full, but not back.
 
 ## Sources
 
@@ -255,6 +262,9 @@ Repo files are named inline. Outside facts, checked 2026-12-25:
 [Families policy](https://support.google.com/googleplay/android-developer/answer/9893335),
 [Families data practices](https://support.google.com/googleplay/android-developer/answer/11043825),
 [developer verification](https://support.google.com/android-developer-console/answer/16561738),
+[limited distribution accounts](https://developer.android.com/developer-verification/guides/limited-distribution),
+[2027 rollout dates](https://blog.ostorlab.co/android-requires-developer-verification-starting-from-2026.html) (third party),
+[Family Link install setting](https://support.bark.us/en/articles/13461179-install-or-update-bark-on-androids-supervised-with-family-link) (third party),
 [lock task mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode),
 [SceneView](https://sceneview.dev/docs/faq/).
-Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, supervised accounts joining internal tests, the Android passkey origin format, and pinning details. Milestone 0 covers each.
+Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, installing and updating on a supervised tablet, the Android passkey origin format, and pinning details. Milestone 0 covers each.
