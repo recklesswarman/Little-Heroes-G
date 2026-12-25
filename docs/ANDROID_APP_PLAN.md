@@ -8,13 +8,15 @@ Families can use the web app, the Android app, or both at once. Both use the sam
 
 | Question | Decision | What it means for the build |
 |---|---|---|
-| App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one possible exception (PhET simulations, section 6). |
+| App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one exception (PhET simulations, section 6). |
 | Distribution | Family now, Google Play later | Private installs first. Child-privacy choices are made now so a public launch needs no redesign. |
 | Users | Kids and parents, by role | One app that opens in kid mode or parent mode. |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
-| Devices | Regular Android phones and tablets | Google services are available. Amazon Fire is out of scope. Android 10 and up. |
+| Devices | Regular Android phones and tablets | All of the family's devices run Android 16, and the phone is moving to Android 17. Amazon Fire is out of scope. |
 | Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
 | Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
+| App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
+| After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. |
 | Tablet lock | Simple screen pinning | No factory reset. It is a guard rail, not a hard lock (section 7). |
 
 **The cost of fully native:** each new feature will have to be built twice, once per app. Section 5 reduces this by sharing data and test cases, but it does not remove it.
@@ -67,7 +69,7 @@ Rules for the Android app when it writes to Firestore:
 |---|---|---|
 | UI | Jetpack Compose, Material 3 with our own theme | Compose BOM 2026.12.00 |
 | Build | Android Gradle Plugin, version catalog | 9.5.3 |
-| Android versions | minimum 29 (Android 10); compile 37; target 36 or higher | Play requires target 36 since 2026-08-31 |
+| Android versions | minimum 31 (Android 12); compile and target 37 (Android 17) | Play requires target 36 since 2026-08-31 |
 | Navigation | Navigation 3, routes taken from `routeManifest.js` | 1.2.2 |
 | Backend | Firebase Auth, Firestore, Functions, Storage, Messaging | Firebase BOM 35.3.0 |
 | Server API | Ktor client | 3.6.3 |
@@ -79,6 +81,8 @@ Rules for the Android app when it writes to Firestore:
 | 3D | SceneView on Filament | 4.82.1 |
 
 Dependency injection (Hilt), images (Coil), Lottie and chart library versions get pinned at project setup.
+
+The family needs only Android 16 and 17. The minimum stays at Android 12 so a later Play launch reaches more devices; it is also the first version with Android's on-device speech recognizer. Every release is tested on Android 16 and 17. Targeting 17 means tablet screens must work in any orientation and window size, so layouts adapt instead of locking rotation.
 
 **Modules**
 
@@ -146,7 +150,7 @@ Details that shape the work:
 - The 47 real 3D models can be reused. They store textures as WebP through a glTF extension, so milestone 0 tests them in Filament and converts them at build time if needed.
 - Spline scenes have no native plan. Android uses the models or canvas version instead.
 - Brushing analysis keeps its promise: camera and microphone data never leave the device.
-- PhET math simulations are web pages by nature. Either they open in a locked-down web view or Android leaves them out (question 2, section 12).
+- PhET math simulations are web pages by nature, so they open in a locked-down web view: only the four simulations listed in `shared/phetSims.js` load, from the server's copies when it has them or from `phet.colorado.edu`, as on the web. Every other address is blocked, and the view has no camera, microphone, file or sign-in access.
 
 ## 7. The four early features
 
@@ -172,21 +176,22 @@ Each ends in something installable. Times are Claude's rough working time, inclu
 | 1 | **Foundation.** Sign-in, join, roles, theme, live data, outbox | A tablet joins the household and shows live quests and balances; airplane-mode test passes | 1.5-2 h |
 | 2 | **Daily loop + push: first family release.** Quests, photo proof, approvals, reward requests | A kid's chore on Android is approved from a phone and shows on the web, and the reverse | 2-3 h |
 | 3 | **Widgets, pinning, reminders: second release** | One week of family use with no lost or double-paid chore | 1-1.5 h |
-| 4 | **Pets, profile, HQ, full shop** | Everything bought on the web appears and works on Android | 2-3 h |
-| 5 | **Brushing Battle, workout, dance, arcade** | Smooth play on your oldest tablet; brushing detection compared with the web | 3-4 h |
-| 6 | **Map, learning, stories, Rex** | A full bedtime routine works start to finish on Android | 2-3 h |
-| 7 | **Rest of the Parent Portal and Studio** | Parents no longer need the web for anything on the feature list | 2-3 h |
-| 8 | **Google Play readiness** | Section 9 complete, closed test passed | 1-2 h |
+| 4 | **Parent Portal** | Kids, rewards, reports, settings and tablet internet are all managed from the phone | 1.5-2 h |
+| 5 | **Pets, profile, HQ, full shop** | Everything bought on the web appears and works on Android | 2-3 h |
+| 6 | **Brushing Battle, workout, dance, arcade** | Smooth play on the kids' tablets; brushing detection compared with the web | 3-4 h |
+| 7 | **Map, learning, stories, Rex** | A full bedtime routine works start to finish on Android; PhET opens in its locked web view | 2-3 h |
+| 8 | **Parent Studio** | Parents no longer need the web for anything on the feature list | 0.5-1 h |
+| 9 | **Google Play readiness** | Section 9 complete, closed test passed | 1-2 h |
 
 Total: roughly 17 to 25 hours of Claude's working time.
 
 Until a feature is built, Android hides it. Kids can keep using the web app beside it throughout, because both share the same data.
 
-**Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 3, the most useful daily parts exist and you can decide whether games come next.
+**Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
 ## 9. Family now, Play later
 
-**Now.** Use Google Play's internal testing track: automatic updates, no public listing. It needs a Play developer account. If a kid's supervised Google account can't join the test (milestone 0 checks), install the file directly.
+**Now.** Use Google Play's internal testing track: automatic updates, no public listing. It needs a Play developer account, which the family doesn't have yet. Until one exists, builds are installed directly from a private link. If a kid's supervised Google account can't join the test (milestone 0 checks), install the file directly.
 
 Google is also requiring developers of apps installed *outside* Play to be verified. That has started in some countries and expands worldwide in 2027. A free limited account covers up to 50 devices.
 
@@ -220,7 +225,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 |---|---|
 | Two apps drift apart | Section 5; golden tests block merges |
 | Android overwrites web data | Per-item writes, field allowlist, two-client tests |
-| Games run poorly on older tablets | Tested in milestone 0 on your oldest one; quality levels |
+| Games run poorly on older tablets | Tested in milestone 0 on the kids' tablets; quality levels |
 | Old Android versions break after a server change | Minimum version check and additive changes only |
 | Kids leave pinned mode | Clear setup steps; full lock possible later |
 | The rebuild stalls halfway | Every release is useful alone; web stays complete |
@@ -229,11 +234,9 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 
 Defaults are used unless you say otherwise.
 
-1. **Which exact tablet is your oldest?** It sets the performance target. Default: Android 10 with 3 GB of memory.
-2. **PhET simulations:** a locked-down web view, or leave them out? Default: leave out until milestone 6.
-3. **App name and package ID.** The package ID can't change after publishing. Default: "Little Heroes", `com.littleheroes.app`, if it is available.
-4. **Play developer account:** do you have one, and personal or organization? Personal accounts face extra testing steps before a public launch.
-5. **After milestone 3,** should games or the full Parent Portal come first? Default: as listed.
+1. **Tablet models.** Android 16 settles the software, but game speed depends on the hardware. Default: assume a mid-range tablet with 4 GB of memory.
+2. **When to open a Play developer account.** Default: before milestone 2, as a personal account. Personal accounts face extra testing steps before a public launch.
+3. **Kids' Google accounts.** Whether the tablets use supervised (Family Link) accounts affects how the app is installed.
 
 ## Sources
 
