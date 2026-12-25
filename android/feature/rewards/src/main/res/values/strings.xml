@@ -1,4 +1,92 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="rewards_title">Rewards</string>
+    <string name="rewards_detail">Price changes save by themselves</string>
+    <string name="rewards_real">Real-life</string>
+    <string name="rewards_shop">Digital shop</string>
+    <string name="rewards_unit_real">Prices are in gold points. Kids earn those only when you approve.</string>
+    <string name="rewards_unit_shop">Prices are in coins. Kids get those right away.</string>
+    <string name="rewards_hint_real">Tap a reward to type its price or remove it.</string>
+    <string name="rewards_hint_shop">Tap an item to type its price.</string>
+    <string name="rewards_all_kids">All kids</string>
+    <string name="rewards_no_kids">No kids right now</string>
+    <string name="rewards_kind_gear">Gear</string>
+    <string name="rewards_kind_theme">Profile theme</string>
+    <string name="rewards_kind_pet">Pet</string>
+
+    <plurals name="rewards_gold_points">
+        <item quantity="one">%,d gold point</item>
+        <item quantity="other">%,d gold points</item>
+    </plurals>
+    <plurals name="rewards_coins">
+        <item quantity="one">%,d coin</item>
+        <item quantity="other">%,d coins</item>
+    </plurals>
+    <!-- Read aloud. First the item, then its price, such as "50 gold points". -->
+    <string name="rewards_raise">Raise the price of %1$s, now %2$s</string>
+    <string name="rewards_lower">Lower the price of %1$s, now %2$s</string>
+    <string name="rewards_type_price">Type a price for %1$s, now %2$s</string>
+    <string name="rewards_open">open</string>
+
+    <string name="rewards_loading">Loading rewards</string>
+    <string name="rewards_loading_slow">This is taking a while. Check the internet connection. Your rewards show here as soon as it works.</string>
+    <string name="rewards_failed_title">Can’t show this right now</string>
+    <string name="rewards_try_again">Try again</string>
+    <string name="rewards_empty_real_title">No rewards yet</string>
+    <string name="rewards_empty_real">Add something your kids would love, like a trip to the park.</string>
+    <string name="rewards_empty_shop_title">The shop is empty</string>
+    <string name="rewards_empty_shop">Gear and themes show here once the shop has some.</string>
+
+    <!-- %s is one of the problems below. -->
+    <string name="rewards_price_not_saved">Price not changed. %s</string>
+    <string name="rewards_problem_offline">There’s no connection. Try again in a moment.</string>
+    <string name="rewards_problem_cancelled">You closed the unlock screen.</string>
+    <string name="rewards_problem_not_allowed">This device isn’t allowed to change rewards.</string>
+    <string name="rewards_problem_gone">It was removed on another device.</string>
+    <string name="rewards_problem_tries">Too many tries. Wait a little, then try again.</string>
+    <string name="rewards_problem_unknown">Something went wrong. Try again.</string>
+
+    <string name="rewards_price_points">Price in gold points</string>
+    <string name="rewards_price_coins">Price in coins</string>
+    <string name="rewards_price_check">Use a whole number from 1 to %,d.</string>
+    <string name="rewards_done">Done</string>
+    <!-- %s is a kid’s name, several names, or "All kids". -->
+    <string name="rewards_for">For: %s</string>
+    <string name="rewards_remove">Remove reward</string>
+    <string name="rewards_remove_title">Remove %s?</string>
+    <string name="rewards_remove_detail">Kids won’t be able to ask for it any more.</string>
+    <string name="rewards_remove_yes">Remove</string>
+    <string name="rewards_remove_no">Keep it</string>
+    <string name="rewards_removing">Removing…</string>
+    <string name="rewards_removed">%s was removed</string>
+
+    <string name="rewards_add">Add a reward</string>
+    <string name="rewards_added">%s was added</string>
+    <string name="rewards_name">Name</string>
+    <string name="rewards_name_example">Trampoline park</string>
+    <string name="rewards_name_missing">Type a name first.</string>
+    <plurals name="rewards_too_long">
+        <item quantity="one">Use at most %d character.</item>
+        <item quantity="other">Use at most %d characters.</item>
+    </plurals>
+    <string name="rewards_category">Category</string>
+    <string name="rewards_category_experience">Experience</string>
+    <string name="rewards_category_outing">Outing</string>
+    <string name="rewards_category_treat">Treat</string>
+    <string name="rewards_category_privilege">Privilege</string>
+    <string name="rewards_icon">Icon</string>
+    <string name="rewards_icon_gift">Gift</string>
+    <string name="rewards_icon_park">Park</string>
+    <string name="rewards_icon_icecream">Ice cream</string>
+    <string name="rewards_icon_tv">Screen time</string>
+    <string name="rewards_icon_movie">Movie</string>
+    <string name="rewards_icon_moon">Late bedtime</string>
+    <string name="rewards_icon_pizza">Pizza</string>
+    <string name="rewards_icon_star">Star</string>
+    <string name="rewards_description">Short description (optional)</string>
+    <string name="rewards_who">Who is it for?</string>
+    <string name="rewards_leave_title">Leave without adding it?</string>
+    <string name="rewards_leave_detail">What you typed will be lost.</string>
+    <string name="rewards_leave_yes">Leave</string>
+    <string name="rewards_leave_no">Keep editing</string>
 </resources>

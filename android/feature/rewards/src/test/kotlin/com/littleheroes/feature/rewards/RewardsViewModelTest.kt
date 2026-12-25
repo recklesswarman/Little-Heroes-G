@@ -1,0 +1,322 @@
+package com.littleheroes.feature.rewards
+
+import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.Reason
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class RewardsViewModelTest {
+    private val main = StandardTestDispatcher()
+    private val services = SlowRewards()
+
+    @Before
+    fun setUp() = Dispatchers.setMain(main)
+
+    @After
+    fun tearDown() = Dispatchers.resetMain()
+
+    private fun saver() = PriceSaver(services.rewards, CoroutineScope(SupervisorJob() + main))
+
+    private fun TestScope.open(prices: PriceSaver = saver()): RewardsViewModel {
+        val model = RewardsViewModel(services, prices)
+        backgroundScope.launch { model.state.collect {} }
+        runCurrent()
+        return model
+    }
+
+    private fun RewardsViewModel.row(id: String = "r1", part: Part = Part.Real) =
+        (state.value.of(part) as PartState.Ready).rows.first { it.item.key.endsWith(":$id") }
+
+    @Test
+    fun rowsSayWhoARewardIsFor() = runTest(main) {
+        val model = open()
+        assertNull(model.row("r1").kidNames)
+        assertEquals(listOf("Juniper"), model.row("r2").kidNames)
+
+        services.list.value = listOf(
+            FamilyReward("both", "Both", 5, "Treat", "", "", setOf("hero_1", "hero_2")),
+            FamilyReward("left", "Moved away", 5, "Treat", "", "", setOf("hero_9")),
+        )
+        runCurrent()
+        assertNull(model.row("both").kidNames)
+        assertEquals(emptyList<String>(), model.row("left").kidNames)
+    }
+
+    @Test
+    fun quickTapsBecomeOneSaveOfTheLastPrice() = runTest(main) {
+        val model = open()
+        repeat(3) {
+            // The same row each time, as when taps arrive before the screen is redrawn.
+            model.step(model.row(), up = true)
+            advanceTimeBy(500)
+        }
+        model.step(model.row(), up = false)
+        runCurrent()
+        assertEquals(60, model.row().price)
+        assertEquals(emptyList<String>(), services.saves)
+
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 60"), services.saves)
+        assertEquals(60, model.row().price)
+    }
+
+    @Test
+    fun tapsBeforeARedrawAllCount() = runTest(main) {
+        val model = open()
+        val row = model.row()
+        repeat(4) { model.step(row, up = true) }
+        runCurrent()
+        assertEquals(70, model.row().price)
+    }
+
+    @Test
+    fun pricesStayWithinTheLimits() = runTest(main) {
+        val model = open()
+        repeat(30) { model.step(model.row(), up = false) }
+        runCurrent()
+        assertEquals(1, model.row().price)
+
+        val cape = model.row("g1", Part.Shop)
+        repeat(2_000) { model.step(cape, up = true) }
+        runCurrent()
+        assertEquals(MAX_GEAR_PRICE, model.row("g1", Part.Shop).price)
+        assertEquals(MAX_PRICE, model.row("t1", Part.Shop).item.maxPrice)
+    }
+
+    @Test
+    fun anUpdateFromAnotherDeviceDoesNotReplaceAPriceBeingEdited() = runTest(main) {
+        val model = open()
+        model.step(model.row(), up = true)
+        services.priceFromElsewhere("r1", 200)
+        services.priceFromElsewhere("r2", 90)
+        runCurrent()
+        assertEquals(55, model.row().price)
+        assertEquals(90, model.row("r2").price)
+
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 55"), services.saves)
+        services.priceFromElsewhere("r1", 200)
+        advanceTimeBy(PriceSaver.CATCH_UP_MS + 1)
+        assertEquals(200, model.row().price)
+    }
+
+    @Test
+    fun aSlowSaveIsNeverOvertaken() = runTest(main) {
+        val model = open()
+        val first = CompletableDeferred<Unit>()
+        services.gate = first
+        model.step(model.row(), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+
+        services.gate = null
+        model.step(model.row(), up = true)
+        runCurrent()
+        model.step(model.row(), up = true)
+        model.saveNow()
+        advanceTimeBy(10_000)
+        assertEquals("the second save waits for the first", emptyList<String>(), services.saves)
+        assertEquals(65, model.row().price)
+
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("r1 55", "r1 65"), services.saves)
+        assertEquals(65, model.row().price)
+    }
+
+    @Test
+    fun aNewScreenKeepsTheOrderOfAnOldOne() = runTest(main) {
+        val prices = saver()
+        val first = CompletableDeferred<Unit>()
+        services.gate = first
+        val old = open(prices)
+        old.step(old.row(), up = true)
+        old.saveNow()
+        runCurrent()
+
+        services.gate = null
+        val new = open(prices)
+        assertEquals(55, new.row().price)
+        new.step(new.row(), up = true)
+        new.saveNow()
+        runCurrent()
+        assertEquals(emptyList<String>(), services.saves)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(listOf("r1 55", "r1 60"), services.saves)
+    }
+
+    @Test
+    fun aSlowItemDoesNotHoldUpAnother() = runTest(main) {
+        val model = open()
+        services.gate = CompletableDeferred()
+        model.step(model.row("r1"), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        services.gate = null
+        model.step(model.row("r2"), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r2 85"), services.saves)
+    }
+
+    @Test
+    fun aFailureGoesBackToTheSavedPriceAndSaysWhy() = runTest(main) {
+        val model = open()
+        services.failWith = Reason.Offline
+        model.step(model.row(), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(50, model.row().price)
+        assertEquals(Reason.Offline, model.row().problem?.reason)
+        assertNull(model.row("r2").problem)
+
+        services.failWith = null
+        model.step(model.row(), up = true)
+        runCurrent()
+        assertNull(model.row().problem)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 55"), services.saves)
+    }
+
+    @Test
+    fun anOldFailureDoesNotUndoANewerPrice() = runTest(main) {
+        val model = open()
+        val first = CompletableDeferred<Unit>()
+        services.gate = first
+        services.failWith = Reason.Offline
+        model.step(model.row(), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+
+        services.gate = null
+        services.failWith = null
+        model.step(model.row(), up = true)
+        first.complete(Unit)
+        runCurrent()
+        assertEquals(60, model.row().price)
+        assertNull(model.row().problem)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(listOf("r1 60"), services.saves)
+    }
+
+    @Test
+    fun leavingSavesAWaitingPriceAtOnceAndOnlyOnce() = runTest(main) {
+        val model = open()
+        model.step(model.row(), up = true)
+        model.saveNow()
+        runCurrent()
+        assertEquals(listOf("r1 55"), services.saves)
+        advanceTimeBy(10_000)
+        assertEquals(1, services.saves.size)
+    }
+
+    @Test
+    fun theOldPriceDoesNotFlashWhileTheListCatchesUp() = runTest(main) {
+        val model = open()
+        services.listFollows = false
+        model.step(model.row(), up = true)
+        advanceTimeBy(PriceSaver.PAUSE_MS + 1)
+        assertEquals(1, services.saves.size)
+        assertEquals(55, model.row().price)
+        services.priceFromElsewhere("r1", 55)
+        runCurrent()
+        assertEquals(55, model.row().price)
+        services.priceFromElsewhere("r1", 70)
+        runCurrent()
+        assertEquals(70, model.row().price)
+    }
+
+    @Test
+    fun aListThatFailsCanBeTriedAgain() = runTest(main) {
+        var isBroken = true
+        services.rewardsFlow = flow {
+            if (isBroken) throw HeroException(Reason.Offline)
+            emit(services.list.value)
+        }
+        val model = open()
+        assertEquals(PartState.Failed(Problem(Reason.Offline, null)), model.state.value.real)
+        assertTrue(model.state.value.shop is PartState.Ready)
+        isBroken = false
+        model.tryAgain()
+        runCurrent()
+        assertEquals(50, model.row().price)
+    }
+
+    @Test
+    fun aTypedPriceIsCheckedAndSaved() = runTest(main) {
+        val item = ItemViewModel(services, saver(), Part.Real, "Reward:r1")
+        backgroundScope.launch { item.state.collect {} }
+        runCurrent()
+        assertEquals("50", item.state.value.priceText)
+        services.priceFromElsewhere("r1", 52)
+        runCurrent()
+        assertEquals("52", item.state.value.priceText)
+
+        for (wrong in listOf("", "0", "-5", "4.5", "100001", "ten")) {
+            item.type(wrong)
+            services.priceFromElsewhere("r1", services.list.value.first().costPoints + 1)
+            runCurrent()
+            assertEquals(wrong, item.state.value.priceText)
+            assertTrue(wrong, item.state.value.priceIsWrong)
+            assertFalse(wrong, item.savePrice())
+        }
+        item.type(" 125 ")
+        runCurrent()
+        assertTrue(item.savePrice())
+        runCurrent()
+        assertEquals(listOf("r1 125"), services.saves)
+    }
+
+    @Test
+    fun removingAsksFirstAndHappensOnce() = runTest(main) {
+        val item = ItemViewModel(services, saver(), Part.Real, "Reward:r1")
+        backgroundScope.launch { item.state.collect {} }
+        runCurrent()
+        item.remove()
+        runCurrent()
+        assertEquals(emptyList<String>(), services.saves)
+
+        services.failWith = Reason.Offline
+        item.askToRemove()
+        item.remove()
+        runCurrent()
+        assertEquals(Removal.Asking, item.state.value.removal)
+        assertEquals(Reason.Offline, item.state.value.removeProblem?.reason)
+
+        services.failWith = null
+        item.remove()
+        item.remove()
+        runCurrent()
+        assertEquals(listOf("remove r1"), services.saves)
+        assertTrue(item.state.value.gone)
+    }
+
+    @Test
+    fun aRewardSomeoneElseRemovedCountsAsRemoved() = runTest(main) {
+        val item = ItemViewModel(services, saver(), Part.Real, "Reward:r1")
+        backgroundScope.launch { item.state.collect {} }
+        runCurrent()
+        services.failWith = Reason.NoLongerThere
+        item.askToRemove()
+        item.remove()
+        runCurrent()
+        assertTrue(item.state.value.gone)
+    }
+}
