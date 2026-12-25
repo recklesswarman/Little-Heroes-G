@@ -245,7 +245,7 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Done: sign-in, joining a household, unlocking by PIN or fingerprint, and the Inbox, Rewards and Security tabs. The More tab links to the web for every other section. Checked with automatic tests only.
 - How the lock works: lists stay visible, and only actions ask for the PIN. The app always starts locked, locks again after 10 minutes without a touch, and waits 1, 5 and then 15 minutes after the fifth, sixth and later wrong PINs. The server doesn't limit wrong PINs for a signed-in parent account, so that wait is only in the app.
 - Before the kids' screens ship: going from a kid's screen to the parent's must ask for the PIN, and reward assignment and gear bonuses need a server action that requires a parent session (today any member of the household may write them, as on the web).
-- Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them.
+- Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.

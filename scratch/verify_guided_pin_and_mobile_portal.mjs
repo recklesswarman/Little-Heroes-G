@@ -53,7 +53,7 @@ await check('ParentLockModal shows first-time PIN setup with 1234 disclosure whe
     const setupHtml = renderParentLockModal();
     assert.ok(setupHtml.includes('id="parent-pin-setup-input"'), 'first-time setup should render new PIN input');
     assert.ok(setupHtml.includes('id="parent-pin-confirm-input"'), 'first-time setup should render confirm PIN input');
-    assert.ok(setupHtml.includes('Use default PIN 1234 for now'), 'first-time setup should explicitly disclose default PIN 1234');
+    assert.ok(!setupHtml.includes('1234'), 'first-time setup must not offer a default PIN');
 
     const res = await store.setParentPin('5921');
     assert.equal(res.success, true, 'setParentPin should succeed');

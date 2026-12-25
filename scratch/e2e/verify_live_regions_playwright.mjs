@@ -197,9 +197,11 @@ async function main() {
       await pinTab.click();
       await page.waitForTimeout(200);
     }
-    const useDefaultBtn = page.locator('#parent-pin-use-default-btn');
-    if (await useDefaultBtn.isVisible().catch(() => false)) {
-      await useDefaultBtn.click();
+    const setupInput = page.locator('#parent-pin-setup-input');
+    if (await setupInput.isVisible().catch(() => false)) {
+      await setupInput.fill('5921');
+      await page.fill('#parent-pin-confirm-input', '5921');
+      await page.click('#parent-pin-setup-submit');
     } else {
       await page.waitForSelector('#parent-pin-input', { timeout: 5000 });
       await page.fill('#parent-pin-input', '1234');
