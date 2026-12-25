@@ -30,6 +30,7 @@ jobs:
       ledger_emulator: ${{ steps.filter.outputs.ledger_emulator }}
       agy_service: ${{ steps.filter.outputs.agy_service }}
       terraform_monitoring: ${{ steps.filter.outputs.terraform_monitoring }}
+      android: ${{ steps.filter.outputs.android }}
     steps:
       - name: Checkout
         if: github.event_name != 'workflow_dispatch' && !(github.event_name == 'push' && github.ref == 'refs/heads/main')
@@ -55,13 +56,14 @@ jobs:
               echo "ledger_emulator=$5"
               echo "agy_service=$6"
               echo "terraform_monitoring=$7"
+              echo "android=$8"
             } >> "$GITHUB_OUTPUT"
-            echo "Detected scopes: workflows=$1 root=$2 functions=$3 worker=$4 ledger_emulator=$5 agy_service=$6 terraform_monitoring=$7"
+            echo "Detected scopes: workflows=$1 root=$2 functions=$3 worker=$4 ledger_emulator=$5 agy_service=$6 terraform_monitoring=$7 android=$8"
           }
 
           if [ "${EVENT_NAME}" = "workflow_dispatch" ] || { [ "${EVENT_NAME}" = "push" ] && [ "${GITHUB_REF}" = "refs/heads/main" ]; }; then
             echo "Running full verification suite for ${EVENT_NAME} (${GITHUB_REF})."
-            emit_outputs true true true true true true true
+            emit_outputs true true true true true true true true
             exit 0
           fi
 
@@ -74,14 +76,14 @@ jobs:
 
           if [ -z "${base_sha}" ] || [ "${base_sha}" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "${base_sha}^{commit}" 2>/dev/null; then
             echo "Base SHA '${base_sha}' unavailable; defaulting to full verification suite."
-            emit_outputs true true true true true true true
+            emit_outputs true true true true true true true true
             exit 0
           fi
 
           if ! changed_files=$(git diff --name-only "${base_sha}...HEAD" 2>/dev/null); then
             if ! changed_files=$(git diff --name-only "${base_sha}" HEAD 2>/dev/null); then
               echo "Unable to compute git diff; defaulting to full verification suite."
-              emit_outputs true true true true true true true
+              emit_outputs true true true true true true true true
               exit 0
             fi
           fi
@@ -93,6 +95,7 @@ jobs:
           ledger_emulator=false
           agy_service=false
           terraform_monitoring=false
+          android=false
 
           while IFS= read -r file; do
             [ -z "${file}" ] && continue
@@ -101,7 +104,7 @@ jobs:
             case "${file}" in
               package.json|package-lock.json|firebase.json|.github/workflows/ci.yml)
                 echo "Shared root configuration changed (${file}); running full verification suite."
-                emit_outputs true true true true true true true
+                emit_outputs true true true true true true true true
                 exit 0
                 ;;
             esac
@@ -155,9 +158,17 @@ jobs:
                 terraform_monitoring=true
                 ;;
             esac
+
+            # The Android build reads the web's data, shared rules and colors.
+            case "${file}" in
+              android/*|scripts/android/*|shared/*|src/data/*|src/constants/*|src/routing/*|src/utils/*|src/styles/theme.css|\
+              src/state/storeCatalogs.js|src/services/telemetryService.js|src/services/serverApi.js)
+                android=true
+                ;;
+            esac
           done <<< "${changed_files}"
 
-          emit_outputs "${workflows}" "${root}" "${functions}" "${worker}" "${ledger_emulator}" "${agy_service}" "${terraform_monitoring}"
+          emit_outputs "${workflows}" "${root}" "${functions}" "${worker}" "${ledger_emulator}" "${agy_service}" "${terraform_monitoring}" "${android}"
 
   workflow-lint:
     needs: changes
@@ -381,6 +392,36 @@ jobs:
         working-directory: infra/monitoring
         run: terraform test
 
+  # Native Android app. No signing key or Firebase credentials: the release build here is
+  # unsigned and only proves that it compiles and shrinks.
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Test, lint and build
+        working-directory: android
+        run: ./gradlew test lintDebug assembleDebug assembleRelease --continue
+
   # Required status check gate for branch protection and Merge Queue on main.
   test:
     permissions:
@@ -395,6 +436,7 @@ jobs:
       - functions
       - worker
       - terraform-monitoring
+      - android
       - ledger-emulator
       - agy-service
     if: always()
@@ -408,6 +450,7 @@ jobs:
           FUNCTIONS_RESULT: ${{ needs.functions.result }}
           WORKER_RESULT: ${{ needs.worker.result }}
           TERRAFORM_MONITORING_RESULT: ${{ needs.terraform-monitoring.result }}
+          ANDROID_RESULT: ${{ needs.android.result }}
           LEDGER_EMULATOR_RESULT: ${{ needs.ledger-emulator.result }}
           AGY_SERVICE_RESULT: ${{ needs.agy-service.result }}
         run: |
@@ -419,6 +462,7 @@ jobs:
           echo "functions: ${FUNCTIONS_RESULT}"
           echo "worker: ${WORKER_RESULT}"
           echo "terraform-monitoring: ${TERRAFORM_MONITORING_RESULT}"
+          echo "android: ${ANDROID_RESULT}"
           echo "ledger-emulator: ${LEDGER_EMULATOR_RESULT}"
           echo "agy-service: ${AGY_SERVICE_RESULT}"
           if [ "${CHANGES_RESULT}" != "success" ]; then
@@ -447,6 +491,7 @@ jobs:
           check_result "functions" "${FUNCTIONS_RESULT}" || failed=1
           check_result "worker" "${WORKER_RESULT}" || failed=1
           check_result "terraform-monitoring" "${TERRAFORM_MONITORING_RESULT}" || failed=1
+          check_result "android" "${ANDROID_RESULT}" || failed=1
           check_result "ledger-emulator" "${LEDGER_EMULATOR_RESULT}" || failed=1
           check_result "agy-service" "${AGY_SERVICE_RESULT}" || failed=1
 

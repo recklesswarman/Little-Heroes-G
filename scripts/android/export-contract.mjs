@@ -1,0 +1,191 @@
+#!/usr/bin/env node
+/**
+ * Feeds the web app's shared data and rules to the Android build, so each is edited once.
+ *
+ *   node scripts/android/export-contract.mjs data <outDir>      game and settings data (JSON)
+ *   node scripts/android/export-contract.mjs fixtures <outDir>  sample inputs and the web's results
+ *   node scripts/android/export-contract.mjs theme <outDir>     colors from theme.css (Kotlin)
+ *
+ * Gradle runs this at build time (android/core/contract, android/core/design). Nothing it writes
+ * is committed. No npm packages, so the Android build needs only Node.
+ */
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+
+const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** Output file -> [web module, export]. Add a line when an Android screen needs more data. */
+export const DATASETS = Object.freeze({
+  routes: ['src/routing/routeManifest.js', 'ROUTE_MANIFEST'],
+  routines: ['src/constants/routines.js', 'ROUTINES'],
+  habits: ['src/constants/routines.js', 'HABIT_ISLANDS'],
+  settings_schema: ['src/data/parentSettingsSchema.js', 'PARENT_SETTINGS_SCHEMA'],
+  settings_sections: ['src/data/parentSettingsSchema.js', 'SETTINGS_SECTIONS'],
+  rewards: ['src/data/digitalRewardsCatalog.js', 'DIGITAL_REWARDS_CATALOG'],
+  bosses: ['src/data/hygieneBossesData.js', 'HYGIENE_BOSSES'],
+  brushing_zones: ['src/data/hygieneBossesData.js', 'DENTAL_QUADRANTS'],
+  pets: ['src/data/petsData.js', 'PETS_DATABASE'],
+  pet_gear: ['src/data/petGearStudioData.js', 'PET_GEAR_CATALOG'],
+  hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
+  map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
+  math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
+  phet_sims: ['shared/phetSims.js', 'PHET_SIMS']
+});
+
+const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
+
+/** JSON.stringify drops or alters these without a word; stop instead. */
+export function assertPlainJson(value, where) {
+  if (value === null || typeof value === 'string' || typeof value === 'boolean') return;
+  if (typeof value === 'number' && Number.isFinite(value)) return;
+  if (Array.isArray(value)) {
+    value.forEach((v, i) => assertPlainJson(v, `${where}[${i}]`));
+    return;
+  }
+  const proto = typeof value === 'object' ? Object.getPrototypeOf(value) : undefined;
+  if (proto === Object.prototype || proto === null) {
+    for (const [k, v] of Object.entries(value)) assertPlainJson(v, `${where}.${k}`);
+    return;
+  }
+  throw new Error(`${where} is not plain JSON data (${typeof value})`);
+}
+
+export async function buildData() {
+  const out = {};
+  for (const [name, [file, key]] of Object.entries(DATASETS)) {
+    const value = (await load(file))[key];
+    if (value === undefined) throw new Error(`${file} no longer exports ${key}`);
+    assertPlainJson(value, name);
+    out[name] = value;
+  }
+  return out;
+}
+
+const LONG_ID = 'x'.repeat(200);
+const RAW_IDS = [
+  'make_bed', 'teeth_pm', 'wp_night_teeth', 'custom chore/1', ' spaced out ', 'a.b:c-d', '__wrapped__',
+  'emoji 🦖 id', 'é accent', LONG_ID, `${'y'.repeat(119)}/z`, '', '   ', '.', '..', '___', '🦖'
+];
+const ONE_ID = RAW_IDS.map((id) => [id]);
+
+const ID_CASES = {
+  getTaskAliasGroup: ONE_ID,
+  canonicalTaskId: ONE_ID,
+  sanitizeIdSegment: ONE_ID,
+  activityTxnId: [
+    ['otis', 'habit', 'make_bed', '2026-12-25'],
+    ['kid 1', 'toothbrush_battle', 'sugar/bandit', 'c🦖1'],
+    ['', 'habit', 'make_bed', '2026-12-25'],
+    ['otis', 'habit', 'make_bed', '..']
+  ],
+  approveTxnId: ONE_ID,
+  rejectTxnId: ONE_ID,
+  rewardHoldTxnId: ONE_ID,
+  rewardCaptureTxnId: ONE_ID,
+  rewardVoidTxnId: ONE_ID,
+  purchaseTxnId: [['otis', 'hat 1', 'uuid-1'], ['otis', '', 'uuid-1']],
+  grantTxnId: [['otis', 'hat', ''], ['otis', 'hat', 'day 2']],
+  revokeTxnId: [['otis', 'hat', 'uuid-1']],
+  consumeTxnId: [['otis', 'apple', 'uuid-1']],
+  spendTxnId: [['otis', 'pet training', 'uuid-1']],
+  adjustTxnId: [['otis', 'uuid-1']],
+  openWalletTxnId: ONE_ID,
+  closeWalletTxnId: [['otis', 'uuid-1']],
+  backfillTxnId: ONE_ID,
+  inventoryDocId: [['otis', 'hat/1'], ['', 'hat']],
+  activityLockDocId: [['otis', 'habit:make_bed:2026-12-25']],
+  catalogDocId: [['digital_gear', 'hat 1']],
+  rewardRuleItemDocId: [['habit', 'teeth_pm'], ['task', 'bed'], ['toothbrush_battle', 'teeth_pm'], ['habit', '']],
+  rewardRuleDocId: [['habit', 'teeth_pm'], ['task', 'bed'], ['task', ''], ['toothbrush_battle', 'x'], ['', 'x']]
+};
+
+const XP = [0, 1, 99, 100, 101, 234, 235, 236, 999, 1000, 4999, 12345, 100000, 987654, 50000000];
+const PET_XP = [...XP, 29999, 30000, 30001];
+
+const CURVE_CASES = {
+  heroCumXpTable: [[2], [10], [60]],
+  heroXpNeededForLevel: [[1], [2], [10], [50], [100], [101], [0]],
+  heroLevelFromCum: XP.map((n) => [n]),
+  heroCumFrom: [[1, 0], [1, 99], [2, 0], [7, 12], [100, 5], [101, 0], [0, 0]],
+  petCumForLevel: [[0], [1], [2], [10], [25], [26], [90]],
+  petLevelFromCum: PET_XP.map((n) => [n]),
+  petCumFrom: [[1, 0], [3, 40], [25, 10], [30, 10], [0, 0]],
+  applyBuffPercent: [[0, 10, 50], [10, 0, 50], [10, 5, 50], [15, 10, 50], [25, 10, 50], [33, 33, 50], [10, 50, 50], [10, 51, 50]],
+  buffPercentFromObserved: [[10, 10, 50], [10, 9, 50], [10, 11, 50], [30, 40, 50], [10, 90, 50], [0, 5, 50]]
+};
+
+/** Runs the web's own functions; `error: true` means the web refuses that input. */
+function runCases(module, cases, file) {
+  const exported = Object.keys(module).filter((k) => typeof module[k] === 'function').sort();
+  const covered = Object.keys(cases).sort();
+  if (JSON.stringify(exported) !== JSON.stringify(covered)) {
+    throw new Error(`${file} exports [${exported}] but the fixtures cover [${covered}]; update both this file and the Kotlin port`);
+  }
+  return Object.entries(cases).flatMap(([fn, inputs]) => inputs.map((args) => {
+    try {
+      return { fn, args, result: module[fn](...args) };
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      return { fn, args, error: true };
+    }
+  }));
+}
+
+export async function buildFixtures() {
+  const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
+  const fixtures = {
+    ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
+    curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
+    constants: {
+      heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
+      petMaxLevel: curves.PET_MAX_LEVEL,
+      onceADayChoreKeys: [...ids.ONCE_A_DAY_CHORE_KEYS]
+    }
+  };
+  assertPlainJson(fixtures, 'fixtures');
+  return fixtures;
+}
+
+const camel = (name) => name.replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
+
+/** `--color-*: #rrggbb` in theme.css becomes a Kotlin color with the same name. */
+export function buildTheme(css) {
+  const colors = [...css.matchAll(/^\s*--color-([a-z0-9-]+):\s*(.+?);/gm)].map(([, name, value]) => {
+    if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`theme.css --color-${name} is not #rrggbb: ${value}`);
+    return `    val ${camel(name)} = Color(0xFF${value.slice(1).toUpperCase()})`;
+  });
+  if (colors.length === 0) throw new Error('No colors found in src/styles/theme.css');
+  return [
+    '// Written by scripts/android/export-contract.mjs from src/styles/theme.css. Do not edit.',
+    'package com.littleheroes.core.design',
+    '',
+    'import androidx.compose.ui.graphics.Color',
+    '',
+    'object WebColors {',
+    ...colors,
+    '}',
+    ''
+  ].join('\n');
+}
+
+async function main([kind, outDir]) {
+  if (!outDir) throw new Error('Usage: export-contract.mjs <data|fixtures|theme> <outDir>');
+  const write = (rel, text) => {
+    const target = path.join(outDir, rel);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, text);
+  };
+  if (kind === 'data' || kind === 'fixtures') {
+    const sets = kind === 'data' ? await buildData() : await buildFixtures();
+    for (const [name, value] of Object.entries(sets)) write(`contract/${name}.json`, JSON.stringify(value));
+  } else if (kind === 'theme') {
+    write('com/littleheroes/core/design/WebColors.kt', buildTheme(fs.readFileSync(path.join(repoRoot, 'src/styles/theme.css'), 'utf8')));
+  } else {
+    throw new Error(`Unknown kind: ${kind}`);
+  }
+}
+
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  await main(process.argv.slice(2));
+}

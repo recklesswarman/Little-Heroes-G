@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">Little Heroes</string>
+    <string name="role_question">Who uses this device?</string>
+    <string name="role_kid">A kid</string>
+    <string name="role_kid_detail">Quests, pets and games</string>
+    <string name="role_parent">A parent</string>
+    <string name="role_parent_detail">Approvals, rewards and settings</string>
+    <string name="role_picked_kid">This will be a kid\'s device</string>
+    <string name="role_picked_parent">This will be a parent\'s device</string>
+    <string name="sign_in_coming">Signing in comes in the next version.</string>
+    <string name="go_back">Go back</string>
+</resources>

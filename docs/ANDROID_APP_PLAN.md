@@ -1,6 +1,6 @@
 # Little Heroes for Android: build plan
 
-Status: plan only, nothing built yet. Written 2026-12-25 against `main` at `c4b97a7`.
+Status: planning is done and milestone 0 has started (section 8). Written 2026-12-25 against `main` at `c4b97a7`.
 
 ## 1. Goal and decisions
 
@@ -18,7 +18,7 @@ While the Android app is being built, the family can use the web app, the Androi
 | Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
 | App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
 | After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. Its three main jobs are approvals, rewards and shop, and security and access. |
-| Parent alerts | Approval requests only | No other alert goes to the parent's phone (section 7). |
+| Parent alerts | Approval requests and kids' replies | No other alert goes to the parent's phone (section 7). |
 | Kids' alerts | Approved or rejected quests, new shop items, messages from the parent | The parent can message all kids or one kid, and kids can answer (section 7). |
 | Bedtime | One setting for every kid, every night, 9 PM to 7 AM | It locks games on the kids' tablets and holds alerts on every device (section 7). |
 | End state | Everyone uses the Android app | Building each feature twice is temporary (section 5). |
@@ -59,7 +59,7 @@ These came out of reading the current code. Each is backward compatible: the web
 | S6 | Register the Android app in the Firebase project | Creates its Google sign-in client. Signing key fingerprints are added for debug, release and Play. |
 | S7 | A minimum supported app version | A phone can run an old build for months; the web always updates. The app checks a small public config value and asks for an update when its version is too old. |
 | S8 | One household bedtime with a start and an end | Today there are separate values: each kid's `bedtimeCurfew` (8 PM unless changed), an end fixed at 6 AM in `src/state/store.js`, a morning time per tablet for the Pi's internet filter, and Rex's bedtime hour. Add one start and end on the household, and make the web, the Pi filter, Rex and the push sender read it. Until the web change ships, web games would still open at 6 AM. |
-| S9 | Messages from the parent to kids | Nothing like this exists today. Add a `sendKidMessage` ledger action that needs a parent session and takes one kid or all kids and up to 200 characters. Messages are saved per kid, can be read only by the household, and are removed after 30 days. Add a `replyToMessage` action for the kid's session: a heart or a thumbs up, one per message, on the kid's own messages only. |
+| S9 | Messages from the parent to kids | Nothing like this exists today. Add a `sendKidMessage` ledger action that needs a parent session and takes one kid or all kids and up to 200 characters. Messages are saved per kid, can be read only by the household, and are removed after 30 days. Add a `replyToMessage` action for the kid's session: one emoji from a short fixed list, one per message, on the kid's own messages only. The push sender (S3) alerts the parent. |
 
 Rules for the Android app when it writes to Firestore:
 
@@ -76,7 +76,7 @@ Rules for the Android app when it writes to Firestore:
 |---|---|---|
 | UI | Jetpack Compose, Material 3 with our own theme | Compose BOM 2026.12.00 |
 | Build | Android Gradle Plugin, version catalog | 9.5.3 |
-| Android versions | minimum 31 (Android 12); compile and target 37 (Android 17) | Play requires target 36 since 2026-08-31 |
+| Android versions | minimum 31 (Android 12); target 37 (Android 17); compile 37.1, which this Compose version needs | Play requires target 36 since 2026-08-31 |
 | Navigation | Navigation 3, routes taken from `routeManifest.js` | 1.2.2 |
 | Backend | Firebase Auth, Firestore, Functions, Storage, Messaging | Firebase BOM 35.3.0 |
 | Server API | Ktor client | 3.6.3 |
@@ -134,7 +134,7 @@ Screens observe repositories; repositories combine the live server data with the
 
 This is the main long-term risk, so it gets its own tooling, all in CI:
 
-1. **Exported data.** A script turns the web's data files (pets, gear, rewards, bosses, map stops, math facts, routines, settings schema) into JSON the Android build reads. Edit once, both apps change.
+1. **Exported data.** `scripts/android/export-contract.mjs` turns the web's data files (pets, gear, rewards, bosses, map stops, math facts, routines, settings schema) into JSON each time Android builds. Nothing is copied into the repo, so there is one place to edit.
 2. **Golden test cases.** Node runs the shared rules (IDs, level curves, domain sync, profile merge, personalization) over sample inputs and saves the results. Kotlin tests must match them exactly. A rule changed on one side fails CI.
 3. **Shared colors and spacing.** Generated from `src/styles/theme.css`.
 4. **Two-client tests.** Against the Firebase emulators: web finishes a chore, Android approves it, and the reverse, checking the same final wallet.
@@ -164,8 +164,8 @@ The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only b
 
 **Sketches:** [eight parent phone screens and seven kids' tablet screens](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) (private to the owner until shared).
 - *Parent Portal:* approved. New compared with the web: Undo after approving or rejecting, a Send a message page, one alerts and bedtime page, and Approve on the lock screen behind a fingerprint. For Undo, the app waits a few seconds before sending the decision, so nothing has to be reversed in the wallet.
-- *Kids' daily screen:* approved. Habits and chores share one Today list instead of two tabs, and Spark quests move to an Extra quests tab. Each quest has a large picture that reads itself aloud. The parent's latest message shows beside Rex, with a heart and a thumbs up to answer it.
-- *Brushing battle:* awaiting feedback. Same rules as the web: the length the parent picked (2 minutes by default), five parts (top right, top left, bottom right, bottom left, tongue), Magic Mirror with the camera or Hero Shield without it, coins right away and gold points after approval. The screen is simpler: a large timer, a picture of the mouth that shows where to brush, and one optional Bubble blast button instead of Blast, Deflect and Shield. Attacks are blocked by brushing, so kids don't need a free hand.
+- *Kids' daily screen:* approved. Habits and chores share one Today list instead of two tabs, and Spark quests move to an Extra quests tab. Each quest has a large picture that reads itself aloud. The parent's latest message shows beside Rex, with a few emojis to answer it.
+- *Brushing battle:* approved. Same rules as the web: the length the parent picked (2 minutes by default), five parts (top right, top left, bottom right, bottom left, tongue), Magic Mirror with the camera or Hero Shield without it, coins right away and gold points after approval. The screen is simpler: a large timer, a picture of the mouth that shows where to brush, one Bubble blast button to attack, and Shield kept beside it. Deflect is gone: brushing blocks attacks, so kids never need a free hand. (The sketch still shows Bubble blast alone.)
 
 Details that shape the work:
 
@@ -178,10 +178,10 @@ Details that shape the work:
 ## 7. The four early features
 
 **Push notifications.** Alert text contains no photos or chat with Rex.
-- *Parent's phone:* new approval requests only. Names are hidden on the lock screen unless the parent allows them. Approve on the alert first asks for the phone's fingerprint and then a valid parent session, so nobody can approve from a locked phone.
+- *Parent's phone:* new approval requests, and a kid's reply to a message. Names are hidden on the lock screen unless the parent allows them. Approve on the alert first asks for the phone's fingerprint and then a valid parent session, so nobody can approve from a locked phone.
 - *Kids' tablets:* a quest or reward was approved, something new is in the shop, or the parent sent a message. Each kid gets only their own approvals and the shop items meant for them. Several new shop items added close together make one alert. A rejected quest sends a kind alert, such as "One more try: Make the bed needs another look".
 
-**Messages from the parent.** The Inbox has a Message button. The parent picks all kids or one kid, then types or taps a ready-made line. The message arrives as an alert and also shows on the kid's daily screen, where a tap reads it aloud. Kids answer with a heart or a thumbs up. The answer shows on the parent's message page and sends no alert, because the parent's phone only alerts for approval requests.
+**Messages from the parent.** The Inbox has a Message button. The parent picks all kids or one kid, then types or taps a ready-made line. The message arrives as an alert and also shows on the kid's daily screen, where a tap reads it aloud. Kids answer with one of a few emojis: heart, thumbs up, smile, laugh, party and hug. The answer shows on the parent's message page and alerts the parent's phone, or waits until morning during bedtime.
 
 **Bedtime.** One household setting (S8), 9 PM to 7 AM to start with, changeable by the parent. During bedtime games are locked on the kids' tablets and alerts wait on every device. On the web today the curfew locks only the arcade games; quests, brushing and bedtime stories stay open, and Android does the same. At 7 AM the parent gets one alert with the total waiting, and kids get what was held. The Pi's ntfy alerts don't follow this setting, so the parent turns ntfy off on the phone once push is proven. Until then both can arrive.
 
@@ -213,6 +213,11 @@ Each ends in something installable. Times are Claude's rough working time, inclu
 Total: roughly 17 to 25 hours of Claude's working time.
 
 Until a feature is built, Android hides it. Kids can keep using the web app beside it throughout, because both share the same data.
+
+**Milestone 0 progress**
+
+- Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
+- Next: server changes S2 to S9, then the trials on real devices.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
@@ -269,9 +274,16 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 Defaults are used unless you say otherwise.
 
 1. **Free limited distribution account.** Only the owner can open it. Default: during milestone 0. A full account can replace it before a public launch; Google allows moving from limited to full, but not back.
-2. **An alert when a kid answers a message.** Default: no, it only shows in the app.
-3. **One button in the brushing battle.** Default: yes, Bubble blast only.
-4. **The next sketch.** Suggested: the kids' shop.
+2. **The next sketch.** Suggested: the kids' shop.
+
+**Only the owner can do these**, because they need the owner's accounts:
+
+| What | When it is needed |
+|---|---|
+| Register `com.littleheroes.app` in the Firebase project (S6) | Before the first sign-in on Android |
+| Make the permanent signing key, store it as a protected GitHub secret and keep a backup | Before the first install on a family device |
+| Open the limited distribution account | Before the first install on a family device |
+| Confirm `domainSyncMode` on the live household (S1) | Before Android writes any chore |
 
 ## Sources
 
