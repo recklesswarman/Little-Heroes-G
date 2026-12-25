@@ -1700,6 +1700,27 @@ export function attachLedgerBridge(store) {
     return res;
   });
 
+  // The saved title, so a reward the server doesn't have yet gets its real name.
+  const rewardTitle = (rewardId) => {
+    const title = (store.state.realLifeRewards || []).find((r) => r?.id === rewardId)?.title;
+    return title ? { title } : {};
+  };
+
+  _wrap(store, 'addNewRealLifeReward', function (orig, rewardData) {
+    const res = orig.call(this, rewardData);
+    const reward = this.state.realLifeRewards.at(-1);
+    ledgerClient.run('upsertCatalog', {
+      kind: 'reward',
+      itemId: reward.id,
+      title: reward.title,
+      costPoints: Math.max(1, Math.trunc(Number(reward.costPoints) || 50)),
+      active: true,
+      announce: true,
+      ...(reward.heroIds ? { heroIds: reward.heroIds } : {})
+    }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.addNewRealLifeReward' }));
+    return res;
+  });
+
   _wrap(store, 'deleteRealLifeReward', function (orig, rewardId) {
     const res = orig.call(this, rewardId);
     if (rewardId) {
@@ -1715,6 +1736,7 @@ export function attachLedgerBridge(store) {
       updates.push(ledgerClient.run('upsertCatalog', {
         itemId: id,
         kind: 'reward',
+        ...rewardTitle(id),
         costPoints: Math.max(1, parseInt(cost, 10) || 1),
         active: true
       }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.updateAllPricing.reward' })));
@@ -1744,6 +1766,7 @@ export function attachLedgerBridge(store) {
     return ledgerClient.run('upsertCatalog', {
       itemId: String(rewardId),
       kind: 'reward',
+      ...rewardTitle(rewardId),
       costPoints: res.costPoints,
       active: true
     }).then(() => res);

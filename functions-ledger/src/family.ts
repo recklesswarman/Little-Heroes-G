@@ -2,6 +2,7 @@ import { Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { AuthContext, householdRef, requireMember, requireParentSession } from "./auth";
 import { minutesOfTime, normalizeBedtime } from "./core/bedtime.js";
+import { queueAlert, quietUntilMs } from "./push";
 import { MAX_MESSAGE_LENGTH, MESSAGE_KEEP_DAYS, MESSAGE_REPLIES } from "./core/messages.js";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -66,6 +67,7 @@ export async function handleSendKidMessage(
       : (await tx.get(heroes)).docs;
     if (kids.length === 0) throw new HttpsError("not-found", "No kid to send this to");
 
+    const household = await tx.get(hRef.collection("ledger_config").doc("household"));
     const refs = kids.map((kid) => hRef.collection("kid_messages").doc(`${clientUuid}_${kid.id}`));
     const existing = await tx.getAll(...refs);
     let created = 0;
@@ -82,8 +84,16 @@ export async function handleSendKidMessage(
         // Deleted by the Firestore TTL policy on kid_messages.expireAt (firestore.indexes.json).
         expireAt: Timestamp.fromMillis(nowMs + MESSAGE_KEEP_DAYS * DAY_MS)
       });
+      queueAlert(tx, hRef, { to: "kid", heroId: kid.id, kind: "message", text, refId: refs[i].id }, nowMs);
     });
-    return { sent: true, alreadyDone: created === 0, messageIds: refs.map((ref) => ref.id) };
+    // At bedtime the alert waits, and the app tells the parent until when.
+    const quietUntil = quietUntilMs(household.data(), nowMs);
+    return {
+      sent: true,
+      alreadyDone: created === 0,
+      messageIds: refs.map((ref) => ref.id),
+      alertWaitsUntil: quietUntil === null ? null : new Date(quietUntil).toISOString()
+    };
   });
 }
 
@@ -105,7 +115,8 @@ export async function handleReplyToMessage(
   if (!Object.keys(MESSAGE_REPLIES).includes(reply)) {
     throw new HttpsError("invalid-argument", `reply must be one of ${Object.keys(MESSAGE_REPLIES).join(", ")}`);
   }
-  const ref = householdRef(db, code).collection("kid_messages").doc(messageId);
+  const hRef = householdRef(db, code);
+  const ref = hRef.collection("kid_messages").doc(messageId);
 
   return db.runTransaction(async (tx) => {
     const message = (await tx.get(ref)).data();
@@ -118,6 +129,7 @@ export async function handleReplyToMessage(
       throw new HttpsError("failed-precondition", "This message already has an answer");
     }
     tx.update(ref, { reply, repliedAt: new Date(nowMs).toISOString() });
+    queueAlert(tx, hRef, { to: "parent", heroId, kind: "reply", text: reply, refId: messageId }, nowMs);
     return { replied: true, alreadyDone: false };
   });
 }
