@@ -55,15 +55,6 @@ class WelcomeScreenTest {
     }
 
     @Test
-    @Config(application = NotConnectedApplication::class)
-    fun withoutRealServicesAParentIsToldAndNoFamilyShows() {
-        compose.onNodeWithText("A parent").performClick()
-        compose.onNodeWithText("Signing in isn't ready yet").assertIsDisplayed()
-        compose.onNodeWithText("Go back").performClick()
-        compose.onNodeWithText("Who uses this device?").assertIsDisplayed()
-    }
-
-    @Test
     fun phoneShowsBothChoices() = assertBothChoicesFit("phone")
 
     @Test

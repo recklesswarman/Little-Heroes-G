@@ -7,8 +7,6 @@
     <string name="role_parent_detail">Approvals, rewards and settings</string>
     <string name="kid_not_ready">Kids\' screens aren\'t in this app yet</string>
     <string name="kid_not_ready_detail">For now, open Little Heroes in the browser on this device.</string>
-    <string name="parent_not_ready">Signing in isn\'t ready yet</string>
-    <string name="parent_not_ready_detail">It comes in the next version of this app.</string>
     <string name="go_back">Go back</string>
     <string name="loading">Loading</string>
 

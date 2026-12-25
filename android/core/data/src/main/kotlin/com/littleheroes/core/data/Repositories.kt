@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
 import java.time.Instant
 
 /*
@@ -51,7 +52,7 @@ interface ParentUnlock {
     suspend fun isPinSet(): Boolean
     suspend fun unlockWithPin(pin: String)
 
-    /** Options for Android's passkey sheet, as JSON. */
+    /** Options for Android's passkey sheet, as JSON. [Reason.NoLongerThere] when the household has no passkey. */
     suspend fun passkeyRequestJson(): String
     suspend fun unlockWithPasskey(responseJson: String)
 
@@ -85,13 +86,19 @@ interface InboxRepository {
 
 interface RewardsRepository {
     val rewards: Flow<List<FamilyReward>>
+
+    /** False while [rewards] is this device's saved copy and may be out of date. */
+    val rewardsAreLive: Flow<Boolean> get() = flowOf(true)
     val shopItems: Flow<List<ShopItem>>
 
+    /** Safe to try again, also when an earlier try reached the server: see [NewReward.clientId]. */
     suspend fun addReward(reward: NewReward)
     suspend fun setRewardCost(rewardId: String, costPoints: Long)
 
     /** Empty means every kid. */
     suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>)
+
+    /** Kids' waiting requests for it stay in the inbox until a parent answers them. */
     suspend fun removeReward(rewardId: String)
     suspend fun setShopItemCost(item: ShopItem, costCoins: Long)
     suspend fun setGearBonus(item: ShopItem, bonus: GearBonus)

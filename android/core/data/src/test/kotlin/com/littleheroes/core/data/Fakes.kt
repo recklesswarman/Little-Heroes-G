@@ -1,0 +1,165 @@
+package com.littleheroes.core.data
+
+import com.google.firebase.functions.FirebaseFunctionsException
+import com.google.firebase.functions.FirebaseFunctionsException.Code
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
+import java.time.Instant
+import kotlin.coroutines.EmptyCoroutineContext
+
+internal const val HOME = "households/TESTFAM"
+internal val START: Instant = Instant.parse("2026-12-25T18:00:00Z")
+
+/** The real exception. Its constructor is internal to the SDK, so Kotlin can't call it directly. */
+internal fun refusal(code: Code, message: String, cause: Throwable? = null): FirebaseFunctionsException =
+    FirebaseFunctionsException::class.java.let {
+        val text = String::class.java
+        if (cause == null) {
+            it.getConstructor(text, Code::class.java, Any::class.java).newInstance(message, code, null)
+        } else {
+            it.getConstructor(text, Code::class.java, Any::class.java, Throwable::class.java).newInstance(message, code, null, cause)
+        }
+    }
+
+internal fun sessionRequired() = refusal(Code.PERMISSION_DENIED, "Parent session required")
+
+internal class FakeDocuments : Documents {
+    val saved = MutableStateFlow<Map<String, Fields>>(emptyMap())
+    val merged = mutableListOf<String>()
+    var getError: ((String) -> Exception?) = { null }
+    var editError: Exception? = null
+
+    fun put(path: String, vararg fields: Pair<String, Any?>) = saved.update { it + (path to mapOf(*fields)) }
+
+    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
+        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
+    }
+
+    /** True until the server answers, or without a connection. */
+    val offline = MutableStateFlow(false)
+
+    override fun watchAll(path: String, where: Pair<String, Any>?): Flow<Seen<List<Doc>>> = combine(saved, offline) { all, cached ->
+        val docs = all.filterKeys { it.substringBeforeLast('/') == path }
+            .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
+            .filter { where == null || it.fields[where.first] == where.second }
+            .sortedBy { it.id }
+        Seen(docs, cached)
+    }
+
+    override suspend fun get(path: String): Fields? {
+        getError(path)?.let { error -> throw error }
+        return saved.value[path]
+    }
+
+    override suspend fun merge(path: String, fields: Fields) {
+        merged += path
+        saved.update { it + (path to it[path].orEmpty() + fields) }
+    }
+
+    override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
+        editError?.let { throw it }
+        val before = saved.value.getValue(path)
+        // Firestore runs a transaction again when someone else wrote in between.
+        edit(before[field])
+        saved.update { it + (path to before + (field to edit(before[field]))) }
+    }
+}
+
+internal data class Call(val action: String, val code: String, val args: Fields)
+
+internal class FakeServer : LedgerTransport {
+    val calls = mutableListOf<Call>()
+    var answer: suspend (Call) -> Any? = { emptyMap<String, Any?>() }
+
+    override suspend fun call(payload: Fields): Any? {
+        val call = Call(payload["action"] as String, payload["code"] as String, payload["args"].asFields()!!)
+        calls += call
+        if (call.action == "joinHousehold") joinError()?.let { throw it }
+        if (call.action == "joinHousehold") return mapOf("joined" to true, "alreadyMember" to true, "role" to role)
+        return answer(call)
+    }
+
+    var joinError: () -> Exception? = { null }
+    var role = "parent"
+
+    fun actions() = calls.map { it.action }.filter { it != "joinHousehold" }
+    fun last(action: String) = calls.last { it.action == action }
+}
+
+internal class FakeSignIn(start: User?) : SignIn {
+    override val user = MutableStateFlow(start)
+    var error: Exception? = null
+    override fun currentUser() = user.value
+    override suspend fun withEmail(email: String, password: String) {
+        error?.let { throw it }
+        user.value = User("uid_parent", email)
+    }
+    override suspend fun withGoogle(idToken: String) = withEmail("parent@example.com", "")
+    override suspend fun sendPasswordReset(email: String) {
+        error?.let { throw it }
+    }
+    override fun signOut() {
+        user.value = null
+    }
+}
+
+internal class FakeDevice : DeviceStore {
+    override val deviceId = "dev_this"
+    override val deviceLabel = "Test phone"
+    override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
+    override var locked = false
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class Setup(
+    private val test: TestScope,
+    val documents: FakeDocuments = FakeDocuments(),
+    val server: FakeServer = FakeServer(),
+    val device: FakeDevice = FakeDevice(),
+    val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
+) {
+    val services = FirebaseHeroServices(
+        signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
+        EmptyCoroutineContext, ::now,
+    )
+
+    init {
+        test.runCurrent()
+    }
+
+    fun now(): Instant = START.plusMillis(test.currentTime)
+
+    /** Answers a right PIN and lets [then] answer everything else. */
+    fun serverUnlocksWith1234(then: suspend (Call) -> Any? = { emptyMap<String, Any?>() }) {
+        server.answer = { call ->
+            when {
+                call.action != "verifyParentPin" -> then(call)
+                call.args["pin"] == "1234" -> mapOf(
+                    "unlocked" to true,
+                    "expiresAt" to now().plusSeconds(1200).toString(),
+                    "expiresAtMs" to now().plusSeconds(1200).toEpochMilli(),
+                )
+                else -> throw refusal(Code.PERMISSION_DENIED, "Incorrect PIN")
+            }
+        }
+    }
+
+    suspend fun unlocked(then: suspend (Call) -> Any? = { emptyMap<String, Any?>() }) = apply {
+        serverUnlocksWith1234(then)
+        services.unlock.unlockWithPin("1234")
+        server.calls.clear()
+    }
+}
+
+internal suspend fun reasonOf(block: suspend () -> Unit): Reason? = try {
+    block()
+    null
+} catch (e: HeroException) {
+    e.reason
+}

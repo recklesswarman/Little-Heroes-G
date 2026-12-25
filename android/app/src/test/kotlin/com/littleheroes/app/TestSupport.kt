@@ -17,7 +17,7 @@ internal const val TABLET = "w1280dp-h800dp-land-xhdpi"
 /** A new device in a made-up family. */
 open class TestHeroApplication : HeroApplication() {
     val family = FakeHeroServices()
-    override val services: HeroServices? get() = family
+    override val services: HeroServices get() = family
 }
 
 /** The same, once "A parent" was picked. */
@@ -26,11 +26,6 @@ class ParentDeviceApplication : TestHeroApplication() {
         super.onCreate()
         DeviceRoleStore(this).role = DeviceRole.Parent
     }
-}
-
-/** A build without the real services. */
-class NotConnectedApplication : HeroApplication() {
-    override val services: HeroServices? = null
 }
 
 internal val ComponentActivity.family get() = (application as TestHeroApplication).family

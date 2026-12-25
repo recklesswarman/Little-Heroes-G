@@ -20,17 +20,13 @@ import com.littleheroes.feature.signin.UnlockScreen
 
 /** Picks what to show: who uses the device, then sign-in, then the parent's tabs. */
 @Composable
-fun HeroApp(services: HeroServices?, device: DeviceRoleStore, idleLock: IdleLock?) {
+fun HeroApp(services: HeroServices, device: DeviceRoleStore, idleLock: IdleLock) {
     val askAgain = { device.role = null }
     Surface(Modifier.fillMaxSize()) {
         when (device.role) {
             null -> WelcomeScreen(onPick = { device.role = it })
             DeviceRole.Kid -> NotReadyScreen(R.string.kid_not_ready, R.string.kid_not_ready_detail, askAgain)
-            DeviceRole.Parent -> if (services == null || idleLock == null) {
-                NotReadyScreen(R.string.parent_not_ready, R.string.parent_not_ready_detail, askAgain)
-            } else {
-                ParentApp(services, idleLock, onChangeRole = askAgain)
-            }
+            DeviceRole.Parent -> ParentApp(services, idleLock, onChangeRole = askAgain)
         }
     }
 }

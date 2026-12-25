@@ -67,11 +67,11 @@ private val ShopItem.group
         ShopItemKind.Pet -> PETS
     }
 
-/** Searches what the web searches, except descriptions, which [ShopItem] doesn't carry. */
+/** Searches what the web searches. */
 private fun ShopItem.matches(query: String): Boolean {
     val text = when (kind) {
         ShopItemKind.Theme -> "$title profile theme"
-        ShopItemKind.Gear, ShopItemKind.Pet -> "$title $category"
+        ShopItemKind.Gear, ShopItemKind.Pet -> "$title $category $description"
     }
     return text.contains(query.trim(), ignoreCase = true)
 }

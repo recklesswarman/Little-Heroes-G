@@ -62,7 +62,10 @@ data class NewReward(
     val icon: String,
     val description: String,
     val heroIds: Set<String> = emptySet(),
-    /** Made once per form, so that trying again after a lost answer can't add the reward twice. */
+    /**
+     * Made once per form, such as a UUID, and kept when trying again, even with changed text.
+     * Then a try that did reach the server isn't added a second time.
+     */
     val clientId: String? = null,
 )
 
@@ -93,6 +96,8 @@ data class ShopItem(
     val category: String = "",
     /** Only gear has one. */
     val bonus: GearBonus? = null,
+    /** For search. Pets have none. */
+    val description: String = "",
 )
 
 data class KidMessage(
