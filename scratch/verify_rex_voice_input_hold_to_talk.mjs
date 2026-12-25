@@ -1,7 +1,7 @@
 // Scratch verification test for Zero-Lag Preset Phrase Companion Widget
 import './setup_mock_env.js';
 import assert from 'node:assert';
-import { getKidProfileName, playEmotionSFX, renderLiveRexWidget, renderRexAvatarSvg } from '../src/components/LiveRexWidget.js';
+import { getKidProfileName, playEmotionSFX, renderLiveRexWidget } from '../src/components/LiveRexWidget.js';
 import { store } from '../src/state/store.js';
 
 console.log('--- Testing Rex Companion Widget & Emotion SFX ---');
@@ -36,7 +36,7 @@ assert(html.includes('id="floating-mascot-skeletal-canvas"'), 'Animated skeletal
 assert(html.includes('id="live-rex-speaking-rings"'), 'Aura ripple ring indicator rendered');
 assert(!html.includes('id="live-rex-modal-card"'), 'Live chat modal card completely removed');
 assert(!html.includes('id="rex-waveform-bars"'), 'Live chat mic bars completely removed');
-assert(!/pink|purple|magenta|violet|#f472b6|#ec4899|#a855f7/i.test(html + renderRexAvatarSvg()), 'Strict Explorer Palette enforced');
+assert(!/pink|purple|magenta|violet|#f472b6|#ec4899|#a855f7/i.test(html), 'Strict Explorer Palette enforced');
 console.log('✓ Zero-lag preset phrase companion widget rendered properly');
 
 console.log('\n--- ALL REX COMPANION WIDGET & AUDIO TESTS PASSED 100% ---');

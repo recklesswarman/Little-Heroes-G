@@ -102,44 +102,9 @@ check('Shared toggle helpers preserve IDs, ARIA attributes, icons, and variant s
   assert.ok(customSound.includes('custom-sound-icon'));
 });
 
-check('Authenticated TopHeader #header-sound-btn calls store.saveState() and restores focus via requestAnimationFrame', () => {
-  resetMotion();
-  store.state.isAuthenticated = true;
-  store.state.isHouseholdConfigured = true;
-  store.state.isPreviewMode = false;
-
-  const initialMuted = Sound.isMuted();
-  let saveCalls = 0;
-  const prevSaveState = store.saveState.bind(store);
-  store.saveState = (...args) => {
-    saveCalls++;
-    return prevSaveState(...args);
-  };
-  const rafQueue = [];
-  const prevRaf = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = (fn) => {
-    rafQueue.push(fn);
-    return rafQueue.length;
-  };
-
-  try {
-    document.body.setMockHtml(renderTopHeader());
-    attachTopHeaderListeners();
-    document.getElementById('header-sound-btn').click();
-
-    assert.equal(Sound.isMuted(), !initialMuted, 'sound state toggled');
-    assert.equal(saveCalls, 1, 'store.saveState() called once');
-
-    document.body.setMockHtml(renderTopHeader());
-    let focused = false;
-    document.getElementById('header-sound-btn').focus = () => { focused = true; };
-    rafQueue.splice(0).forEach((fn) => fn());
-    assert.equal(focused, true, 'focus restored to re-rendered #header-sound-btn');
-  } finally {
-    if (Sound.isMuted() !== initialMuted) Sound.toggleMute();
-    store.saveState = prevSaveState;
-    globalThis.requestAnimationFrame = prevRaf;
-  }
+check('Kids TopHeader leaves Calm Motion and Sound to the Parent Portal', () => {
+  const html = renderTopHeader();
+  assert.ok(!html.includes('header-sound-btn') && !html.includes('header-motion-btn'));
 });
 
 check('Parent header #header-sound-btn calls store.saveState() and restores focus via requestAnimationFrame', () => {

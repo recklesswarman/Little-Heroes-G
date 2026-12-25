@@ -371,7 +371,8 @@ await test('Parent Portal Meal Planner tab renders school + family meals and set
   assert.match(html, /Taco &lt;night&gt;/);
   assert.match(html, /Show all school items/);
   assert.match(html, /meal-lunch-alert/);
-  assert.match(html, /<details[\s\S]*Developer integration details[\s\S]*Meal Planner API[\s\S]*<\/details>/);
+  assert.match(html, /<details[\s\S]*Advanced setup[\s\S]*home hub[\s\S]*<\/details>/);
+  assert.doesNotMatch(html, /Developer integration details|Meal Planner API|meal sync token|environment example file/i);
   assert.doesNotMatch(html, /MEALS_API_TOKEN/);
   store.deleteMealEntry('tab-test');
 });

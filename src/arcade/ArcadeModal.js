@@ -37,12 +37,23 @@ import {
 
 export { ARCADE_GAMES_METADATA };
 
-const ENGINE_LOADERS = {
+export const ARCADE_MODAL_STATES = Object.freeze({
+  LOADING: 'loading',
+  READY: 'ready',
+  PAUSED: 'paused',
+  GAMEOVER: 'gameover',
+  ERROR: 'error',
+  CLOSED: 'closed'
+});
+
+export const ENGINE_LOADERS = {
   starlight_runner: () => import('./StarlightRunnerGame.js').then((mod) => mod.StarlightRunnerGame),
   germ_busters: () => import('./GermBustersGame.js').then((mod) => mod.GermBustersGame),
   bubble_cannon: () => import('./BubbleCannonGame.js').then((mod) => mod.BubbleCannonGame),
   maze_explorer: () => import('./MazeExplorerGame.js').then((mod) => mod.MazeExplorerGame)
 };
+
+let roundIdSeq = 0;
 
 const DIFFICULTY_BUTTON_CONFIG = Object.freeze({
   easy: { icon: '👶', label: 'Easy' },
@@ -86,14 +97,79 @@ export class ArcadeModal {
     this.isPaused = false;
     this.isGameOver = false;
     this.isClosed = false;
+    this.modalState = ARCADE_MODAL_STATES.LOADING;
     this._engineLoadToken = 0;
     this._engineLoadPromise = null;
 
     this.currentScore = 0;
     this.lastRewardResult = null;
+    this.roundId = this.mintRoundId();
 
     this.handleResize = this.handleResize.bind(this);
+    this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     this.screenTimeTimer = null;
+  }
+
+  mintRoundId() {
+    roundIdSeq += 1;
+    return `arcade_${this.gameId || 'game'}_${Date.now()}_${roundIdSeq}`;
+  }
+
+  setModalState(nextState) {
+    this.modalState = nextState;
+    this.isPaused = nextState === ARCADE_MODAL_STATES.PAUSED;
+    this.isGameOver = nextState === ARCADE_MODAL_STATES.GAMEOVER;
+    this.isClosed = nextState === ARCADE_MODAL_STATES.CLOSED;
+
+    if (!this.modalEl) return;
+    if (typeof this.modalEl.setAttribute === 'function') {
+      this.modalEl.setAttribute('data-modal-state', nextState);
+    }
+
+    const loadingOverlay = this.modalEl.querySelector('#arcade-loading-overlay');
+    if (loadingOverlay) {
+      if (nextState === ARCADE_MODAL_STATES.LOADING) {
+        loadingOverlay.classList.remove('hidden');
+      } else {
+        loadingOverlay.classList.add('hidden');
+      }
+    }
+
+    const errorOverlay = this.modalEl.querySelector('#arcade-error-overlay');
+    if (errorOverlay) {
+      if (nextState === ARCADE_MODAL_STATES.ERROR) {
+        errorOverlay.classList.remove('hidden');
+      } else {
+        errorOverlay.classList.add('hidden');
+      }
+    }
+
+    const touchControls = this.modalEl.querySelector('#arcade-touch-controls');
+    if (touchControls) {
+      if (nextState === ARCADE_MODAL_STATES.READY) {
+        touchControls.classList.remove('hidden');
+      } else {
+        touchControls.classList.add('hidden');
+      }
+    }
+
+    const controlsInteractive = (
+      nextState === ARCADE_MODAL_STATES.READY ||
+      nextState === ARCADE_MODAL_STATES.PAUSED
+    );
+    const modeBtn = this.modalEl.querySelector('#arcade-mode-toggle-btn');
+    const pauseBtn = this.modalEl.querySelector('#arcade-pause-btn');
+    [modeBtn, pauseBtn].forEach((btn) => {
+      if (!btn) return;
+      btn.disabled = !controlsInteractive;
+      if (controlsInteractive) {
+        if (typeof btn.removeAttribute === 'function') btn.removeAttribute('disabled');
+        btn.classList.remove('opacity-40', 'cursor-not-allowed');
+      } else {
+        if (typeof btn.setAttribute === 'function') btn.setAttribute('disabled', '');
+        btn.classList.add('opacity-40', 'cursor-not-allowed');
+      }
+    });
   }
 
   open() {
@@ -109,7 +185,23 @@ export class ArcadeModal {
     this.renderModal();
     this._engineLoadPromise = this.initCanvasAndGame();
     window.addEventListener('resize', this.handleResize);
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     this.startScreenTimeTracking();
+  }
+
+  handleVisibilityChange() {
+    if (this.isClosed || this.isGameOver || !this.gameInstance || typeof document === 'undefined') return;
+    if (document.hidden) {
+      if (typeof this.gameInstance.pause === 'function') {
+        this.gameInstance.pause();
+      }
+    } else if (!this.isPaused) {
+      if (typeof this.gameInstance.resume === 'function') {
+        this.gameInstance.resume();
+      }
+    }
   }
 
   // Every minute of play counts toward the kid's daily cap and spends banked
@@ -118,7 +210,7 @@ export class ArcadeModal {
     this.stopScreenTimeTracking();
     if (!this.hero?.id || typeof store.consumeScreenTime !== 'function') return;
     this.screenTimeTimer = setInterval(() => {
-      if (this.isPaused || this.isGameOver) return;
+      if (this.modalState !== ARCADE_MODAL_STATES.READY || this.isPaused || this.isGameOver) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       const res = store.consumeScreenTime(this.hero.id, 1);
       if (res && res.locked) {
@@ -136,7 +228,7 @@ export class ArcadeModal {
   }
 
   close() {
-    this.isClosed = true;
+    this.setModalState(ARCADE_MODAL_STATES.CLOSED);
     this._engineLoadToken++;
     this.stopScreenTimeTracking();
     try {
@@ -149,6 +241,9 @@ export class ArcadeModal {
       this.gameInstance = null;
     }
     window.removeEventListener('resize', this.handleResize);
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    }
     if (this.modalEl) {
       if (this.modalEl.parentNode) {
         this.modalEl.parentNode.removeChild(this.modalEl);
@@ -248,29 +343,29 @@ export class ArcadeModal {
       <header class="flex items-center justify-between px-3 sm:px-6 py-3 bg-[#0d2235]/90 border-b-2 border-secondary/30 shrink-0">
         
         <!-- Left: Exit Button -->
-        <button type="button" id="arcade-exit-btn" aria-label="Exit" class="bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center gap-1.5 chunky-btn-sm active:scale-95">
+        <button type="button" id="arcade-exit-btn" aria-label="Exit" class="min-w-[44px] min-h-[44px] bg-surface-container hover:bg-surface-bright text-on-surface-variant font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 chunky-btn-sm active:scale-95">
           ${renderIcon('arrow_back', { className: 'text-base' })}
           <span class="hidden sm:inline">Exit</span>
         </button>
 
         <!-- Center: Game Title & Pet Badge -->
-        <div class="flex items-center gap-2">
-          <span class="text-2xl">${this.meta.icon}</span>
-          <div class="flex flex-col text-center">
-            <span class="font-headline text-xs sm:text-sm font-black text-inverse-surface leading-tight">${this.meta.title}</span>
-            <span class="text-[10px] font-bold text-secondary">Hero Pet: ${petName} • 🏆 Best: ${bestScore}</span>
+        <div class="flex items-center gap-2 min-w-0">
+          <span class="text-2xl shrink-0" aria-hidden="true">${this.meta.icon}</span>
+          <div class="flex flex-col text-center min-w-0">
+            <span class="font-headline text-xs sm:text-sm font-black text-inverse-surface leading-tight truncate">${this.meta.title}</span>
+            <span class="text-[10px] font-bold text-secondary truncate">Hero Pet: ${petName} • 🏆 Best: ${bestScore}</span>
           </div>
         </div>
 
         <!-- Right: Audio, Toddler Mode, Pause -->
-        <div class="flex items-center gap-1.5 sm:gap-2">
+        <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
           
           <!-- 3-Tier Difficulty Toggle -->
           ${renderToggleButton({
             id: 'arcade-mode-toggle-btn',
             pressed: Boolean(this.toddlerMode),
             dataAttrs: { 'data-difficulty': this.difficulty },
-            className: 'bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center gap-1 text-secondary active:scale-95',
+            className: 'min-w-[44px] min-h-[44px] bg-surface-container hover:bg-surface-bright text-xs font-black px-2.5 py-1.5 rounded-xl border border-secondary/40 flex items-center justify-center gap-1 text-secondary active:scale-95',
             title: 'Switch difficulty (Easy / Medium / Hard)',
             content: renderDifficultyButtonContent(this.difficulty)
           })}
@@ -281,7 +376,7 @@ export class ArcadeModal {
             pressed: Boolean(this.isMuted),
             ariaLabel: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
             title: this.isMuted ? 'Unmute Sound' : 'Mute Sound',
-            className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
+            className: 'min-w-[44px] min-h-[44px] bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
             content: renderIcon(this.isMuted ? 'volume_off' : 'volume_up', { id: 'arcade-sound-icon', className: 'text-base' })
           })}
 
@@ -291,7 +386,7 @@ export class ArcadeModal {
             pressed: Boolean(this.isPaused),
             ariaLabel: this.isPaused ? 'Resume Game' : 'Pause Game',
             title: this.isPaused ? 'Resume Game' : 'Pause Game',
-            className: 'bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
+            className: 'min-w-[44px] min-h-[44px] bg-surface-container hover:bg-surface-bright p-2 rounded-xl border border-surface-container-highest text-inverse-surface flex items-center justify-center active:scale-95',
             content: renderIcon(this.isPaused ? 'play_arrow' : 'pause', { id: 'arcade-pause-icon', className: 'text-base' })
           })}
         </div>
@@ -301,6 +396,15 @@ export class ArcadeModal {
       <div id="arcade-viewport" class="relative flex-1 w-full flex items-center justify-center p-2 sm:p-4 overflow-hidden">
         <canvas id="arcade-canvas" tabindex="0" role="application" aria-label="${escapeHtml(this.meta.title)} interactive game canvas" class="block rounded-2xl shadow-2xl border-2 border-secondary/30 touch-none max-w-full max-h-full focus-visible:ring-2 focus-visible:ring-cyan-400"></canvas>
 
+        <!-- Loading & Error Recovery Overlays -->
+        <div id="arcade-loading-overlay" role="status" aria-live="polite" class="hidden absolute inset-0 bg-[#09141e]/92 backdrop-blur-sm z-20 flex flex-col items-center justify-center p-6 text-center animate-fade-in">
+          <!-- Populated before awaiting engine load -->
+        </div>
+
+        <div id="arcade-error-overlay" role="alert" class="hidden absolute inset-0 bg-[#09141e]/94 backdrop-blur-sm z-20 flex flex-col items-center justify-center p-6 text-center animate-fade-in overflow-y-auto">
+          <!-- Populated when engine load fails -->
+        </div>
+
         <!-- Overlays (Pause, Game Over) -->
         <div id="arcade-pause-overlay" class="hidden absolute inset-0 bg-[#09141e]/90 backdrop-blur-sm z-20 flex flex-col items-center justify-center gap-4 p-6 text-center animate-fade-in">
           <div class="w-16 h-16 rounded-2xl bg-amber-500/20 border-2 border-amber-400 flex items-center justify-center text-3xl">
@@ -308,16 +412,16 @@ export class ArcadeModal {
           </div>
           <h2 class="font-headline text-2xl font-black text-inverse-surface">Game Paused</h2>
           <div class="flex flex-col gap-2.5 w-full max-w-xs mt-2">
-            <button id="arcade-resume-btn" class="bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
+            <button id="arcade-resume-btn" type="button" class="min-h-[44px] bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-sm active:scale-95">
               RESUME GAME ▶️
             </button>
-            <button id="arcade-finish-claim-btn" class="bg-surface-container text-amber-300 font-headline text-xs font-black py-2.5 rounded-xl border border-amber-400/40 chunky-btn-sm active:scale-95">
+            <button id="arcade-finish-claim-btn" type="button" class="min-h-[44px] bg-surface-container text-amber-300 font-headline text-xs font-black py-2.5 rounded-xl border border-amber-400/40 chunky-btn-sm active:scale-95">
               FINISH & CLAIM REWARDS 🏆
             </button>
-            <button id="arcade-restart-btn" class="bg-surface-container text-secondary font-headline text-xs font-black py-2.5 rounded-xl border border-secondary/40 chunky-btn-sm active:scale-95">
+            <button id="arcade-restart-btn" type="button" class="min-h-[44px] bg-surface-container text-secondary font-headline text-xs font-black py-2.5 rounded-xl border border-secondary/40 chunky-btn-sm active:scale-95">
               RESTART ROUND 🔄
             </button>
-            <button id="arcade-overlay-exit-btn" class="bg-surface-container-high text-on-surface-variant font-headline text-xs font-black py-2.5 rounded-xl chunky-btn-sm active:scale-95">
+            <button id="arcade-overlay-exit-btn" type="button" class="min-h-[44px] bg-surface-container-high text-on-surface-variant font-headline text-xs font-black py-2.5 rounded-xl chunky-btn-sm active:scale-95">
               EXIT TO ARCADE 🚪
             </button>
           </div>
@@ -328,7 +432,7 @@ export class ArcadeModal {
         </div>
 
         <!-- Touch Controls Bar for Mobile Runner & Maze -->
-        <div id="arcade-touch-controls" class="absolute bottom-4 left-0 right-0 px-6 flex justify-between items-center pointer-events-none z-10">
+        <div id="arcade-touch-controls" class="hidden absolute bottom-4 left-0 right-0 px-6 flex justify-between items-center pointer-events-none z-10">
           <!-- Populated if game requires explicit buttons -->
         </div>
       </div>
@@ -342,13 +446,82 @@ export class ArcadeModal {
     this.bindModalEvents();
   }
 
+  renderLoadingOverlay() {
+    if (!this.modalEl) return;
+    const overlay = this.modalEl.querySelector('#arcade-loading-overlay');
+    if (!overlay) return;
+    const activePet = this.activePet || (typeof store.getActivePet === 'function' ? store.getActivePet() : null);
+
+    overlay.innerHTML = `
+      <div class="w-full max-w-sm rounded-2xl bg-[#0d2235] border-2 border-secondary/50 p-6 flex flex-col items-center text-center shadow-lg gap-4">
+        <div class="w-20 h-20 rounded-2xl bg-secondary/15 border-2 border-secondary/60 flex items-center justify-center overflow-hidden p-2 motion-safe:animate-pulse">
+          ${renderCompanionBadgeHtml(activePet, {
+            imgClassName: 'w-full h-full object-contain rounded-lg select-none',
+            emojiClassName: 'text-4xl leading-none select-none'
+          })}
+        </div>
+        <div class="flex flex-col gap-1">
+          <h2 class="font-headline text-xl font-black text-inverse-surface">Loading ${escapeHtml(this.meta.title)}...</h2>
+          <p class="text-sm font-bold text-on-surface-variant">Getting your game ready to play!</p>
+        </div>
+      </div>
+    `;
+  }
+
+  renderErrorOverlay() {
+    if (!this.modalEl) return;
+    const overlay = this.modalEl.querySelector('#arcade-error-overlay');
+    if (!overlay) return;
+    const activePet = this.activePet || (typeof store.getActivePet === 'function' ? store.getActivePet() : null);
+
+    overlay.innerHTML = `
+      <div class="w-full max-w-sm rounded-2xl bg-[#0d2235] border-2 border-amber-400 p-6 flex flex-col items-center text-center shadow-lg">
+        <div class="relative mb-4">
+          <div class="w-24 h-24 rounded-2xl bg-amber-500/15 border-2 border-amber-400/60 flex items-center justify-center overflow-hidden p-2">
+            ${renderCompanionBadgeHtml(activePet, {
+              imgClassName: 'w-full h-full object-contain rounded-lg select-none',
+              emojiClassName: 'text-5xl leading-none select-none'
+            })}
+          </div>
+          <span aria-hidden="true" class="absolute -top-2 -right-2 w-8 h-8 rounded-full bg-amber-400 text-[#09141e] border-2 border-[#0d2235] flex items-center justify-center font-black text-base shadow-sm">!</span>
+        </div>
+        <h2 class="font-headline text-xl font-black text-inverse-surface mb-2">Could Not Load Game</h2>
+        <p class="text-sm font-bold text-on-surface-variant leading-relaxed mb-6">${escapeHtml(this.meta.title)} had trouble starting. Check your connection and try again.</p>
+        <div class="w-full flex flex-col gap-3">
+          <button id="arcade-retry-load-btn" type="button" class="w-full min-h-[52px] min-w-[44px] rounded-xl bg-primary text-on-primary font-headline text-sm font-black chunky-btn shadow-chunky-sm active:scale-95 flex items-center justify-center">
+            Try Again
+          </button>
+          <button id="arcade-error-exit-btn" type="button" class="w-full min-h-[52px] min-w-[44px] rounded-xl bg-surface-container border-2 border-secondary/50 text-inverse-surface font-headline text-sm font-black hover:bg-surface-bright active:scale-95 flex items-center justify-center">
+            Back to Arcade
+          </button>
+        </div>
+      </div>
+    `;
+
+    const retryBtn = overlay.querySelector('#arcade-retry-load-btn');
+    if (retryBtn) {
+      retryBtn.addEventListener('click', () => {
+        Sound.click();
+        this._engineLoadPromise = this.initCanvasAndGame();
+      });
+    }
+
+    const backBtn = overlay.querySelector('#arcade-error-exit-btn');
+    if (backBtn) {
+      backBtn.addEventListener('click', () => {
+        this.close();
+      });
+    }
+  }
+
   bindModalEvents() {
     if (!this.modalEl) return;
 
     // Exit handler: if child has points mid-game, conclude round so they get coins
     const handleExitClick = () => {
-      if (!this.isGameOver && this.currentScore > 0) {
-        this.togglePause(false);
+      if (!this.isGameOver && this.modalState !== ARCADE_MODAL_STATES.GAMEOVER && this.currentScore > 0) {
+        const pauseOverlay = this.modalEl?.querySelector('#arcade-pause-overlay');
+        if (pauseOverlay) pauseOverlay.classList.add('hidden');
         this.handleGameOver(this.currentScore, { cleared: false, exited: true });
       } else {
         this.close();
@@ -365,7 +538,8 @@ export class ArcadeModal {
     const finishBtn = this.modalEl.querySelector('#arcade-finish-claim-btn');
     if (finishBtn) {
       finishBtn.addEventListener('click', () => {
-        this.togglePause(false);
+        const pauseOverlay = this.modalEl?.querySelector('#arcade-pause-overlay');
+        if (pauseOverlay) pauseOverlay.classList.add('hidden');
         this.handleGameOver(this.currentScore, { cleared: false, manualFinish: true });
       });
     }
@@ -390,6 +564,14 @@ export class ArcadeModal {
     const modeBtn = this.modalEl.querySelector('#arcade-mode-toggle-btn');
     if (modeBtn) {
       modeBtn.addEventListener('click', () => {
+        if (
+          !this.gameInstance ||
+          this.modalState === ARCADE_MODAL_STATES.ERROR ||
+          this.modalState === ARCADE_MODAL_STATES.GAMEOVER ||
+          this.modalState === ARCADE_MODAL_STATES.CLOSED
+        ) {
+          return;
+        }
         const currentIdx = ARCADE_DIFFICULTY_TIERS.indexOf(this.difficulty);
         const nextTier = ARCADE_DIFFICULTY_TIERS[(currentIdx + 1) % ARCADE_DIFFICULTY_TIERS.length];
         this.difficulty = nextTier;
@@ -432,15 +614,57 @@ export class ArcadeModal {
     const restartBtn = this.modalEl.querySelector('#arcade-restart-btn');
     if (restartBtn) {
       restartBtn.addEventListener('click', () => {
-        this.togglePause(false);
-        if (this.gameInstance) this.gameInstance.restart();
+        this.restartRound();
       });
     }
   }
 
+  restartRound() {
+    if (this.isClosed || !this.modalEl || !this.gameInstance) return;
+
+    this.currentScore = 0;
+    this.lastRewardResult = null;
+    this.roundId = this.mintRoundId();
+
+    const pauseOverlay = this.modalEl.querySelector('#arcade-pause-overlay');
+    if (pauseOverlay) pauseOverlay.classList.add('hidden');
+    const gameOverOverlay = this.modalEl.querySelector('#arcade-gameover-overlay');
+    if (gameOverOverlay) gameOverOverlay.classList.add('hidden');
+
+    this.setModalState(ARCADE_MODAL_STATES.READY);
+
+    const pauseBtn = this.modalEl.querySelector('#arcade-pause-btn');
+    syncToggleButton(pauseBtn, {
+      pressed: false,
+      ariaLabel: 'Pause Game',
+      title: 'Pause Game',
+      icon: 'pause',
+      iconSelector: '#arcade-pause-icon'
+    });
+
+    if (typeof this.gameInstance.restart === 'function') {
+      this.gameInstance.restart();
+    }
+    if (typeof this.gameInstance.focusCanvas === 'function') {
+      this.gameInstance.focusCanvas();
+    }
+    Sound.click();
+  }
+
   togglePause(forceState = null) {
-    if (!this.gameInstance || !this.modalEl) return;
-    this.isPaused = forceState !== null ? Boolean(forceState) : !this.isPaused;
+    if (
+      !this.gameInstance ||
+      !this.modalEl ||
+      this.isClosed ||
+      this.isGameOver ||
+      this.modalState === ARCADE_MODAL_STATES.ERROR ||
+      this.modalState === ARCADE_MODAL_STATES.GAMEOVER ||
+      this.modalState === ARCADE_MODAL_STATES.CLOSED
+    ) {
+      return;
+    }
+    const nextPaused = forceState !== null ? Boolean(forceState) : !this.isPaused;
+    this.setModalState(nextPaused ? ARCADE_MODAL_STATES.PAUSED : ARCADE_MODAL_STATES.READY);
 
     const overlay = this.modalEl.querySelector('#arcade-pause-overlay');
     const pauseBtn = this.modalEl.querySelector('#arcade-pause-btn');
@@ -468,9 +692,29 @@ export class ArcadeModal {
     this.canvasEl = this.modalEl.querySelector('#arcade-canvas');
     if (!this.canvasEl) return null;
 
+    this.setModalState(ARCADE_MODAL_STATES.LOADING);
+    this.renderLoadingOverlay();
     this.handleResize();
 
     const resolvedGameId = ENGINE_LOADERS[this.gameId] ? this.gameId : 'starlight_runner';
+    const loadToken = ++this._engineLoadToken;
+    let GameClass;
+    try {
+      GameClass = await ENGINE_LOADERS[resolvedGameId]();
+    } catch (err) {
+      reportError(err, { service: 'ArcadeModal', op: 'loadGameEngine', gameId: resolvedGameId });
+      if (this.isClosed || loadToken !== this._engineLoadToken || !this.modalEl) {
+        return null;
+      }
+      this.setModalState(ARCADE_MODAL_STATES.ERROR);
+      this.renderErrorOverlay();
+      return null;
+    }
+
+    if (this.isClosed || loadToken !== this._engineLoadToken || !this.modalEl || !this.canvasEl) {
+      return null;
+    }
+
     if (resolvedGameId === 'starlight_runner') {
       this.setupRunnerTouchButton();
     } else if (resolvedGameId === 'germ_busters') {
@@ -481,18 +725,9 @@ export class ArcadeModal {
       this.setupMazeTouchDPad();
     }
 
-    const loadToken = ++this._engineLoadToken;
-    let GameClass;
-    try {
-      GameClass = await ENGINE_LOADERS[resolvedGameId]();
-    } catch (err) {
-      reportError(err, { service: 'ArcadeModal', op: 'loadGameEngine', gameId: resolvedGameId });
-      return null;
-    }
-
-    if (this.isClosed || loadToken !== this._engineLoadToken || !this.modalEl || !this.canvasEl) {
-      return null;
-    }
+    this.currentScore = 0;
+    this.lastRewardResult = null;
+    this.roundId = this.mintRoundId();
 
     const gameOptions = {
       pet: this.activePet,
@@ -518,6 +753,7 @@ export class ArcadeModal {
     };
 
     this.gameInstance = new GameClass(this.canvasEl, gameOptions);
+    this.setModalState(ARCADE_MODAL_STATES.READY);
     this.gameInstance.start();
     if (typeof this.gameInstance.focusCanvas === 'function') {
       this.gameInstance.focusCanvas();
@@ -727,15 +963,30 @@ export class ArcadeModal {
   }
 
   handleGameOver(finalScore, stats = {}) {
-    if (this.isClosed || !this.modalEl) return;
-    this.isGameOver = true;
+    if (
+      this.isClosed ||
+      this.isGameOver ||
+      this.modalState === ARCADE_MODAL_STATES.GAMEOVER ||
+      !this.modalEl
+    ) {
+      return;
+    }
+    this.setModalState(ARCADE_MODAL_STATES.GAMEOVER);
+
+    const pauseOverlay = this.modalEl.querySelector('#arcade-pause-overlay');
+    if (pauseOverlay) pauseOverlay.classList.add('hidden');
+
+    if (this.gameInstance && typeof this.gameInstance.pause === 'function') {
+      this.gameInstance.pause();
+    }
 
     // Record score, adaptive mastery, & award Hero Coins + Pet Sparks via store
     const result = store.recordArcadeResult ? store.recordArcadeResult(this.gameId, finalScore, {
       ...stats,
       cleared: Boolean(stats.won || stats.cleared),
       won: Boolean(stats.won || stats.cleared),
-      difficulty: this.difficulty
+      difficulty: this.difficulty,
+      roundId: this.roundId
     }) : { coinsWon: 10, sparksWon: 5, isNewHighScore: false, highScores: [finalScore] };
 
     this.lastRewardResult = result;
@@ -784,7 +1035,7 @@ export class ArcadeModal {
           <p class="text-xs font-bold text-inverse-surface leading-relaxed px-2 bg-surface-container p-3 rounded-xl border border-secondary/30">
             ${escapeHtml(result.lockMessage || bedtimeFallback)}
           </p>
-          <button id="arcade-finish-exit-btn" class="w-full bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-chunky-sm active:scale-95 mt-2">
+          <button id="arcade-finish-exit-btn" type="button" class="w-full min-h-[44px] bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-chunky-sm active:scale-95 mt-2">
             BACK TO HUB 🌙
           </button>
         </div>
@@ -847,10 +1098,10 @@ export class ArcadeModal {
 
         <!-- Action Buttons -->
         <div class="w-full flex flex-col gap-2 mt-1">
-          <button id="arcade-play-again-btn" class="w-full bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-chunky-sm active:scale-95">
+          <button id="arcade-play-again-btn" type="button" class="w-full min-h-[44px] bg-primary text-on-primary font-headline text-xs font-black py-3 rounded-xl chunky-btn shadow-chunky-sm active:scale-95">
             PLAY AGAIN 🔄
           </button>
-          <button id="arcade-finish-exit-btn" class="w-full bg-surface-container text-on-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
+          <button id="arcade-finish-exit-btn" type="button" class="w-full min-h-[44px] bg-surface-container text-on-surface font-headline text-xs font-black py-2.5 rounded-xl border border-surface-container-highest chunky-btn-sm active:scale-95">
             BACK TO ARCADE 🌟
           </button>
         </div>
@@ -863,9 +1114,7 @@ export class ArcadeModal {
     const playAgainBtn = overlay.querySelector('#arcade-play-again-btn');
     if (playAgainBtn) {
       playAgainBtn.addEventListener('click', () => {
-        overlay.classList.add('hidden');
-        this.isGameOver = false;
-        if (this.gameInstance) this.gameInstance.restart();
+        this.restartRound();
       });
     }
 

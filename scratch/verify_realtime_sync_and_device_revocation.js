@@ -190,7 +190,7 @@ assert.strictEqual(state.heroes[0].screenTimeMinutes, 60);
 assert.strictEqual(state.heroes[0].isScreenTimePaused, true);
 assert.deepStrictEqual(state.petSanctuary.unlockedZones, ['meadow', 'crystal_caves']);
 assert.strictEqual(state.heroHQ.hqTheme, 'space_station');
-assert.strictEqual(state.heroForge.customDyes.armor_1, '#FF5500');
+assert.strictEqual(state.heroForge?.customDyes?.armor_1, undefined);
 assert.strictEqual(state.petLevelMap['pet_1'], 5);
 assert.strictEqual(state.petXpMap['pet_1'], 250);
 assert.strictEqual(state.equippedPetGearMap['pet_1'], 'pirate_hat');

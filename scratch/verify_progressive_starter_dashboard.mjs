@@ -28,7 +28,7 @@ await test('fresh store defaults to onboardingStage: first_quest', () => {
   assert.equal(store.isOnboardingFirstQuest(), true);
 });
 
-await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and exactly 12 total buttons', () => {
+await test('starter dashboard renders focused hero banner, 3 starter quests, docked Rex, and exactly 10 total buttons', () => {
   localStorage.clear();
   store.reloadState();
 
@@ -60,13 +60,13 @@ await test('starter dashboard renders focused hero banner, 3 starter quests, doc
   assert.ok(dashHtml.includes('id="dash-explore-all-btn"'), 'Explore all activities button rendered');
   assert.ok(!dashHtml.includes('Hero HQ Playroom'), 'Full dashboard sections hidden during first_quest');
 
-  // Count all <button> elements across the first_quest shell (4 header + 1 hero banner + 3 starter cards + 1 explore + 3 nav = 12)
+  // Count all <button> elements across the first_quest shell (2 header + 1 hero banner + 3 starter cards + 1 explore + 3 nav = 10)
   const buttonTags = fullShellHtml.match(/<button\b[^>]*>/g) || [];
-  assert.equal(buttonTags.length, 12, `Expected exactly 12 buttons in first_quest shell, got ${buttonTags.length}`);
+  assert.equal(buttonTags.length, 10, `Expected exactly 10 buttons in first_quest shell, got ${buttonTags.length}`);
 
-  // Phone-only Gold Points chip is rendered inside the starter hero banner
-  assert.ok(dashHtml.includes('id="dash-mobile-points"'), 'Starter hero banner renders #dash-mobile-points chip');
-  assert.ok(dashHtml.includes('sm:hidden') && dashHtml.includes('Gold Points:'), 'Starter mobile Points chip uses sm:hidden and shows Gold Points label');
+  // Gold Points live in the header at every width, so the banner does not repeat them
+  assert.ok(headerHtml.includes('id="header-points"'), 'Header shows Gold Points');
+  assert.ok(!dashHtml.includes('id="dash-mobile-points"'), 'Starter hero banner does not repeat Gold Points');
 
   // No internal jargon
   assert.ok(!fullShellHtml.includes('Subagent Powered'));
@@ -194,11 +194,7 @@ await test('initNewHousehold renders drink_water, clean_toys, and one toothbrush
   assert.ok(arBtns[0].getAttribute('aria-label')?.startsWith('Start ') && arBtns[0].getAttribute('aria-label')?.endsWith(' AR Battle'), 'Starter toothbrush button aria-label uses Start <title> AR Battle');
   assert.ok(checkBtns.every((b) => b.getAttribute('aria-label')?.startsWith('Complete ')), 'Starter standard buttons use Complete <title>');
 
-  // Mobile Gold Points chip reflects live hero Gold Points
-  const mobilePointsEl = document.getElementById('dash-mobile-points');
-  assert.ok(mobilePointsEl, 'Found #dash-mobile-points in starter hero banner');
-  assert.ok((mobilePointsEl.className || '').includes('sm:hidden'), '#dash-mobile-points is phone-only (sm:hidden)');
-  assert.ok(dashHtml.includes('Gold Points: <strong>0</strong>'), 'Mobile Gold Points chip shows live balance 0');
+  assert.ok(!document.getElementById('dash-mobile-points'), 'No duplicate Gold Points chip');
 });
 
 await test('clicking a non-battle starter card body awards exact configured tokens + pet buff, logs coinsAwarded, and unlocks full dashboard without +undefined Tokens', async () => {

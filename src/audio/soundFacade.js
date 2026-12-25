@@ -131,7 +131,7 @@ const SYNC_METHODS = {
 export const Sound = new Proxy(SYNC_METHODS, {
   get(target, prop) {
     if (prop === 'then') return undefined;
-    if (Object.prototype.hasOwnProperty.call(target, prop)) {
+    if (Object.hasOwn(target, prop)) {
       return target[prop];
     }
     if (realSound) {

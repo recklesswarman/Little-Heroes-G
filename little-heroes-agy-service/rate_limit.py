@@ -12,7 +12,7 @@ import math
 import os
 import threading
 import time
-from typing import Callable
+from collections.abc import Callable
 
 
 def _parse_positive_int(env_name: str, default: int) -> int:
@@ -62,7 +62,7 @@ class SlidingWindowRateLimiter:
         self._buckets: OrderedDict[str, deque[float]] = OrderedDict()
 
     @classmethod
-    def from_env(cls) -> "SlidingWindowRateLimiter":
+    def from_env(cls) -> SlidingWindowRateLimiter:
         return cls(
             max_requests=_parse_positive_int("AGY_RATE_LIMIT_MAX_REQUESTS", 20),
             window_seconds=_parse_positive_float("AGY_RATE_LIMIT_WINDOW_SECONDS", 60.0),

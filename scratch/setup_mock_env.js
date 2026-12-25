@@ -120,7 +120,17 @@ function matchMockSelector(el, sel) {
       return el.getAttribute(presenceMatch[1]) !== null;
     }
   }
-  return (el.tagName || '').toLowerCase() === sel.toLowerCase();
+  const checkedSuffix = sel.endsWith(':checked');
+  const baseSel = checkedSuffix ? sel.slice(0, -':checked'.length) : sel;
+  if (checkedSuffix && !el.checked) return false;
+  const tagAttrMatch = baseSel.match(/^([a-zA-Z0-9-]+)\[([a-zA-Z0-9-_:]+)=["']?([^"'\]]+)["']?\]$/);
+  if (tagAttrMatch) {
+    return (
+      (el.tagName || '').toLowerCase() === tagAttrMatch[1].toLowerCase() &&
+      el.getAttribute(tagAttrMatch[2]) === tagAttrMatch[3]
+    );
+  }
+  return (el.tagName || '').toLowerCase() === baseSel.toLowerCase();
 }
 
 function createMockElement(tag = 'div') {

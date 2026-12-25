@@ -1,6 +1,11 @@
 import { Sound } from '../audio/soundFacade.js';
 import { trackEventLazy, trackViewPageViewLazy, syncOnboardingRouteLazy } from '../services/analyticsLazy.js';
 import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
+
+let _companionReplyGuard = null;
+export function registerCompanionReplyGuard(fn) {
+  _companionReplyGuard = typeof fn === 'function' ? fn : null;
+}
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -116,6 +121,20 @@ import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
+import { createDefaultHero } from './heroDefaults.js';
+import {
+  VALID_ADAPTIVE_TIERS,
+  VALID_ADAPTIVE_DOMAINS,
+  normalizeAdaptiveTier,
+  normalizeTimestamp,
+  fallbackNormalizeHeroProgress,
+  normalizeHeroProgress,
+  getHygieneBosses,
+  getFurnitureItems,
+  getPetGearCatalog,
+  normalizeStoryProfile,
+  normalizeStoryControls
+} from './storeFallbacks.js';
 
 function recordJourneyCompletion(storeInstance, event) {
   const jc = getCatalog('journeyCoordinator');
@@ -150,8 +169,18 @@ import {
 } from '../../shared/storyweaver/library.js';
 import {
   HERO_PROFILE_STAMPED_FIELD_SET,
-  sanitizeProfileFieldStamps
+  HERO_STAMPED_FIELDS,
+  HERO_TIER_STAMPED_FIELDS,
+  EXPEDITION_HISTORY_CAP,
+  readHeroStampedField,
+  stampedFieldSnapshot,
+  sanitizeProfileFieldStamps,
+  cloneValue,
+  createDefaultHeroWorldMapProgress,
+  normalizeHeroWorldMapProgress
 } from '../utils/heroProfileMerge.js';
+
+export { HERO_STAMPED_FIELDS, HERO_TIER_STAMPED_FIELDS, readHeroStampedField };
 
 function sanitizeGiftCrate(crate) {
   if (!crate || typeof crate !== 'object') return crate;
@@ -197,47 +226,11 @@ export function hasHouseholdOnboardingProgress(targetState) {
 
 // Lazy catalog accessors (non-Dashboard catalogs load via view injection or Stage-2 preload)
 const _getAdaptiveMastery = () => getCatalog('adaptiveMastery');
-const _VALID_ADAPTIVE_TIERS = ['easy', 'medium', 'hard'];
 const _TIER_RANK = Object.freeze({ easy: 0, medium: 1, hard: 2 });
-const _VALID_ADAPTIVE_DOMAINS = ['math', 'reading', 'general'];
-const _normalizeAdaptiveTier = (tier) => (_VALID_ADAPTIVE_TIERS.includes(tier) ? tier : null);
-const _normalizeTimestamp = (val) => {
-  const n = Number(val);
-  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
-};
 const _normalizeAdaptiveDomain = (domain) => {
-  if (_VALID_ADAPTIVE_DOMAINS.includes(domain)) return domain;
+  if (VALID_ADAPTIVE_DOMAINS.includes(domain)) return domain;
   const fn = _getAdaptiveMastery()?.getDomainForGame;
   return fn ? fn(domain) : 'general';
-};
-const _fallbackNormalizeHeroProgress = (raw) => {
-  const rawTiers = raw?.tiers && typeof raw.tiers === 'object' ? raw.tiers : {};
-  const rawTierStamps = raw?.tierStamps && typeof raw.tierStamps === 'object' ? raw.tierStamps : {};
-  return {
-    autoAdaptive: raw?.autoAdaptive === undefined ? true : Boolean(raw.autoAdaptive),
-    autoAdaptiveUpdatedAt: _normalizeTimestamp(raw?.autoAdaptiveUpdatedAt),
-    tiers: {
-      math: _normalizeAdaptiveTier(rawTiers.math),
-      reading: _normalizeAdaptiveTier(rawTiers.reading),
-      general: _normalizeAdaptiveTier(rawTiers.general)
-    },
-    tierStamps: {
-      math: _normalizeTimestamp(rawTierStamps.math),
-      reading: _normalizeTimestamp(rawTierStamps.reading),
-      general: _normalizeTimestamp(rawTierStamps.general)
-    },
-    tiersResetAt: _normalizeTimestamp(raw?.tiersResetAt),
-    skills: raw?.skills && typeof raw.skills === 'object' ? { ...raw.skills } : {},
-    games: raw?.games && typeof raw.games === 'object' ? { ...raw.games } : {},
-    labs: {
-      mathSims: raw?.labs?.mathSims && typeof raw.labs.mathSims === 'object' ? { ...raw.labs.mathSims } : {},
-      letters: raw?.labs?.letters && typeof raw.labs.letters === 'object' ? { ...raw.labs.letters } : {}
-    }
-  };
-};
-const normalizeHeroProgress = (raw) => {
-  const fn = _getAdaptiveMastery()?.normalizeHeroProgress;
-  return fn ? fn(raw) : _fallbackNormalizeHeroProgress(raw);
 };
 
 export function mergeHeroGameProgress(localRaw, remoteRaw) {
@@ -253,16 +246,13 @@ export function mergeHeroGameProgress(localRaw, remoteRaw) {
   });
   return localRaw || remoteRaw || {};
 }
-const engineRecordSkillAttempt = (...args) => _getAdaptiveMastery()?.recordSkillAttempt?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
-const engineRecordPracticeExposure = (...args) => _getAdaptiveMastery()?.recordPracticeExposure?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
-const engineRecordGameCompletion = (...args) => _getAdaptiveMastery()?.recordGameCompletion?.(...args) || _fallbackNormalizeHeroProgress(args[0]);
+const engineRecordSkillAttempt = (...args) => _getAdaptiveMastery()?.recordSkillAttempt?.(...args) || fallbackNormalizeHeroProgress(args[0]);
+const engineRecordPracticeExposure = (...args) => _getAdaptiveMastery()?.recordPracticeExposure?.(...args) || fallbackNormalizeHeroProgress(args[0]);
+const engineRecordGameCompletion = (...args) => _getAdaptiveMastery()?.recordGameCompletion?.(...args) || fallbackNormalizeHeroProgress(args[0]);
 const getRecommendedNextQuest = (...args) => _getAdaptiveMastery()?.getRecommendedNextQuest?.(...args) || null;
 const getAllStandardsMastery = (...args) => _getAdaptiveMastery()?.getAllStandardsMastery?.(...args) || [];
 const _getAdventureGames = () => getCatalog('learningGames')?.ADVENTURE_GAMES || [];
-const _getHygieneBosses = () => getCatalog('hygieneBosses')?.HYGIENE_BOSSES || [];
 const _getSugarAttackHazards = () => getCatalog('hygieneBosses')?.SUGAR_ATTACK_HAZARDS || [];
-const _getFurnitureItems = () => getCatalog('heroHQ')?.FURNITURE_ITEMS || [];
-const _getPetGearCatalog = () => getCatalog('petGearStudio')?.PET_GEAR_CATALOG || {};
 const _getWaypoints = () => getCatalog('worldMap')?.PATH_OF_VALOR_WAYPOINTS || [];
 const _getSecretShrines = () => getCatalog('worldMap')?.SECRET_SHRINES || [];
 const _getBedtimeMorals = () => getCatalog('bedtimeStory')?.BEDTIME_MORALS || [];
@@ -341,20 +331,6 @@ const commitStory = (mem, bible, opts) => {
   const fn = getCatalog('storyMemory')?.commitStory;
   return fn ? fn(mem, bible, opts) : normalizeStoryMemory(mem);
 };
-const normalizeStoryProfile = (raw) => {
-  const fn = getCatalog('storyControls')?.normalizeStoryProfile;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? { ageBand: raw.ageBand || '5-6', tone: raw.tone || 'calm', pronouns: raw.pronouns || 'they', petPronouns: raw.petPronouns || 'they' }
-    : { ageBand: '5-6', tone: 'calm', pronouns: 'they', petPronouns: 'they' };
-};
-const normalizeStoryControls = (raw) => {
-  const fn = getCatalog('storyControls')?.normalizeStoryControls;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? { avoidTopics: Array.isArray(raw.avoidTopics) ? raw.avoidTopics : [], researchEnabled: raw.researchEnabled !== false, parentIdeas: Array.isArray(raw.parentIdeas) ? raw.parentIdeas : [] }
-    : { avoidTopics: [], researchEnabled: true, parentIdeas: [] };
-};
 const normalizeSafetyLog = (raw) => {
   const fn = getCatalog('storyControls')?.normalizeSafetyLog;
   return fn ? fn(raw) : (Array.isArray(raw) ? raw : []);
@@ -431,48 +407,6 @@ export const DEFAULT_PET_LEVEL_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) 
 export const DEFAULT_PET_XP_MAP = Object.fromEntries(ALL_24_PET_IDS.map((id) => [id, 0]));
 export const PET_PRICE_COINS = 150;
 
-// Hero fields that more than one device can change (a kid earning/spending on
-// their own device, a parent approving on another). Each carries its own
-// change timestamp in hero.fieldStamps, set only when THIS device actually
-// changes the value, so a cross-device merge keeps the most recent real
-// change instead of whichever device happened to save last.
-export const HERO_STAMPED_FIELDS = [
-  'points', 'coins', 'tokens', 'xp', 'sparks', 'evolutionSparks', 'level', 'xpNext', 'screenTimeMinutes', 'activePetId',
-  // Screen Time Bank rules a parent edits on one device and usage a kid's device records.
-  'screenTimeUsedToday', 'screenTimeUsageDate', 'dailyMaxScreenTime', 'bedtimeCurfew',
-  'screenTimeRate', 'isScreenTimePaused', 'screenTimeLockMessage',
-  // Rex chat turns the kid used today (Daily Chat Turn Limit).
-  'companionTurnsToday', 'companionTurnsDate',
-  // Per-hero personalization a parent edits on one device: the learning/reading
-  // tier (kept in step across gameDifficulty, readingLevel and the story age
-  // band) and the kid's interests and focus habits. 'storyAgeBand' is
-  // hero.storyProfile.ageBand (see readHeroStampedField).
-  'gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride', 'interests', 'focusHabits'
-];
-
-// The tier fields move together: whichever device changed the tier last wins
-// all of them, so a merge never mixes one device's reading level with
-// another device's difficulty.
-export const HERO_TIER_STAMPED_FIELDS = ['gameDifficulty', 'readingLevel', 'storyAgeBand', 'storyAgeBandOverride'];
-
-// Stamped fields that live inside a nested hero object.
-const HERO_NESTED_STAMPED_FIELDS = {
-  storyAgeBand: (h) => h?.storyProfile?.ageBand
-};
-
-export function readHeroStampedField(hero, field) {
-  const read = HERO_NESTED_STAMPED_FIELDS[field];
-  return read ? read(hero) : hero?.[field];
-}
-
-// Baseline/compare form of a stamped value. Arrays and objects are compared by
-// content, so an in-place change is still seen and a fresh copy with the same
-// content is not mistaken for a change.
-function stampedFieldSnapshot(value) {
-  if (value === undefined || value === null) return value;
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
-
 // parentSettings keys are stamped the same way (parentSettings.fieldStamps), so
 // a device re-saving an old copy can't undo a parent's change (e.g. a new PIN).
 // storySafetyLog is history and is unioned instead; fieldStamps is the stamp map.
@@ -506,7 +440,7 @@ const HERO_MIRROR_NON_ENUMERABLE_KEYS = [
   'hasCompletedOnboarding'
 ];
 
-const EXPEDITION_HISTORY_CAP = 50;
+const RECENTLY_UNLOCKED_CAP = 100;
 
 const DEFAULT_HERO_HQ_EQUIPPED_FURNITURE = Object.freeze({
   bed: 'dino_leaf_canopy',
@@ -524,30 +458,229 @@ const DEFAULT_HERO_HQ_UNLOCKED_FURNITURE = Object.freeze([
   'hero_road_rug'
 ]);
 
-function cloneJourneyValue(val) {
-  if (val === undefined) return undefined;
-  try {
-    return JSON.parse(JSON.stringify(val));
-  } catch {
-    return val;
+function deepCloneHeroFieldValue(val) {
+  if (val === null || typeof val !== 'object') return val;
+  if (Array.isArray(val)) return val.map((item) => deepCloneHeroFieldValue(item));
+  const out = {};
+  for (const [k, v] of Object.entries(val)) {
+    out[k] = deepCloneHeroFieldValue(v);
+  }
+  return out;
+}
+
+// Canonical schema for per-hero screen-time, arcade, pet wardrobe, and hero card fields
+// derived from defaultState.selectedHero. Every hero switch, hero sync, mirror update,
+// and addHero call derives defaults and deep-clone semantics from this single spec.
+export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
+  // Screen-time governance (8 fields)
+  screenTimeMinutes: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 45,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 45;
+    }
+  }),
+  screenTimeUsedToday: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 0,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
+    }
+  }),
+  screenTimeUsageDate: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => '',
+    clone: (val) => (typeof val === 'string' ? val : '')
+  }),
+  dailyMaxScreenTime: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 60,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 60;
+    }
+  }),
+  bedtimeCurfew: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => '20:00',
+    clone: (val) => (typeof val === 'string' ? val : '20:00')
+  }),
+  screenTimeRate: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => 2,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 2;
+    }
+  }),
+  isScreenTimePaused: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => false,
+    clone: (val) => Boolean(val)
+  }),
+  screenTimeLockMessage: Object.freeze({
+    category: 'screenTime',
+    defaultValue: () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
+    clone: (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
+  }),
+
+  // Arcade progression (4 fields)
+  arcadeHighScores: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  arcadeSessionHistory: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => [],
+    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
+  }),
+  arcadeCoinsEarnedToday: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => 0,
+    clone: (val) => {
+      const n = Number(val);
+      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
+    }
+  }),
+  arcadeCoinsLastDate: Object.freeze({
+    category: 'arcade',
+    defaultValue: () => '',
+    clone: (val) => (typeof val === 'string' ? val : '')
+  }),
+
+  // Pet wardrobe & hero cards (3 fields; also mirrored onto existing top-level store.state keys)
+  equippedPetGearMap: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  customGearDyesMap: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => ({}),
+    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
+  }),
+  savedHeroCards: Object.freeze({
+    category: 'wardrobe',
+    mirrorToTopLevelState: true,
+    defaultValue: () => [],
+    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
+  })
+});
+
+export function createDefaultPerHeroSyncFields() {
+  const out = {};
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    out[key] = spec.defaultValue();
+  }
+  return out;
+}
+
+export function extractPerHeroSyncFields(primarySource, fallbackSource = null) {
+  const out = {};
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    const raw = primarySource?.[key] !== undefined
+      ? primarySource[key]
+      : (fallbackSource?.[key] !== undefined ? fallbackSource[key] : spec.defaultValue());
+    out[key] = spec.clone(raw);
+  }
+  return out;
+}
+
+function syncPerHeroTopLevelMirrors(stateObj, hero) {
+  if (!stateObj || typeof stateObj !== 'object') return;
+  for (const [key, spec] of Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)) {
+    if (!spec.mirrorToTopLevelState) continue;
+    const raw = hero?.[key] !== undefined ? hero[key] : spec.defaultValue();
+    stateObj[key] = spec.clone(raw);
   }
 }
 
-function createDefaultHeroWorldMapProgress() {
+function createDefaultPetSanctuaryState() {
   return {
-    discoveredSecrets: [],
-    unlockedChestIds: [],
-    claimedLandmarkIds: [],
-    landmarkInteractionCounts: {},
-    season: 'auto',
-    islandTimeOverride: null,
-    bedtimeLullabyActive: false,
-    toyBoxInteractions: {
-      applesHarvested: 0,
-      waterfallSplashes: 0,
-      chimesPlayed: 0
-    }
+    activeDrawer: null,
+    petBondMap: {
+      '1': { level: 3, xp: 180, pearlyGleamUntil: 0 },
+      '2': { level: 4, xp: 240, pearlyGleamUntil: 0 },
+      'rex': { level: 4, xp: 240, pearlyGleamUntil: 0 },
+      'sparky': { level: 3, xp: 180, pearlyGleamUntil: 0 }
+    },
+    petNeedsMap: {
+      '1': { hunger: 85, hygiene: 80, joy: 90, energy: 90 },
+      '2': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
+      'rex': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
+      'sparky': { hunger: 85, hygiene: 80, joy: 90, energy: 90 }
+    },
+    needsLastTendedAt: {},
+    unhatchedEggs: [],
+    hatchingEggModal: null,
+    activeBathLather: 0,
+    activePicnicSnack: null
   };
+}
+
+function cloneNestedRecordMap(map) {
+  if (!map || typeof map !== 'object' || Array.isArray(map)) return {};
+  return Object.fromEntries(
+    Object.entries(map).map(([k, v]) => [k, (v && typeof v === 'object' && !Array.isArray(v)) ? { ...v } : v])
+  );
+}
+
+function clonePetSanctuaryState(source, { includeDefaults = false, resetTransientUi = false } = {}) {
+  const base = includeDefaults ? createDefaultPetSanctuaryState() : {};
+  const src = (source && typeof source === 'object' && !Array.isArray(source)) ? source : {};
+
+  const cloned = {
+    ...base,
+    ...src,
+    petBondMap: {
+      ...(base.petBondMap || {}),
+      ...cloneNestedRecordMap(src.petBondMap)
+    },
+    petNeedsMap: {
+      ...(base.petNeedsMap || {}),
+      ...cloneNestedRecordMap(src.petNeedsMap)
+    },
+    needsLastTendedAt: {
+      ...(base.needsLastTendedAt || {}),
+      ...(src.needsLastTendedAt && typeof src.needsLastTendedAt === 'object' && !Array.isArray(src.needsLastTendedAt)
+        ? { ...src.needsLastTendedAt }
+        : {})
+    },
+    unhatchedEggs: Array.isArray(src.unhatchedEggs)
+      ? src.unhatchedEggs.map((egg) => (egg && typeof egg === 'object' ? { ...egg } : egg))
+      : (Array.isArray(base.unhatchedEggs)
+        ? base.unhatchedEggs.map((egg) => (egg && typeof egg === 'object' ? { ...egg } : egg))
+        : [])
+  };
+
+  if (src.expedition && typeof src.expedition === 'object') {
+    cloned.expedition = { ...src.expedition };
+  }
+
+  if (resetTransientUi) {
+    cloned.activeDrawer = null;
+    cloned.hatchingEggModal = null;
+    cloned.activeBathLather = 0;
+    cloned.activePicnicSnack = null;
+  } else {
+    if (cloned.hatchingEggModal && typeof cloned.hatchingEggModal === 'object') {
+      cloned.hatchingEggModal = { ...cloned.hatchingEggModal };
+    }
+    if (cloned.activePicnicSnack && typeof cloned.activePicnicSnack === 'object') {
+      cloned.activePicnicSnack = { ...cloned.activePicnicSnack };
+    }
+  }
+
+  return cloned;
+}
+
+export function getDefaultSelectedHeroKeys() {
+  return Object.keys(defaultState.selectedHero);
 }
 
 function createDefaultHeroHQRecord(hero = null) {
@@ -687,148 +820,20 @@ const defaultState = {
   },
 
   // Active Hero Profile (Starts with 0 pets, prompts starter choice at Stage 1)
-  selectedHero: {
-    id: 'hero_1',
-    name: 'Little Hero',
-    title: 'Brave Adventurer',
+  selectedHero: createDefaultHero({
     avatar: KID_AVATARS[0].url,
-    color: '#2ecc71',
-    level: 1,
-    xp: 0,
-    xpNext: 100,
-    points: 0, // ⭐ Points (Parent-approved, spent on Real-Life Rewards)
-    coins: 0,  // 🪙 Tokens (Auto-issued, spent on digital items)
-    tokens: 0,
-    sparks: 0,
-    evolutionSparks: 0,
-    petSparkMap: {},
-    streak: 1,
-    stars: 0,
-    practicedLetters: [],
-    activePetId: null,
-    unlockedPetIds: [],
-    hasChosenStarterPet: false,
-    hasCompletedOnboarding: false,
-    onboardingStage: 'first_quest',
     habitatSlots: 24,
     petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
-    petXpMap: { ...DEFAULT_PET_XP_MAP },
-    gameDifficulty: 'medium', // 'easy' (Toddler 3-4), 'medium' (Kids 5-6), 'hard' (Kids 7-9)
-    readingLevel: 'early', // 'pre_reader' | 'early' | 'independent'
-    interests: [],
-    focusHabits: [],
-    equippedProfileTheme: 'theme_dragon_emerald',
-    unlockedThemes: ['theme_dragon_emerald'],
-    equippedWeapon: 'laser_toothbrush',
-    equippedPetGear: 'cowl_hero',
-    equippedPetGearMap: {},
-    customGearDyesMap: {},
-    inventory: ['laser_toothbrush', 'cowl_hero'],
-    consumables: {
-      'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-    },
-    savedHeroCards: [],
-    screenTimeMinutes: 45,
-    screenTimeUsedToday: 0,
-    screenTimeUsageDate: '',
-    dailyMaxScreenTime: 60,
-    bedtimeCurfew: '20:00',
-    screenTimeRate: 2, // 2 minutes per point
-    isScreenTimePaused: false,
-    screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-    arcadeHighScores: {},
-    arcadeSessionHistory: [],
-    arcadeCoinsEarnedToday: 0,
-    arcadeCoinsLastDate: '',
-    dentalBadges: ['enamel_guardian'],
-    dentalBattleHistory: [],
-    cleanseAlbum: {},
-    brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-    weeklyChallenges: {},
-    unlockedTrophyIds: ['rookie_hero_crest'],
-    featuredTrophyIds: ['rookie_hero_crest'],
-    colosseumBossesDefeated: [],
-    lastBossId: null,
-    bossRotationQueue: [],
-    lastBrushedMorning: null,
-    lastBrushedEvening: null,
-    brushStreak: 0,
-    dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-    hazardRotationQueue: [],
-    lastHazardId: null,
-    flawlessZonesBest: 0
-  },
+    petXpMap: { ...DEFAULT_PET_XP_MAP }
+  }),
 
   heroes: [
-    {
-      id: 'hero_1',
-      name: 'Little Hero',
-      role: 'Brave Adventurer',
+    createDefaultHero({
       avatar: KID_AVATARS[0].url,
-      level: 1,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
-      hasCompletedOnboarding: false,
-      onboardingStage: 'first_quest',
       habitatSlots: 24,
       petLevelMap: { ...DEFAULT_PET_LEVEL_MAP },
-      petXpMap: { ...DEFAULT_PET_XP_MAP },
-      streak: 1,
-      stars: 0,
-      practicedLetters: [],
-      completionRate: 100,
-      gameDifficulty: 'medium',
-      readingLevel: 'early',
-      interests: [],
-      focusHabits: [],
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedWeapon: 'laser_toothbrush',
-      equippedPetGear: 'cowl_hero',
-      equippedPetGearMap: {},
-      customGearDyesMap: {},
-      inventory: ['laser_toothbrush', 'cowl_hero'],
-      consumables: {
-        'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-      },
-      savedHeroCards: [],
-      screenTimeMinutes: 45,
-      screenTimeUsedToday: 0,
-      screenTimeUsageDate: '',
-      dailyMaxScreenTime: 60,
-      bedtimeCurfew: '20:00',
-      screenTimeRate: 2,
-      isScreenTimePaused: false,
-      screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-      arcadeHighScores: {},
-      arcadeSessionHistory: [],
-      arcadeCoinsEarnedToday: 0,
-      arcadeCoinsLastDate: '',
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    }
+      petXpMap: { ...DEFAULT_PET_XP_MAP }
+    })
   ],
 
   // Kids Profile Themes Catalog
@@ -1077,6 +1082,7 @@ class Store {
     this._localSavePending = false;
     this._localSaveScheduled = false;
     this._lastKnownStorageRaw = null;
+    this._settledArcadeRounds = new Map();
     if (typeof localStorage !== 'undefined') {
       try {
         localStorage.removeItem('gemini_api_key');
@@ -1126,7 +1132,7 @@ class Store {
         // stamp sitting next to this device's stale value.
         stamps[k] = 0;
       }
-      if (Object.prototype.hasOwnProperty.call(ps, k)) {
+      if (Object.hasOwn(ps, k)) {
         nextBaseline[k] = serialized;
       }
     });
@@ -1286,34 +1292,10 @@ class Store {
           parsed.inventory = Array.from(new Set([...existingTopInv, 'laser_toothbrush', 'cowl_hero']));
         }
 
-        // Automatic Schema Sync for Returning Browsers:
-        // Ensure all entries in DIGITAL_REWARDS_CATALOG that are missing from parsed.digitalGear
-        // are merged in upon initialization regardless of digitalRewardsOverhaulApplied flag
-        const loadedDigitalCatalog = getDigitalRewardsCatalog();
-        if (Array.isArray(parsed.digitalGear)) {
-          loadedDigitalCatalog.forEach((catItem) => {
-            const existingIdx = parsed.digitalGear.findIndex((d) => d.id === catItem.id);
-            if (existingIdx === -1) {
-              parsed.digitalGear.push({ ...catItem });
-            } else {
-              // Ensure assetUrl, image, and normalized schema are updated to local SVG assets
-              parsed.digitalGear[existingIdx] = {
-                ...catItem,
-                ...parsed.digitalGear[existingIdx],
-                assetUrl: catItem.assetUrl,
-                image: catItem.image,
-                // The built-in model, or the saved one unless it is the old stand-in astronaut.
-                modelUrl: catItem.modelUrl || (isStandInModel(parsed.digitalGear[existingIdx].modelUrl) ? undefined : parsed.digitalGear[existingIdx].modelUrl),
-                name: catItem.name,
-                title: catItem.title,
-                category: catItem.category,
-                subCategory: catItem.subCategory,
-                rarity: catItem.rarity
-              };
-            }
-          });
-        } else {
-          parsed.digitalGear = loadedDigitalCatalog.map((g) => ({ ...g }));
+        // Ensure digitalGear is an array for custom item hydration below;
+        // built-in catalog reconciliation runs once via reconcileCatalogsAndHeroFields().
+        if (!Array.isArray(parsed.digitalGear)) {
+          parsed.digitalGear = [];
         }
 
         if (Array.isArray(parsed.realLifeRewards)) {
@@ -1369,14 +1351,15 @@ class Store {
               if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
               if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
             });
-            // Screen Time Bank Migration
+            // Screen Time Bank, Arcade, and Wardrobe Migration
             if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
             if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
+            if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
             if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
             if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
             if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
             if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
-            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
+            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
             // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
             h.storyMemory = normalizeStoryMemory(h.storyMemory);
             // Per-child story profile (reading level, tone, pronouns). Always reconciled.
@@ -1385,9 +1368,13 @@ class Store {
             if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
               h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
             }
-            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') h.arcadeHighScores = {};
+            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
+            if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
             if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
             if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
+            if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
+            if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
+            if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
           });
         }
 
@@ -1436,19 +1423,24 @@ class Store {
           });
           if (parsed.selectedHero.screenTimeMinutes === undefined) parsed.selectedHero.screenTimeMinutes = 45;
           if (parsed.selectedHero.screenTimeUsedToday === undefined) parsed.selectedHero.screenTimeUsedToday = 0;
+          if (parsed.selectedHero.screenTimeUsageDate === undefined) parsed.selectedHero.screenTimeUsageDate = '';
           if (parsed.selectedHero.dailyMaxScreenTime === undefined) parsed.selectedHero.dailyMaxScreenTime = 60;
           if (parsed.selectedHero.bedtimeCurfew === undefined) parsed.selectedHero.bedtimeCurfew = '20:00';
           if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
           if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
-          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
+          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
           if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
             parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
           }
-          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object') parsed.selectedHero.arcadeHighScores = {};
+          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object' || Array.isArray(parsed.selectedHero.arcadeHighScores)) parsed.selectedHero.arcadeHighScores = {};
+          if (!Array.isArray(parsed.selectedHero.arcadeSessionHistory)) parsed.selectedHero.arcadeSessionHistory = [];
           if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
           if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
+          if (!parsed.selectedHero.equippedPetGearMap || typeof parsed.selectedHero.equippedPetGearMap !== 'object' || Array.isArray(parsed.selectedHero.equippedPetGearMap)) parsed.selectedHero.equippedPetGearMap = {};
+          if (!parsed.selectedHero.customGearDyesMap || typeof parsed.selectedHero.customGearDyesMap !== 'object' || Array.isArray(parsed.selectedHero.customGearDyesMap)) parsed.selectedHero.customGearDyesMap = {};
+          if (!Array.isArray(parsed.selectedHero.savedHeroCards)) parsed.selectedHero.savedHeroCards = [];
         }
 
         // Overlay lightweight view-navigation state persisted by navigate()
@@ -1558,7 +1550,7 @@ class Store {
         }
         parsed.parentCustomGear = parsed.parentCustomGear.filter(item => item && !deletedInSave.has(item.id));
         // Hydrate parent custom gear into PET_GEAR_CATALOG (if loaded) and digitalGear
-        const _petGearCat = _getPetGearCatalog();
+        const _petGearCat = getPetGearCatalog();
         parsed.parentCustomGear.forEach(item => {
           if (item && item.socket && _petGearCat[item.socket]) {
             const inCatalog = _petGearCat[item.socket].some(g => g.id === item.id);
@@ -1578,7 +1570,7 @@ class Store {
           parsed.parentCustomFurniture = [];
         }
         parsed.parentCustomFurniture = parsed.parentCustomFurniture.filter(item => item && !deletedInSave.has(item.id));
-        const _furnItems = _getFurnitureItems();
+        const _furnItems = getFurnitureItems();
         parsed.parentCustomFurniture.forEach(item => {
           if (item && item.id) {
             if (_furnItems.length > 0 && !_furnItems.some(f => f.id === item.id)) {
@@ -1620,7 +1612,7 @@ class Store {
           parsed.parentCustomBosses = [];
         }
         parsed.parentCustomBosses = parsed.parentCustomBosses.filter(boss => boss && !deletedInSave.has(boss.id));
-        const _hygieneBosses = _getHygieneBosses();
+        const _hygieneBosses = getHygieneBosses();
         parsed.parentCustomBosses.forEach(boss => {
           if (boss && boss.id && _hygieneBosses.length > 0) {
             const inBosses = _hygieneBosses.some(b => b.id === boss.id);
@@ -2261,65 +2253,7 @@ class Store {
   }
 
   _normalizeHeroWorldMapProgress(raw, legacyMap = null) {
-    const def = createDefaultHeroWorldMapProgress();
-    const hasRaw = Boolean(raw && typeof raw === 'object' && !Array.isArray(raw));
-    const src = hasRaw ? raw : (legacyMap && typeof legacyMap === 'object' ? legacyMap : {});
-
-    const discoveredSecrets = Array.isArray(src.discoveredSecrets)
-      ? Array.from(new Set(src.discoveredSecrets.filter(Boolean)))
-      : [];
-
-    const legacyUnlockedChestIds = (!hasRaw && legacyMap && Array.isArray(legacyMap.parentHiddenChests))
-      ? legacyMap.parentHiddenChests.filter((c) => c && c.id && c.unlocked).map((c) => c.id)
-      : [];
-    const unlockedChestIds = Array.from(new Set([
-      ...(Array.isArray(src.unlockedChestIds) ? src.unlockedChestIds.filter(Boolean) : []),
-      ...legacyUnlockedChestIds
-    ]));
-
-    const legacyClaimedLandmarkIds = (!hasRaw && legacyMap && Array.isArray(legacyMap.customLandmarks))
-      ? legacyMap.customLandmarks.filter((l) => l && l.id && l.claimed).map((l) => l.id)
-      : [];
-    const claimedLandmarkIds = Array.from(new Set([
-      ...(Array.isArray(src.claimedLandmarkIds) ? src.claimedLandmarkIds.filter(Boolean) : []),
-      ...legacyClaimedLandmarkIds
-    ]));
-
-    const landmarkInteractionCounts = {};
-    if (src.landmarkInteractionCounts && typeof src.landmarkInteractionCounts === 'object' && !Array.isArray(src.landmarkInteractionCounts)) {
-      Object.entries(src.landmarkInteractionCounts).forEach(([k, v]) => {
-        if (k) landmarkInteractionCounts[k] = Math.max(0, Number(v) || 0);
-      });
-    }
-    if (!hasRaw && legacyMap && Array.isArray(legacyMap.customLandmarks)) {
-      legacyMap.customLandmarks.forEach((l) => {
-        if (l && l.id && Number(l.interactedCount) > 0) {
-          landmarkInteractionCounts[l.id] = Math.max(
-            landmarkInteractionCounts[l.id] || 0,
-            Number(l.interactedCount) || 0
-          );
-        }
-      });
-    }
-
-    const rawToyBox = (src.toyBoxInteractions && typeof src.toyBoxInteractions === 'object')
-      ? src.toyBoxInteractions
-      : {};
-
-    return {
-      discoveredSecrets,
-      unlockedChestIds,
-      claimedLandmarkIds,
-      landmarkInteractionCounts,
-      season: src.season || src.islandSeason || def.season,
-      islandTimeOverride: src.islandTimeOverride !== undefined ? src.islandTimeOverride : def.islandTimeOverride,
-      bedtimeLullabyActive: Boolean(src.bedtimeLullabyActive),
-      toyBoxInteractions: {
-        applesHarvested: Math.max(0, Number(rawToyBox.applesHarvested) || 0),
-        waterfallSplashes: Math.max(0, Number(rawToyBox.waterfallSplashes) || 0),
-        chimesPlayed: Math.max(0, Number(rawToyBox.chimesPlayed) || 0)
-      }
-    };
+    return normalizeHeroWorldMapProgress(raw, legacyMap);
   }
 
   _normalizeHeroHQRecord(raw, legacyHQ = null, fallbackFeatured = null, authoritativeHq = null, hero = null) {
@@ -2380,6 +2314,17 @@ class Store {
       .map(([itemId]) => itemId);
   }
 
+  _normalizeRecentlyUnlocked(raw) {
+    if (!Array.isArray(raw)) return [];
+    const byId = new Map();
+    raw.forEach((item, idx) => {
+      if (!item) return;
+      const k = typeof item === 'object' ? (item.id || `recent_${idx}`) : String(item);
+      if (!byId.has(k)) byId.set(k, cloneValue(item));
+    });
+    return Array.from(byId.values()).slice(0, RECENTLY_UNLOCKED_CAP);
+  }
+
   _ensureHeroJourneyFields(hero, legacyState = null, householdState = null) {
     if (!hero || typeof hero !== 'object') return hero;
 
@@ -2408,13 +2353,13 @@ class Store {
 
     if (!Array.isArray(hero.activeExpeditions)) {
       hero.activeExpeditions = (legacyState && Array.isArray(legacyState.activeExpeditions))
-        ? cloneJourneyValue(legacyState.activeExpeditions)
+        ? cloneValue(legacyState.activeExpeditions)
         : [];
     }
 
     if (!Array.isArray(hero.expeditionHistory)) {
       hero.expeditionHistory = (legacyState && Array.isArray(legacyState.expeditionHistory))
-        ? cloneJourneyValue(legacyState.expeditionHistory).slice(0, EXPEDITION_HISTORY_CAP)
+        ? cloneValue(legacyState.expeditionHistory).slice(0, EXPEDITION_HISTORY_CAP)
         : [];
     } else if (hero.expeditionHistory.length > EXPEDITION_HISTORY_CAP) {
       hero.expeditionHistory = hero.expeditionHistory.slice(0, EXPEDITION_HISTORY_CAP);
@@ -2422,14 +2367,23 @@ class Store {
 
     if (!Array.isArray(hero.unlockedArtifacts)) {
       hero.unlockedArtifacts = (legacyState && Array.isArray(legacyState.unlockedArtifacts))
-        ? cloneJourneyValue(legacyState.unlockedArtifacts)
+        ? cloneValue(legacyState.unlockedArtifacts)
         : [];
     }
 
     if (!hero.gameMasteryMap || typeof hero.gameMasteryMap !== 'object' || Array.isArray(hero.gameMasteryMap)) {
       hero.gameMasteryMap = (legacyState && legacyState.gameMasteryMap && typeof legacyState.gameMasteryMap === 'object' && !Array.isArray(legacyState.gameMasteryMap))
-        ? cloneJourneyValue(legacyState.gameMasteryMap)
+        ? cloneValue(legacyState.gameMasteryMap)
         : {};
+    }
+
+    if (!Array.isArray(hero.recentlyUnlocked)) {
+      const sourceRecent = (legacyState && Array.isArray(legacyState.recentlyUnlocked))
+        ? legacyState.recentlyUnlocked
+        : defaultState.recentlyUnlocked;
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(sourceRecent);
+    } else {
+      hero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked);
     }
 
     return hero;
@@ -2558,7 +2512,7 @@ class Store {
     // Mirror active hero's worldMapProgress onto top-level worldAdventureMap
     // while preserving shared parent definitions and local UI state
     if (!stateObj.worldAdventureMap || typeof stateObj.worldAdventureMap !== 'object') {
-      stateObj.worldAdventureMap = cloneJourneyValue(defaultState.worldAdventureMap);
+      stateObj.worldAdventureMap = cloneValue(defaultState.worldAdventureMap);
     }
     const wp = hero.worldMapProgress;
     stateObj.worldAdventureMap.discoveredSecrets = [...wp.discoveredSecrets];
@@ -2576,10 +2530,15 @@ class Store {
     };
 
     // Mirror active hero's expeditions, artifacts, and game mastery
-    stateObj.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
-    stateObj.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
-    stateObj.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
-    stateObj.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
+    stateObj.activeExpeditions = cloneValue(hero.activeExpeditions || []);
+    stateObj.expeditionHistory = cloneValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
+    stateObj.unlockedArtifacts = cloneValue(hero.unlockedArtifacts || []);
+    stateObj.gameMasteryMap = cloneValue(hero.gameMasteryMap || {});
+    stateObj.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
+
+    // Mirror active hero's pet wardrobe, custom gear dyes, and saved hero cards
+    // onto existing top-level keys (preserving the strict 78-key store.state invariant).
+    syncPerHeroTopLevelMirrors(stateObj, hero);
 
     if (stateObj.bossColosseum && typeof stateObj.bossColosseum === 'object') {
       stateObj.bossColosseum.bossesDefeated = [...hero.colosseumBossesDefeated];
@@ -2622,11 +2581,22 @@ class Store {
     if (!Array.isArray(stateObj.digitalGear)) {
       stateObj.digitalGear = [];
     }
-    stateObj.digitalGear = stateObj.digitalGear.filter((d) => d && d.id && !deletedSet.has(d.id));
+    const filteredGear = [];
+    const gearIndexById = new Map();
+    for (const d of stateObj.digitalGear) {
+      if (!d || !d.id || deletedSet.has(d.id)) continue;
+      const idx = filteredGear.length;
+      filteredGear.push(d);
+      if (!gearIndexById.has(d.id)) {
+        gearIndexById.set(d.id, idx);
+      }
+    }
+    stateObj.digitalGear = filteredGear;
     getDigitalRewardsCatalog().forEach((catItem) => {
       if (!catItem || !catItem.id || deletedSet.has(catItem.id)) return;
-      const existingIdx = stateObj.digitalGear.findIndex((d) => d.id === catItem.id);
-      if (existingIdx === -1) {
+      const existingIdx = gearIndexById.get(catItem.id);
+      if (existingIdx === undefined) {
+        gearIndexById.set(catItem.id, stateObj.digitalGear.length);
         stateObj.digitalGear.push({ ...catItem });
       } else {
         const existing = stateObj.digitalGear[existingIdx];
@@ -2635,6 +2605,8 @@ class Store {
           ...existing,
           assetUrl: catItem.assetUrl,
           image: catItem.image,
+          // The built-in model, or the saved one unless it is the old stand-in astronaut.
+          modelUrl: catItem.modelUrl || (isStandInModel(existing.modelUrl) ? undefined : existing.modelUrl),
           name: catItem.name,
           title: catItem.title,
           category: catItem.category,
@@ -2655,9 +2627,12 @@ class Store {
     if (!Array.isArray(stateObj.habitIslands)) {
       stateObj.habitIslands = HABIT_ISLANDS.map((h) => ({ ...h }));
     } else {
+      const habitDefaultsById = new Map(HABIT_ISLANDS.map((d) => [d.id, d]));
+      const existingHabitIds = new Set();
       stateObj.habitIslands.forEach((h) => {
         if (!h) return;
-        const def = HABIT_ISLANDS.find((d) => d.id === h.id);
+        if (h.id) existingHabitIds.add(h.id);
+        const def = habitDefaultsById.get(h.id);
         if (h.xp === undefined && def?.xp !== undefined) {
           h.xp = def.xp;
         }
@@ -2667,7 +2642,8 @@ class Store {
         this.normalizeHabitIsland(h);
       });
       HABIT_ISLANDS.forEach((def) => {
-        if (!stateObj.habitIslands.some((h) => h && h.id === def.id)) {
+        if (!existingHabitIds.has(def.id)) {
+          existingHabitIds.add(def.id);
           stateObj.habitIslands.push({ ...def });
         }
       });
@@ -2675,8 +2651,13 @@ class Store {
     if (!Array.isArray(stateObj.taskForest)) {
       stateObj.taskForest = ROUTINES.map((r) => ({ ...r }));
     } else {
+      const existingTaskIds = new Set();
+      stateObj.taskForest.forEach((t) => {
+        if (t && t.id) existingTaskIds.add(t.id);
+      });
       ROUTINES.forEach((def) => {
-        if (!stateObj.taskForest.some((t) => t && t.id === def.id)) {
+        if (!existingTaskIds.has(def.id)) {
+          existingTaskIds.add(def.id);
           stateObj.taskForest.push({ ...def });
         }
       });
@@ -2724,6 +2705,9 @@ class Store {
       const heroIdx = Array.isArray(stateObj.heroes)
         ? stateObj.heroes.findIndex((h) => h && h.id === stateObj.selectedHero.id)
         : -1;
+      if (heroIdx >= 0 && !Array.isArray(stateObj.selectedHero.recentlyUnlocked) && Array.isArray(stateObj.heroes[heroIdx]?.recentlyUnlocked)) {
+        stateObj.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(stateObj.heroes[heroIdx].recentlyUnlocked);
+      }
       this._ensureHeroHygieneFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null);
       this._ensureHeroJourneyFields(stateObj.selectedHero, heroIdx <= 0 ? stateObj : null, stateObj);
     }
@@ -2758,6 +2742,7 @@ class Store {
       role: sHero.title || sHero.role || 'Adventurer',
       title: sHero.title || sHero.role || 'Adventurer',
       avatar: sHero.avatar,
+      color: sHero.color || listHero?.color || '#2ecc71',
       level: sHero.level ?? 1,
       xp: bal('xp') ?? 0,
       xpNext: sHero.xpNext || 100,
@@ -2790,9 +2775,9 @@ class Store {
       equippedGear: Array.isArray(sHero.equippedGear) ? [...sHero.equippedGear] : { ...(sHero.equippedGear || {}) },
       equippedWeapon: sHero.equippedWeapon !== undefined ? sHero.equippedWeapon : null,
       equippedPetGear: sHero.equippedPetGear !== undefined ? sHero.equippedPetGear : null,
-      equippedPetGearMap: { ...(sHero.equippedPetGearMap || this.state.equippedPetGearMap || {}) },
-      customGearDyesMap: { ...(sHero.customGearDyesMap || this.state.customGearDyesMap || {}) },
-      savedHeroCards: [...(sHero.savedHeroCards || this.state.savedHeroCards || [])],
+      // Flush all schema-tracked screen-time, arcade, pet wardrobe, and hero card fields
+      // with deep clones so nested maps/arrays never share references across heroes.
+      ...extractPerHeroSyncFields(sHero, listHero),
       inventory: Array.isArray(sHero.inventory) ? [...sHero.inventory] : [],
       consumables: Array.isArray(sHero.consumables) ? [...sHero.consumables] : { ...(sHero.consumables || {}) },
       aiQuests: [...(sHero.aiQuests || this.state.heroAiQuestsMap?.[heroId] || this.state.aiQuests || [])],
@@ -2811,8 +2796,8 @@ class Store {
         ? { petStatsMap: Object.fromEntries(Object.entries(sHero.petStatsMap).map(([k, v]) => [k, (v && typeof v === 'object') ? { ...v } : v])) }
         : (idx !== -1 && this.state.heroes[idx].petStatsMap ? { petStatsMap: Object.fromEntries(Object.entries(this.state.heroes[idx].petStatsMap).map(([k, v]) => [k, (v && typeof v === 'object') ? { ...v } : v])) } : {})),
       ...(sHero.petSanctuary
-        ? { petSanctuary: { ...sHero.petSanctuary } }
-        : (idx !== -1 && this.state.heroes[idx].petSanctuary ? { petSanctuary: { ...this.state.heroes[idx].petSanctuary } } : {})),
+        ? { petSanctuary: clonePetSanctuaryState(sHero.petSanctuary) }
+        : (idx !== -1 && this.state.heroes[idx].petSanctuary ? { petSanctuary: clonePetSanctuaryState(this.state.heroes[idx].petSanctuary) } : {})),
       sparks: Math.max(0, Number(sHero.sparks) || 0),
       evolutionSparks: Math.max(0, Number(sHero.evolutionSparks ?? sHero.sparks) || 0),
       petSparkMap: sHero.petSparkMap
@@ -2898,25 +2883,32 @@ class Store {
         null,
         sHero || (idx !== -1 ? this.state.heroes[idx] : null)
       ),
-      activeExpeditions: cloneJourneyValue(
+      activeExpeditions: cloneValue(
         Array.isArray(sHero.activeExpeditions)
           ? sHero.activeExpeditions
           : (idx !== -1 && Array.isArray(this.state.heroes[idx].activeExpeditions) ? this.state.heroes[idx].activeExpeditions : [])
       ),
-      expeditionHistory: cloneJourneyValue(
+      expeditionHistory: cloneValue(
         Array.isArray(sHero.expeditionHistory)
           ? sHero.expeditionHistory
           : (idx !== -1 && Array.isArray(this.state.heroes[idx].expeditionHistory) ? this.state.heroes[idx].expeditionHistory : [])
       ).slice(0, EXPEDITION_HISTORY_CAP),
-      unlockedArtifacts: cloneJourneyValue(
+      unlockedArtifacts: cloneValue(
         Array.isArray(sHero.unlockedArtifacts)
           ? sHero.unlockedArtifacts
           : (idx !== -1 && Array.isArray(this.state.heroes[idx].unlockedArtifacts) ? this.state.heroes[idx].unlockedArtifacts : [])
       ),
-      gameMasteryMap: cloneJourneyValue(
+      gameMasteryMap: cloneValue(
         (sHero.gameMasteryMap && typeof sHero.gameMasteryMap === 'object' && !Array.isArray(sHero.gameMasteryMap))
           ? sHero.gameMasteryMap
           : (idx !== -1 && this.state.heroes[idx].gameMasteryMap && typeof this.state.heroes[idx].gameMasteryMap === 'object' ? this.state.heroes[idx].gameMasteryMap : {})
+      ),
+      recentlyUnlocked: this._normalizeRecentlyUnlocked(
+        Array.isArray(sHero.recentlyUnlocked)
+          ? sHero.recentlyUnlocked
+          : (idx !== -1 && Array.isArray(this.state.heroes[idx].recentlyUnlocked)
+            ? this.state.heroes[idx].recentlyUnlocked
+            : defaultState.recentlyUnlocked)
       ),
       ...(sHero.profileFieldStamps || (idx !== -1 && this.state.heroes[idx].profileFieldStamps)
         ? {
@@ -3023,7 +3015,21 @@ class Store {
   }
 
   _serializeStateForLocalStorage(stateObj = this.state, { alreadySlimmed = false } = {}) {
-    const slimmed = alreadySlimmed ? stateObj : slimCatalogsForPersistence(stateObj);
+    const slimmed = alreadySlimmed ? { ...stateObj } : slimCatalogsForPersistence(stateObj);
+    // Avoid triplicating recentlyUnlocked (heroes[i], selectedHero, and top-level mirror) in localStorage;
+    // reconcileCatalogsAndHeroFields restores selectedHero.recentlyUnlocked and the top-level mirror from heroes[].
+    if (Array.isArray(slimmed.heroes) && slimmed.heroes.length > 0 && slimmed.heroes.some((h) => Array.isArray(h?.recentlyUnlocked))) {
+      delete slimmed.recentlyUnlocked;
+      if (
+        slimmed.selectedHero &&
+        typeof slimmed.selectedHero === 'object' &&
+        slimmed.heroes.some((h) => h && h.id === slimmed.selectedHero.id && Array.isArray(h.recentlyUnlocked))
+      ) {
+        const selCopy = { ...slimmed.selectedHero };
+        delete selCopy.recentlyUnlocked;
+        slimmed.selectedHero = selCopy;
+      }
+    }
     if (!isLegacyLedger()) {
       const cleaned = { ...slimmed };
       delete cleaned.pendingApprovals;
@@ -4463,7 +4469,7 @@ class Store {
 
   // 4. PER-KID DIFFICULTY CONTROLS (Parent Portal)
   setKidDifficulty(kidId, difficultyLevel) {
-    if (!_VALID_ADAPTIVE_TIERS.includes(difficultyLevel)) return;
+    if (!VALID_ADAPTIVE_TIERS.includes(difficultyLevel)) return;
     const hero = (this.state.heroes || []).find((h) => h.id === kidId)
       || (this.state.selectedHero?.id === kidId ? this.state.selectedHero : null);
     if (hero) {
@@ -5463,9 +5469,31 @@ class Store {
       `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
+    const companion = getCompanionCopy(this.getActivePet?.());
+    const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
+    let safeKidFeedback = fallbackKidFeedback;
+    if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
+      if (typeof _companionReplyGuard === 'function') {
+        safeKidFeedback = _companionReplyGuard(kidFeedback, {
+          petName: companion.shortName,
+          childName: currentHero.name,
+          heroId: currentHero.id
+        }).text;
+      } else {
+        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
+        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
+        const avoidList = [...storyAvoid, ...ruleAvoid]
+          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+          .filter(Boolean);
+        const lowerFeedback = kidFeedback.toLowerCase();
+        const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
+        safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
+      }
+    }
+
     this.showReward(
-      '📸 Proof Sent to Rex & Parents!',
-      `${kidFeedback || `Rex says: Incredible job, ${currentHero.name}!`} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
+      `📸 Proof Sent to ${companion.shortName} & Parents!`,
+      `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
       totalCoins,
       (task.xp || 20) + 15,
       photoUrl,
@@ -5653,7 +5681,7 @@ class Store {
       const heroIds = (hero.activeExpeditions || []).map(e => e && e.id).join(',');
       const mirrorIds = this.state.activeExpeditions.map(e => e && e.id).join(',');
       if (heroIds !== mirrorIds) {
-        hero.activeExpeditions = cloneJourneyValue(this.state.activeExpeditions);
+        hero.activeExpeditions = cloneValue(this.state.activeExpeditions);
       }
     }
     const active = hero?.activeExpeditions || [];
@@ -5985,7 +6013,7 @@ class Store {
     const lower = rawId.toLowerCase();
     const categories = ['masks', 'capes', 'armor', 'boots'];
 
-    const petGearCatalog = _getPetGearCatalog();
+    const petGearCatalog = getPetGearCatalog();
     for (const cat of categories) {
       const list = petGearCatalog[cat] || [];
       const byId = list.find((item) => item && item.id === rawId);
@@ -6437,7 +6465,7 @@ class Store {
       const hit = (this.state[key] || []).find((x) => x.id === item.id);
       if (hit) hit.unlocked = true;
     });
-    Object.values(_getPetGearCatalog()).forEach((list) => {
+    Object.values(getPetGearCatalog()).forEach((list) => {
       (Array.isArray(list) ? list : []).forEach((g) => { if (g && g.id === item.id) g.unlocked = true; });
     });
     item.unlocked = true;
@@ -6742,7 +6770,7 @@ class Store {
       this.state.digitalGear.unshift(gear);
     }
 
-    const _petGearCat = _getPetGearCatalog();
+    const _petGearCat = getPetGearCatalog();
     if (_petGearCat[socket]) {
       const catIdx = _petGearCat[socket].findIndex(g => g.id === gear.id);
       if (catIdx >= 0) {
@@ -6814,7 +6842,7 @@ class Store {
     if (this.state.parentCustomGear) {
       targetItem = this.state.parentCustomGear.find(g => g.id === gearId);
       this.state.parentCustomGear = this.state.parentCustomGear.filter(g => g.id !== gearId);
-      const _petGearCat = _getPetGearCatalog();
+      const _petGearCat = getPetGearCatalog();
       if (targetItem && targetItem.socket && _petGearCat[targetItem.socket]) {
         _petGearCat[targetItem.socket] = _petGearCat[targetItem.socket].filter(g => g.id !== gearId);
       }
@@ -6923,7 +6951,7 @@ class Store {
       this.state.heroHQ.unlockedFurnitureIds.push(furniture.id);
     }
 
-    const _furnItems = _getFurnitureItems();
+    const _furnItems = getFurnitureItems();
     const catIdx = _furnItems.findIndex(f => f.id === furniture.id);
     if (catIdx >= 0) {
       _furnItems[catIdx] = furniture;
@@ -6988,7 +7016,7 @@ class Store {
     if (this.state.parentCustomFurniture) {
       this.state.parentCustomFurniture = this.state.parentCustomFurniture.filter(f => f.id !== furnitureId);
     }
-    const _furnItems = _getFurnitureItems();
+    const _furnItems = getFurnitureItems();
     const catIdx = _furnItems.findIndex(f => f.id === furnitureId);
     if (catIdx >= 0) {
       _furnItems.splice(catIdx, 1);
@@ -7338,7 +7366,7 @@ class Store {
     }
 
     // Inject into HYGIENE_BOSSES if loaded
-    const _hygieneBosses = _getHygieneBosses();
+    const _hygieneBosses = getHygieneBosses();
     const bIdx = _hygieneBosses.findIndex(b => b.id === boss.id);
     if (bIdx >= 0) {
       _hygieneBosses[bIdx] = boss;
@@ -7375,7 +7403,7 @@ class Store {
     if (this.state.parentCustomBosses) {
       this.state.parentCustomBosses = this.state.parentCustomBosses.filter(b => b.id !== bossId);
     }
-    const _hygieneBosses = _getHygieneBosses();
+    const _hygieneBosses = getHygieneBosses();
     const bIdx = _hygieneBosses.findIndex(b => b.id === bossId);
     if (bIdx >= 0) {
       _hygieneBosses.splice(bIdx, 1);
@@ -7386,7 +7414,7 @@ class Store {
 
   interactWithHQFurniture(furnitureId, petId = null) {
     const furniture = (this.state.parentCustomFurniture || []).find(f => f.id === furnitureId)
-      || _getFurnitureItems().find(f => f.id === furnitureId);
+      || getFurnitureItems().find(f => f.id === furnitureId);
     if (!furniture) return null;
 
     const pId = petId || this.getActivePet()?.id || this.state.selectedHero?.activePetId || 1;
@@ -8460,9 +8488,16 @@ class Store {
     const stored = (this.state.heroes || []).find((x) => x && x.id === h.id);
     if (stored) this.rollScreenTimeDay(stored);
     if (h !== stored) this.rollScreenTimeDay(h);
-    // The object the caller holds (usually selectedHero) can be newer than the
-    // copy in heroes[] (e.g. a pause toggled on the selected kid), so it wins.
-    const src = stored && stored !== h ? { ...stored, ...h } : h;
+    // Merge stored hero data with defined fields on the caller's hero object
+    // (usually selectedHero) so defined updates on h win without undefined fields
+    // clobbering stored rules.
+    let src = h;
+    if (stored && stored !== h) {
+      src = { ...stored };
+      for (const [k, v] of Object.entries(h)) {
+        if (v !== undefined) src[k] = v;
+      }
+    }
     if (src.isScreenTimePaused) return 'paused';
     const capNum = Number(src.dailyMaxScreenTime);
     const cap = src.dailyMaxScreenTime !== undefined && src.dailyMaxScreenTime !== null && Number.isFinite(capNum) ? capNum : 60;
@@ -8485,7 +8520,10 @@ class Store {
 
   getScreenTimeLockMessage(hero = null) {
     const h = hero || this.state.selectedHero;
-    const customMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    const stored = h ? (this.state.heroes || []).find((x) => x && x.id === h.id) : null;
+    const heroMsg = typeof h?.screenTimeLockMessage === 'string' ? h.screenTimeLockMessage.trim() : '';
+    const storedMsg = typeof stored?.screenTimeLockMessage === 'string' ? stored.screenTimeLockMessage.trim() : '';
+    const customMsg = heroMsg || storedMsg;
     if (customMsg && customMsg !== DEFAULT_SCREEN_TIME_LOCK_MESSAGE) {
       return customMsg;
     }
@@ -8519,14 +8557,26 @@ class Store {
 
   getArcadeHighScores(gameId, hero = null) {
     const h = hero || this.state.selectedHero;
-    if (!h || !h.arcadeHighScores) return [];
-    const list = h.arcadeHighScores[gameId];
+    if (!h) return [];
+    const stored = (this.state.heroes || []).find((x) => x && x.id === h.id);
+    const scoresMap = (h.arcadeHighScores && typeof h.arcadeHighScores === 'object' && !Array.isArray(h.arcadeHighScores))
+      ? h.arcadeHighScores
+      : stored?.arcadeHighScores;
+    if (!scoresMap || typeof scoresMap !== 'object') return [];
+    const list = scoresMap[gameId];
     return Array.isArray(list) ? [...list] : [];
   }
 
   recordArcadeResult(gameId, score = 0, options = {}) {
     const h = this.state.selectedHero;
     if (!h) return { success: false, reason: 'no_hero' };
+
+    const roundId = typeof options?.roundId === 'string' && options.roundId.trim()
+      ? options.roundId.trim()
+      : null;
+    if (roundId && this._settledArcadeRounds instanceof Map && this._settledArcadeRounds.has(roundId)) {
+      return { ...this._settledArcadeRounds.get(roundId) };
+    }
 
     if (this.isScreenTimeLocked(h)) {
       return { success: false, locked: true, lockMessage: this.getScreenTimeLockMessage(h) };
@@ -8543,10 +8593,10 @@ class Store {
       currentScores.push(score);
       currentScores.sort((a, b) => b - a);
       h.arcadeHighScores[gameId] = currentScores.slice(0, 3);
-      // Sync into this.state.heroes as well
+      // Sync deep-cloned high scores into this.state.heroes as well
       const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-      if (matchedHero) {
-        matchedHero.arcadeHighScores = { ...h.arcadeHighScores };
+      if (matchedHero && matchedHero !== h) {
+        matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
       }
     }
 
@@ -8576,7 +8626,7 @@ class Store {
     const normalizedGameId = String(gameId || 'arcade');
     const isCleared = Boolean(options.cleared || options.won);
     const currentEffectiveTier = this.getEffectiveDifficulty(h.id, 'general');
-    const roundDifficulty = _normalizeAdaptiveTier(options.difficulty) || currentEffectiveTier || 'medium';
+    const roundDifficulty = normalizeAdaptiveTier(options.difficulty) || currentEffectiveTier || 'medium';
     const isStrongRound = isCleared || numericScore >= 100;
     const sessionEntry = {
       gameId: normalizedGameId,
@@ -8615,31 +8665,32 @@ class Store {
 
       if (numericScore > 0 && this.isHeroAutoAdaptive(h.id)) {
         const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0);
-        const tierIdx = _VALID_ADAPTIVE_TIERS.indexOf(roundDifficulty);
+        const tierIdx = VALID_ADAPTIVE_TIERS.indexOf(roundDifficulty);
         const hasThreeStrong = recentNonZero.length >= 3 && recentNonZero.slice(0, 3).every(
-          (entry) => entry.strongRound === true && (_normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
+          (entry) => entry.strongRound === true && (normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
         );
         const hasTwoStruggling = recentNonZero.length >= 2 && recentNonZero.slice(0, 2).every(
-          (entry) => entry.strongRound === false && (_normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
+          (entry) => entry.strongRound === false && (normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
         );
 
-        if (hasThreeStrong && tierIdx >= 0 && tierIdx < _VALID_ADAPTIVE_TIERS.length - 1) {
-          const nextTier = _VALID_ADAPTIVE_TIERS[tierIdx + 1];
+        if (hasThreeStrong && tierIdx >= 0 && tierIdx < VALID_ADAPTIVE_TIERS.length - 1) {
+          const nextTier = VALID_ADAPTIVE_TIERS[tierIdx + 1];
           tierShift = this.recordDomainTierShift(h.id, 'general', nextTier, nowMs);
         } else if (hasTwoStruggling && tierIdx > 0) {
-          const prevTier = _VALID_ADAPTIVE_TIERS[tierIdx - 1];
+          const prevTier = VALID_ADAPTIVE_TIERS[tierIdx - 1];
           tierShift = this.recordDomainTierShift(h.id, 'general', prevTier, nowMs);
         }
       }
     }
 
-    // Match in this.state.heroes
+    // Match in this.state.heroes with deep-cloned arcade collections
     const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-    if (matchedHero) {
+    if (matchedHero && matchedHero !== h) {
       matchedHero.coins = h.coins;
+      matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
       matchedHero.arcadeCoinsEarnedToday = h.arcadeCoinsEarnedToday;
       matchedHero.arcadeCoinsLastDate = h.arcadeCoinsLastDate;
-      matchedHero.arcadeSessionHistory = [...h.arcadeSessionHistory];
+      matchedHero.arcadeSessionHistory = deepCloneHeroFieldValue(h.arcadeSessionHistory);
     }
 
     this.saveState(false, false, ['dance_party', 'arcade', 'analytics', 'wallet', 'header']);
@@ -8661,7 +8712,7 @@ class Store {
       reportError(e, { service: 'store', op: 'speakArcadeScore' });
     }
 
-    return {
+    const result = {
       success: true,
       coinsWon: actualCoins,
       coinsCapped: actualCoins < requestedCoins,
@@ -8671,6 +8722,21 @@ class Store {
       tierShift,
       effectiveDifficulty: this.getEffectiveDifficulty(h.id, 'general')
     };
+
+    if (roundId) {
+      if (!(this._settledArcadeRounds instanceof Map)) {
+        this._settledArcadeRounds = new Map();
+      }
+      if (this._settledArcadeRounds.size >= 100) {
+        const oldestKey = this._settledArcadeRounds.keys().next().value;
+        if (oldestKey !== undefined) {
+          this._settledArcadeRounds.delete(oldestKey);
+        }
+      }
+      this._settledArcadeRounds.set(roundId, { ...result });
+    }
+
+    return result;
   }
 
   getHeroGameProgress(heroId = null) {
@@ -8682,18 +8748,18 @@ class Store {
     return this.getHeroGameProgress(heroId).autoAdaptive !== false;
   }
 
-  _clearHeroAdaptiveTiers(heroId, now = Date.now(), domains = _VALID_ADAPTIVE_DOMAINS) {
+  _clearHeroAdaptiveTiers(heroId, now = Date.now(), domains = VALID_ADAPTIVE_DOMAINS) {
     if (!heroId) return null;
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
       this.state.gameProgress = {};
     }
-    const ts = _normalizeTimestamp(now) || Date.now();
+    const ts = normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
     const targetDomains = Array.isArray(domains)
-      ? [...new Set(domains.map((d) => _normalizeAdaptiveDomain(d)).filter((d) => _VALID_ADAPTIVE_DOMAINS.includes(d)))]
-      : _VALID_ADAPTIVE_DOMAINS;
+      ? [...new Set(domains.map((d) => _normalizeAdaptiveDomain(d)).filter((d) => VALID_ADAPTIVE_DOMAINS.includes(d)))]
+      : VALID_ADAPTIVE_DOMAINS;
     if (targetDomains.length === 0) return current;
-    const clearingAll = _VALID_ADAPTIVE_DOMAINS.every((d) => targetDomains.includes(d));
+    const clearingAll = VALID_ADAPTIVE_DOMAINS.every((d) => targetDomains.includes(d));
     if (clearingAll) {
       current.tiers = { math: null, reading: null, general: null };
       current.tierStamps = { math: 0, reading: 0, general: 0 };
@@ -8728,9 +8794,9 @@ class Store {
   _applyHeroTierUpdate(hero, { gameDifficulty, readingLevel } = {}, { forceClearAdaptiveTiers = false, forceSyncPictureBook = false, now = Date.now() } = {}) {
     if (!hero) return false;
     const prevResolved = resolveHeroPersonalization(hero, this.state.parentSettings);
-    const prevDifficulty = _normalizeAdaptiveTier(hero.gameDifficulty) || prevResolved.gameDifficulty || 'medium';
+    const prevDifficulty = normalizeAdaptiveTier(hero.gameDifficulty) || prevResolved.gameDifficulty || 'medium';
     const prevReadingLevel = sanitizeReadingLevel(hero.readingLevel, difficultyToReadingLevel(prevDifficulty));
-    const hasDiffUpdate = gameDifficulty !== undefined && _VALID_ADAPTIVE_TIERS.includes(gameDifficulty);
+    const hasDiffUpdate = gameDifficulty !== undefined && VALID_ADAPTIVE_TIERS.includes(gameDifficulty);
     const hasReadingUpdate = readingLevel !== undefined;
     if (!hasDiffUpdate && !hasReadingUpdate) return false;
 
@@ -8781,20 +8847,20 @@ class Store {
     const resolved = resolveHeroPersonalization(hero, this.state.parentSettings);
     const domainKey = _normalizeAdaptiveDomain(domain);
     const readingBaseline = resolved?.readingLevel
-      ? _normalizeAdaptiveTier(readingLevelToDifficulty(resolved.readingLevel))
+      ? normalizeAdaptiveTier(readingLevelToDifficulty(resolved.readingLevel))
       : null;
     const staticDiff = domainKey === 'reading'
-      ? (readingBaseline || _normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium')
-      : (_normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium');
+      ? (readingBaseline || normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium')
+      : (normalizeAdaptiveTier(resolved?.gameDifficulty) || 'medium');
     if (!this.isHeroAutoAdaptive(hid)) return staticDiff;
     const progress = this.getHeroGameProgress(hid);
-    const adaptiveTier = _normalizeAdaptiveTier(progress.tiers?.[domainKey]);
+    const adaptiveTier = normalizeAdaptiveTier(progress.tiers?.[domainKey]);
     if (!adaptiveTier) return staticDiff;
     return _TIER_RANK[adaptiveTier] >= _TIER_RANK[staticDiff] ? adaptiveTier : staticDiff;
   }
 
   recordDomainTierShift(heroId = null, domain = 'general', tier = null, now = Date.now()) {
-    const validTier = _normalizeAdaptiveTier(tier);
+    const validTier = normalizeAdaptiveTier(tier);
     if (!validTier) return null;
     const hid = heroId || this.state.selectedHero?.id || this.state.heroes?.[0]?.id || 'default';
     if (!this.isHeroAutoAdaptive(hid)) return null;
@@ -8802,7 +8868,7 @@ class Store {
       this.state.gameProgress = {};
     }
     const domainKey = _normalizeAdaptiveDomain(domain);
-    const ts = _normalizeTimestamp(now) || Date.now();
+    const ts = normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[hid]);
     current.tiers[domainKey] = validTier;
     current.tierStamps[domainKey] = ts;
@@ -8831,7 +8897,7 @@ class Store {
     if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
       this.state.gameProgress = {};
     }
-    const ts = _normalizeTimestamp(now) || Date.now();
+    const ts = normalizeTimestamp(now) || Date.now();
     const current = normalizeHeroProgress(this.state.gameProgress[heroId]);
     current.autoAdaptive = Boolean(enabled);
     current.autoAdaptiveUpdatedAt = ts;
@@ -8944,7 +9010,8 @@ class Store {
     const hero = (this.state.selectedHero?.id === hid ? this.state.selectedHero : null) ||
       (this.state.heroes || []).find((h) => h.id === hid) ||
       this.state.selectedHero || {};
-    const diff = _normalizeAdaptiveTier(resolveHeroPersonalization(hero, this.state.parentSettings)?.gameDifficulty) || 'medium';
+    const personalization = resolveHeroPersonalization(hero, this.state.parentSettings);
+    const diff = normalizeAdaptiveTier(personalization?.gameDifficulty) || 'medium';
     const progress = this.getHeroGameProgress(hid);
     const anyHeroHasGame = Object.values(this.state.gameProgress || {}).some(
       (p) => p && p.games && Object.keys(p.games).length > 0
@@ -8952,9 +9019,24 @@ class Store {
     const legacyMastery = (hero && hero.gameMasteryMap && typeof hero.gameMasteryMap === 'object')
       ? hero.gameMasteryMap
       : (hid === this.state.heroes?.[0]?.id ? (this.state.gameMasteryMap || {}) : {});
+    const avoidTopics = typeof this.getUnifiedBlockedTopics === 'function'
+      ? this.getUnifiedBlockedTopics()
+      : [];
+    let activePet = null;
+    if (!hid || hid === this.state.selectedHero?.id) {
+      activePet = typeof this.getActivePet === 'function' ? this.getActivePet() : null;
+    } else if (hero?.activePetId && typeof this.getPetById === 'function') {
+      activePet = this.getPetById(hero.activePetId);
+    }
+    if (!activePet && typeof this.getActivePet === 'function') {
+      activePet = this.getActivePet();
+    }
     return getRecommendedNextQuest(_getAdventureGames(), diff, progress, legacyMastery, {
       now,
       anyHeroHasGame,
+      interests: personalization?.interests || [],
+      avoidTopics,
+      activePet,
       resolveDifficulty: (game) => this.getEffectiveDifficulty(hid, _normalizeAdaptiveDomain(game))
     });
   }
@@ -9095,6 +9177,7 @@ class Store {
       this.state.selectedHero.name = hero.name;
       this.state.selectedHero.title = hero.role;
       this.state.selectedHero.avatar = hero.avatar;
+      this.state.selectedHero.color = hero.color || '#2ecc71';
       this.state.selectedHero.level = hero.level || 1;
       this.state.selectedHero.points = hero.points || 0;
       this.state.selectedHero.coins = hero.coins || 0;
@@ -9131,7 +9214,9 @@ class Store {
       this.state.selectedHero.focusHabits = sanitizeFocusHabits(hero.focusHabits);
       this.state.selectedHero.readingFont = Boolean(hero.readingFont);
       this.state.selectedHero.equippedProfileTheme = hero.equippedProfileTheme || 'theme_dragon_emerald';
-      this.state.selectedHero.unlockedThemes = hero.unlockedThemes || ['theme_dragon_emerald'];
+      this.state.selectedHero.unlockedThemes = Array.isArray(hero.unlockedThemes)
+        ? [...hero.unlockedThemes]
+        : ['theme_dragon_emerald'];
       // This kid's own pet training level/XP, hunger/hygiene/joy/energy, bond
       // levels, and sanctuary state -- never the other kid's, whose data was
       // just flushed out (above) into their own heroes[] record instead.
@@ -9153,7 +9238,7 @@ class Store {
         delete this.state.selectedHero.petStatsMap;
       }
       if (hero.petSanctuary) {
-        this.state.selectedHero.petSanctuary = { ...hero.petSanctuary };
+        this.state.selectedHero.petSanctuary = clonePetSanctuaryState(hero.petSanctuary, { resetTransientUi: true });
       } else {
         delete this.state.selectedHero.petSanctuary;
       }
@@ -9192,10 +9277,11 @@ class Store {
       // Restore incoming hero's per-hero journey records
       this.state.selectedHero.worldMapProgress = this._normalizeHeroWorldMapProgress(hero.worldMapProgress);
       this.state.selectedHero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds, null, hero);
-      this.state.selectedHero.activeExpeditions = cloneJourneyValue(hero.activeExpeditions || []);
-      this.state.selectedHero.expeditionHistory = cloneJourneyValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
-      this.state.selectedHero.unlockedArtifacts = cloneJourneyValue(hero.unlockedArtifacts || []);
-      this.state.selectedHero.gameMasteryMap = cloneJourneyValue(hero.gameMasteryMap || {});
+      this.state.selectedHero.activeExpeditions = cloneValue(hero.activeExpeditions || []);
+      this.state.selectedHero.expeditionHistory = cloneValue((hero.expeditionHistory || []).slice(0, EXPEDITION_HISTORY_CAP));
+      this.state.selectedHero.unlockedArtifacts = cloneValue(hero.unlockedArtifacts || []);
+      this.state.selectedHero.gameMasteryMap = cloneValue(hero.gameMasteryMap || {});
+      this.state.selectedHero.recentlyUnlocked = this._normalizeRecentlyUnlocked(hero.recentlyUnlocked || defaultState.recentlyUnlocked);
 
       this.state.selectedHero.inventory = Array.isArray(hero.inventory) ? [...hero.inventory] : [];
       this.state.selectedHero.consumables = Array.isArray(hero.consumables) ? [...hero.consumables] : { ...(hero.consumables || {}) };
@@ -9204,6 +9290,10 @@ class Store {
         : { ...(hero.equippedGear || {}) };
       this.state.selectedHero.equippedWeapon = hero.equippedWeapon !== undefined ? hero.equippedWeapon : null;
       this.state.selectedHero.equippedPetGear = hero.equippedPetGear !== undefined ? hero.equippedPetGear : null;
+      // Hydrate all schema-tracked screen-time, arcade, pet wardrobe, and hero card fields
+      // from the incoming hero (or safe defaults) using deep clones while preserving
+      // this.state.selectedHero reference identity.
+      Object.assign(this.state.selectedHero, extractPerHeroSyncFields(hero));
       this.state.inventory = [...this.state.selectedHero.inventory];
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
@@ -9269,7 +9359,7 @@ class Store {
       ? sanitizeReadingLevel(readingLevel, mappedReading)
       : mappedReading;
     const resolvedAgeBand = readingLevelToAgeBand(resolvedReading);
-    const newHero = {
+    const newHero = createDefaultHero({
       id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       name: name.trim(),
       role: role.trim() || 'Adventurer',
@@ -9278,51 +9368,22 @@ class Store {
       points: Number(points) || 0,
       coins: Number(coins) || 0,
       tokens: Number(coins) || 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
       hasCompletedOnboarding: hasCompletedOnboarding === true,
       onboardingStage: onboardingStage === 'completed' ? 'completed' : 'first_quest',
       onboardingProfileConfigured: true,
       onboardingTierConfigured: Boolean(onboardingTierConfigured),
       habitatSlots: 1,
-      streak: 1,
-      stars: 0,
-      practicedLetters: [],
-      completionRate: 100,
       gameDifficulty: resolvedDiff,
       readingLevel: resolvedReading,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       interests: sanitizeInterests(interests),
       focusHabits: sanitizeFocusHabits(focusHabits),
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedGear: {},
       equippedWeapon: null,
       equippedPetGear: null,
+      ...createDefaultPerHeroSyncFields(),
       inventory: [],
-      consumables: [],
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      consumables: {}
+    });
     this._ensureHeroJourneyFields(newHero, null);
     if (this.state.deletedHeroIds) {
       this.state.deletedHeroIds = this.state.deletedHeroIds.filter((id) => id !== newHero.id);
@@ -9462,47 +9523,15 @@ class Store {
     this.state.heroes = this.state.heroes.filter((h) => h.id !== heroId);
     if (this.state.heroes.length === 0) {
       // Ensure there's always at least 1 hero
-      const freshHero = {
-        id: 'hero_' + Date.now(),
-        name: 'Little Hero',
-        role: 'Brave Adventurer',
+      const freshHero = createDefaultHero({
+        id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
         avatar: KID_AVATARS[0].url,
-        level: 1,
-        points: 0,
-        coins: 0,
-        tokens: 0,
-        sparks: 0,
-        evolutionSparks: 0,
-        petSparkMap: {},
-        activePetId: null,
-        unlockedPetIds: [],
-        hasChosenStarterPet: false,
         habitatSlots: 1,
-        streak: 1,
-        completionRate: 100,
-        gameDifficulty: 'medium',
-        equippedProfileTheme: 'theme_dragon_emerald',
-        unlockedThemes: ['theme_dragon_emerald'],
-        equippedGear: {},
+        equippedWeapon: null,
+        equippedPetGear: null,
         inventory: [],
-        dentalBadges: ['enamel_guardian'],
-        dentalBattleHistory: [],
-        cleanseAlbum: {},
-        brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-        weeklyChallenges: {},
-        unlockedTrophyIds: ['rookie_hero_crest'],
-        featuredTrophyIds: ['rookie_hero_crest'],
-        colosseumBossesDefeated: [],
-        lastBossId: null,
-        bossRotationQueue: [],
-        lastBrushedMorning: null,
-        lastBrushedEvening: null,
-        brushStreak: 0,
-        dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-        hazardRotationQueue: [],
-        lastHazardId: null,
-        flawlessZonesBest: 0
-      };
+        consumables: {}
+      });
       this.state.heroes.push(freshHero);
       this.switchHero(freshHero.id);
     } else if (this.state.selectedHero.id === heroId) {
@@ -9533,46 +9562,15 @@ class Store {
 
   // Remove test kids and reset to clean state
   removeTestKids() {
-    const cleanHero = {
-      id: 'hero_' + Date.now(),
-      name: 'Little Hero',
-      role: 'Brave Adventurer',
+    const cleanHero = createDefaultHero({
+      id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
       avatar: KID_AVATARS[0].url,
-      level: 1,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      activePetId: null,
-      unlockedPetIds: [],
-      hasChosenStarterPet: false,
-      onboardingStage: 'first_quest',
       habitatSlots: 1,
-      streak: 1,
-      completionRate: 100,
-      gameDifficulty: 'medium',
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      equippedWeapon: null,
+      equippedPetGear: null,
+      inventory: [],
+      consumables: {}
+    });
     this.state.heroes = [cleanHero];
     this.state.pendingApprovals = [];
     this.state.taskLedgerLogs = [];
@@ -9723,7 +9721,7 @@ class Store {
   // hygieneReminders[kidId].{type}Date, which is still read when there's no new entry.
   getHygieneReminderDate(kidId, type) {
     const byKid = this.state.parentSettings?.hygieneReminderDates?.[kidId];
-    if (byKid && Object.prototype.hasOwnProperty.call(byKid, type)) return byKid[type] || null;
+    if (byKid && Object.hasOwn(byKid, type)) return byKid[type] || null;
     return this.state.hygieneReminders?.[kidId]?.[`${type}Date`] || null;
   }
 
@@ -9757,11 +9755,11 @@ class Store {
       targetHeroId &&
       byHero &&
       typeof byHero === 'object' &&
-      Object.prototype.hasOwnProperty.call(byHero, targetHeroId)
+      Object.hasOwn(byHero, targetHeroId)
     ) {
       return byHero[targetHeroId] || null;
     }
-    if (Object.prototype.hasOwnProperty.call(ps, 'bedtimeNarratorPetId')) {
+    if (Object.hasOwn(ps, 'bedtimeNarratorPetId')) {
       return ps.bedtimeNarratorPetId || null;
     }
     const sanctuary = targetHeroId
@@ -10361,23 +10359,11 @@ class Store {
     const safeFocusHabits = sanitizeFocusHabits(focusHabits);
     const safeInterests = sanitizeInterests(interests);
     const resolvedPetId = petId ? String(petId) : (hasCompletedOnboarding ? String(getPetsDatabase()[0]?.id || '1') : null);
-    return {
+    return createDefaultHero({
       id,
       name: (name || 'Little Hero').trim() || 'Little Hero',
-      title: 'Brave Adventurer',
       avatar: avatar || KID_AVATARS[0].url,
       color,
-      level: 1,
-      xp: 0,
-      xpNext: 100,
-      points: 0,
-      coins: 0,
-      tokens: 0,
-      sparks: 0,
-      evolutionSparks: 0,
-      petSparkMap: {},
-      streak: 1,
-      stars: 0,
       activePetId: resolvedPetId,
       unlockedPetIds: resolvedPetId ? [resolvedPetId] : [],
       hasChosenStarterPet: Boolean(resolvedPetId),
@@ -10390,50 +10376,9 @@ class Store {
       readingLevel: safeReadingLevel,
       storyProfile: normalizeStoryProfile({ ageBand: resolvedAgeBand }),
       storyAgeBandOverride: false,
-      pictureBookLibrary: { savedSlugs: [], recentlyOpened: [] },
       focusHabits: safeFocusHabits,
-      interests: safeInterests,
-      equippedProfileTheme: 'theme_dragon_emerald',
-      unlockedThemes: ['theme_dragon_emerald'],
-      equippedGear: {},
-      equippedWeapon: 'laser_toothbrush',
-      equippedPetGear: 'cowl_hero',
-      equippedPetGearMap: {},
-      customGearDyesMap: {},
-      inventory: ['laser_toothbrush', 'cowl_hero'],
-      consumables: {
-        'flame_kibble_bowl': { servingsRemaining: 3, totalPurchased: 3, title: 'Crunchy Flame Kibble', usageType: 'multi_use' }
-      },
-      savedHeroCards: [],
-      screenTimeMinutes: 45,
-      screenTimeUsedToday: 0,
-      dailyMaxScreenTime: 60,
-      bedtimeCurfew: '20:00',
-      screenTimeRate: 2,
-      isScreenTimePaused: false,
-      screenTimeLockMessage: 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙',
-      arcadeHighScores: {},
-      arcadeSessionHistory: [],
-      arcadeCoinsEarnedToday: 0,
-      arcadeCoinsLastDate: '',
-      dentalBadges: ['enamel_guardian'],
-      dentalBattleHistory: [],
-      cleanseAlbum: {},
-      brushStreakData: { count: 0, lastDate: null, morningDate: null, eveningDate: null },
-      weeklyChallenges: {},
-      unlockedTrophyIds: ['rookie_hero_crest'],
-      featuredTrophyIds: ['rookie_hero_crest'],
-      colosseumBossesDefeated: [],
-      lastBossId: null,
-      bossRotationQueue: [],
-      lastBrushedMorning: null,
-      lastBrushedEvening: null,
-      brushStreak: 0,
-      dentalHabits: { morningBrushDate: null, bedtimeBrushDate: null },
-      hazardRotationQueue: [],
-      lastHazardId: null,
-      flawlessZonesBest: 0
-    };
+      interests: safeInterests
+    });
   }
 
   /**
@@ -10873,7 +10818,7 @@ class Store {
         EXPEDITION_HISTORY_CAP,
         readHeroStampedField,
         stampedFieldSnapshot,
-        cloneJourneyValue,
+        cloneJourneyValue: cloneValue,
         sanitizePendingGiftCrates,
         hasHeroEarnedProgress,
         mergeResolvedApprovals
@@ -11083,7 +11028,7 @@ class Store {
     const bossDefeatCount = stats.bossDefeatCount;
     const learningStars = stats.learningStars;
 
-    _getFurnitureItems().forEach(item => {
+    getFurnitureItems().forEach(item => {
       if (unlocked.has(item.id)) return;
       if (!item.milestoneRequirement) return;
 
@@ -11180,7 +11125,7 @@ class Store {
     const selectedMatch = (this.state.selectedHero?.id === targetHeroId) ? this.state.selectedHero : null;
     const hero = heroInArray || selectedMatch || this.state.selectedHero || {};
 
-    const validIds = _getHygieneBosses().map((b) => b.id).filter(Boolean);
+    const validIds = getHygieneBosses().map((b) => b.id).filter(Boolean);
     const validSet = new Set(validIds);
     let queue = Array.isArray(hero.bossRotationQueue)
       ? Array.from(new Set(hero.bossRotationQueue.filter((id) => validSet.has(id))))
@@ -11293,7 +11238,7 @@ class Store {
 
   initColosseumBattle(bossId = 'sugar_bandit', durationSec = 120, skipNotify = false) {
     const col = this.getBossColosseumState();
-    const boss = getHygieneBoss(bossId) || _getHygieneBosses()[0];
+    const boss = getHygieneBoss(bossId) || getHygieneBosses()[0];
     col.activeBossId = boss.id;
     col.maxHp = boss.maxHp || 100;
     col.currentHp = col.maxHp;
@@ -11514,6 +11459,10 @@ class Store {
   // 3D PET SANCTUARY & LIVING COMPANION PLAYPARK METHODS
   // =========================================================================
 
+  _clonePetSanctuaryState(source, options) {
+    return clonePetSanctuaryState(source, options);
+  }
+
   getPetSanctuaryState() {
     // petSanctuary (pet bond levels, hunger/hygiene/joy/energy needs, eggs,
     // bath/picnic state) used to live ONLY in the single shared, household-
@@ -11522,35 +11471,19 @@ class Store {
     // needs bars. It's now tracked per-hero; this getter is the only place
     // that should ever touch petSanctuary, so every call site above reads
     // and writes through the currently selected hero's own copy.
-    const defaults = () => ({
-      activeDrawer: null,
-      petBondMap: {
-        '1': { level: 3, xp: 180, pearlyGleamUntil: 0 },
-        '2': { level: 4, xp: 240, pearlyGleamUntil: 0 },
-        'rex': { level: 4, xp: 240, pearlyGleamUntil: 0 },
-        'sparky': { level: 3, xp: 180, pearlyGleamUntil: 0 }
-      },
-      petNeedsMap: {
-        '1': { hunger: 85, hygiene: 80, joy: 90, energy: 90 },
-        '2': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
-        'rex': { hunger: 90, hygiene: 85, joy: 95, energy: 90 },
-        'sparky': { hunger: 85, hygiene: 80, joy: 90, energy: 90 }
-      },
-      unhatchedEggs: [],
-      hatchingEggModal: null,
-      activeBathLather: 0,
-      activePicnicSnack: null
-    });
     const hero = this.state.selectedHero;
     if (!hero) {
-      if (!this.state.petSanctuary) this.state.petSanctuary = defaults();
+      if (!this.state.petSanctuary) this.state.petSanctuary = createDefaultPetSanctuaryState();
       return this.state.petSanctuary;
     }
     if (!hero.petSanctuary) {
       // Legacy data saved before per-hero tracking existed: migrate the
-      // shared copy in once, then never again -- each hero's own copy
-      // evolves independently from here on.
-      hero.petSanctuary = this.state.petSanctuary ? { ...defaults(), ...this.state.petSanctuary } : defaults();
+      // shared copy in once via a deep clone (treating global
+      // this.state.petSanctuary strictly as a read-only template), then
+      // never again -- each hero's own copy evolves independently.
+      hero.petSanctuary = this.state.petSanctuary
+        ? clonePetSanctuaryState(this.state.petSanctuary, { includeDefaults: true, resetTransientUi: true })
+        : createDefaultPetSanctuaryState();
     }
     return hero.petSanctuary;
   }
@@ -11979,12 +11912,21 @@ class Store {
     const stats = this.ensurePetStats(id);
     stats.joy = 100;
     stats.energy = Math.max(20, (stats.energy || 80) - 10);
-    const hero = this.state.selectedHero;
-    if (hero) {
-      if (!hero.petNeedsMap) hero.petNeedsMap = {};
-      if (!hero.petNeedsMap[id]) hero.petNeedsMap[id] = {};
-      hero.petNeedsMap[id].joy = 100;
-      hero.petNeedsMap[id].energy = stats.energy;
+    const sanct = this.getPetSanctuaryState();
+    if (sanct) {
+      if (!sanct.petNeedsMap) sanct.petNeedsMap = {};
+      if (!sanct.petNeedsMap[id]) {
+        sanct.petNeedsMap[id] = {
+          hunger: stats.hunger ?? 75,
+          hygiene: stats.hygiene ?? 80,
+          joy: 100,
+          energy: stats.energy
+        };
+      } else {
+        sanct.petNeedsMap[id].joy = 100;
+        sanct.petNeedsMap[id].energy = stats.energy;
+      }
+      this.touchPetNeeds(sanct, id);
     }
     this.saveState(false, false, ['pets', 'pet_sanctuary']);
     this.notify(['pets', 'pet_sanctuary']);
@@ -13121,7 +13063,10 @@ class Store {
 
   /** The parent-controlled fields a child's story request carries. */
   getStoryRequestFields(heroId = null) {
-    return requestFromControls(this.getStoryProfile(heroId), this.getStoryControls());
+    return requestFromControls(this.getStoryProfile(heroId), {
+      ...this.getStoryControls(),
+      avoidTopics: this.getUnifiedBlockedTopics()
+    });
   }
 
   /** This child's story memory (plot ledger + friends met), always a valid bounded object. */
@@ -13431,7 +13376,7 @@ class Store {
       hero.heroHQ = this._normalizeHeroHQRecord(hero.heroHQ, null, hero.featuredTrophyIds, null, hero);
     }
     const defaultHQ = createDefaultHeroHQ(hero);
-    const base = hero?.heroHQ ? cloneJourneyValue(hero.heroHQ) : createDefaultHeroHQRecord(hero);
+    const base = hero?.heroHQ ? cloneValue(hero.heroHQ) : createDefaultHeroHQRecord(hero);
     if (isLegacyLedger()) {
       return {
         ...defaultHQ,

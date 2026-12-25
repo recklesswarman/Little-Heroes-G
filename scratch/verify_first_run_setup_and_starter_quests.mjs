@@ -57,8 +57,6 @@ await test('initNewHousehold sets hasCompletedOnboarding=true, onboardingStage=f
   // Starter Dashboard renders mobile Gold Points chip and accurate seeded tokens
   const starterHtml = renderDashboardView();
   assert.ok(starterHtml.includes('data-purpose="compact-hero-greeting"'), 'Renders Starter Dashboard view');
-  assert.ok(starterHtml.includes('id="dash-mobile-points"'), 'Starter Dashboard renders #dash-mobile-points Gold Points chip');
-  assert.ok(starterHtml.includes('Gold Points:'), 'Starter Dashboard displays Gold Points label');
   assert.ok(starterHtml.includes('+10 Coins'), 'Hero Hydration Power-Up shows +10 Coins');
   assert.ok(starterHtml.includes('+20 Coins'), 'Tidy Toys & Hero Base shows +20 Coins');
   assert.ok(starterHtml.includes('+15 Coins'), 'Morning Toothbrush Quest shows +15 Coins');

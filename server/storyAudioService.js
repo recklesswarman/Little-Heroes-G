@@ -56,6 +56,34 @@ export function cleanStoryText(text) {
   return typeof text === 'string' ? text.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '';
 }
 
+/** Validate a POST /api/local/story-audio/batch payload consistently across local and relay handlers. */
+export function validateStoryAudioBatchPayload(body) {
+  const texts = body?.texts;
+  if (!Array.isArray(texts) || texts.length === 0) {
+    return { ok: false, status: 400, body: { status: 'bad', error: 'texts array is required' } };
+  }
+  if (texts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
+    return { ok: false, status: 413, body: { status: 'bad', error: `Batch exceeds maximum of ${STORY_AUDIO_BATCH_MAX_ITEMS} items` } };
+  }
+  for (const raw of texts) {
+    if (typeof raw !== 'string') {
+      return { ok: false, status: 400, body: { status: 'bad', error: 'Each text must be a string' } };
+    }
+    if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
+      return { ok: false, status: 413, body: { status: 'bad', error: `Each batch item must be ${STORY_AUDIO_BATCH_MAX_ITEM_CHARS} characters or fewer` } };
+    }
+    if (!cleanStoryText(raw)) {
+      return { ok: false, status: 400, body: { status: 'bad', error: 'Each text must be non-empty' } };
+    }
+  }
+  const rawVoice = body?.voice;
+  if (rawVoice !== undefined && rawVoice !== '' && (typeof rawVoice !== 'string' || !VOICE_RE.test(rawVoice))) {
+    return { ok: false, status: 400, body: { status: 'bad', error: 'Invalid voice' } };
+  }
+  const voice = typeof rawVoice === 'string' && rawVoice ? rawVoice : undefined;
+  return { ok: true, texts, voice };
+}
+
 export function storyAudioId(text, voice = 'af_heart') {
   return createHash('sha256').update(`kokoro1|${voice}|${cleanStoryText(text)}`).digest('hex').slice(0, 24);
 }
@@ -419,30 +447,11 @@ export function createStoryAudioService({
       logStoryAudioRejection(req, '/api/local/story-audio/batch', 'POST');
       return res.status(403).json({ status: 'off', items: [] });
     }
-    const texts = req.body?.texts;
-    if (!Array.isArray(texts) || texts.length === 0) {
-      return res.status(400).json({ status: 'bad', error: 'texts array is required' });
+    const validation = validateStoryAudioBatchPayload(req.body);
+    if (!validation.ok) {
+      return res.status(validation.status).json(validation.body);
     }
-    if (texts.length > STORY_AUDIO_BATCH_MAX_ITEMS) {
-      return res.status(413).json({ status: 'bad', error: `Batch exceeds maximum of ${STORY_AUDIO_BATCH_MAX_ITEMS} items` });
-    }
-    for (const raw of texts) {
-      if (typeof raw !== 'string') {
-        return res.status(400).json({ status: 'bad', error: 'Each text must be a string' });
-      }
-      if (raw.length > STORY_AUDIO_BATCH_MAX_ITEM_CHARS) {
-        return res.status(413).json({ status: 'bad', error: `Each batch item must be ${STORY_AUDIO_BATCH_MAX_ITEM_CHARS} characters or fewer` });
-      }
-      if (!cleanStoryText(raw)) {
-        return res.status(400).json({ status: 'bad', error: 'Each text must be non-empty' });
-      }
-    }
-    const rawVoice = req.body?.voice;
-    if (rawVoice !== undefined && rawVoice !== '' && (typeof rawVoice !== 'string' || !VOICE_RE.test(rawVoice))) {
-      return res.status(400).json({ status: 'bad', error: 'Invalid voice' });
-    }
-    const voice = typeof rawVoice === 'string' && rawVoice ? rawVoice : undefined;
-    const out = await requestBatch(texts, voice);
+    const out = await requestBatch(validation.texts, validation.voice);
     if (out.status === 'bad') return res.status(400).json(out);
     return res.status(out.status === 'rendering' ? 202 : 200).json(out);
   }

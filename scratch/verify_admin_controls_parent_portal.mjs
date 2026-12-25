@@ -37,7 +37,6 @@ test('TopHeader preserves all kid-safe controls and the Parent Portal shield but
     'header-bedtime-btn',
     'header-points',
     'header-coins',
-    'header-sound-btn',
     'header-lock-btn'
   ]) {
     assert.ok(html.includes(`id="${id}"`), `TopHeader must retain #${id}`);
