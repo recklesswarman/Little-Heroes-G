@@ -84,6 +84,15 @@ Dependency injection (Hilt), images (Coil), Lottie and chart library versions ge
 
 The family needs only Android 16 and 17. The minimum stays at Android 12 so a later Play launch reaches more devices; it is also the first version with Android's on-device speech recognizer. Every release is tested on Android 16 and 17. Targeting 17 means tablet screens must work in any orientation and window size, so layouts adapt instead of locking rotation.
 
+**Rules that come with targeting Android 17** (from Google's `android/skills` guides)
+
+| Rule | What we do |
+|---|---|
+| Reaching devices on the home network needs a permission prompt | Avoid it. The app calls only the App Hosting server, which already relays to the Pi, and never the Pi's local address. |
+| Background audio needs a foreground service that the user started | Bedtime stories play through a media service started from the Play button. |
+| Tablets ignore orientation locks, with no opt-out | Every screen, games included, adapts to its window. Screenshot tests cover several sizes. |
+| Widget pictures have a memory limit, and going over it throws an error | Widgets use icons and small, pre-sized hero pictures, with a text-only fallback. |
+
 **Modules**
 
 ```
@@ -209,11 +218,12 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 | Layer | What it covers |
 |---|---|
 | Unit and golden tests | Shared rules match the web exactly |
-| Emulator tests | Ledger, security rules, offline replay, two devices at once |
-| Screenshot tests | Phone and tablet, large text |
-| UI tests | Sign-in, finish chore, approve, reject, redeem |
+| Firebase emulator tests | Ledger, security rules, offline replay, two devices at once |
+| Screenshot tests | Compose preview screenshots: phone and tablet sizes, both orientations, large text |
+| UI tests | Sign-in, finish chore, approve, reject, redeem. Run on Robolectric, which needs no Android emulator |
 | Real devices | Camera, microphone, voice, pinning, push, frame rate |
 
+- **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.
 - **Accessibility:** 48 dp touch targets, TalkBack labels, reduced motion, captions for spoken prompts.
 - **CI:** a path-filtered `android` job in `ci.yml`, included in the required `test` check, with `scratch/verify_ci_path_filters.mjs`, `AGENTS.md` and `CLAUDE.md` updated to match. Changes to shared data or the ledger also run Android's tests.
 - **Release:** a workflow on `main` signs and uploads to the internal track. The upload key is stored as a protected GitHub environment secret.
