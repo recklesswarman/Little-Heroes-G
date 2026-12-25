@@ -1,3 +1,4 @@
+import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { store, KID_AVATARS } from '../state/store.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
@@ -4912,7 +4913,8 @@ export function attachParentPortalListeners() {
     const submitPin = async () => {
       const val = String(settingPinInput.value || '').trim();
       // Same result shape on the legacy system and the ledger: { success, error }.
-      const res = await store.setParentPin(val);
+      const problem = parentPinProblem(val);
+      const res = problem ? { success: false, error: problem } : await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';

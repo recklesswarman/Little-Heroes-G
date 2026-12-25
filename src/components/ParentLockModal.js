@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { Sound } from '../audio/sfx.js';
 import {
   isPlatformPasskeyAvailable,
@@ -708,9 +709,10 @@ export function attachParentLockListeners() {
       if (isVerifying) return;
       const newPin = String(setupPinInput.value || '').trim();
       const confirmPin = String(setupConfirmInput.value || '').trim();
-      if (!/^\d{4,8}$/.test(newPin)) {
+      const problem = parentPinProblem(newPin);
+      if (problem) {
         Sound.hit();
-        pinErrorMsg = 'PIN must be 4 to 8 digits (numbers only).';
+        pinErrorMsg = problem;
         store.notify();
         return;
       }

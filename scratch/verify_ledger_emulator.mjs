@@ -156,7 +156,7 @@ async function run() {
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {
       action: 'setParentPin',
       code: CODE,
-      args: { newPin: '4321' }
+      args: { newPin: '4821' }
     }, { nowMs: BASE_NOW });
 
     // Kid fails PIN 5 times -> locked for 15 minutes
@@ -168,14 +168,14 @@ async function run() {
     }
     // 6th attempt even with right PIN is locked for kid
     await expectHttpsError(
-      dispatchLedgerAction(adminDb, KID_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } }, { nowMs: BASE_NOW + 10_000 }),
+      dispatchLedgerAction(adminDb, KID_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, { nowMs: BASE_NOW + 10_000 }),
       'kid blocked during PIN lockout'
     );
     // Google-signed-in parent bypasses PIN lockout!
     const unlocked = await dispatchLedgerAction(adminDb, PARENT_AUTH, {
       action: 'verifyParentPin',
       code: CODE,
-      args: { pin: '4321' }
+      args: { pin: '4821' }
     }, { nowMs: BASE_NOW + 10_000 });
     assert.equal(unlocked.unlocked, true);
 
@@ -189,7 +189,7 @@ async function run() {
       'expired parent session must be rejected'
     );
     // Re-unlock and open hero_b
-    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } }, { nowMs: BASE_NOW });
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {
       action: 'openWallet',
       code: CODE,
@@ -309,7 +309,7 @@ async function run() {
     console.log('  ✅ owner-only passkey list/remove, and removal deletes the credential');
 
     // 5. Seed reward_rules & catalog via parent session
-    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } }, { nowMs: BASE_NOW });
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, { nowMs: BASE_NOW });
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {
       action: 'upsertRewardRules',
       code: CODE,
