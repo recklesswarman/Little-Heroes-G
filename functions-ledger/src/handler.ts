@@ -756,9 +756,10 @@ async function dispatchLedgerActionInner(
       kind,
       // A price change sends no title, and must not replace the saved one.
       ...(args.title ? { title: String(args.title).trim().slice(0, 120) } : {}),
-      costCoins: assertBoundedInt(args.costCoins ?? 0, "costCoins"),
-      costSparks: assertBoundedInt(args.costSparks ?? 0, "costSparks"),
-      costPoints: assertBoundedInt(args.costPoints ?? 0, "costPoints"),
+      // Nor must a new coin price clear the Sparks price. Everything that reads a missing price takes 0.
+      ...Object.fromEntries(["costCoins", "costSparks", "costPoints"]
+        .filter((field) => args[field] !== undefined && args[field] !== null)
+        .map((field) => [field, assertBoundedInt(args[field], field)])),
       ...(args.servingsPerPurchase !== undefined
         ? { servingsPerPurchase: assertBoundedInt(args.servingsPerPurchase, "servingsPerPurchase") }
         : {}),
