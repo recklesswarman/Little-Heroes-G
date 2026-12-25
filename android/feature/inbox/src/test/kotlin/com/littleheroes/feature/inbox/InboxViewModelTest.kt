@@ -1,6 +1,7 @@
 package com.littleheroes.feature.inbox
 
 import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Reason
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -115,13 +116,17 @@ class InboxViewModelTest {
     }
 
     @Test
-    fun someoneElseAnsweringFirstIsNotAProblem() = runTest {
+    fun anAnswerThatCameTooLateIsReportedAndStaysGone() = runTest {
         family.failing["req_1"] = Reason.NoLongerThere
         val model = open()
         model.decide("req_1")
         advanceTimeBy(UNDO + 1)
         assertNull(model.state.value.problem)
+        assertEquals(listOf("req_1"), model.state.value.tooLate.map { it.id })
         assertEquals(listOf("req_2", "req_3"), model.shown())
+        model.dismissProblem()
+        runCurrent()
+        assertEquals(emptyList<ApprovalRequest>(), model.state.value.tooLate)
     }
 
     @Test

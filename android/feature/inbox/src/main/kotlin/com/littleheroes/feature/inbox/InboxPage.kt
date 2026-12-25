@@ -221,11 +221,25 @@ private fun Notices(state: InboxState, viewModel: InboxViewModel, modifier: Modi
             isError = true,
         ) { NoticeAction(stringResource(R.string.inbox_ok), viewModel::dismissProblem, MaterialTheme.colorScheme.onErrorContainer) }
     }
+    if (state.tooLate.isNotEmpty()) {
+        val count = state.tooLate.size
+        Notice(
+            text = if (count == 1) {
+                stringResource(R.string.inbox_too_late, state.tooLate.first().title)
+            } else {
+                pluralStringResource(R.plurals.inbox_too_late_many, count, count)
+            },
+            modifier = modifier,
+            isError = true,
+        ) { NoticeAction(stringResource(R.string.inbox_ok), viewModel::dismissProblem, MaterialTheme.colorScheme.onErrorContainer) }
+    }
     state.waiting?.let { decision ->
         val count = decision.requests.size
         Notice(
             text = when {
-                !decision.approve -> stringResource(R.string.inbox_rejected)
+                !decision.approve -> stringResource(
+                    if (decision.requests.first().kind == RequestKind.Chore) R.string.inbox_rejected else R.string.inbox_rejected_reward,
+                )
                 count == 1 -> stringResource(R.string.inbox_approved_for, kidName(state.kids.named(decision.requests.first().heroId)))
                 else -> stringResource(R.string.inbox_approved_all, count)
             },

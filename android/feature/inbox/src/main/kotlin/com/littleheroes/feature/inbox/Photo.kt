@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -32,6 +33,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.littleheroes.core.design.SideButton
 
 /** The kid's photo, cropped to fit the page. A tap shows all of it. */
@@ -88,7 +91,8 @@ private fun LoadedPhoto(url: String, label: String, scale: ContentScale, onOpen:
         }
         key(attempt) {
             AsyncImage(
-                model = url,
+                // Never saved on the phone, so it can't outlive signing out.
+                model = ImageRequest.Builder(LocalContext.current).data(url).diskCachePolicy(CachePolicy.DISABLED).build(),
                 contentDescription = label,
                 modifier = Modifier.fillMaxSize().then(open),
                 onState = {

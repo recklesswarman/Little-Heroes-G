@@ -28,7 +28,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
-        idleLock.lockIfIdle()
+        idleLock.cameBack()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (!isChangingConfigurations) idleLock.left()
     }
 
     override fun onUserInteraction() {

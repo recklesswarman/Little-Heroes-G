@@ -546,4 +546,22 @@ class HouseholdRepositoriesTest {
         setup.documents.put("$HOME/wallets/hero_9", "archived" to true)
         assertEquals(setOf("hero_1"), setup.services.family.wallets.first().keys)
     }
+
+    @Test
+    fun `a removed kid is gone everywhere, though the server keeps the profile`() = runTest {
+        val setup = Setup(this).unlocked()
+        setup.putKids("hero_1", "hero_2", "hero_3")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to emptyMap<String, Any>())
+        setup.documents.put("$HOME/wallets/hero_3", "archived" to true)
+        listOf("hero_1", "hero_3").forEach {
+            setup.documents.put("$HOME/approval_requests/r_$it", "kind" to "reward", "status" to "pending", "heroId" to it, "title" to "Movie")
+        }
+        assertEquals(listOf("hero_1", "hero_2"), setup.services.family.kids.first().map { it.id })
+        assertEquals(listOf("hero_1"), setup.services.inbox.requests.first().map { it.heroId })
+
+        // Both remaining kids means every kid, also one who joins later.
+        setup.documents.put(HOME, "realLifeRewards" to listOf(mapOf("id" to "r1", "title" to "Movie", "costPoints" to 5L)))
+        setup.services.rewards.setRewardHeroes("r1", setOf("hero_1", "hero_2"))
+        assertEquals(emptySet<String>(), setup.services.rewards.rewards.first().single().heroIds)
+    }
 }

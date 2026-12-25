@@ -7,6 +7,7 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -441,6 +442,9 @@ class RewardsViewModelTest {
     fun onlyGearHasABonus() = runTest(main) {
         assertNull(openItem("Theme:t1", Part.Shop).state.value.row?.bonus)
         assertNull(openItem("Reward:r1").state.value.row?.bonus)
+        // The web has gear with a kind of bonus this app can't change, so it isn't offered.
+        (services.rewards.shopItems as MutableStateFlow).value = listOf(ShopItem("g2", ShopItemKind.Gear, "Frost brush", 15, "Shields"))
+        assertNull(openItem("Gear:g2", Part.Shop).state.value.row?.bonus)
     }
 
     private fun RewardsViewModel.ready(part: Part) = state.value.of(part) as PartState.Ready

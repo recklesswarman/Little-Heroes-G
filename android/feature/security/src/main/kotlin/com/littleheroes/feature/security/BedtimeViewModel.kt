@@ -55,7 +55,7 @@ internal class BedtimeViewModel(private val services: HeroServices) : ViewModel(
         viewModelScope.launch {
             try {
                 services.security.setBedtime(new)
-                _state.update { it.copy(saved = Load.Ready(new), saving = null) }
+                _state.update { it.copy(saved = Load.Ready(new), saving = null, note = Note(R.string.security_bedtime_saved)) }
             } catch (e: HeroException) {
                 val note = Note(R.string.security_bedtime_not_saved, because = e.toNote(), isError = true)
                 _state.update { it.copy(saving = null, note = note) }

@@ -28,17 +28,17 @@ class FirebaseSetupTest {
     }
 
     @Test
-    fun `the device remembers its ID, household and lock`() {
+    fun `the device remembers its ID, household and wrong PINs`() {
         val first = SavedDevice(context)
         assertTrue(Regex("^dev_[0-9a-f]{32}_[0-9a-z]+$").matches(first.deviceId))
         assertNull(first.membership)
         first.membership = Membership("uid", "TESTFAM", true)
-        first.locked = true
+        first.wrongPins = WrongPins(6, START)
 
         val second = SavedDevice(context)
         assertEquals(first.deviceId, second.deviceId)
         assertEquals(Membership("uid", "TESTFAM", true), second.membership)
-        assertTrue(second.locked)
+        assertEquals(WrongPins(6, START), second.wrongPins)
         // As after a reinstall.
         assertTrue(context.noBackupFilesDir.deleteRecursively())
         assertNotEquals(first.deviceId, SavedDevice(context).deviceId)

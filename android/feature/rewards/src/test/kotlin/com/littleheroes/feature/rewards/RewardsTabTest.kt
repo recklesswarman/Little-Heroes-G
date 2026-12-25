@@ -32,6 +32,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
+import androidx.lifecycle.Lifecycle
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.FamilyReward
 import com.littleheroes.core.data.GearBonus
@@ -101,6 +102,18 @@ class RewardsTabTest {
         press("Lower the price of Star cape, now 40 coins")
         letPass(1_000)
         assertEquals("setShopItemCost g1 35", services.calls.last())
+    }
+
+    @Test
+    fun aTypedPriceIsSavedWhenTheAppIsLeftAndSaysSo() {
+        show()
+        compose.onNodeWithText("Movie night").performClick()
+        compose.onNodeWithText("50").performTextReplacement("80")
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        letPass(100)
+        assertEquals(listOf("setRewardCost r1 80"), services.calls)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.onNodeWithText("Saved").assertIsDisplayed()
     }
 
     @Test

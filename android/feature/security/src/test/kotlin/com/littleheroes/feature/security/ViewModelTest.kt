@@ -200,13 +200,6 @@ class ViewModelTest {
     // PIN
 
     @Test
-    fun obviousAndWrongLengthPinsAreRefused() {
-        for (pin in listOf("", "123", "123456789", "12a4")) assertEquals(R.string.security_pin_length, pinProblem(pin))
-        for (pin in listOf("0000", "1234", "87654321", "2345")) assertEquals(R.string.security_pin_easy, pinProblem(pin))
-        for (pin in listOf("1357", "7391", "1233", "90210")) assertNull(pinProblem(pin))
-    }
-
-    @Test
     fun twoDifferentPinsAreNotSent() = runTest {
         val model = PinViewModel(family)
         model.first.setTextAndPlaceCursorAtEnd("7391")

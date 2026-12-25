@@ -43,7 +43,30 @@
         <item quantity="other">%d digits entered</item>
     </plurals>
     <string name="unlock_wrong">Wrong PIN. Try again.</string>
-    <string name="unlock_too_many">Too many wrong tries. Wait 15 minutes, then try again.</string>
+    <string name="unlock_too_many">Too many wrong tries. Wait a few minutes, then try again.</string>
+    <plurals name="unlock_wait">
+        <item quantity="one">Too many wrong tries. Wait %d minute, then try again.</item>
+        <item quantity="other">Too many wrong tries. Wait %d minutes, then try again.</item>
+    </plurals>
+    <string name="unlock_easy">Too easy to guess. Don\'t use one digit repeated, or digits in a row.</string>
+    <!-- What entering the PIN will do. %s is a request, reward or device. -->
+    <string name="unlock_for_approve">This approves “%s”.</string>
+    <string name="unlock_for_reject">This rejects “%s”.</string>
+    <string name="unlock_for_message">This sends your message to the kids.</string>
+    <string name="unlock_for_new_reward">This adds the reward “%s”.</string>
+    <string name="unlock_for_change">This changes “%s”.</string>
+    <string name="unlock_for_removal">This removes “%s”.</string>
+    <string name="unlock_for_bedtime">This changes bedtime.</string>
+    <string name="unlock_for_pin">This changes the parent PIN.</string>
+    <string name="unlock_for_pair">This makes a pairing code for a new device.</string>
+    <string name="unlock_for_device">This signs out “%s”.</string>
+    <string name="unlock_for_passkey">This adds fingerprint unlock.</string>
+    <string name="unlock_for_passkey_removal">This removes a passkey.</string>
+    <string name="unlock_for_other">A change is waiting for your PIN.</string>
+    <plurals name="unlock_more">
+        <item quantity="one">%d more change is waiting too.</item>
+        <item quantity="other">%d more changes are waiting too.</item>
+    </plurals>
     <string name="unlock_offline">No connection. Your PIN is checked online. Connect to the internet, then try again.</string>
     <string name="unlock_not_allowed">This device can\'t unlock parent settings. Sign out, then sign in again.</string>
     <string name="unlock_no_passkey">No fingerprint is set up here yet. Use your PIN, then add one under Security.</string>

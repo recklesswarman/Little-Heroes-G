@@ -1,6 +1,7 @@
 package com.littleheroes.feature.inbox
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -32,10 +33,15 @@ internal fun InboxTab(services: HeroServices, clock: Clock, modifier: Modifier =
     val goBack = { page = Page.List }
 
     // Undo is only on the list. Once it can't be reached, the decision goes out.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { inbox.leave() }
+    // Turning the phone brings the list right back, with Undo.
+    val activity = LocalActivity.current
+    fun leave() {
+        if (activity?.isChangingConfigurations != true) inbox.leave()
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { leave() }
     DisposableEffect(page) {
         val shown = page
-        onDispose { if (shown == Page.List) inbox.leave() }
+        onDispose { if (shown == Page.List) leave() }
     }
 
     BackHandler(enabled = page != Page.List, onBack = goBack)

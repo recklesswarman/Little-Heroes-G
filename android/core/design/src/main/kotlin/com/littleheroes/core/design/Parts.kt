@@ -24,6 +24,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -33,9 +38,11 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 
 /** The one green action on a screen. While [busy] it can't be pressed again. */
 @Composable
@@ -91,7 +98,8 @@ fun PageHeader(
     onBack: (() -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+    // TalkBack says the title when the page opens.
+    Column(modifier.semantics { paneTitle = title }.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (onBack != null) {
             TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Text(stringResource(R.string.design_back))
@@ -122,15 +130,29 @@ fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> 
 fun Notice(text: String, modifier: Modifier = Modifier, isError: Boolean = false, action: (@Composable () -> Unit)? = null) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = if (isError) colors.errorContainer else colors.inverseSurface,
         contentColor = if (isError) colors.onErrorContainer else colors.inverseOnSurface,
     ) {
         Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(text, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+            Text(text, Modifier.weight(1f).readAloud(text), style = MaterialTheme.typography.bodyLarge)
             action?.invoke()
         }
+    }
+}
+
+/** TalkBack reads [text] when it appears. It only notices changes, so the words arrive a moment after the place for them. */
+@Composable
+fun Modifier.readAloud(text: String): Modifier {
+    var spoken by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(text) {
+        delay(300)
+        spoken = text
+    }
+    return semantics {
+        liveRegion = LiveRegionMode.Polite
+        spoken?.let { contentDescription = it }
     }
 }
 
@@ -142,7 +164,7 @@ fun EmptyState(title: String, detail: String, modifier: Modifier = Modifier) {
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Text(detail, style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
     }
 }

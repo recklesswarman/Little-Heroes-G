@@ -35,6 +35,7 @@ internal data class PriceRow(
     val bonus: GearBonus? = null,
     /** Why the last changes were not saved. */
     val problems: Map<Field, Problem> = emptyMap(),
+    val saved: Set<Field> = emptySet(),
 )
 
 internal sealed interface PartState {
@@ -72,6 +73,7 @@ internal fun priceRows(services: HeroServices, saver: ChangeSaver, part: Part): 
                 kidNames = kidNames(heroIds, allKids),
                 bonus = work.bonus(item),
                 problems = work.problems.filterKeys { it.item == item.key }.mapKeys { it.key.field },
+                saved = work.saved.filter { it.item == item.key }.mapTo(mutableSetOf()) { it.field },
             )
         }
     }

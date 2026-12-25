@@ -94,6 +94,12 @@ internal class ItemViewModel(
         return (typed.price == null || price != null) && (typed.bonus == null || percent != null)
     }
 
+    /** The app is going to the background and may not come back. */
+    fun saveNow() {
+        saveTyped()
+        saver.flush()
+    }
+
     fun chooseBonus(kind: GearBonusKind) = changeBonus { it.copy(kind = kind) }
 
     fun chooseAllKids() = changeKids { emptySet() }
@@ -116,6 +122,7 @@ internal class ItemViewModel(
     /** The page closed. Waiting changes are saved, and the next visit starts fresh. */
     fun reset() {
         saver.flush()
+        saver.closed(key)
         local.value = Local()
     }
 
@@ -129,7 +136,7 @@ internal class ItemViewModel(
         local.update { it.copy(removal = Removal.Working, problem = null) }
         viewModelScope.launch {
             try {
-                rewards.removeReward(reward.id)
+                saver.remove(key) { rewards.removeReward(reward.id) }
             } catch (e: HeroException) {
                 if (e.reason != Reason.NoLongerThere) {
                     local.update { it.copy(removal = Removal.Asking, problem = e.toProblem()) }

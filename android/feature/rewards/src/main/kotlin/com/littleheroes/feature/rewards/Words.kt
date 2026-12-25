@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.design.readAloud
 
 @Composable
 internal fun Problem.text(): String {
@@ -59,16 +60,24 @@ internal fun PriceRow.who(): String = when (item) {
 
 /** Says why the last change to [field] was undone. Shows nothing when it wasn't. */
 @Composable
-internal fun NotSaved(row: PriceRow, field: Field) {
-    val problem = row.problems[field] ?: return
+internal fun SaveStatus(row: PriceRow, field: Field) {
+    val problem = row.problems[field]
+    if (problem == null) {
+        if (field in row.saved) {
+            val saved = stringResource(R.string.rewards_saved)
+            Text(saved, Modifier.padding(bottom = 8.dp).readAloud(saved), style = MaterialTheme.typography.bodyMedium)
+        }
+        return
+    }
     val words = when (field) {
         Field.Price -> R.string.rewards_price_not_saved
         Field.Kids -> R.string.rewards_kids_not_saved
         Field.Bonus -> R.string.rewards_bonus_not_saved
     }
+    val text = stringResource(words, problem.text())
     Text(
-        stringResource(words, problem.text()),
-        Modifier.padding(bottom = 8.dp).semantics { liveRegion = LiveRegionMode.Polite },
+        text,
+        Modifier.padding(bottom = 8.dp).readAloud(text),
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.error,
     )

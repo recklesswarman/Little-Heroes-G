@@ -176,10 +176,10 @@ private fun SideRail(current: ParentTab, onPick: (ParentTab) -> Unit) {
 @Composable
 private fun TabIcon(tab: ParentTab) = Icon(painterResource(tab.icon), contentDescription = null)
 
-/** Shrinks rather than cutting a word off when large text meets a small phone. */
+/** Shrinks a little when large text meets a small phone, but stays readable. */
 @Composable
 private fun TabLabel(tab: ParentTab) = Text(
     stringResource(tab.label),
     maxLines = 1,
-    autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
+    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
 )

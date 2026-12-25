@@ -45,6 +45,15 @@ internal class HouseholdAccount(
                 }
             }
         }
+        // Logged out from another device: ask the server again instead of showing old lists.
+        scope.launch {
+            documents.refusals.collect {
+                synchronized(guard) {
+                    val user = signIn.currentUser()
+                    if (user != null && account.value is Account.Ready && finding?.isActive != true) finding = launch { findHousehold(user) }
+                }
+            }
+        }
     }
 
     private suspend fun findHousehold(user: User) {
@@ -75,9 +84,11 @@ internal class HouseholdAccount(
                 synchronized(guard) { if (job.isActive) device.membership = null }
                 publish(Account.NoHousehold(user.email))
                 return
-            } catch (_: HeroException) {
+            } catch (e: HeroException) {
+                if (saved == null) publish(Account.CantLoad(e.reason))
                 delay(wait)
-                wait = (wait * 2).coerceAtMost(60_000)
+                // With nothing to show meanwhile, the parent is watching.
+                wait = (wait * 2).coerceAtMost(if (saved == null) 15_000 else 60_000)
             }
         }
     }
@@ -165,9 +176,13 @@ internal class HouseholdAccount(
         synchronized(guard) {
             finding?.cancel()
             device.membership = null
-            device.locked = true
             account.value = Account.SignedOut
         }
         heroErrors { signIn.signOut() }
+        try {
+            heroErrors { documents.forget() }
+        } catch (_: HeroException) {
+            // Signed out all the same. The copy stays in the app's own folder, which other apps can't read.
+        }
     }
 }

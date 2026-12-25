@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.lifecycle.Lifecycle
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.Reason
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -137,6 +138,30 @@ class ParentAppTest {
         compose.waitForIdle()
         assertNotNull(family.unlock.unlockedUntil.value)
         tab("Inbox").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWaitingActionIsDroppedAfterAMinuteAway() {
+        fun leaveFor(seconds: Long) {
+            compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(seconds))
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            compose.waitForIdle()
+        }
+        wantUnlock()
+        // A password manager's own screen, for example.
+        leaveFor(20)
+        compose.onNodeWithText("Enter your parent PIN").assertIsDisplayed()
+        leaveFor(61)
+        compose.onNodeWithText("Enter your parent PIN").assertDoesNotExist()
+        assertTrue("cancelUnlock" in family.calls)
+    }
+
+    @Test
+    fun aHouseholdThatCantBeReachedSaysSo() {
+        account(Account.CantLoad(Reason.Offline))
+        compose.onNodeWithText("Can't reach your household yet").assertIsDisplayed()
+        compose.onNodeWithText("Sign out").assertIsDisplayed()
     }
 
     @Test

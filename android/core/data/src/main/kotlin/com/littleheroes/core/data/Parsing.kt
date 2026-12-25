@@ -21,6 +21,12 @@ import java.time.OffsetDateTime
  * without it is skipped. Nothing here throws.
  */
 
+/**
+ * Where the app stores the kids' photos. Any family device can write a request, and opening a photo
+ * from elsewhere would tell that server about the parent's phone.
+ */
+internal const val PHOTOS = "https://firebasestorage.googleapis.com/v0/b/little-heroes-quest-8842.firebasestorage.app/"
+
 /** Pictures saved with a relative path are files of the web app. */
 internal const val WEB_ORIGIN = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
 
@@ -92,7 +98,7 @@ internal fun Doc.toRequest(): ApprovalRequest? {
         coinsAlreadyPaid = fields.number("tokensAwarded") ?: 0,
         createdAt = createdAt,
         doneAt = fields.time("occurredAt")?.takeIf { it != createdAt },
-        photo = fields.picture("photoUrl")?.let { url ->
+        photo = fields.text("photoUrl")?.takeIf { it.startsWith(PHOTOS) }?.let { url ->
             PhotoProof(
                 url = url,
                 // The server saves 0 when no check ran.

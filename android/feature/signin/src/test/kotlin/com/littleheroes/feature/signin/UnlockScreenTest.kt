@@ -25,6 +25,9 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.ParentTask
+import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.ParentUnlock
 import com.littleheroes.core.data.Reason
@@ -93,7 +96,7 @@ class UnlockScreenTest {
         family.failWith = Reason.TooManyTries
         type("1234")
         compose.onNodeWithText("Unlock").performClick()
-        compose.onNodeWithText("Too many wrong tries. Wait 15 minutes, then try again.").assertIsDisplayed()
+        compose.onNodeWithText("Too many wrong tries. Wait a few minutes, then try again.").assertIsDisplayed()
         family.failWith = Reason.Offline
         type("1234")
         compose.onNodeWithText("Unlock").performClick()
@@ -165,6 +168,7 @@ class UnlockScreenTest {
     fun aHouseholdWithoutAPinChoosesOne() {
         val withoutPin = object : ParentUnlock by family.unlock {
             override suspend fun isPinSet() = false
+            override suspend fun unlockWithPin(pin: String) = family.unlock.unlockWithPin(if (pin == "2580") "1234" else pin)
         }
         show(object : HeroServices by family {
             override val unlock = withoutPin
@@ -173,16 +177,45 @@ class UnlockScreenTest {
         compose.onNodeWithText("Choose a parent PIN").assertIsDisplayed()
         type("1234")
         compose.onNodeWithText("Next").performClick()
-        type("4321")
+        compose.onNodeWithText("Too easy to guess.", substring = true).assertIsDisplayed()
+        type("2580")
+        compose.onNodeWithText("Next").performClick()
+        type("4821")
         compose.onNodeWithText("Save PIN").performClick()
         compose.onNodeWithText("The two PINs don't match. Choose a PIN again.").assertIsDisplayed()
-        type("1234")
+        type("2580")
         compose.onNodeWithText("Next").performClick()
-        type("1234")
+        type("2580")
         compose.onNodeWithText("Save PIN").performClick()
         compose.waitForIdle()
         assertEquals(listOf("setPin", "unlockWithPin"), family.calls)
         assertNotNull(family.unlock.unlockedUntil.value)
+    }
+
+    @Test
+    fun itSaysWhatThePinLetsThrough() {
+        show()
+        ask()
+        val tasks = family.unlock.waitingTasks as MutableStateFlow
+        tasks.value = listOf(WaitingTask(ParentTask.Approve, "Tidy the playroom", more = 1), WaitingTask(ParentTask.SetBedtime))
+        compose.onNodeWithText("This approves “Tidy the playroom”.").assertIsDisplayed()
+        compose.onNodeWithText("2 more changes are waiting too.").assertIsDisplayed()
+        tasks.value = listOf(WaitingTask(ParentTask.ChangeReward))
+        compose.onNodeWithText("A change is waiting for your PIN.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWaitAfterWrongPinsIsCountedInMinutes() {
+        val waiting = object : ParentUnlock by family.unlock {
+            override suspend fun unlockWithPin(pin: String) = throw HeroException(Reason.TooManyTries, waitMinutes = 5)
+        }
+        show(object : HeroServices by family {
+            override val unlock = waiting
+        })
+        ask()
+        type("9753")
+        compose.onNodeWithText("Unlock").performClick()
+        compose.onNodeWithText("Too many wrong tries. Wait 5 minutes, then try again.").assertIsDisplayed()
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.littleheroes.feature.signin
 
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,8 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.ParentTask
+import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.SideButton
 
@@ -81,11 +84,14 @@ fun UnlockScreen(services: HeroServices, sheet: CredentialSheet = AndroidCredent
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false,
         ),
-    ) { UnlockPage(model) }
+    ) {
+        val tasks by services.unlock.waitingTasks.collectAsStateWithLifecycle()
+        UnlockPage(model, tasks)
+    }
 }
 
 @Composable
-private fun UnlockPage(model: UnlockModel) {
+private fun UnlockPage(model: UnlockModel, tasks: List<WaitingTask>) {
     val title = stringResource(model.title())
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
@@ -108,14 +114,14 @@ private fun UnlockPage(model: UnlockModel) {
                 if (maxWidth >= 560.dp && maxHeight < 560.dp) {
                     Row(page, Arrangement.spacedBy(32.dp), Alignment.CenterVertically) {
                         Column(Modifier.widthIn(max = 360.dp).weight(1f, fill = false)) {
-                            Prompt(model, title)
+                            Prompt(model, title, tasks)
                             Buttons(model)
                         }
                         Pad(model, Modifier.widthIn(max = 320.dp).weight(1f, fill = false))
                     }
                 } else {
                     Column(page.widthIn(max = 320.dp)) {
-                        Prompt(model, title)
+                        Prompt(model, title, tasks)
                         Pad(model)
                         Buttons(model)
                     }
@@ -126,9 +132,17 @@ private fun UnlockPage(model: UnlockModel) {
 }
 
 @Composable
-private fun Prompt(model: UnlockModel, title: String) {
+private fun Prompt(model: UnlockModel, title: String, tasks: List<WaitingTask>) {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center)
+        // So nobody lets something through that someone else tapped on this phone.
+        tasks.firstOrNull()?.let { first ->
+            Text(first.words(), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+            val more = tasks.sumOf { it.more + 1 } - 1
+            if (more > 0) {
+                Text(pluralStringResource(R.plurals.unlock_more, more, more), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
+            }
+        }
         Text(
             stringResource(model.detail()),
             style = MaterialTheme.typography.bodyLarge,
@@ -153,7 +167,7 @@ private fun Dots(count: Int) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         repeat(maxOf(count, UnlockModel.MIN_PIN)) { index ->
-            Box(Modifier.size(16.dp).background(if (index < count) colors.primary else colors.outlineVariant, CircleShape))
+            Box(Modifier.size(16.dp).background(if (index < count) colors.primary else colors.outline, CircleShape))
         }
     }
 }
@@ -229,6 +243,26 @@ private fun UnlockModel.onKey(event: KeyEvent): Boolean {
     }
     return true
 }
+
+@Composable
+private fun WaitingTask.words(): String = when (task) {
+    ParentTask.SendMessage -> stringResource(R.string.unlock_for_message)
+    ParentTask.SetBedtime -> stringResource(R.string.unlock_for_bedtime)
+    ParentTask.ChangePin -> stringResource(R.string.unlock_for_pin)
+    ParentTask.Pair -> stringResource(R.string.unlock_for_pair)
+    ParentTask.AddPasskey -> stringResource(R.string.unlock_for_passkey)
+    ParentTask.RemovePasskey -> stringResource(R.string.unlock_for_passkey_removal)
+    ParentTask.Approve -> named(R.string.unlock_for_approve)
+    ParentTask.Reject -> named(R.string.unlock_for_reject)
+    ParentTask.AddReward -> named(R.string.unlock_for_new_reward)
+    ParentTask.RemoveReward -> named(R.string.unlock_for_removal)
+    ParentTask.LogOutDevice -> named(R.string.unlock_for_device)
+    ParentTask.ChangeReward, ParentTask.ChangeShopItem, ParentTask.ChangeGearBonus -> named(R.string.unlock_for_change)
+}
+
+@Composable
+private fun WaitingTask.named(@StringRes words: Int): String =
+    name?.let { stringResource(words, it) } ?: stringResource(R.string.unlock_for_other)
 
 private fun UnlockModel.title() = when (step) {
     PinStep.Enter -> R.string.unlock_title

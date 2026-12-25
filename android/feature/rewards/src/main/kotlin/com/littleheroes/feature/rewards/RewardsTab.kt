@@ -1,6 +1,7 @@
 package com.littleheroes.feature.rewards
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -106,6 +107,11 @@ fun RewardsTab(services: HeroServices, modifier: Modifier = Modifier) {
             fun leave() {
                 item.reset()
                 open(Page.Main)
+            }
+            val activity = LocalActivity.current
+            LifecycleStartEffect(item) {
+                // Turning the phone keeps the half-typed text instead.
+                onStopOrDispose { if (activity?.isChangingConfigurations != true) item.saveNow() }
             }
             // Going back keeps good numbers, because changes save by themselves.
             val back = {

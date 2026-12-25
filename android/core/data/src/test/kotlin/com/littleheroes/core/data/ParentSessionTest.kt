@@ -21,6 +21,7 @@ import java.time.LocalTime
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class ParentSessionTest {
+    private val chore = ApprovalRequest("r", RequestKind.Chore, "hero_1", "Tidy up", goldPoints = 20, createdAt = START)
     private val bedtime = Bedtime(true, LocalTime.of(20, 0), LocalTime.of(7, 0))
 
     @Test
@@ -127,26 +128,53 @@ class ParentSessionTest {
     }
 
     @Test
-    fun `a session from before the app closed still counts`() = runTest {
+    fun `the app starts locked, whatever session the server has`() = runTest {
         val documents = FakeDocuments()
         documents.put("$HOME/parent_sessions/uid_parent", "expiresAt" to Timestamp(START.epochSecond + 300, 0))
-        assertEquals(START.plusSeconds(300), Setup(this, documents).services.unlock.unlockedUntil.value)
+        assertNull(Setup(this, documents).services.unlock.unlockedUntil.value)
     }
 
     @Test
-    fun `a locked app stays locked after a restart until the PIN is entered`() = runTest {
-        val documents = FakeDocuments()
-        val device = FakeDevice()
-        val setup = Setup(this, documents, device = device).unlocked()
-        setup.services.unlock.lock()
-        assertNull(setup.services.unlock.unlockedUntil.value)
+    fun `wrong PINs make this device wait longer each time`() = runTest {
+        val setup = Setup(this).apply { serverUnlocksWith1234() }
+        suspend fun guess(pin: String = "9753") = try {
+            setup.services.unlock.unlockWithPin(pin)
+            null
+        } catch (e: HeroException) {
+            e.reason to e.waitMinutes
+        }
+        repeat(4) { assertEquals(Reason.WrongSecret to null, guess()) }
+        assertEquals(Reason.TooManyTries to 1, guess())
+        // Even the right one waits, and closing the app doesn't help.
+        assertEquals(Reason.TooManyTries to 1, guess("1234"))
+        assertEquals(Reason.TooManyTries, reasonOf { Setup(this, device = setup.device).services.unlock.unlockWithPin("1234") })
+        assertEquals(5, setup.server.actions().size)
 
-        documents.put("$HOME/parent_sessions/uid_parent", "expiresAt" to Timestamp(START.epochSecond + 1200, 0))
-        val restarted = Setup(this, documents, device = device)
-        assertNull(restarted.services.unlock.unlockedUntil.value)
-        restarted.unlocked()
-        assertFalse(device.locked)
-        assertNotNull(restarted.services.unlock.unlockedUntil.value)
+        advanceTimeBy(60_001)
+        assertEquals(Reason.TooManyTries to 5, guess())
+        advanceTimeBy(5 * 60_000 + 1)
+        assertEquals(Reason.TooManyTries to 15, guess())
+        advanceTimeBy(15 * 60_000 + 1)
+        assertEquals(Reason.TooManyTries to 15, guess())
+        advanceTimeBy(15 * 60_000 + 1)
+        assertNull(guess("1234"))
+        assertEquals(Reason.WrongSecret to null, guess())
+    }
+
+    @Test
+    fun `the unlock screen can say what is waiting`() = runTest {
+        val setup = Setup(this)
+        val unlock = setup.services.unlock
+        val first = launch { reasonOf { setup.services.inbox.approve(chore, more = 2) } }
+        val second = launch { reasonOf { setup.services.security.setBedtime(bedtime) } }
+        runCurrent()
+        assertEquals(listOf(WaitingTask(ParentTask.Approve, "Tidy up", 2), WaitingTask(ParentTask.SetBedtime)), unlock.waitingTasks.value)
+        first.cancel()
+        runCurrent()
+        assertEquals(listOf(WaitingTask(ParentTask.SetBedtime)), unlock.waitingTasks.value)
+        unlock.cancelUnlock()
+        second.join()
+        assertEquals(emptyList<WaitingTask>(), unlock.waitingTasks.value)
     }
 
     @Test
@@ -225,7 +253,7 @@ class ParentSessionTest {
         setup.services.account.signOut()
         runCurrent()
         assertNull(setup.services.unlock.unlockedUntil.value)
-        assertTrue(setup.device.locked)
+        assertEquals(1, setup.documents.forgotten)
         assertEquals(Reason.NotAllowed, reasonOf { setup.services.security.setBedtime(bedtime) })
     }
 }

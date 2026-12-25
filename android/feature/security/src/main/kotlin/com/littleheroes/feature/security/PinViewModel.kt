@@ -7,6 +7,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.PinProblem
+import com.littleheroes.core.data.pinProblem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -33,7 +35,7 @@ internal class PinViewModel(private val services: HeroServices) : ViewModel() {
     fun save() {
         if (_state.value.saving || _state.value.saved) return
         val pin = first.text.toString()
-        val firstProblem = pinProblem(pin)
+        val firstProblem = pinProblem(pin)?.words()
         val secondProblem = R.string.security_pin_mismatch.takeIf { firstProblem == null && second.text.toString() != pin }
         if (secondProblem != null) second.clearText()
         if (firstProblem != null || secondProblem != null) {
@@ -62,10 +64,8 @@ internal class PinViewModel(private val services: HeroServices) : ViewModel() {
     }
 }
 
-/** The server checks only the length. The rest keeps out what a kid would try first. */
 @StringRes
-internal fun pinProblem(pin: String): Int? {
-    if (pin.length !in 4..8 || pin.any { it !in '0'..'9' }) return R.string.security_pin_length
-    val steps = pin.zipWithNext { a, b -> b - a }.distinct()
-    return R.string.security_pin_easy.takeIf { steps.size == 1 && steps.single() in -1..1 }
+private fun PinProblem.words(): Int = when (this) {
+    PinProblem.Length -> R.string.security_pin_length
+    PinProblem.TooEasy -> R.string.security_pin_easy
 }

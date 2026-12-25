@@ -102,17 +102,17 @@ class SecurityTabTest {
     @Test
     fun loggingOutNamesTheDeviceAndSaysWhatHappens() {
         show()
-        tapNamed("Log out Galaxy Tab S10")
-        compose.onNodeWithText("Log out Galaxy Tab S10?").assertIsDisplayed()
+        tapNamed("Sign out Galaxy Tab S10")
+        compose.onNodeWithText("Sign out Galaxy Tab S10?").assertIsDisplayed()
         compose.onNodeWithText("stays blocked", substring = true).assertIsDisplayed()
         picture("security-log-out")
         compose.onNodeWithText("Cancel").performClick()
         assertFalse(family.fake.calls.any { it.startsWith("signOutDevice") })
-        tapNamed("Log out Galaxy Tab S10")
-        tapInDialog("Log out")
-        compose.onNodeWithText("Galaxy Tab S10 is logged out.").assertIsDisplayed()
+        tapNamed("Sign out Galaxy Tab S10")
+        tapInDialog("Sign out")
+        compose.onNodeWithText("Galaxy Tab S10 is signed out.").assertIsDisplayed()
         // The phone in the parent's hand can't be logged out here.
-        compose.onNodeWithContentDescription("Log out OnePlus 13").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Sign out OnePlus 13").assertDoesNotExist()
     }
 
     @Test
@@ -191,7 +191,7 @@ class SecurityTabTest {
         assertTrue(isSecret)
         runBlocking { family.unlock.unlockWithPin("1234") }
         compose.onNodeWithContentDescription("Runs out in 15 minutes").performScrollTo().assertIsDisplayed()
-        tapNamed("Copy one-time code")
+        tapNamed("Copy pairing code")
         val clip = compose.activity.getSystemService(ClipboardManager::class.java).primaryClip!!
         assertEquals("kJ8aZxQ0-lIwB7mR_t2V01", clip.getItemAt(0).text)
         assertTrue(clip.description.extras.getBoolean("android.content.extra.IS_SENSITIVE"))

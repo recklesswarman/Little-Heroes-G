@@ -15,6 +15,9 @@ import java.time.Instant
 
 sealed interface Account {
     data object Loading : Account
+
+    /** The household can't be reached yet. The app keeps trying by itself. */
+    data class CantLoad(val reason: Reason) : Account
     data object SignedOut : Account
 
     /** Signed in, but not linked to a household yet. */
@@ -41,6 +44,20 @@ interface AccountRepository {
     suspend fun signOut()
 }
 
+enum class ParentTask {
+    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, ChangeShopItem, ChangeGearBonus,
+    SetBedtime, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey,
+}
+
+/** An action that waits for the PIN, so the parent can see what entering it will do. */
+data class WaitingTask(
+    val task: ParentTask,
+    /** The request, reward or device it is about. */
+    val name: String? = null,
+    /** How many more of the same come after it. */
+    val more: Int = 0,
+)
+
 /** The server's short parent session (PIN or passkey). */
 interface ParentUnlock {
     /** When the session ends, or null while locked. */
@@ -49,7 +66,12 @@ interface ParentUnlock {
     /** True while an action waits for the parent. The app then shows the unlock screen. */
     val unlockWanted: StateFlow<Boolean>
 
+    /** What will go ahead once the parent unlocks, oldest first. */
+    val waitingTasks: StateFlow<List<WaitingTask>>
+
     suspend fun isPinSet(): Boolean
+
+    /** After several wrong PINs this fails with [Reason.TooManyTries] for a while. */
     suspend fun unlockWithPin(pin: String)
 
     /** Options for Android's passkey sheet, as JSON. [Reason.NoLongerThere] when the household has no passkey. */
@@ -74,8 +96,9 @@ interface InboxRepository {
     /** Newest first. */
     val messages: Flow<List<KidMessage>>
 
-    suspend fun approve(request: ApprovalRequest)
-    suspend fun reject(request: ApprovalRequest)
+    /** [more] is how many answers follow this one, for the unlock screen. */
+    suspend fun approve(request: ApprovalRequest, more: Int = 0)
+    suspend fun reject(request: ApprovalRequest, more: Int = 0)
 
     /**
      * [heroId] null sends to every kid. Retry with the same [clientId], so nothing arrives twice.

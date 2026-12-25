@@ -120,7 +120,7 @@ class InboxTabTest {
         assertTrue(family.answers().isEmpty())
 
         label("Reject Tidy the playroom for Juniper").performClick()
-        compose.onNodeWithText("Rejected, no points moved").assertIsDisplayed()
+        compose.onNodeWithText("Rejected. The coins and XP for it are taken back.").assertIsDisplayed()
         wait(UNDO_MILLIS + 100)
         assertEquals(listOf("reject req_1"), family.answers())
         compose.onNodeWithText("Undo").assertDoesNotExist()
@@ -138,16 +138,20 @@ class InboxTabTest {
     }
 
     @Test
-    fun rotatingOrLeavingTheAppSendsTheDecisionOnce() {
+    fun leavingTheAppSendsTheDecisionOnceAndTurningThePhoneKeepsUndo() {
         open()
         label("Approve Tidy the playroom for Juniper").performClick()
         compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
         assertEquals(listOf("approve req_1"), family.answers())
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
-        label("Reject Make the bed for Otis").performClick()
+        label("Reject Movie night for Otis").performClick()
+        compose.onNodeWithText("Rejected. The points are free to use again.").assertIsDisplayed()
         compose.activityRule.scenario.recreate()
+        open()
+        assertEquals(listOf("approve req_1"), family.answers())
+        compose.onNodeWithText("Undo").performClick()
         wait(UNDO_MILLIS * 2)
-        assertEquals(listOf("approve req_1", "reject req_2"), family.answers())
+        assertEquals(listOf("approve req_1"), family.answers())
     }
 
     @Test
@@ -240,7 +244,7 @@ class InboxTabTest {
         compose.onNodeWithText("Try again").performClick()
         label("Photo of Tidy the playroom from Juniper").assertHasClickAction()
         label("Reject Tidy the playroom for Juniper").performClick()
-        compose.onNodeWithText("Rejected, no points moved").assertIsDisplayed()
+        compose.onNodeWithText("Rejected. The coins and XP for it are taken back.").assertIsDisplayed()
     }
 
     @Test

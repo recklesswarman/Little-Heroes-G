@@ -24,7 +24,7 @@ fun createHeroServices(context: Context): HeroServices {
     val firebase = firebaseApp(app)
     return FirebaseHeroServices(
         signIn = FirebaseSignIn(FirebaseAuth.getInstance(firebase)),
-        documents = FirestoreDocuments(FirebaseFirestore.getInstance(firebase)),
+        documents = FirestoreDocuments { FirebaseFirestore.getInstance(firebase) },
         transport = FunctionsTransport(FirebaseFunctions.getInstance(firebase, "us-central1")),
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
@@ -45,7 +45,7 @@ class FirebaseHeroServices internal constructor(
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
-    private val session = ParentSession(ledger, documents, household.account, device, passkeyOrigin, scope, now)
+    private val session = ParentSession(ledger, household.account, device, passkeyOrigin, scope, now)
 
     override val account: AccountRepository = household
     override val unlock: ParentUnlock = session

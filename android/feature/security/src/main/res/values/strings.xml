@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="security_title">Security</string>
-    <string name="security_detail">This panel locks 20 minutes after you unlock it</string>
+    <string name="security_detail">Locks after 10 minutes without a touch, or 20 minutes in all</string>
     <string name="security_loading">Loading</string>
     <string name="security_try_again">Try again</string>
     <string name="security_close">Close</string>
@@ -10,7 +10,7 @@
     <!-- Why something didn't work -->
     <string name="security_problem_offline">Couldn\'t reach the server. Check your connection and try again.</string>
     <string name="security_problem_many">Too many tries. Wait a few minutes, then try again.</string>
-    <string name="security_problem_locked">Nothing changed, because the parent panel is still locked.</string>
+    <string name="security_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
     <string name="security_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
     <string name="security_problem_gone">That isn\'t there any more.</string>
     <string name="security_problem_unknown">Something went wrong. Try again.</string>
@@ -25,12 +25,12 @@
     <string name="security_fingerprint_interrupted">Android stopped before it was done. Try again.</string>
     <string name="security_fingerprint_already">This phone can already use a passkey you made before, so fingerprint unlock should work here. To start again, remove it from the list on this page first.</string>
     <string name="security_passkeys">Your other passkeys</string>
-    <string name="security_passkeys_detail">These also unlock the parent panel with a fingerprint.</string>
+    <string name="security_passkeys_detail">These also unlock the Parent Portal with a fingerprint.</string>
     <string name="security_passkey_added">Added %1$s</string>
     <string name="security_remove">Remove</string>
     <string name="security_remove_named">Remove the passkey for %1$s</string>
     <string name="security_remove_title">Remove the passkey for %1$s?</string>
-    <string name="security_remove_text">It can\'t unlock the parent panel any more. The PIN still works there.</string>
+    <string name="security_remove_text">It can\'t unlock the Parent Portal any more. The PIN still works there.</string>
 
     <!-- PIN -->
     <string name="security_pin">Parent PIN</string>
@@ -52,6 +52,7 @@
 
     <!-- Devices -->
     <string name="security_devices">Family devices</string>
+    <string name="security_devices_detail">Devices signed in with your own account share one line.</string>
     <string name="security_devices_empty">No devices yet. Pair one to add it.</string>
     <string name="security_devices_offline">Couldn\'t load your devices. Check your connection.</string>
     <string name="security_device_unnamed">Unnamed device</string>
@@ -60,23 +61,23 @@
     <string name="security_used_by_kid">Kid</string>
     <string name="security_seen">%1$s · Seen %2$s</string>
     <string name="security_seen_now">%1$s · Seen just now</string>
-    <string name="security_log_out">Log out</string>
-    <string name="security_log_out_named">Log out %1$s</string>
-    <string name="security_log_out_title">Log out %1$s?</string>
+    <string name="security_log_out">Sign out</string>
+    <string name="security_log_out_named">Sign out %1$s</string>
+    <string name="security_log_out_title">Sign out %1$s?</string>
     <string name="security_log_out_kid">It leaves your family right away and stays blocked, even with a new code. To use it again, uninstall Little Heroes on it, install it again, then pair it.</string>
     <string name="security_log_out_parent">It leaves your family right away. The parent signed in on it is blocked on every device until you invite them again.</string>
-    <string name="security_logged_out">%1$s is logged out.</string>
+    <string name="security_logged_out">%1$s is signed out.</string>
 
     <!-- Pairing -->
     <string name="security_pair">Pair a device</string>
     <string name="security_pair_detail">Pairing gives you a code that works once, for 15 minutes.</string>
     <string name="security_pair_how">On the other device, open Little Heroes and choose who uses it. Then type in both codes.</string>
     <string name="security_household_code">Household code</string>
-    <string name="security_one_time_code">One-time code</string>
+    <string name="security_one_time_code">Pairing code</string>
     <string name="security_code_case">Capital and small letters matter.</string>
     <string name="security_copy">Copy</string>
     <string name="security_copy_household">Copy household code</string>
-    <string name="security_copy_one_time">Copy one-time code</string>
+    <string name="security_copy_one_time">Copy pairing code</string>
     <string name="security_code_spoken">%1$s: %2$s</string>
     <string name="security_code_left">Runs out in %1$s</string>
     <string name="security_code_left_seconds">Runs out in less than a minute</string>
@@ -108,6 +109,7 @@
     <string name="security_starts_title">When does bedtime start?</string>
     <string name="security_ends_title">When does bedtime end?</string>
     <string name="security_save">Save</string>
+    <string name="security_bedtime_saved">Bedtime is saved.</string>
     <string name="security_bedtime_same">Bedtime can\'t start and end at the same time. Pick another time.</string>
     <string name="security_bedtime_not_saved">Bedtime is back to what it was. %1$s</string>
     <string name="security_tablets_lead">Kids\' tablets:</string>

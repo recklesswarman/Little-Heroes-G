@@ -31,4 +31,6 @@ class HeroException(
     /** English text from the server. Only worth showing for [Reason.Refused]. */
     val serverMessage: String? = null,
     cause: Throwable? = null,
+    /** For [Reason.TooManyTries], when it is known. */
+    val waitMinutes: Int? = null,
 ) : Exception(serverMessage ?: reason.name, cause)

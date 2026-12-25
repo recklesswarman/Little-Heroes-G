@@ -38,12 +38,28 @@ class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
         if (!lockIfIdle()) lastTouch = SystemClock.elapsedRealtime()
     }
 
-    /** Also called when the app comes back, because timers stop while the device sleeps. */
     fun lockIfIdle(): Boolean {
         if (timeLeft() > 0 || unlock.unlockedUntil.value == null) return false
         unlock.lock()
         idleLocks.update { it + 1 }
         return true
+    }
+
+    private var leftAt: Long? = null
+
+    fun left() {
+        leftAt = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * An action that still waits for the PIN may be someone else's tap, so it doesn't wait for long.
+     * Not at once: a password manager can cover the app while it asks for the fingerprint.
+     */
+    fun cameBack() {
+        lockIfIdle()
+        val left = leftAt ?: return
+        leftAt = null
+        if (SystemClock.elapsedRealtime() - left >= AWAY_MS) unlock.cancelUnlock()
     }
 
     private fun timeLeft() = lastTouch + IDLE_MS - SystemClock.elapsedRealtime()
@@ -52,5 +68,6 @@ class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
 
     companion object {
         const val IDLE_MS = 10 * 60 * 1000L
+        const val AWAY_MS = 60 * 1000L
     }
 }

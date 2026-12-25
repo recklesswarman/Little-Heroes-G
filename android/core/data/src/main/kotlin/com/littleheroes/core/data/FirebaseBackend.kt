@@ -12,29 +12,36 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.functions.FirebaseFunctions
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.security.SecureRandom
+import java.time.Instant
 
 internal class FunctionsTransport(private val functions: FirebaseFunctions) : LedgerTransport {
     override suspend fun call(payload: Fields): Any? =
         functions.getHttpsCallable("ledger").call(payload).await().getData()
 }
 
-internal class FirestoreDocuments(private val db: FirebaseFirestore) : Documents {
+internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : Documents {
+    @Volatile private var db = open()
+
+    override val refusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
     override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = callbackFlow {
         // With metadata changes, so that "nothing there" from the cache is followed by the server's answer.
         val listener = db.document(path).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (snapshot != null) trySend(Seen(snapshot.read(only), snapshot.metadata.isFromCache)) else close(error)
         }
         awaitClose { listener.remove() }
-    }.conflate().listenAgain()
+    }.conflate().listenAgain { refusals.tryEmit(Unit) }
 
     /** The household document is large, so its other fields aren't unpacked. */
     private fun DocumentSnapshot.read(only: Array<out String>): Fields? = when {
@@ -54,7 +61,7 @@ internal class FirestoreDocuments(private val db: FirebaseFirestore) : Documents
             }
         }
         awaitClose { listener.remove() }
-    }.conflate().listenAgain()
+    }.conflate().listenAgain { refusals.tryEmit(Unit) }
 
     override suspend fun get(path: String): Fields? = db.document(path).get().await().data
 
@@ -72,10 +79,22 @@ internal class FirestoreDocuments(private val db: FirebaseFirestore) : Documents
             null
         }.await()
     }
+
+    override suspend fun forget() {
+        val old = db
+        old.terminate().await()
+        // A stopped Firestore stays stopped, so the next account gets a new one, even if clearing fails.
+        try {
+            old.clearPersistence().await()
+        } finally {
+            db = open()
+        }
+    }
 }
 
 /** Firestore stops a listener after any error, even one that passes. */
-internal fun <T> Flow<T>.listenAgain(): Flow<T> = retryWhen { _, attempt ->
+internal fun <T> Flow<T>.listenAgain(onRefused: () -> Unit = {}): Flow<T> = retryWhen { e, attempt ->
+    if (e is Exception && e.toHeroException().reason == Reason.NotAllowed) onRefused()
     delay((1_000L shl attempt.coerceAtMost(5).toInt()).coerceAtMost(30_000))
     true
 }
@@ -137,7 +156,7 @@ internal class SavedDevice(context: Context) : DeviceStore {
             .putBoolean("isParent", value?.isParent == true)
             .apply()
 
-    override var locked: Boolean
-        get() = saved.getBoolean("locked", false)
-        set(value) = saved.edit().putBoolean("locked", value).apply()
+    override var wrongPins: WrongPins
+        get() = WrongPins(saved.getInt("wrongPins", 0), Instant.ofEpochMilli(saved.getLong("lastWrongPin", 0)))
+        set(value) = saved.edit().putInt("wrongPins", value.count).putLong("lastWrongPin", value.lastAt.toEpochMilli()).apply()
 }

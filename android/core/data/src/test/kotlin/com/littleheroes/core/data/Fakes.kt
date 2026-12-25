@@ -4,6 +4,7 @@ import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
@@ -50,6 +51,12 @@ internal class FakeDocuments : Documents {
             .filter { where == null || it.fields[where.first] == where.second }
             .sortedBy { it.id }
         Seen(docs, cached)
+    }
+
+    override val refusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    var forgotten = 0
+    override suspend fun forget() {
+        forgotten++
     }
 
     override suspend fun get(path: String): Fields? {
@@ -113,7 +120,7 @@ internal class FakeDevice : DeviceStore {
     override val deviceId = "dev_this"
     override val deviceLabel = "Test phone"
     override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
-    override var locked = false
+    override var wrongPins = WrongPins()
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

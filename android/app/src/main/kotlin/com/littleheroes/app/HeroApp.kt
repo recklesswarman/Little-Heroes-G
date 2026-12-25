@@ -36,6 +36,7 @@ private fun ParentApp(services: HeroServices, idleLock: IdleLock, onChangeRole: 
     val account by services.account.account.collectAsStateWithLifecycle()
     when (val current = account) {
         Account.Loading -> Loading()
+        is Account.CantLoad -> CantLoadScreen(services, current.reason)
         Account.SignedOut, is Account.NoHousehold -> SignInFlow(services, onBack = onChangeRole)
         is Account.Ready -> key(current.uid, current.householdCode) {
             if (current.isParent) ParentTabs(services, current, idleLock) else NotParentScreen(services, current.email)

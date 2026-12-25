@@ -24,6 +24,7 @@ import com.littleheroes.core.data.RewardsRepository
 import com.littleheroes.core.data.SecurityRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -69,6 +70,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     override val unlock = object : ParentUnlock {
         override val unlockedUntil = MutableStateFlow<Instant?>(null)
         override val unlockWanted = MutableStateFlow(false)
+        override val waitingTasks = MutableStateFlow<List<WaitingTask>>(emptyList())
         override suspend fun isPinSet() = true
         override suspend fun unlockWithPin(pin: String) {
             record("unlockWithPin")
@@ -128,8 +130,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override val messages = MutableStateFlow(
             listOf(KidMessage("m1", "hero_2", "Great job today", false, now.minusSeconds(900), "heart", now.minusSeconds(600))),
         )
-        override suspend fun approve(request: ApprovalRequest) = answer("approve", request)
-        override suspend fun reject(request: ApprovalRequest) = answer("reject", request)
+        override suspend fun approve(request: ApprovalRequest, more: Int) = answer("approve", request)
+        override suspend fun reject(request: ApprovalRequest, more: Int) = answer("reject", request)
         private fun answer(call: String, request: ApprovalRequest) {
             record("$call ${request.id}")
             requests.update { all -> all.filterNot { it.id == request.id } }

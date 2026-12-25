@@ -42,7 +42,7 @@ internal sealed interface Priced {
     /** The kids it is for. Empty means every kid. */
     val heroIds: Set<String> get() = emptySet()
 
-    /** Null for anything but gear. */
+    /** Null for anything but gear, and for gear with a bonus this app doesn't know. */
     val bonus: GearBonus? get() = null
 
     data class Reward(val reward: FamilyReward) : Priced {
@@ -58,7 +58,7 @@ internal sealed interface Priced {
         override val title get() = item.title
         override val price get() = item.costCoins
         override val maxPrice get() = if (item.kind == ShopItemKind.Gear) MAX_GEAR_PRICE else MAX_PRICE
-        override val bonus get() = if (item.kind == ShopItemKind.Gear) item.bonus ?: GearBonus() else null
+        override val bonus get() = item.bonus
     }
 }
 
@@ -98,6 +98,8 @@ internal class Edit(val change: Change)
 internal data class Work(
     val edits: Map<ChangeKey, Edit> = emptyMap(),
     val problems: Map<ChangeKey, Problem> = emptyMap(),
+    /** Saved since the item's page opened. */
+    val saved: Set<ChangeKey> = emptySet(),
 ) {
     private fun edited(item: Priced, field: Field) = edits[ChangeKey(item.key, field)]?.change
 
@@ -134,7 +136,7 @@ internal class ChangeSaver(private val repository: RewardsRepository, private va
     fun change(item: Priced, change: Change) {
         val key = ChangeKey(item.key, change.field)
         val edit = Edit(change)
-        _work.update { Work(it.edits + (key to edit), it.problems - key) }
+        _work.update { Work(it.edits + (key to edit), it.problems - key, it.saved - key) }
         waiting.remove(key)?.timer?.cancel()
         val timer = scope.launch {
             delay(PAUSE_MS)
@@ -157,7 +159,18 @@ internal class ChangeSaver(private val repository: RewardsRepository, private va
     /** The item was removed, so there is nothing left to save or report. */
     fun forget(item: String) {
         Field.entries.forEach { waiting.remove(ChangeKey(item, it))?.timer?.cancel() }
-        _work.update { work -> Work(work.edits.filterKeys { it.item != item }, work.problems.filterKeys { it.item != item }) }
+        _work.update { work ->
+            Work(work.edits.filterKeys { it.item != item }, work.problems.filterKeys { it.item != item }, work.saved.filterTo(mutableSetOf()) { it.item != item })
+        }
+    }
+
+    /** The item's page closed, so the next visit doesn't start with an old "Saved". */
+    fun closed(item: String) = _work.update { work -> work.copy(saved = work.saved.filterTo(mutableSetOf()) { it.item != item }) }
+
+    /** Drops the item's changes, waits for one that is being sent, and runs [remove] before any later one. */
+    suspend fun remove(item: String, remove: suspend () -> Unit) {
+        forget(item)
+        turns.getOrPut(item) { Mutex() }.withLock { remove() }
     }
 
     private suspend fun save(item: Priced, key: ChangeKey, edit: Edit) {
@@ -192,7 +205,9 @@ internal class ChangeSaver(private val repository: RewardsRepository, private va
 
     private fun finish(key: ChangeKey, edit: Edit, problem: Problem?) {
         if (!isLatest(key, edit)) return
-        _work.update { Work(it.edits - key, if (problem == null) it.problems else it.problems + (key to problem)) }
+        _work.update {
+            if (problem == null) Work(it.edits - key, it.problems, it.saved + key) else Work(it.edits - key, it.problems + (key to problem), it.saved)
+        }
     }
 
     companion object {

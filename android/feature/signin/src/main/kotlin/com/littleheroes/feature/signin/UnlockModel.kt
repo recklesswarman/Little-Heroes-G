@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.pinProblem
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -77,8 +78,13 @@ internal class UnlockModel(private val services: HeroServices, private val sheet
             PinStep.Enter -> attempt(::pinWords) { services.unlock.unlockWithPin(pin) }
             PinStep.Choose -> {
                 val first = pin
-                goTo(PinStep.Repeat)
-                chosen = first
+                if (pinProblem(first) != null) {
+                    goTo(PinStep.Choose)
+                    problem = Problem(R.string.unlock_easy)
+                } else {
+                    goTo(PinStep.Repeat)
+                    chosen = first
+                }
             }
             PinStep.Repeat -> if (pin == chosen) {
                 attempt(::pinWords) {

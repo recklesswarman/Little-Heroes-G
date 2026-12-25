@@ -84,10 +84,20 @@ class HouseholdAccountTest {
     fun `a new device without a connection keeps trying`() = runTest {
         val server = FakeServer().apply { joinError = { offline() } }
         val setup = linked("uid_parent" to "TESTFAM", server = server)
-        assertEquals(Account.Loading, setup.account())
+        assertEquals(Account.CantLoad(Reason.Offline), setup.account())
         server.joinError = { null }
         advanceTimeBy(2_001)
         assertEquals(ready, setup.account())
+    }
+
+    @Test
+    fun `logged out from another device while the app is open`() = runTest {
+        val setup = Setup(this)
+        assertEquals(ready, setup.account())
+        setup.server.joinError = { refusal(Code.PERMISSION_DENIED, "Device has been revoked") }
+        setup.documents.refusals.emit(Unit)
+        runCurrent()
+        assertEquals(Account.NoHousehold(email), setup.account())
     }
 
     @Test

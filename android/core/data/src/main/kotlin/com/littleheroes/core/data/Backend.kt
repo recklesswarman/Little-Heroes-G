@@ -1,6 +1,7 @@
 package com.littleheroes.core.data
 
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
 
 /*
  * The parts of Firebase the data layer uses, kept behind small interfaces so that everything
@@ -21,6 +22,9 @@ internal interface Documents {
     /** In document ID order. [where] keeps the documents whose field has that value. */
     fun watchAll(path: String, where: Pair<String, Any>? = null): Flow<Seen<List<Doc>>>
 
+    /** The server turned a listener down, for example because this device was logged out elsewhere. */
+    val refusals: Flow<Unit>
+
     suspend fun get(path: String): Fields?
 
     /** Writes these fields and leaves the document's other fields alone. */
@@ -31,6 +35,9 @@ internal interface Documents {
      * [edit] may run more than once. Nothing is written when it returns its input.
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
+
+    /** Deletes the copy kept on this device. */
+    suspend fun forget()
 }
 
 internal interface LedgerTransport {
@@ -50,6 +57,9 @@ internal interface SignIn {
 
 internal data class Membership(val uid: String, val householdCode: String, val isParent: Boolean)
 
+/** Wrong PINs in a row on this device, and when the last one was. */
+internal data class WrongPins(val count: Int = 0, val lastAt: Instant = Instant.EPOCH)
+
 /** What this device remembers between starts. */
 internal interface DeviceStore {
     val deviceId: String
@@ -58,6 +68,6 @@ internal interface DeviceStore {
     /** The household this device last joined, so the app opens without a connection. */
     var membership: Membership?
 
-    /** The parent locked this device. Stays true until a PIN or passkey is entered here. */
-    var locked: Boolean
+    /** Kept between starts, so that closing the app doesn't give more tries. */
+    var wrongPins: WrongPins
 }

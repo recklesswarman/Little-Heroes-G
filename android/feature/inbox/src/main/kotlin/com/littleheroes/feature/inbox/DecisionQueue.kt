@@ -31,6 +31,8 @@ internal data class QueueState(
     /** On its way, or answered but not gone from the household's list yet. */
     val sent: List<ApprovalRequest> = emptyList(),
     val problem: Problem? = null,
+    /** Answered differently by someone else first, or gone. They don't come back. */
+    val tooLate: List<ApprovalRequest> = emptyList(),
 ) {
     fun hides(request: ApprovalRequest) = sent.any { it.isSame(request) } || waiting?.requests.orEmpty().any { it.isSame(request) }
 }
@@ -53,7 +55,7 @@ internal class DecisionQueue(private val inbox: InboxRepository, private val sco
         val open = requests.filterNot(state.value::hides)
         if (open.isEmpty()) return
         sendNow()
-        _state.update { it.copy(waiting = Decision(open, approve), problem = null) }
+        _state.update { it.copy(waiting = Decision(open, approve), problem = null, tooLate = emptyList()) }
         timer = scope.launch {
             delay(undoMillis)
             sendNow()
@@ -72,21 +74,25 @@ internal class DecisionQueue(private val inbox: InboxRepository, private val sco
         scope.launch { send(decision) }
     }
 
-    fun dismissProblem() = _state.update { it.copy(problem = null) }
+    fun dismissProblem() = _state.update { it.copy(problem = null, tooLate = emptyList()) }
 
     private suspend fun send(decision: Decision) {
         val unsent = decision.requests.toMutableList()
         val failed = mutableListOf<ApprovalRequest>()
+        val tooLate = mutableListOf<ApprovalRequest>()
         var error: HeroException? = null
         while (unsent.isNotEmpty() && error?.reason !in STOPS_THE_REST) {
             val request = unsent.removeAt(0)
             try {
-                if (decision.approve) inbox.approve(request) else inbox.reject(request)
+                if (decision.approve) inbox.approve(request, unsent.size) else inbox.reject(request, unsent.size)
             } catch (e: HeroException) {
-                // Someone else answered first, which is as good as done.
-                if (e.reason == Reason.NoLongerThere) continue
-                error = e
-                failed += request
+                // Not when someone else gave the same answer: the repository takes that as done.
+                if (e.reason == Reason.NoLongerThere) {
+                    tooLate += request
+                } else {
+                    error = e
+                    failed += request
+                }
             }
         }
         val back = failed + unsent
@@ -94,6 +100,7 @@ internal class DecisionQueue(private val inbox: InboxRepository, private val sco
             it.copy(
                 sent = it.sent - back.toSet(),
                 problem = error?.let { e -> Problem(back, e.reason, e.serverMessage) } ?: it.problem,
+                tooLate = it.tooLate + tooLate,
             )
         }
         forgetWhenGone(decision.requests - back.toSet())

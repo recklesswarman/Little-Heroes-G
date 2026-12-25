@@ -228,7 +228,7 @@ private fun Row(row: PriceRow, isNarrow: Boolean, onStep: (Boolean) -> Unit, onO
                 PriceButtons(row, onStep, onOpen)
             }
         }
-        Field.entries.forEach { NotSaved(row, it) }
+        Field.entries.forEach { SaveStatus(row, it) }
     }
 }
 

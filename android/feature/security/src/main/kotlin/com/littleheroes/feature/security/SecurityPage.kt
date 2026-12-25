@@ -65,6 +65,7 @@ internal fun SecurityPage(
             }
         }
         SectionTitle(stringResource(R.string.security_devices))
+        SmallPrint(stringResource(R.string.security_devices_detail), Modifier.padding(horizontal = 4.dp))
         Panel {
             when (val devices = state.devices) {
                 Load.Loading -> Loading()

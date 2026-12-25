@@ -37,15 +37,15 @@ class TestFamily(val fake: FakeHeroServices = FakeHeroServices()) : HeroServices
         override val requests get() = requestSource ?: fake.inbox.requests
         override val messages get() = fake.inbox.messages
 
-        override suspend fun approve(request: ApprovalRequest) {
+        override suspend fun approve(request: ApprovalRequest, more: Int) {
             fake.calls += "start ${request.id}"
             answer(request)
-            fake.inbox.approve(request)
+            fake.inbox.approve(request, more)
         }
 
-        override suspend fun reject(request: ApprovalRequest) {
+        override suspend fun reject(request: ApprovalRequest, more: Int) {
             answer(request)
-            fake.inbox.reject(request)
+            fake.inbox.reject(request, more)
         }
 
         private suspend fun answer(request: ApprovalRequest) {

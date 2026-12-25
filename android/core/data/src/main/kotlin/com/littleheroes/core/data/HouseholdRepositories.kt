@@ -36,11 +36,18 @@ private fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<L
 private fun <T> Flow<Seen<List<T>>>.known(): Flow<List<T>> =
     filterNot { it.value.isEmpty() && it.fromCache }.map { it.value }
 
+/** The server keeps a removed kid's profile, and marks only the wallet. */
+private fun Documents.removedKids(home: String): Flow<Seen<Set<String>>> = watchAll("$home/wallets")
+    .map { all -> Seen(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
+
+private fun Documents.kids(home: String): Flow<List<Kid>> =
+    combine(watchAll("$home/heroes"), removedKids(home)) { heroes, removed ->
+        Seen(heroes.value.filter { it.id !in removed.value }, heroes.fromCache || removed.fromCache)
+    }.list { docs -> docs.map { it.toKid() } }
+
 internal class HouseholdFamily(documents: Documents, account: StateFlow<Account>) : FamilyRepository {
     // The web app keeps the order of the documents too.
-    override val kids = account.live { home ->
-        documents.watchAll("households/${home.householdCode}/heroes").list { docs -> docs.map { it.toKid() } }
-    }
+    override val kids = account.live { home -> documents.kids("households/${home.householdCode}") }
 
     override val wallets = account.live { home ->
         documents.watchAll("households/${home.householdCode}/wallets").list { docs ->
@@ -57,8 +64,11 @@ internal class HouseholdInbox(
     private val now: () -> Instant,
 ) : InboxRepository {
     override val requests = account.live { home ->
-        documents.watchAll("households/${home.householdCode}/approval_requests", "status" to "pending")
-            .list { docs -> docs.mapNotNull { it.toRequest() }.sortedBy { it.createdAt } }
+        val path = "households/${home.householdCode}"
+        // A removed kid's points are gone, so the server can't answer their requests any more.
+        combine(documents.watchAll("$path/approval_requests", "status" to "pending"), documents.removedKids(path)) { docs, removed ->
+            Seen(docs.value.mapNotNull { it.toRequest() }.filter { it.heroId !in removed.value }, docs.fromCache || removed.fromCache)
+        }.known().map { all -> all.sortedBy { it.createdAt } }
     }
 
     override val messages = account.live { home ->
@@ -66,20 +76,20 @@ internal class HouseholdInbox(
             .list { docs -> docs.mapNotNull { it.toMessage(now()) }.sortedByDescending { it.sentAt } }
     }
 
-    override suspend fun approve(request: ApprovalRequest) = when (request.kind) {
-        RequestKind.Chore -> answer(request, "approveTaskPoints", "approved")
-        RequestKind.Reward -> answer(request, "approveReward", "captured", "approved")
+    override suspend fun approve(request: ApprovalRequest, more: Int) = when (request.kind) {
+        RequestKind.Chore -> answer(request, approving(request, more), "approveTaskPoints", "approved")
+        RequestKind.Reward -> answer(request, approving(request, more), "approveReward", "captured", "approved")
     }
 
-    override suspend fun reject(request: ApprovalRequest) = when (request.kind) {
-        RequestKind.Chore -> answer(request, "rejectTask", "rejected")
-        RequestKind.Reward -> answer(request, "rejectReward", "voided", "rejected")
+    override suspend fun reject(request: ApprovalRequest, more: Int) = when (request.kind) {
+        RequestKind.Chore -> answer(request, rejecting(request, more), "rejectTask", "rejected")
+        RequestKind.Reward -> answer(request, rejecting(request, more), "rejectReward", "voided", "rejected")
     }
 
-    private suspend fun answer(request: ApprovalRequest, action: String, vararg sameAnswer: String) {
+    private suspend fun answer(request: ApprovalRequest, task: WaitingTask, action: String, vararg sameAnswer: String) {
         val code = account.ready().householdCode
         try {
-            session.withParent { ledger.run(code, action, "requestId" to request.id) }
+            session.withParent(task) { ledger.run(code, action, "requestId" to request.id) }
         } catch (e: HeroException) {
             // Someone else gave the same answer a moment earlier, which is what was asked for.
             if (e.earlierAnswer !in sameAnswer) throw e
@@ -88,7 +98,7 @@ internal class HouseholdInbox(
 
     override suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant? {
         val code = account.ready().householdCode
-        return session.withParent {
+        return session.withParent(WaitingTask(ParentTask.SendMessage)) {
             ledger.run(code, "sendKidMessage", "clientUuid" to clientId, "text" to text.trim(), "heroId" to heroId)
         }.time("alertWaitsUntil")
     }
@@ -134,7 +144,7 @@ internal class HouseholdRewards(
             ?: unfinished.getOrPut(reward) { "reward_${now().toEpochMilli()}" }
         val saved = reward.copy(title = reward.title.trim(), costPoints = reward.costPoints.coerceAtLeast(1), heroIds = chosenKids(home, reward.heroIds))
         saveInCatalog(
-            "reward", id,
+            WaitingTask(ParentTask.AddReward, saved.title), "reward", id,
             "title" to saved.title, "costPoints" to saved.costPoints, "active" to true,
             "announce" to true, "heroIds" to saved.heroIds.sorted().ifEmpty { null },
         )
@@ -147,7 +157,7 @@ internal class HouseholdRewards(
         val cost = costPoints.coerceAtLeast(1)
         val reward = savedReward(home, rewardId) ?: throw HeroException(Reason.NoLongerThere)
         // With its title, in case the server doesn't have this reward yet.
-        saveInCatalog("reward", rewardId, "title" to reward.title, "costPoints" to cost, "active" to true)
+        saveInCatalog(WaitingTask(ParentTask.ChangeReward, reward.title), "reward", rewardId, "title" to reward.title, "costPoints" to cost, "active" to true)
         heroErrors { documents.edit(home, REWARDS) { withRewardCost(it, rewardId, cost) } }
     }
 
@@ -155,7 +165,7 @@ internal class HouseholdRewards(
         val home = "households/${account.ready().householdCode}"
         val chosen = chosenKids(home, heroIds)
         var found = false
-        session.withParent {
+        session.withParent(WaitingTask(ParentTask.ChangeReward, savedReward(home, rewardId)?.title)) {
             heroErrors {
                 documents.edit(home, REWARDS) { saved ->
                     withRewardHeroes(saved, rewardId, chosen).also { list -> found = list.any { it.hasId(rewardId) } }
@@ -168,7 +178,7 @@ internal class HouseholdRewards(
     /** As the web does: only kids who are still here, and all of them is the same as no choice. */
     private suspend fun chosenKids(home: String, heroIds: Set<String>): Set<String> {
         if (heroIds.isEmpty()) return heroIds
-        val kids = withTimeoutOrNull(10_000) { documents.watchAll("$home/heroes").list { docs -> docs.map { it.id } }.first() }
+        val kids = withTimeoutOrNull(10_000) { documents.kids(home).first() }?.map { it.id }
             ?: throw HeroException(Reason.Offline)
         val chosen = heroIds intersect kids.toSet()
         return if (chosen.size == kids.size) emptySet() else chosen
@@ -178,8 +188,11 @@ internal class HouseholdRewards(
     // server, and approving or rejecting them works without the reward.
     override suspend fun removeReward(rewardId: String) {
         val home = "households/${account.ready().householdCode}"
-        val cost = savedReward(home, rewardId)?.costPoints?.coerceAtLeast(0)
-        saveInCatalog("reward", rewardId, "costPoints" to cost, "active" to false)
+        val reward = savedReward(home, rewardId)
+        saveInCatalog(
+            WaitingTask(ParentTask.RemoveReward, reward?.title), "reward", rewardId,
+            "costPoints" to reward?.costPoints?.coerceAtLeast(0), "active" to false,
+        )
         heroErrors { documents.edit(home, REWARDS) { withoutReward(it, rewardId) } }
     }
 
@@ -195,7 +208,7 @@ internal class HouseholdRewards(
         val saved = heroErrors { documents.get("$home/catalog/${LedgerIds.catalogDocId(kind, item.id)}") }
             ?: throw HeroException(Reason.NoLongerThere)
         saveInCatalog(
-            kind, item.id,
+            WaitingTask(ParentTask.ChangeShopItem, item.title), kind, item.id,
             "costCoins" to cost,
             // The server saves 0 for every price it isn't given.
             "costSparks" to saved.number("costSparks"), "costPoints" to saved.number("costPoints"),
@@ -213,7 +226,7 @@ internal class HouseholdRewards(
         if (item.kind != ShopItemKind.Gear || bonus.percent !in 0..200) throw HeroException(Reason.Refused)
         val home = "households/${account.ready().householdCode}"
         var found = false
-        session.withParent {
+        session.withParent(WaitingTask(ParentTask.ChangeGearBonus, item.title)) {
             heroErrors {
                 documents.edit(home, GEAR) { saved ->
                     val changed = withShopItem(saved, item, bonus.toFields())
@@ -225,9 +238,9 @@ internal class HouseholdRewards(
         if (!found) throw HeroException(Reason.NoLongerThere)
     }
 
-    private suspend fun saveInCatalog(kind: String, itemId: String, vararg fields: Pair<String, Any?>) {
+    private suspend fun saveInCatalog(task: WaitingTask, kind: String, itemId: String, vararg fields: Pair<String, Any?>) {
         val code = account.ready().householdCode
-        session.withParent { ledger.run(code, "upsertCatalog", "kind" to kind, "itemId" to itemId, *fields) }
+        session.withParent(task) { ledger.run(code, "upsertCatalog", "kind" to kind, "itemId" to itemId, *fields) }
     }
 
     private companion object {
@@ -238,6 +251,9 @@ internal class HouseholdRewards(
         const val THEMES = "profileThemes"
     }
 }
+
+private fun approving(request: ApprovalRequest, more: Int) = WaitingTask(ParentTask.Approve, request.title, more)
+private fun rejecting(request: ApprovalRequest, more: Int) = WaitingTask(ParentTask.Reject, request.title, more)
 
 internal class HouseholdSecurity(
     documents: Documents,
@@ -257,15 +273,15 @@ internal class HouseholdSecurity(
             .filterNot { it.value == null && it.fromCache }.map { it.value.toBedtime() }
     }
 
-    private suspend fun parentAction(action: String, vararg args: Pair<String, Any?>): Fields {
+    private suspend fun parentAction(task: WaitingTask, action: String, vararg args: Pair<String, Any?>): Fields {
         val code = account.ready().householdCode
-        return session.withParent { ledger.run(code, action, *args) }
+        return session.withParent(task) { ledger.run(code, action, *args) }
     }
 
     override suspend fun setBedtime(bedtime: Bedtime) {
         // LocalTime prints "21:00", or more when it has seconds.
         parentAction(
-            "setBedtime",
+            WaitingTask(ParentTask.SetBedtime), "setBedtime",
             "enabled" to bedtime.enabled,
             "start" to bedtime.start.toString().take(5),
             "end" to bedtime.end.toString().take(5),
@@ -276,7 +292,7 @@ internal class HouseholdSecurity(
         val code = account.ready().householdCode
         // The first PIN can't be behind the PIN. Setting one also starts a parent session.
         val result = if (session.isPinSet()) {
-            parentAction("setParentPin", "newPin" to newPin)
+            parentAction(WaitingTask(ParentTask.ChangePin), "setParentPin", "newPin" to newPin)
         } else {
             ledger.run(code, "setParentPin", "newPin" to newPin)
         }
@@ -285,7 +301,7 @@ internal class HouseholdSecurity(
 
     override suspend fun createPairingCode(): PairingCode {
         val code = account.ready().householdCode
-        val invite = parentAction("createInviteToken")
+        val invite = parentAction(WaitingTask(ParentTask.Pair), "createInviteToken")
         return PairingCode(
             householdCode = code,
             token = invite.text("inviteToken") ?: throw HeroException(Reason.Unknown),
@@ -294,7 +310,7 @@ internal class HouseholdSecurity(
     }
 
     override suspend fun signOutDevice(device: FamilyDevice) {
-        parentAction("revokeDevice", "targetUid" to device.uid, "deviceId" to device.deviceId.ifEmpty { null })
+        parentAction(WaitingTask(ParentTask.LogOutDevice, device.label), "revokeDevice", "targetUid" to device.uid, "deviceId" to device.deviceId.ifEmpty { null })
     }
 
     override suspend fun passkeys(): List<Passkey> =
@@ -302,13 +318,13 @@ internal class HouseholdSecurity(
             .orEmpty().mapNotNull { it.asFields()?.toPasskey() }
 
     override suspend fun passkeyCreationJson(): String =
-        session.withParent { session.passkeyOptions("passkeyRegisterBegin") }
+        session.withParent(WaitingTask(ParentTask.AddPasskey)) { session.passkeyOptions("passkeyRegisterBegin") }
 
     override suspend fun addPasskey(responseJson: String, label: String) {
-        session.withParent { session.passkeyResponse("passkeyRegisterFinish", responseJson, "label" to label.trim()) }
+        session.withParent(WaitingTask(ParentTask.AddPasskey)) { session.passkeyResponse("passkeyRegisterFinish", responseJson, "label" to label.trim()) }
     }
 
     override suspend fun removePasskey(id: String) {
-        parentAction("removePasskey", "credentialId" to id)
+        parentAction(WaitingTask(ParentTask.RemovePasskey), "removePasskey", "credentialId" to id)
     }
 }

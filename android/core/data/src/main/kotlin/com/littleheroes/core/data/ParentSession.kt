@@ -18,10 +18,12 @@ internal const val PASSKEY_SITE = "littleheroes-g1--little-heroes-quest-8842.us-
 /**
  * The server's parent session as this device knows it. Actions go through [withParent], which asks
  * for the PIN when needed. The server has the last word; the expiry kept here only saves a refusal.
+ *
+ * The app always starts locked. The server keeps one session per account, so an open one can come
+ * from another device, and says nothing about who holds this one.
  */
 internal class ParentSession(
     private val ledger: Ledger,
-    private val documents: Documents,
     private val account: StateFlow<Account>,
     private val device: DeviceStore,
     private val passkeyOrigin: () -> String,
@@ -31,7 +33,7 @@ internal class ParentSession(
     /** What waiting actions wait on: true once unlocked, false when the parent closed the screen. */
     private class Gate {
         val answer = CompletableDeferred<Boolean>()
-        var waiting = 0
+        val waiting = mutableListOf<WaitingTask>()
     }
 
     private val guard = Any()
@@ -40,18 +42,16 @@ internal class ParentSession(
 
     override val unlockedUntil = MutableStateFlow<Instant?>(null)
     override val unlockWanted = MutableStateFlow(false)
+    override val waitingTasks = MutableStateFlow<List<WaitingTask>>(emptyList())
 
     init {
         scope.launch {
             account.map { it as? Account.Ready }
                 .distinctUntilChanged { old, new -> old?.uid == new?.uid && old?.householdCode == new?.householdCode }
-                .collectLatest { ready ->
+                .collect {
                     synchronized(guard) {
                         unlockedUntil.value = null
                         openGate(false)
-                    }
-                    if (ready != null) {
-                        readServerSession(ready)
                     }
                 }
         }
@@ -71,8 +71,8 @@ internal class ParentSession(
     }
 
     /** Runs [action] in a parent session, asking for one first and once more if the server says it ended. */
-    suspend fun <T> withParent(action: suspend () -> T): T {
-        awaitUnlock()
+    suspend fun <T> withParent(task: WaitingTask, action: suspend () -> T): T {
+        awaitUnlock(task)
         val seen = synchronized(guard) { unlocks }
         try {
             return action()
@@ -83,15 +83,16 @@ internal class ParentSession(
             // Another action may have had the session renewed while this one was refused.
             if (unlocks == seen) unlockedUntil.value = null
         }
-        awaitUnlock()
+        awaitUnlock(task)
         return action()
     }
 
-    private suspend fun awaitUnlock() {
+    private suspend fun awaitUnlock(task: WaitingTask) {
         val mine = synchronized(guard) {
             if (unlockedUntil.value?.isAfter(now()) == true) return
             val shared = gate ?: Gate().also { gate = it }
-            shared.waiting++
+            shared.waiting += task
+            waitingTasks.value = shared.waiting.toList()
             unlockWanted.value = true
             shared
         }
@@ -99,8 +100,12 @@ internal class ParentSession(
             mine.answer.await()
         } finally {
             synchronized(guard) {
-                // The last screen that was waiting has gone, so nobody needs the PIN any more.
-                if (--mine.waiting == 0 && gate === mine) openGate(false)
+                mine.waiting -= task
+                if (gate === mine) {
+                    waitingTasks.value = mine.waiting.toList()
+                    // The last screen that was waiting has gone, so nobody needs the PIN any more.
+                    if (mine.waiting.isEmpty()) openGate(false)
+                }
             }
         }
         if (!unlocked) throw HeroException(Reason.Cancelled)
@@ -110,6 +115,7 @@ internal class ParentSession(
         val waiting = gate
         gate = null
         unlockWanted.value = false
+        waitingTasks.value = emptyList()
         waiting?.answer?.complete(unlocked)
     }
 
@@ -119,22 +125,9 @@ internal class ParentSession(
         openGate(true)
     }
 
-    /** Carries on with a session from before the app was closed, unless the parent locked it. */
-    private suspend fun readServerSession(ready: Account.Ready) {
-        val saved = try {
-            heroErrors { documents.get("households/${ready.householdCode}/parent_sessions/${ready.uid}") }
-        } catch (_: HeroException) {
-            return // The parent enters the PIN again.
-        }
-        val expiresAt = saved?.time("expiresAt") ?: return
-        synchronized(guard) {
-            if (!device.locked && unlockedUntil.value == null && expiresAt.isAfter(now())) unlocked(expiresAt)
-        }
-    }
-
     /** The parent proved who they are on this device, and [result] is the server's new session. */
     fun opened(result: Fields) = synchronized(guard) {
-        device.locked = false
+        device.wrongPins = WrongPins()
         unlocked(result.time("expiresAtMs") ?: result.time("expiresAt") ?: now().plusSeconds(SESSION_SECONDS))
     }
 
@@ -142,7 +135,28 @@ internal class ParentSession(
         ledger.run(account.ready().householdCode, "getParentPinStatus")["pinConfigured"] == true
 
     override suspend fun unlockWithPin(pin: String) {
-        opened(ledger.run(account.ready().householdCode, "verifyParentPin", "pin" to pin))
+        val home = account.ready().householdCode
+        // The server never locks a parent's own account out, or a kid's guesses could lock out the
+        // parent's other devices too. So this device makes a guesser wait.
+        waitLeft()?.let { throw HeroException(Reason.TooManyTries, waitMinutes = it) }
+        try {
+            opened(ledger.run(home, "verifyParentPin", "pin" to pin))
+        } catch (e: HeroException) {
+            if (e.reason == Reason.WrongSecret) {
+                device.wrongPins = WrongPins(device.wrongPins.count + 1, now())
+                waitLeft()?.let { throw HeroException(Reason.TooManyTries, waitMinutes = it) }
+            }
+            throw e
+        }
+    }
+
+    /** Whole minutes until the next PIN may be tried, or null. */
+    private fun waitLeft(): Int? {
+        val wrong = device.wrongPins
+        val wait = WAITS.getOrNull(wrong.count - FREE_TRIES) ?: if (wrong.count < FREE_TRIES) return null else WAITS.last()
+        // A clock that was set back must not make the wait longer.
+        val gone = Duration.between(wrong.lastAt, now()).coerceAtLeast(Duration.ZERO)
+        return wait.minus(gone).takeIf { it > Duration.ZERO }?.let { ((it.toMillis() + 59_999) / 60_000).toInt() }
     }
 
     override suspend fun passkeyRequestJson(): String = try {
@@ -172,13 +186,15 @@ internal class ParentSession(
     override fun cancelUnlock() = synchronized(guard) { openGate(false) }
 
     override fun lock() = synchronized(guard) {
-        // Only the server can end its session, so remember here not to use it again.
-        device.locked = true
         unlockedUntil.value = null
     }
 
     private companion object {
         const val SESSION_SECONDS = 20 * 60L
+        const val FREE_TRIES = 5
+
+        /** After the fifth wrong PIN in a row, the sixth, and every later one. */
+        val WAITS: List<Duration> = listOf(Duration.ofMinutes(1), Duration.ofMinutes(5), Duration.ofMinutes(15))
     }
 }
 

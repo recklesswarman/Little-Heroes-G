@@ -26,6 +26,8 @@ internal data class InboxState(
     val kids: List<Kid> = emptyList(),
     val waiting: Decision? = null,
     val problem: Problem? = null,
+    /** The parent's answer to these came too late. */
+    val tooLate: List<ApprovalRequest> = emptyList(),
     /** Why the list can't be read right now. */
     val trouble: Reason? = null,
 )
@@ -41,6 +43,7 @@ internal class InboxViewModel(services: HeroServices, private val queue: Decisio
             kids = kids.value.orEmpty(),
             waiting = answers.waiting,
             problem = answers.problem,
+            tooLate = answers.tooLate,
             trouble = requests.trouble ?: kids.trouble,
         )
     }.stateIn(viewModelScope, WhileShown, InboxState())

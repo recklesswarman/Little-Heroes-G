@@ -42,7 +42,13 @@
 
     <string name="inbox_approved_for">Approved for %s</string>
     <string name="inbox_approved_all">Approved all %d</string>
-    <string name="inbox_rejected">Rejected, no points moved</string>
+    <string name="inbox_rejected">Rejected. The coins and XP for it are taken back.</string>
+    <string name="inbox_rejected_reward">Rejected. The points are free to use again.</string>
+    <string name="inbox_too_late">Your answer to “%s” didn\'t count. Another device answered it differently first, or it is gone.</string>
+    <plurals name="inbox_too_late_many">
+        <item quantity="one">%d of your answers didn\'t count. Another device answered it differently first, or it is gone.</item>
+        <item quantity="other">%d of your answers didn\'t count. Another device answered them differently first, or they are gone.</item>
+    </plurals>
     <string name="inbox_undo">Undo</string>
     <string name="inbox_ok">OK</string>
     <string name="inbox_back_in_list">“%1$s” is back in the list. %2$s</string>
@@ -52,7 +58,7 @@
     </plurals>
 
     <string name="inbox_why_offline">There is no connection, or it is too weak. Try again.</string>
-    <string name="inbox_why_cancelled">You closed the unlock screen.</string>
+    <string name="inbox_why_cancelled">Your PIN wasn\'t entered. Try again.</string>
     <string name="inbox_why_not_allowed">This device isn\'t allowed to do that.</string>
     <string name="inbox_why_too_many">Too many tries. Wait a few minutes.</string>
     <string name="inbox_why_unknown">Something went wrong. Try again.</string>

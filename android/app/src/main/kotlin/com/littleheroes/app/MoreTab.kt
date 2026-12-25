@@ -90,6 +90,18 @@ fun NotParentScreen(services: HeroServices, email: String?) {
     }
 }
 
+/** Signed in, but the household hasn't loaded on this device before. The app keeps trying. */
+@Composable
+fun CantLoadScreen(services: HeroServices, reason: Reason) {
+    val detail = if (reason == Reason.Offline) R.string.cant_load_offline else R.string.cant_load_other
+    ScrollingPage(Modifier.fillMaxSize().safeDrawingPadding()) {
+        PageHeader(stringResource(R.string.cant_load), detail = stringResource(detail))
+        Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            SignOutPart(services, email = null)
+        }
+    }
+}
+
 @Composable
 private fun SignOutPart(services: HeroServices, email: String?) {
     var asking by rememberSaveable { mutableStateOf(false) }

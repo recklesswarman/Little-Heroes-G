@@ -17,7 +17,7 @@ class ParsingTest {
         "lockKey" to "tidy__2026-12-25", "title" to "Tidy the playroom", "amount" to 20L, "tokensAwarded" to 15L,
         "xpAwarded" to 10L, "sparksAwarded" to 0L, "earnTxnId" to "act_1", "cycleId" to "2026-12-25",
         "status" to "pending", "createdBy" to "uid_tab", "createdAt" to "2026-12-25T17:55:00.000Z",
-        "occurredAt" to "2026-12-25T17:00:00.000Z", "hasPhotoProof" to true, "photoUrl" to "https://example.com/p.jpg",
+        "occurredAt" to "2026-12-25T17:00:00.000Z", "hasPhotoProof" to true, "photoUrl" to "${PHOTOS}o/p.jpg",
         "aiConfidence" to 94L, "aiFeedback" to "Toys are on the shelf.", "badgeEarned" to "Tidy star",
     )
 
@@ -27,7 +27,7 @@ class ParsingTest {
             ApprovalRequest(
                 "req_1", RequestKind.Chore, "hero_1", "Tidy the playroom", 20, 15,
                 Instant.parse("2026-12-25T17:55:00Z"), Instant.parse("2026-12-25T17:00:00Z"),
-                PhotoProof("https://example.com/p.jpg", 94, "Toys are on the shelf.", "Tidy star"),
+                PhotoProof("${PHOTOS}o/p.jpg", 94, "Toys are on the shelf.", "Tidy star"),
             ),
             Doc("req_1", chore).toRequest(),
         )
@@ -58,6 +58,7 @@ class ParsingTest {
         assertNull(odd.photo!!.confidence)
         assertEquals(Instant.EPOCH, Doc("r", chore - "createdAt").toRequest()!!.createdAt)
         assertNull(Doc("r", chore + ("photoUrl" to "")).toRequest()!!.photo)
+        assertNull(Doc("r", chore + ("photoUrl" to "https://example.com/p.jpg")).toRequest()!!.photo)
         assertNull(Doc("r", chore - "heroId").toRequest())
         assertNull(Doc("r", chore + ("kind" to "something_new")).toRequest())
         assertNull(Doc("r", emptyMap()).toRequest())

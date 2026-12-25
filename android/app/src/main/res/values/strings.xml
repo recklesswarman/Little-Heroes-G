@@ -11,7 +11,10 @@
     <string name="loading">Loading</string>
 
     <string name="not_parent_title">This isn\'t a parent account</string>
-    <string name="not_parent_detail">Ask a parent in your household to add you on the web. Then sign in again.</string>
+    <string name="not_parent_detail">Ask a parent in your household to add you on the web. Then sign in again with that account.</string>
+    <string name="cant_load">Can\'t reach your household yet</string>
+    <string name="cant_load_offline">Check your internet connection. This page goes away as soon as it works.</string>
+    <string name="cant_load_other">The server had a problem. Little Heroes keeps trying.</string>
     <string name="signed_in_as">Signed in as %s</string>
 
     <string name="tab_inbox">Inbox</string>
@@ -39,7 +42,7 @@
 
     <string name="sign_out">Sign out</string>
     <string name="sign_out_question">Sign out on this device?</string>
-    <string name="sign_out_detail">You\'ll need your email and password to sign in again.</string>
+    <string name="sign_out_detail">You\'ll need to sign in again.</string>
     <string name="sign_out_cancel">Stay signed in</string>
     <string name="sign_out_offline">You\'re still signed in. Check your internet, then try again.</string>
     <string name="sign_out_failed">You\'re still signed in. Something went wrong. Try again.</string>

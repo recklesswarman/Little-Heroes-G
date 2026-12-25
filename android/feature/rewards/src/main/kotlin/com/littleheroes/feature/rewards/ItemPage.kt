@@ -73,14 +73,14 @@ internal fun ItemPage(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = { onDone() }),
                 )
-                NotSaved(row, Field.Price)
+                SaveStatus(row, Field.Price)
             }
             // With one kid there is nothing to choose.
             if (row.item is Priced.Reward && state.kids.size > 1) {
                 Panel {
                     Question(R.string.rewards_who)
                     KidChips(state.kids, row.heroIds, onAll = actions::chooseAllKids, onKid = actions::chooseKid)
-                    NotSaved(row, Field.Kids)
+                    SaveStatus(row, Field.Kids)
                 }
             }
             row.bonus?.let { bonus ->
@@ -95,7 +95,7 @@ internal fun ItemPage(
                         keyboardActions = KeyboardActions(onDone = { onDone() }),
                     )
                     BonusKinds(bonus.kind, actions::chooseBonus)
-                    NotSaved(row, Field.Bonus)
+                    SaveStatus(row, Field.Bonus)
                 }
             }
             MainButton(stringResource(R.string.rewards_done), onDone, Modifier.fillMaxWidth())

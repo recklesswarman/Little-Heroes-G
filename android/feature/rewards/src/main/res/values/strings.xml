@@ -64,12 +64,13 @@
     </plurals>
     <string name="rewards_show_all_kids">Show all kids’ rewards</string>
 
+    <string name="rewards_saved">Saved</string>
     <!-- %s is one of the problems below. -->
     <string name="rewards_price_not_saved">Price not changed. %s</string>
     <string name="rewards_kids_not_saved">Who it is for was not changed. %s</string>
     <string name="rewards_bonus_not_saved">Bonus not changed. %s</string>
     <string name="rewards_problem_offline">There’s no connection. Try again in a moment.</string>
-    <string name="rewards_problem_cancelled">You closed the unlock screen.</string>
+    <string name="rewards_problem_cancelled">Your PIN wasn’t entered. Try again.</string>
     <string name="rewards_problem_not_allowed">This device isn’t allowed to change rewards.</string>
     <string name="rewards_problem_gone">It was removed on another device.</string>
     <string name="rewards_problem_tries">Too many tries. Wait a little, then try again.</string>
