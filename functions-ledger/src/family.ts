@@ -62,9 +62,14 @@ export async function handleSendKidMessage(
   const heroId = forEveryone ? null : requireId(args.heroId, "heroId");
 
   return db.runTransaction(async (tx) => {
-    const kids = heroId
+    const profiles = heroId
       ? [await tx.get(heroes.doc(heroId))].filter((snap) => snap.exists)
       : (await tx.get(heroes)).docs;
+    // Removing a kid archives the wallet and keeps the profile.
+    const wallets = profiles.length > 0
+      ? await tx.getAll(...profiles.map((kid) => hRef.collection("wallets").doc(kid.id)))
+      : [];
+    const kids = profiles.filter((_, i) => wallets[i].data()?.archived !== true);
     if (kids.length === 0) throw new HttpsError("not-found", "No kid to send this to");
 
     const household = await tx.get(hRef.collection("ledger_config").doc("household"));
