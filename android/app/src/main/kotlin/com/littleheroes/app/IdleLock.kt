@@ -1,0 +1,56 @@
+package com.littleheroes.app
+
+import android.os.SystemClock
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.littleheroes.core.data.ParentUnlock
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+
+/** Locks the parent session after 10 minutes without a touch, like the web, and when the app closes. */
+class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
+    // Counts time asleep too, unlike uptime.
+    private var lastTouch = SystemClock.elapsedRealtime()
+    private val idleLocks = MutableStateFlow(0)
+
+    /** Goes up each time idling locked the session. */
+    val timesLocked: StateFlow<Int> = idleLocks.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            unlock.unlockedUntil.map { it != null }.distinctUntilChanged().collectLatest { unlocked ->
+                if (!unlocked) return@collectLatest
+                lastTouch = SystemClock.elapsedRealtime()
+                while (!lockIfIdle()) delay(timeLeft())
+            }
+        }
+    }
+
+    fun touched() {
+        // A touch that wakes the app must not save a session that is already too old.
+        if (!lockIfIdle()) lastTouch = SystemClock.elapsedRealtime()
+    }
+
+    /** Also called when the app comes back, because timers stop while the device sleeps. */
+    fun lockIfIdle(): Boolean {
+        if (timeLeft() > 0 || unlock.unlockedUntil.value == null) return false
+        unlock.lock()
+        idleLocks.update { it + 1 }
+        return true
+    }
+
+    private fun timeLeft() = lastTouch + IDLE_MS - SystemClock.elapsedRealtime()
+
+    override fun onCleared() = unlock.lock()
+
+    companion object {
+        const val IDLE_MS = 10 * 60 * 1000L
+    }
+}
