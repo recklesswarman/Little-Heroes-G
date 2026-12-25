@@ -61,10 +61,10 @@ await check('pinConfigured defaults to false and turns true when setParentPin su
   expect(ok.success && fresh.store.getState().parentSettings.pinConfigured === true, 'successful setParentPin should set pinConfigured=true');
 });
 
-await check('lock screen only discloses default PIN 1234 in first-time setup mode and removes circular settings tip', async () => {
+await check('lock screen offers no default PIN and removes circular settings tip', async () => {
   const src = fs.readFileSync(new URL('../src/components/ParentLockModal.js', import.meta.url), 'utf8');
   expect(/isFirstTimePinSetup/.test(src), 'ParentLockModal.js should gate first-time setup via isFirstTimePinSetup');
-  expect(/Use default PIN 1234 for now/.test(src), 'ParentLockModal.js should offer default PIN 1234 option during first-time setup');
+  expect(!/default PIN|parent-pin-use-default-btn/i.test(src), 'ParentLockModal.js must not offer a default PIN');
   expect(/verifyParentPin\(/.test(src), 'ParentLockModal.js should check the PIN with store.verifyParentPin');
   expect(!/customized inside the Parent Portal settings/i.test(src), 'ParentLockModal.js still contains the circular Parent Portal settings tip');
 });
