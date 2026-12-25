@@ -113,6 +113,11 @@ try {
   await rejects(call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'hi', heroId: 'nobody' }), 'not-found');
   await rejects(call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'hi', heroId: '' }), 'invalid-argument');
 
+  // --- Passkeys: an Android app that isn't signed with our key is turned away ---
+  const rpId = 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
+  await rejects(call(PARENT, 'passkeyRegisterBegin', { rpId, origin: `android:apk-key-hash:${'A'.repeat(43)}` }), 'permission-denied');
+  await call(PARENT, 'passkeyRegisterBegin', { rpId, origin: `https://${rpId}` });
+
   // --- Who can read and write messages directly ---
   const as = (auth) => env.authenticatedContext(auth.uid).firestore();
   const path = `households/${CODE}/kid_messages`;
