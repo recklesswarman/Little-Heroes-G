@@ -4,23 +4,25 @@ Status: plan only, nothing built yet. Written 2026-12-25 against `main` at `c4b9
 
 ## 1. Goal and decisions
 
-Families can use the web app, the Android app, or both at once. Both use the same accounts, household, wallet and server. A chore finished on an Android tablet appears on a parent's web page, and the reverse.
+While the Android app is being built, the family can use the web app, the Android app, or both at once. Once everything works natively, the family moves to Android (section 5). Both use the same accounts, household, wallet and server. A chore finished on an Android tablet appears on a parent's web page, and the reverse.
 
 | Question | Decision | What it means for the build |
 |---|---|---|
 | App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one exception (PhET simulations, section 6). |
 | Distribution | Family now, Google Play later | Private installs first. Child-privacy choices are made now so a public launch needs no redesign. |
-| Users | Kids and parents, by role | One app that opens in kid mode or parent mode. |
+| Users | Kids and parents, by role | One app that opens in kid mode or parent mode. Parent mode is designed for a phone first. |
 | Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
-| Devices | Regular Android phones and tablets | All of the family's devices run Android 16, and the phone is moving to Android 17. Amazon Fire is out of scope. |
+| Devices | OnePlus 13 (parent), Galaxy Tab A9+ and Galaxy Tab S10 (kids) | All run Android 16, and the phone is moving to Android 17. The A9+ is the slower tablet, so it sets the speed target for games. Amazon Fire is out of scope. |
 | Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
 | Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
 | App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
-| After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. |
-| Tablet lock | Simple screen pinning | No factory reset. It is a guard rail, not a hard lock (section 7). |
+| After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. Its three main jobs are approvals, rewards and shop, and security and access. |
+| Parent alerts | Approval requests only, with quiet hours | No other alert goes to the parent's phone (section 7). |
+| End state | Everyone uses the Android app | Building each feature twice is temporary (section 5). |
+| Tablet lock | Being reconsidered | The kids' tablets already have Family Link, so screen pinning may not be needed (sections 7 and 12). |
 
-**The cost of fully native:** each new feature will have to be built twice, once per app. Section 5 reduces this by sharing data and test cases, but it does not remove it.
+**The cost of fully native:** until the family has moved to Android, each new feature has to be built twice, once per app. Section 5 reduces this by sharing data and test cases, but it does not remove it.
 
 ## 2. How the pieces fit
 
@@ -49,7 +51,7 @@ These came out of reading the current code. Each is backward compatible: the web
 |---|---|---|
 | S1 | Confirm the household's `domainSyncMode` is `subcollections` | Otherwise chores, habits and logs sit as whole lists inside one household document, and two apps editing them can overwrite each other. If it is not set, run `scripts/ledger/split_domains.mjs` (dry run, then apply) first. The wallet switch and this split are separate switches. |
 | S2 | Let `recordActivity` accept when the chore was actually done | The server stamps the day when the call *arrives* (`functions-ledger/src/handler.ts`). A chore done offline at 8 pm and sent at 7 am counts as the next day, and for once-a-day habits it uses up that day's claim. Add an optional `occurredAt`, accepted only within a short past window and never in the future; the day comes from it. |
-| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests and the kid's devices of results. Tokens live in a server-only path and are deleted when a device is revoked. |
+| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests. It checks the household's quiet hours, a new setting saved on the server, before sending (section 7). Tokens live in a server-only path and are deleted when a device is revoked. |
 | S4 | Passkeys: accept the Android app's origin | `getRpParams` in `functions-ledger/src/passkeys.ts` only accepts `https:` origins that match the site. Android sends `android:apk-key-hash:...`. Allow only our own signing keys, for the existing site ID, so a parent's web passkey also works in the app. |
 | S5 | Serve `/.well-known/assetlinks.json` | Needed for S4 and for links that open the app. It needs an explicit route in `server.js`, because Express static serving skips dot-folders by default and the fallback would return the web page instead. |
 | S6 | Register the Android app in the Firebase project | Creates its Google sign-in client. Signing key fingerprints are added for debug, release and Play. |
@@ -134,6 +136,8 @@ This is the main long-term risk, so it gets its own tooling, all in CI:
 4. **Two-client tests.** Against the Firebase emulators: web finishes a chore, Android approves it, and the reverse, checking the same final wallet.
 5. **Feature list.** One table showing which app has which feature, updated in each feature's pull request.
 
+**Moving to Android.** Once milestone 8 is done and the family has used only Android for two weeks without needing the web, the web app gets fixes but no new features. Turning it off is a separate decision. These parts stay either way: the server and `/api` routes, the Fridge Display, and the parent download page.
+
 ## 6. Screens
 
 The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only because it is for the Pi's kiosk.
@@ -151,8 +155,10 @@ The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only b
 | Letter Sounds, Math Lab | Compose | Medium |
 | Story Library, Bedtime Story | Compose, background audio | Medium |
 | Rex companion | Overlay on kid screens; Android speech and the Pi voice | High |
-| Parent Portal | Split into Approvals, Kids, Rewards, Reports, Settings, Tablet Internet | High (8,567 lines on the web today) |
+| Parent Portal | Four tabs: Inbox, Rewards, Security, More. More holds every other section | High (8,567 lines on the web today) |
 | Parent Studio | Compose, parents only | High |
+
+**Parent Portal sketch:** [seven phone screens](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) (private to the owner until shared), awaiting feedback. New compared with the web: an Undo after approving or rejecting, an alerts and quiet hours page, and Approve on the lock screen behind a fingerprint. For Undo, the app waits a few seconds before sending the decision, so nothing has to be reversed in the wallet.
 
 Details that shape the work:
 
@@ -164,17 +170,20 @@ Details that shape the work:
 
 ## 7. The four early features
 
-**Push notifications.** Channels: *Approvals* (parents), *Results* (kids' devices), *Routine reminders* (scheduled on the device, so they work offline). Notification text contains no photos or chat, and the lock-screen version hides names. Tapping one opens that request. Approving still needs a parent session, so there is no one-tap approve from a locked phone. ntfy stays on; once push is proven, parents can turn off whichever they don't want.
+**Push notifications.** The parent's phone gets one kind of alert: a new approval request. Alert text contains no photos or chat, and names are hidden on the lock screen unless the parent allows them. Tapping an alert opens that request. Approve on the alert first asks for the phone's fingerprint and then a valid parent session, so nobody can approve from a locked phone.
+
+**Quiet hours.** The web has no quiet hours setting today. Its nearest settings are each kid's bedtime curfew and Rex's bedtime hour, and neither affects alerts. The plan adds one household setting with an on/off switch, a start and an end. During quiet hours requests still reach the Inbox but send no alert; one alert with the total goes out when they end. The Pi's ntfy alerts don't follow this setting, so the parent turns ntfy off on the phone once push is proven. Until then both can arrive.
 
 **Offline.** Section 4.
 
 **Widgets.** *Kid:* today's quests left, points and streak. *Parent:* number of approvals waiting. They read a small local summary, refreshed when the app syncs, a push arrives, or periodically. Android limits background refresh, so a widget can lag by some minutes; each shows when it was last updated.
 
-**Kid tablet mode.** A parent turns on "Keep this tablet in Little Heroes", which starts Android's screen pinning, a system prompt the parent confirms.
-- The app hides parent areas and outside links while pinned.
-- The app cannot put its own PIN on Android's unpin gesture. The protection is the tablet's own lock, through Android's "ask for PIN before unpinning" setting, so setup walks the parent through turning that on.
-- Pinning ends on a restart, so the app offers to pin again when it opens.
-- A true lock needs a factory reset. The design leaves room for it, but it is not planned.
+**Kid tablet mode.** The app opens straight into the kid's own screen, and parent areas need the parent's PIN or fingerprint. That part is always on.
+
+*Screen pinning* is an optional extra, not decided yet (section 12). It is an Android feature that holds one app on the screen until someone unpins it.
+- It would only stop a kid from switching from Little Heroes to another app. Family Link already controls which apps the kids have and for how long.
+- It is a weak guard: it ends on a restart, and the app cannot put its own PIN on it. It relies on the tablet's lock and Android's "ask for PIN before unpinning" setting.
+- A true lock needs a factory reset, and is not planned.
 
 ## 8. Milestones
 
@@ -182,11 +191,11 @@ Each ends in something installable. Times are Claude's rough working time, inclu
 
 | # | Milestone | Done when | Est. |
 |---|---|---|---|
-| 0 | **Prove the risky parts.** S1 to S7, project setup, CI, contract tooling. Trials: 3D models, a battle scene, passkey, push, pinning | Each trial works on one of your phones and one tablet, or the plan is changed | 2-3 h |
+| 0 | **Prove the risky parts.** S1 to S7, project setup, CI, contract tooling. Trials: 3D models, a battle scene, passkey, push | Each trial works on the OnePlus 13 and the Galaxy Tab A9+, or the plan is changed | 2-3 h |
 | 1 | **Foundation.** Sign-in, join, roles, theme, live data, outbox | A tablet joins the household and shows live quests and balances; airplane-mode test passes | 1.5-2 h |
 | 2 | **Daily loop + push: first family release.** Quests, photo proof, approvals, reward requests | A kid's chore on Android is approved from a phone and shows on the web, and the reverse | 2-3 h |
-| 3 | **Widgets, pinning, reminders: second release** | One week of family use with no lost or double-paid chore | 1-1.5 h |
-| 4 | **Parent Portal** | Kids, rewards, reports, settings and tablet internet are all managed from the phone | 1.5-2 h |
+| 3 | **Widgets, quiet hours: second release** | One week of family use with no lost or double-paid chore | 1-1.5 h |
+| 4 | **Parent Portal** | Inbox, rewards and shop, and security come first; then every other section is managed from the phone | 1.5-2 h |
 | 5 | **Pets, profile, HQ, full shop** | Everything bought on the web appears and works on Android | 2-3 h |
 | 6 | **Brushing Battle, workout, dance, arcade** | Smooth play on the kids' tablets; brushing detection compared with the web | 3-4 h |
 | 7 | **Map, learning, stories, Rex** | A full bedtime routine works start to finish on Android; PhET opens in its locked web view | 2-3 h |
@@ -229,7 +238,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 | Firebase emulator tests | Ledger, security rules, offline replay, two devices at once |
 | Screenshot tests | Compose preview screenshots: phone and tablet sizes, both orientations, large text |
 | UI tests | Sign-in, finish chore, approve, reject, redeem. Run on Robolectric, which needs no Android emulator |
-| Real devices | Camera, microphone, voice, pinning, push, frame rate |
+| Real devices | Camera, microphone, voice, push, frame rate |
 
 - **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.
 - **Accessibility:** 48 dp touch targets, TalkBack labels, reduced motion, captions for spoken prompts.
@@ -243,17 +252,19 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 |---|---|
 | Two apps drift apart | Section 5; golden tests block merges |
 | Android overwrites web data | Per-item writes, field allowlist, two-client tests |
-| Games run poorly on older tablets | Tested in milestone 0 on the kids' tablets; quality levels |
+| Games run poorly on older tablets | Tested in milestone 0 on the Galaxy Tab A9+; quality levels |
 | Old Android versions break after a server change | Minimum version check and additive changes only |
-| Kids leave pinned mode | Clear setup steps; full lock possible later |
 | The rebuild stalls halfway | Every release is useful alone; web stays complete |
 
 ## 12. Still to decide
 
 Defaults are used unless you say otherwise.
 
-1. **Tablet models.** Android 16 settles the software, but game speed depends on the hardware. Default: assume a mid-range tablet with 4 GB of memory.
+1. **Screen pinning.** Default: leave it out, because Family Link covers the same need. It can be added later without redoing anything.
 2. **Free limited distribution account.** Only the owner can open it. Default: during milestone 0. A full account can replace it before a public launch; Google allows moving from limited to full, but not back.
+3. **Alerts on the kids' tablets.** For example "your chore was approved" or a routine reminder. Default: none.
+4. **Quiet hours times.** Default: 9 PM to 7 AM, changeable in the app.
+5. **Galaxy Tab A9+ memory.** It was sold with 4 GB or 8 GB. Default: design for 4 GB.
 
 ## Sources
 
@@ -267,4 +278,4 @@ Repo files are named inline. Outside facts, checked 2026-12-25:
 [Family Link install setting](https://support.bark.us/en/articles/13461179-install-or-update-bark-on-androids-supervised-with-family-link) (third party),
 [lock task mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode),
 [SceneView](https://sceneview.dev/docs/faq/).
-Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, installing and updating on a supervised tablet, the Android passkey origin format, and pinning details. Milestone 0 covers each.
+Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, installing and updating on a supervised tablet, and the Android passkey origin format. Milestone 0 covers each.
