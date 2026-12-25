@@ -1,18 +1,21 @@
 /**
- * The live database is Firestore Enterprise edition, which refuses index settings on single
- * fields and then stops the whole Functions deploy. Those indexes belong in "indexes".
+ * The app uses the database "(default)", a Standard edition one. It takes one-field indexes only
+ * as field overrides. The unused second database, "default", is Enterprise edition and refuses
+ * those, and either refusal stops the whole Functions deploy. So the index file goes to
+ * "(default)" alone.
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const { indexes, fieldOverrides } = JSON.parse(readFileSync(new URL('../firestore.indexes.json', import.meta.url), 'utf8'));
-for (const field of fieldOverrides) {
-  const name = `${field.collectionGroup}.${field.fieldPath}`;
-  assert.equal(field.ttl, true, `${name}: field overrides are only for automatic deletion`);
-  assert.deepEqual(field.indexes, [], `${name}: move its index to "indexes"`);
+const read = (name) => JSON.parse(readFileSync(new URL(`../${name}`, import.meta.url), 'utf8'));
+const { firestore } = read('firebase.json');
+const { indexes, fieldOverrides } = read('firestore.indexes.json');
+
+assert.deepEqual(firestore.filter((db) => db.indexes).map((db) => db.database), ['(default)']);
+assert.ok(firestore.every((db) => db.rules === 'firestore.rules'), 'both databases stay protected by the rules');
+for (const index of indexes) {
+  assert.ok(index.fields.length > 1, `${index.collectionGroup}: move its one-field index to "fieldOverrides"`);
 }
-assert.ok(
-  indexes.some((i) => i.collectionGroup === 'push_queue' && i.queryScope === 'COLLECTION_GROUP' && i.fields[0].fieldPath === 'dueAt'),
-  'the alert sweep reads push_queue across households'
-);
+const dueAt = fieldOverrides.find((f) => f.collectionGroup === 'push_queue' && f.fieldPath === 'dueAt');
+assert.ok(dueAt?.indexes.some((i) => i.queryScope === 'COLLECTION_GROUP'), 'the alert sweep reads push_queue across households');
 console.log('✅ Firestore indexes fit the live database');
