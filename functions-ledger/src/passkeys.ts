@@ -21,6 +21,7 @@ import {
   requireMember,
   requireParentSession
 } from "./auth";
+import { ANDROID_CERT_SHA256 } from "./core/androidApp.js";
 import { markSecurityAudited, recordSecurityEvent, SecuritySeverity } from "./securityAudit";
 
 const CHALLENGE_TTL_MS = 5 * 60 * 1000;
@@ -109,6 +110,17 @@ function allowedRpIds(): Set<string> {
   return new Set(fromEnv.length ? fromEnv : DEFAULT_PASSKEY_RP_IDS);
 }
 
+/**
+ * The Android app sends its signing key's hash as the origin. Android reports it from the
+ * installed app itself, so only an app signed with one of our keys can have this origin.
+ */
+export function isOwnAndroidOrigin(origin: string, fingerprints: readonly string[] = ANDROID_CERT_SHA256): boolean {
+  return fingerprints.some((fingerprint) => {
+    const hash = Buffer.from(fingerprint.replace(/:/g, ""), "hex").toString("base64url");
+    return origin === `android:apk-key-hash:${hash}`;
+  });
+}
+
 function getRpParams(args: Record<string, unknown>): { rpId: string; expectedOrigin: string } {
   const rpId = String(args.rpId || "").trim().toLowerCase();
   const expectedOrigin = String(args.origin || "").trim();
@@ -117,6 +129,12 @@ function getRpParams(args: Record<string, unknown>): { rpId: string; expectedOri
   }
   if (!allowedRpIds().has(rpId)) {
     throw new HttpsError("permission-denied", "Passkeys are not allowed on this site");
+  }
+  if (expectedOrigin.startsWith("android:")) {
+    if (rpId === "localhost" || !isOwnAndroidOrigin(expectedOrigin)) {
+      throw new HttpsError("permission-denied", "Passkeys are not allowed in this app");
+    }
+    return { rpId, expectedOrigin };
   }
   let originHost = "";
   let originProto = "";

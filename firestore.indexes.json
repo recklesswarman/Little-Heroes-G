@@ -41,6 +41,11 @@
       ]
     },
     {
+      "collectionGroup": "push_queue",
+      "queryScope": "COLLECTION_GROUP",
+      "fields": [{ "fieldPath": "dueAt", "order": "ASCENDING" }]
+    },
+    {
       "collectionGroup": "chatHistory",
       "queryScope": "COLLECTION",
       "fields": [
@@ -50,14 +55,6 @@
     }
   ],
   "fieldOverrides": [
-    {
-      "collectionGroup": "push_queue",
-      "fieldPath": "dueAt",
-      "indexes": [
-        { "order": "ASCENDING", "queryScope": "COLLECTION" },
-        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
-      ]
-    },
     {
       "collectionGroup": "push_queue",
       "fieldPath": "expireAt",
