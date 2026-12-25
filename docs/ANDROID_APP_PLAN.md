@@ -235,7 +235,8 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 **Milestone 0 progress**
 
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
-- Next: server changes S2 to S9, then the trials on real devices.
+- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), and parent messages with emoji answers (S9, alerts come with S3).
+- Next: push alerts (S3), app links, passkeys and minimum version (S4, S5, S7), then the web app reading the shared bedtime (rest of S8), then the trials on real devices.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
