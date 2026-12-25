@@ -14,16 +14,27 @@ const D = makeDevice(makeFS(1), { sync: false });
 const store = D.store;
 
 await check('rejects empty, short, long and non-digit PINs without changing the saved PIN', async () => {
-  store.setParentPin('7777');
+  store.setParentPin('7391');
   for (const bad of ['', '   ', '123', '12a4', '123456789', '12 34', null, undefined]) {
     const r = await store.setParentPin(bad);
     expect(r.success === false && /4 to 8 digits/.test(r.error), `"${bad}" was accepted: ${JSON.stringify(r)}`);
-    expect(store.getState().parentSettings.pin === '7777', `"${bad}" changed the PIN to ${store.getState().parentSettings.pin}`);
+    expect(store.getState().parentSettings.pin === '7391', `"${bad}" changed the PIN to ${store.getState().parentSettings.pin}`);
   }
 });
 
+await check('the shared rule refuses one digit repeated and digits in a row', async () => {
+  const { parentPinProblem } = await import('../shared/ledger/parentPin.js');
+  for (const easy of ['0000', '99999999', '1234', '2345', '8765', '87654321']) {
+    expect(/Too easy to guess/.test(parentPinProblem(easy)), `"${easy}" was accepted`);
+  }
+  for (const bad of ['', '123', '12a4', '123456789']) expect(/4 to 8 digits/.test(parentPinProblem(bad)), `"${bad}" was accepted`);
+  for (const good of ['1357', '1233', '7898', '90210', '12345679']) expect(parentPinProblem(good) === '', `"${good}" was refused`);
+  const portal = fs.readFileSync(new URL('../src/views/ParentPortalView.js', import.meta.url), 'utf8');
+  expect(/parentPinProblem\(val\)/.test(portal), 'the Parent Portal PIN form should use the shared rule');
+});
+
 await check('accepts 4 to 8 digits and trims spaces', async () => {
-  for (const good of ['0000', '12345678']) {
+  for (const good of ['1357', '1233', '90210', '12345679']) {
     const r = await store.setParentPin(good);
     expect(r.success && store.getState().parentSettings.pin === good, `${good} -> ${JSON.stringify(r)}`);
   }
@@ -280,14 +291,20 @@ await check('Authoritative household with no passkeys and server pinConfigured=f
 
   // Submit matching 4-8 digit PIN and confirm it saves via setParentPin, marks pinConfigured=true, and unlocks.
   let setupSubmit = null;
-  elements.set('parent-pin-setup-input', { value: '5678', addEventListener: () => {} });
-  elements.set('parent-pin-confirm-input', { value: '5678', addEventListener: () => {} });
+  elements.set('parent-pin-setup-input', { value: '5921', addEventListener: () => {} });
+  elements.set('parent-pin-confirm-input', { value: '5921', addEventListener: () => {} });
   elements.set('parent-pin-setup-submit', { addEventListener: (ev, fn) => { if (ev === 'click') setupSubmit = fn; } });
   mod.attachParentLockListeners();
   expect(typeof setupSubmit === 'function', 'setup submit handler should attach');
+  const typed = [elements.get('parent-pin-setup-input'), elements.get('parent-pin-confirm-input')];
+  typed.forEach((input) => { input.value = '1111'; });
+  await setupSubmit();
+  expect(!calls.some((c) => c.action === 'setParentPin'), 'an easy PIN must not be sent');
+  expect(/Too easy to guess/.test(mod.renderParentLockModal()), 'expected the easy PIN message');
+  typed.forEach((input) => { input.value = '5921'; });
   await setupSubmit();
 
-  expect(calls.some((c) => c.action === 'setParentPin' && c.args?.newPin === '5678'), 'expected setParentPin call with newPin');
+  expect(calls.some((c) => c.action === 'setParentPin' && c.args?.newPin === '5921'), 'expected setParentPin call with newPin');
   expect(mockStore.getState().parentSettings.pinConfigured === true, 'expected local parentSettings.pinConfigured to sync to true');
   expect(getUnlocked().unlocked === true && getUnlocked().expiresAtMs === 1900000000000, 'expected Parent Portal to unlock after saving PIN');
 });

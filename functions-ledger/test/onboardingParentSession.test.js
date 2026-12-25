@@ -310,6 +310,14 @@ describe("onboarding parent session minting", () => {
       { nowMs: BASE_NOW }
     );
 
+    // Easy PINs are refused, whichever app sends them
+    for (const newPin of ["1111", "1234", "87654321"]) {
+      await assert.rejects(
+        dispatchLedgerAction(db, OWNER, { action: "setParentPin", code: CODE, args: { newPin } }, { nowMs: BASE_NOW }),
+        (err) => err.code === "invalid-argument" && /Too easy to guess/.test(err.message)
+      );
+    }
+
     // Save first PIN 5 minutes later -> refreshes session to BASE_NOW + 5m + 20m
     const firstPinTime = BASE_NOW + 5 * 60 * 1000;
     const pinRes = await dispatchLedgerAction(
