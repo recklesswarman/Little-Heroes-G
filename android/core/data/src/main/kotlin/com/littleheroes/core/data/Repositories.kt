@@ -89,8 +89,12 @@ interface RewardsRepository {
 
     suspend fun addReward(reward: NewReward)
     suspend fun setRewardCost(rewardId: String, costPoints: Long)
+
+    /** Empty means every kid. */
+    suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>)
     suspend fun removeReward(rewardId: String)
     suspend fun setShopItemCost(item: ShopItem, costCoins: Long)
+    suspend fun setGearBonus(item: ShopItem, bonus: GearBonus)
 }
 
 interface SecurityRepository {

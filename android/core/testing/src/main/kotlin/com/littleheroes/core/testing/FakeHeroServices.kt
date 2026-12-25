@@ -7,6 +7,7 @@ import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
 import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.GearBonus
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.InboxRepository
@@ -148,7 +149,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         )
         override val shopItems = MutableStateFlow(
             listOf(
-                ShopItem("g1", ShopItemKind.Gear, "Star cape", 40),
+                ShopItem("g1", ShopItemKind.Gear, "Star cape", 40, "Capes", GearBonus()),
                 ShopItem("t1", ShopItemKind.Theme, "Ocean theme", 60),
             ),
         )
@@ -165,6 +166,10 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("setRewardCost $rewardId $costPoints")
             rewards.update { all -> all.map { if (it.id == rewardId) it.copy(costPoints = costPoints) else it } }
         }
+        override suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>) {
+            record("setRewardHeroes $rewardId ${heroIds.sorted()}")
+            rewards.update { all -> all.map { if (it.id == rewardId) it.copy(heroIds = heroIds) else it } }
+        }
         override suspend fun removeReward(rewardId: String) {
             record("removeReward $rewardId")
             rewards.update { all -> all.filterNot { it.id == rewardId } }
@@ -172,6 +177,10 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override suspend fun setShopItemCost(item: ShopItem, costCoins: Long) {
             record("setShopItemCost ${item.id} $costCoins")
             shopItems.update { all -> all.map { if (it.id == item.id) it.copy(costCoins = costCoins) else it } }
+        }
+        override suspend fun setGearBonus(item: ShopItem, bonus: GearBonus) {
+            record("setGearBonus ${item.id} ${bonus.kind} ${bonus.percent}")
+            shopItems.update { all -> all.map { if (it.id == item.id) it.copy(bonus = bonus) else it } }
         }
     }
 

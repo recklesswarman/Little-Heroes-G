@@ -62,12 +62,38 @@ data class NewReward(
     val icon: String,
     val description: String,
     val heroIds: Set<String> = emptySet(),
+    /** Made once per form, so that trying again after a lost answer can't add the reward twice. */
+    val clientId: String? = null,
 )
 
 enum class ShopItemKind { Gear, Theme, Pet }
 
+/** What wearing a piece of gear improves. [key] is the web's `statBonusType`. */
+enum class GearBonusKind(val key: String) {
+    Coins("coin_boost"),
+    Xp("xp_boost"),
+    Defense("defense_boost"),
+    Damage("damage_boost"),
+    Speed("speed_boost"),
+    Joy("joy_boost"),
+    Energy("energy_boost"),
+    Hygiene("hygiene_boost"),
+}
+
+/** [percent] is 0 to 200, as on the web. */
+data class GearBonus(val kind: GearBonusKind = GearBonusKind.Coins, val percent: Int = 15)
+
 /** Something kids buy with coins. */
-data class ShopItem(val id: String, val kind: ShopItemKind, val title: String, val costCoins: Long)
+data class ShopItem(
+    val id: String,
+    val kind: ShopItemKind,
+    val title: String,
+    val costCoins: Long,
+    /** The web's category, such as "Capes". Empty when it has none. */
+    val category: String = "",
+    /** Only gear has one. */
+    val bonus: GearBonus? = null,
+)
 
 data class KidMessage(
     val id: String,
