@@ -865,8 +865,14 @@ async function dispatchLedgerActionInner(
 
     return runIdempotentLedgerTransaction(db, hRef, {
       read: async (tx) => {
-        const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
-        return { txnId, txnRef, walletRef, existing, wSnap, ctx: undefined };
+        const mine = (collection: string, status: string) =>
+          hRef.collection(collection).where("heroId", "==", heroId).where("status", "==", status);
+        const [[existing, wSnap], requests, holds] = await Promise.all([
+          tx.getAll(txnRef, walletRef),
+          tx.get(mine("approval_requests", "pending")),
+          tx.get(mine("holds", "authorized"))
+        ]);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { requests, holds } };
       },
       plan: ({ wSnap }) => core.plan("closeWallet", {
         wallet: wSnap.data(),
@@ -874,7 +880,17 @@ async function dispatchLedgerActionInner(
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      })
+      }),
+      // An empty wallet can't answer them, so they would wait in the parent's inbox for good.
+      // Written here and not as extraWrites, because those would alert the kid.
+      afterWalletWrite: (tx, { ctx }) => {
+        ctx.requests.forEach((d) => {
+          tx.update(d.ref, { status: "rejected", resolvedBy: auth.uid, resolvedAt: nowIso });
+        });
+        ctx.holds.forEach((d) => {
+          tx.update(d.ref, { status: "voided", updatedAt: nowIso });
+        });
+      }
     });
   }
 

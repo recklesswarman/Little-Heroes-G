@@ -113,6 +113,25 @@ try {
   await rejects(call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'hi', heroId: 'nobody' }), 'not-found');
   await rejects(call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'hi', heroId: '' }), 'invalid-argument');
 
+  // --- Removing a kid closes what they still wait for ---
+  await call(PARENT, 'openWallet', { heroId: 'kid_c', profile: { name: 'Kid C' }, starting: { points: 50 } });
+  await call(PARENT, 'upsertCatalog', { kind: 'reward', itemId: 'movie', title: 'Movie night', costPoints: 20 });
+  await call(KID, 'requestReward', { heroId: 'kid_c', rewardId: 'movie', requestId: 'c_movie' });
+  await call(KID, 'recordActivity', { heroId: 'kid_c', activityType: 'task', activityId: 'clean_room', cycleId: 'c1' });
+  const mine = (name) => hRef.collection(name).where('heroId', '==', 'kid_c').get().then((snap) => snap.docs.map((d) => d.data().status));
+  assert.deepEqual(await mine('approval_requests'), ['pending', 'pending']);
+  assert.deepEqual(await mine('holds'), ['authorized']);
+  const alertsFor = () => hRef.collection('push_queue').where('heroId', '==', 'kid_c').get().then((snap) => snap.size);
+  const alertsBefore = await alertsFor();
+  await call(PARENT, 'closeWallet', { heroId: 'kid_c', clientUuid: 'bye' });
+  assert.deepEqual(await mine('approval_requests'), ['rejected', 'rejected'], 'nothing of theirs waits in the inbox');
+  assert.deepEqual(await mine('holds'), ['voided']);
+  assert.equal(await alertsFor(), alertsBefore, 'and the kid gets no alert about it');
+  assert.equal((await hRef.collection('approval_requests').doc(request.requestId).get()).data().status, 'pending', "a sibling's request stays");
+  const without = await call(PARENT, 'sendKidMessage', { clientUuid: 'm4', text: 'Hi all' });
+  assert.deepEqual(without.messageIds.sort(), ['m4_kid_a', 'm4_kid_b'], 'every kid means those still in the family');
+  await rejects(call(PARENT, 'sendKidMessage', { clientUuid: 'm5', text: 'Hi', heroId: 'kid_c' }), 'not-found');
+
   // --- Passkeys: an Android app that isn't signed with our key is turned away ---
   const rpId = 'littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app';
   await rejects(call(PARENT, 'passkeyRegisterBegin', { rpId, origin: `android:apk-key-hash:${'A'.repeat(43)}` }), 'permission-denied');
