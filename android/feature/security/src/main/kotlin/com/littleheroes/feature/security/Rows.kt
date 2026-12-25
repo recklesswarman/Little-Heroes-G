@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -26,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -36,6 +34,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.ScrollingPage
+import com.littleheroes.core.design.SideButton
 
 internal val RowTitle: TextStyle
     @Composable get() = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 22.sp)
@@ -71,33 +70,6 @@ internal fun ItemRow(
 @Composable
 internal fun Divider() = HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
 
-/** The quiet grey button. [spoken] names the item for TalkBack, since "Remove" alone doesn't say what. */
-@Composable
-internal fun GreyButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    spoken: String = text,
-    enabled: Boolean = true,
-    color: Color = MaterialTheme.colorScheme.onSurface,
-    @DrawableRes icon: Int? = null,
-) {
-    FilledTonalButton(
-        onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = spoken },
-        enabled = enabled,
-        shape = MaterialTheme.shapes.small,
-        colors = ButtonDefaults.filledTonalButtonColors(
-            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-            contentColor = color,
-        ),
-        contentPadding = ButtonDefaults.TextButtonContentPadding,
-    ) {
-        if (icon != null) Icon(painterResource(icon), null, Modifier.padding(end = 6.dp).size(22.dp))
-        Text(text, style = MaterialTheme.typography.titleSmall)
-    }
-}
-
 @Composable
 internal fun Loading(modifier: Modifier = Modifier) {
     val words = stringResource(R.string.security_loading)
@@ -111,7 +83,7 @@ internal fun Loading(modifier: Modifier = Modifier) {
 internal fun NotLoaded(text: String, onRetry: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(text, style = MaterialTheme.typography.bodyLarge)
-        GreyButton(stringResource(R.string.security_try_again), onRetry)
+        SideButton(stringResource(R.string.security_try_again), onRetry)
     }
 }
 

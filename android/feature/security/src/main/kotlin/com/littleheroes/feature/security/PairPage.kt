@@ -32,6 +32,7 @@ import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
+import com.littleheroes.core.design.SideButton
 
 @Composable
 internal fun PairPage(model: PairViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -98,7 +99,7 @@ private fun Code(label: String, code: String, copyLabel: String) {
             Text(it, style = MaterialTheme.typography.headlineMedium.copy(fontFamily = FontFamily.Monospace))
         }
     }
-    GreyButton(stringResource(R.string.security_copy), { copySecret(context, label, code) }, spoken = copyLabel)
+    SideButton(stringResource(R.string.security_copy), { copySecret(context, label, code) }, spoken = copyLabel)
 }
 
 @Composable

@@ -41,7 +41,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -179,14 +178,6 @@ internal fun Loading(label: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** The shared side button in the sketches' dark gray. Its own orange would outshine Approve. */
-@Composable
-internal fun QuietButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val quiet = colors.copy(secondaryContainer = colors.surfaceContainerHighest, onSecondaryContainer = colors.onSurface)
-    MaterialTheme(colorScheme = quiet) { SideButton(text, onClick, modifier) }
-}
-
 /** Too low for a bar that stays in place, such as a phone on its side or with its keyboard open. */
 internal fun isShort(height: Dp) = height < 480.dp
 
@@ -209,7 +200,7 @@ internal fun DecisionButtons(
     BoxWithConstraints(modifier.fillMaxWidth()) {
         val stacked = maxWidth / LocalDensity.current.fontScale < 220.dp
         val reject = @Composable { size: Modifier ->
-            QuietButton(stringResource(R.string.inbox_reject), { onDecide(false) }, size.heightIn(min = 56.dp).semantics { contentDescription = rejectLabel })
+            SideButton(stringResource(R.string.inbox_reject), { onDecide(false) }, size.heightIn(min = 56.dp).semantics { contentDescription = rejectLabel })
         }
         val approve = @Composable { size: Modifier ->
             MainButton(approveText, { onDecide(true) }, size.semantics { contentDescription = approveLabel })

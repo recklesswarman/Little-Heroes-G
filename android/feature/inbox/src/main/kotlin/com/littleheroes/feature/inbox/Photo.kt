@@ -32,6 +32,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import coil3.compose.AsyncImagePainter
+import com.littleheroes.core.design.SideButton
 
 /** The kid's photo, cropped to fit the page. A tap shows all of it. */
 @Composable
@@ -48,7 +49,7 @@ internal fun Photo(url: String, label: String, modifier: Modifier = Modifier) {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainerLowest) {
                 Box(Modifier.safeDrawingPadding()) {
                     LoadedPhoto(url, label, ContentScale.Fit)
-                    QuietButton(stringResource(R.string.request_close), { fullScreen = false }, Modifier.align(Alignment.TopEnd).padding(16.dp))
+                    SideButton(stringResource(R.string.request_close), { fullScreen = false }, Modifier.align(Alignment.TopEnd).padding(16.dp))
                 }
             }
         }
@@ -70,7 +71,7 @@ private fun LoadedPhoto(url: String, label: String, scale: ContentScale, onOpen:
         ) {
             Text(stringResource(R.string.request_photo_failed), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
             if (secure) {
-                QuietButton(stringResource(R.string.request_try_again), {
+                SideButton(stringResource(R.string.request_try_again), {
                     attempt++
                     failed = false
                 })

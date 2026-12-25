@@ -30,6 +30,7 @@ import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
+import com.littleheroes.core.design.SideButton
 import java.time.Instant
 
 @Composable
@@ -77,7 +78,7 @@ internal fun SecurityPage(
                 }
             }
         }
-        GreyButton(
+        SideButton(
             stringResource(R.string.security_pair),
             onPair,
             Modifier.fillMaxWidth().heightIn(min = 54.dp),
@@ -95,7 +96,7 @@ private fun FingerprintRow(state: SecurityState, model: SecurityViewModel) {
     val title = stringResource(R.string.security_fingerprint)
     if (state.passkeys is Load.Offline) {
         ItemRow(R.drawable.security_fingerprint, title, stringResource(R.string.security_fingerprint_unknown)) {
-            GreyButton(
+            SideButton(
                 stringResource(R.string.security_try_again),
                 model::loadPasskeys,
                 spoken = stringResource(R.string.security_fingerprint_retry),
@@ -122,7 +123,7 @@ private fun FingerprintRow(state: SecurityState, model: SecurityViewModel) {
 private fun PinRow(isSet: Boolean, onPin: () -> Unit) {
     val detail = if (isSet) R.string.security_pin_detail else R.string.security_pin_missing
     ItemRow(R.drawable.security_pin, stringResource(R.string.security_pin), stringResource(detail)) {
-        GreyButton(
+        SideButton(
             stringResource(if (isSet) R.string.security_pin_change else R.string.security_pin_set),
             onPin,
             spoken = stringResource(if (isSet) R.string.security_pin_change_named else R.string.security_pin_set_named),
@@ -159,7 +160,7 @@ private fun DeviceRow(device: FamilyDevice, now: Instant, leaving: Boolean, onLo
         if (leaving) {
             CircularProgressIndicator(Modifier.size(24.dp))
         } else {
-            GreyButton(
+            SideButton(
                 stringResource(R.string.security_log_out),
                 onLogOut,
                 spoken = stringResource(R.string.security_log_out_named, name),
@@ -183,7 +184,7 @@ private fun OtherPasskeys(state: SecurityState, model: SecurityViewModel) {
             if (index > 0) Divider()
             val added = passkey.createdAt?.let { stringResource(R.string.security_passkey_added, shortDate(context, it)) }
             ItemRow(R.drawable.security_fingerprint, passkey.label, added) {
-                GreyButton(
+                SideButton(
                     stringResource(R.string.security_remove),
                     { model.ask(Question.RemovePasskey(passkey)) },
                     spoken = stringResource(R.string.security_remove_named, passkey.label),

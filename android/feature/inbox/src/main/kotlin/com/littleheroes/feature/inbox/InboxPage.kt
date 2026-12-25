@@ -39,6 +39,7 @@ import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
+import com.littleheroes.core.design.SideButton
 import java.text.NumberFormat
 
 @Composable
@@ -103,7 +104,7 @@ private fun Header(count: Int?, onOpenMessage: () -> Unit, modifier: Modifier) {
             else -> pluralStringResource(R.plurals.inbox_waiting, count, count)
         },
     ) {
-        QuietButton(
+        SideButton(
             stringResource(R.string.inbox_message),
             onOpenMessage,
             Modifier.semantics { contentDescription = messageLabel },

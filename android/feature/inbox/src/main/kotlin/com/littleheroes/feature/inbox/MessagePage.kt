@@ -55,6 +55,7 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.ScrollingPage
+import com.littleheroes.core.design.SideButton
 import java.time.ZoneId
 
 /** The counter only shows when it starts to matter. */
@@ -202,7 +203,7 @@ private fun MessageField(text: String, onWrite: (String) -> Unit, enabled: Boole
 @Composable
 private fun ReadyLines(onPick: (String) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        stringArrayResource(R.array.message_lines).forEach { line -> QuietButton(line, { onPick(line) }) }
+        stringArrayResource(R.array.message_lines).forEach { line -> SideButton(line, { onPick(line) }) }
     }
 }
 

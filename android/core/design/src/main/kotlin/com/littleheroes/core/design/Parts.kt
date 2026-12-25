@@ -1,5 +1,6 @@
 package com.littleheroes.core.design
 
+import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -9,12 +10,15 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -22,6 +26,8 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -42,21 +48,38 @@ fun MainButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
         shape = MaterialTheme.shapes.medium,
     ) {
         if (busy) {
-            CircularProgressIndicator(Modifier.padding(4.dp).semantics { contentDescription = working })
+            CircularProgressIndicator(Modifier.size(24.dp).semantics { contentDescription = working }, strokeWidth = 3.dp)
         } else {
-            Text(text, style = MaterialTheme.typography.titleMedium)
+            Text(text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         }
     }
 }
 
+/** A quiet gray button, so that it never competes with [MainButton]. [spoken] says more to TalkBack, such as which item it removes. */
 @Composable
-fun SideButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+fun SideButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    spoken: String = text,
+    color: Color = MaterialTheme.colorScheme.onSurface,
+    @DrawableRes icon: Int? = null,
+) {
     FilledTonalButton(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp).semantics { contentDescription = spoken },
         enabled = enabled,
         shape = MaterialTheme.shapes.medium,
-    ) { Text(text, style = MaterialTheme.typography.titleSmall) }
+        colors = ButtonDefaults.filledTonalButtonColors(
+            containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            contentColor = color,
+        ),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+    ) {
+        if (icon != null) Icon(painterResource(icon), null, Modifier.padding(end = 6.dp).size(22.dp))
+        Text(text, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+    }
 }
 
 /** Title at the top of a page, with a Back button on pages opened from another one. */
