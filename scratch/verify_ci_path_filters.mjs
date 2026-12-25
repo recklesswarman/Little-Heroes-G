@@ -3,9 +3,11 @@
 // bundle-budgets.json) always trigger root CI checks and that eslint.config.js
 // triggers Cloudflare Worker lint checks in deploy-worker.yml.
 import { existsSync, readFileSync, statSync } from 'node:fs';
+import { registerHooks } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { FIRESTORE_EMULATOR_SCRIPTS } from '../scripts/run-firestore-emulator-tests.mjs';
+import { buildData, buildFixtures } from '../scripts/android/export-contract.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const readWorkflow = (name) =>
@@ -404,8 +406,8 @@ const extractEventPaths = (workflow, eventName) => {
     )
   );
   check(
-    'ci.yml: changes job full-suite triggers enable all 7 scopes including terraform_monitoring',
-    (changesJob.match(/emit_outputs true true true true true true true\b/g) || []).length === 4
+    'ci.yml: changes job full-suite triggers enable all 8 scopes including terraform_monitoring and android',
+    (changesJob.match(/emit_outputs true true true true true true true true\b/g) || []).length === 4
   );
 
   const tfMonitoringPatterns = extractScopeCasePatterns(ci, 'terraform_monitoring');
@@ -469,6 +471,54 @@ const extractEventPaths = (workflow, eventName) => {
   check(
     'ci.yml: redundant standalone .github/workflows/terraform-monitoring.yml workflow is removed',
     !existsSync(path.join(root, '.github/workflows/terraform-monitoring.yml'))
+  );
+
+  // Android scope path filter, job definition, and required test aggregator wiring
+  const androidJob = extractJobBlock(ci, 'android');
+  const androidRegexes = extractScopeCasePatterns(ci, 'android').map(shellGlobToRegExp);
+  const matchesAndroid = (filePath) => androidRegexes.some((re) => re.test(filePath));
+
+  check(
+    'ci.yml: changes job exposes android output',
+    /outputs:[\s\S]*?\n\s+android:\s*\$\{\{\s*steps\.filter\.outputs\.android\s*\}\}/.test(changesJob)
+  );
+  for (const filePath of ['android/app/build.gradle.kts', 'src/styles/theme.css']) {
+    check(`ci.yml: android=true case matches "${filePath}"`, matchesAndroid(filePath));
+  }
+  // Every web file the Android export really loads must run the Android job.
+  const loadedByAndroid = new Set();
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      const resolved = nextResolve(specifier, context);
+      if (resolved.url.startsWith('file:')) {
+        loadedByAndroid.add(path.relative(root, fileURLToPath(resolved.url)).replace(/\\/g, '/'));
+      }
+      return resolved;
+    },
+  });
+  await buildData();
+  await buildFixtures();
+  hooks.deregister();
+  check('ci.yml: traced the web files the Android export loads', loadedByAndroid.size > 10);
+  const uncoveredByAndroid = [...loadedByAndroid].filter((filePath) => !matchesAndroid(filePath));
+  check(
+    `ci.yml: android=true covers every web file the Android build reads (missing: ${uncoveredByAndroid.join(', ') || 'none'})`,
+    uncoveredByAndroid.length === 0
+  );
+  for (const filePath of ['src/views/HomeView.js', 'server/rexAgyRelay.js', 'docs/ANDROID_APP_PLAN.md']) {
+    check(`ci.yml: android=true case skips unrelated "${filePath}"`, !matchesAndroid(filePath));
+  }
+  check(
+    'ci.yml: android job is gated on its scope, runs tests, lint and builds, and holds no secrets',
+    /android:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.android == 'true'/.test(ci) &&
+      androidJob.includes('./gradlew test lintDebug assembleDebug assembleRelease') &&
+      !androidJob.includes('secrets.')
+  );
+  check(
+    'ci.yml: test aggregator depends on android and validates ANDROID_RESULT',
+    /\n\s+- android\n/.test(testJob) &&
+      testJob.includes('ANDROID_RESULT: ${{ needs.android.result }}') &&
+      testJob.includes('check_result "android" "${ANDROID_RESULT}"')
   );
 
   // Workflows scope path filter, workflow-lint shell script step, and required test aggregator wiring
