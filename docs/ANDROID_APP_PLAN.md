@@ -1,0 +1,270 @@
+# Little Heroes for Android: build plan
+
+Status: plan only, nothing built yet. Written 2026-12-25 against `main` at `c4b97a7`.
+
+## 1. Goal and decisions
+
+Families can use the web app, the Android app, or both at once. Both use the same accounts, household, wallet and server. A chore finished on an Android tablet appears on a parent's web page, and the reverse.
+
+| Question | Decision | What it means for the build |
+|---|---|---|
+| App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one exception (PhET simulations, section 6). |
+| Distribution | Family now, Google Play later | Private installs first. Child-privacy choices are made now so a public launch needs no redesign. |
+| Users | Kids and parents, by role | One app that opens in kid mode or parent mode. |
+| Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
+| Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
+| Devices | Regular Android phones and tablets | All of the family's devices run Android 16, and the phone is moving to Android 17. Amazon Fire is out of scope. |
+| Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
+| Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
+| App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
+| After the daily basics | Parent Portal before games | Milestone 4 is the Parent Portal. |
+| Tablet lock | Simple screen pinning | No factory reset. It is a guard rail, not a hard lock (section 7). |
+
+**The cost of fully native:** each new feature will have to be built twice, once per app. Section 5 reduces this by sharing data and test cases, but it does not remove it.
+
+## 2. How the pieces fit
+
+```
+ Web app (existing)                 Android app (new, Kotlin)
+        \                                  /
+         \                                /
+          v                              v
+   Firebase Auth      same accounts, same household membership
+   Firestore          live household data (read), non-wallet edits
+   ledger Function    every coin, point, XP, purchase and approval
+   Firebase Storage   chore photos, avatars, story audio
+   App Hosting /api   Rex, stories, pictures, voice, calendar, tablet internet
+          |
+          +--> NEW: push sender --> Firebase Cloud Messaging --> Android
+          +--> existing ntfy alerts keep working
+```
+
+The backend is already separate from the web screens, so the Android app is a second client, not a new system. It never holds a server secret and never writes a balance.
+
+## 3. What must change on the server first
+
+These came out of reading the current code. Each is backward compatible: the web app keeps working unchanged.
+
+| # | Change | Why |
+|---|---|---|
+| S1 | Confirm the household's `domainSyncMode` is `subcollections` | Otherwise chores, habits and logs sit as whole lists inside one household document, and two apps editing them can overwrite each other. If it is not set, run `scripts/ledger/split_domains.mjs` (dry run, then apply) first. The wallet switch and this split are separate switches. |
+| S2 | Let `recordActivity` accept when the chore was actually done | The server stamps the day when the call *arrives* (`functions-ledger/src/handler.ts`). A chore done offline at 8 pm and sent at 7 am counts as the next day, and for once-a-day habits it uses up that day's claim. Add an optional `occurredAt`, accepted only within a short past window and never in the future; the day comes from it. |
+| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests and the kid's devices of results. Tokens live in a server-only path and are deleted when a device is revoked. |
+| S4 | Passkeys: accept the Android app's origin | `getRpParams` in `functions-ledger/src/passkeys.ts` only accepts `https:` origins that match the site. Android sends `android:apk-key-hash:...`. Allow only our own signing keys, for the existing site ID, so a parent's web passkey also works in the app. |
+| S5 | Serve `/.well-known/assetlinks.json` | Needed for S4 and for links that open the app. It needs an explicit route in `server.js`, because Express static serving skips dot-folders by default and the fallback would return the web page instead. |
+| S6 | Register the Android app in the Firebase project | Creates its Google sign-in client. Signing key fingerprints are added for debug, release and Play. |
+| S7 | A minimum supported app version | A phone can run an old build for months; the web always updates. The app checks a small public config value and asks for an update when its version is too old. |
+
+Rules for the Android app when it writes to Firestore:
+
+- **Money and items:** never directly. Always the `ledger` Function.
+- **Chores, habits, logs, stories:** one document per item, keeping the web's `_sortIndex` and `_domainUpdatedAt` fields (`shared/domainSync.js`).
+- **Kid profile:** `heroes/{heroId}` with per-field stamps, following `src/utils/heroProfileMerge.js`.
+- **Household document:** named fields only, from a short allowlist. The app never writes a whole `stateSnapshot`, and it must keep fields it doesn't recognize.
+
+## 4. Android architecture
+
+**Location:** `android/` in this repo, so a contract change and both clients' tests land in one pull request.
+
+| Area | Choice | Latest stable seen 2026-12-25 |
+|---|---|---|
+| UI | Jetpack Compose, Material 3 with our own theme | Compose BOM 2026.12.00 |
+| Build | Android Gradle Plugin, version catalog | 9.5.3 |
+| Android versions | minimum 31 (Android 12); compile and target 37 (Android 17) | Play requires target 36 since 2026-08-31 |
+| Navigation | Navigation 3, routes taken from `routeManifest.js` | 1.2.2 |
+| Backend | Firebase Auth, Firestore, Functions, Storage, Messaging | Firebase BOM 35.3.0 |
+| Server API | Ktor client | 3.6.3 |
+| Local data | Firestore's offline cache, plus Room for the outbox | Room 2.8.5 |
+| Background work | WorkManager | 2.12.0 |
+| Widgets | Glance | 1.2.0 |
+| Sign-in | Credential Manager (Google and passkeys) | 1.6.0 |
+| Camera | CameraX | 1.7.0 |
+| 3D | SceneView on Filament | 4.82.1 |
+
+Dependency injection (Hilt), images (Coil), Lottie and chart library versions get pinned at project setup.
+
+The family needs only Android 16 and 17. The minimum stays at Android 12 so a later Play launch reaches more devices; it is also the first version with Android's on-device speech recognizer. Every release is tested on Android 16 and 17. Targeting 17 means tablet screens must work in any orientation and window size, so layouts adapt instead of locking rotation.
+
+**Rules that come with targeting Android 17** (from Google's `android/skills` guides)
+
+| Rule | What we do |
+|---|---|
+| Reaching devices on the home network needs a permission prompt | Avoid it. The app calls only the App Hosting server, which already relays to the Pi, and never the Pi's local address. |
+| Background audio needs a foreground service that the user started | Bedtime stories play through a media service started from the Play button. |
+| Tablets ignore orientation locks, with no opt-out | Every screen, games included, adapts to its window. Screenshot tests cover several sizes. |
+| Widget pictures have a memory limit, and going over it throws an error | Widgets use icons and small, pre-sized hero pictures, with a text-only fallback. |
+
+**Modules**
+
+```
+android/
+  app/                 entry point, role routing, navigation
+  core/model           data types, no Android code
+  core/contract        shared data and fixtures from section 5
+  core/data            Firestore, ledger client, outbox, server API
+  core/design          theme, buttons, cards, sounds, haptics
+  core/scene           3D models, canvas characters, game loop
+  feature/...          one module per screen group
+  widget/              home screen widgets
+```
+
+Screens observe repositories; repositories combine the live server data with the pending outbox. Screens never touch Firebase directly.
+
+**Sign-in and roles**
+
+- *Parent:* Google or email, then `joinHousehold`. Approvals and settings also need the server's 20-minute parent session, unlocked by PIN or passkey.
+- *Kid tablet:* the household code plus an anonymous account, the same as the web, then `joinHousehold` on every start.
+- The app opens in the last role used on that device. Changing from kid to parent always asks for the PIN or passkey.
+
+**Offline**
+
+- Lists, balances and today's plan come from the local cache.
+- Finished chores go into a Room outbox with their request ID and time, show as "waiting to send", and are sent in order per kid. IDs match the web's rules in `shared/ledger/ids.js`, so a retry never pays twice.
+- The web discards queued calls after 24 hours. The app will not drop them silently: anything too old for the server appears to a parent as "couldn't be saved".
+- Purchases, reward requests and parent approvals need a connection, since the server must check the balance or the parent session.
+- A pending reward is shown as pending. The app does not present a guessed balance as final.
+
+## 5. Keeping two apps in step
+
+This is the main long-term risk, so it gets its own tooling, all in CI:
+
+1. **Exported data.** A script turns the web's data files (pets, gear, rewards, bosses, map stops, math facts, routines, settings schema) into JSON the Android build reads. Edit once, both apps change.
+2. **Golden test cases.** Node runs the shared rules (IDs, level curves, domain sync, profile merge, personalization) over sample inputs and saves the results. Kotlin tests must match them exactly. A rule changed on one side fails CI.
+3. **Shared colors and spacing.** Generated from `src/styles/theme.css`.
+4. **Two-client tests.** Against the Firebase emulators: web finishes a chore, Android approves it, and the reverse, checking the same final wallet.
+5. **Feature list.** One table showing which app has which feature, updated in each feature's pull request.
+
+## 6. Screens
+
+The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only because it is for the Pi's kiosk.
+
+| Screen | Android approach | Difficulty |
+|---|---|---|
+| Daily Quests | Compose | Medium |
+| World Map | "Today's Path" in Compose; island as a drawn canvas | High |
+| Shop and rewards | Compose | Medium |
+| Profile, Hero HQ | Compose, 3D furniture models | Medium |
+| Pet Sanctuary | Canvas-drawn pets with face and lip movement, 3D models | High |
+| Brushing Battle | Canvas arena; camera and microphone analysis on the device | Highest |
+| Dino Workout, Dance Party | Canvas characters driven by the ported motion math | High |
+| Arcade (4 games) | One small native game loop, four games | High |
+| Letter Sounds, Math Lab | Compose | Medium |
+| Story Library, Bedtime Story | Compose, background audio | Medium |
+| Rex companion | Overlay on kid screens; Android speech and the Pi voice | High |
+| Parent Portal | Split into Approvals, Kids, Rewards, Reports, Settings, Tablet Internet | High (8,567 lines on the web today) |
+| Parent Studio | Compose, parents only | High |
+
+Details that shape the work:
+
+- Most web "3D" characters are drawn with 2D canvas math, not 3D files. They port to Compose's canvas function by function, with no artwork to recreate.
+- The 47 real 3D models can be reused. They store textures as WebP through a glTF extension, so milestone 0 tests them in Filament and converts them at build time if needed.
+- Spline scenes have no native plan. Android uses the models or canvas version instead.
+- Brushing analysis keeps its promise: camera and microphone data never leave the device.
+- PhET math simulations are web pages by nature, so they open in a locked-down web view: only the four simulations listed in `shared/phetSims.js` load, from the server's copies when it has them or from `phet.colorado.edu`, as on the web. Every other address is blocked, and the view has no camera, microphone, file or sign-in access.
+
+## 7. The four early features
+
+**Push notifications.** Channels: *Approvals* (parents), *Results* (kids' devices), *Routine reminders* (scheduled on the device, so they work offline). Notification text contains no photos or chat, and the lock-screen version hides names. Tapping one opens that request. Approving still needs a parent session, so there is no one-tap approve from a locked phone. ntfy stays on; once push is proven, parents can turn off whichever they don't want.
+
+**Offline.** Section 4.
+
+**Widgets.** *Kid:* today's quests left, points and streak. *Parent:* number of approvals waiting. They read a small local summary, refreshed when the app syncs, a push arrives, or periodically. Android limits background refresh, so a widget can lag by some minutes; each shows when it was last updated.
+
+**Kid tablet mode.** A parent turns on "Keep this tablet in Little Heroes", which starts Android's screen pinning, a system prompt the parent confirms.
+- The app hides parent areas and outside links while pinned.
+- The app cannot put its own PIN on Android's unpin gesture. The protection is the tablet's own lock, through Android's "ask for PIN before unpinning" setting, so setup walks the parent through turning that on.
+- Pinning ends on a restart, so the app offers to pin again when it opens.
+- A true lock needs a factory reset. The design leaves room for it, but it is not planned.
+
+## 8. Milestones
+
+Each ends in something installable. Times are Claude's rough working time, including builds and tests. They leave out your reviews, account setup and testing on real devices, which will set the actual calendar.
+
+| # | Milestone | Done when | Est. |
+|---|---|---|---|
+| 0 | **Prove the risky parts.** S1 to S7, project setup, CI, contract tooling. Trials: 3D models, a battle scene, passkey, push, pinning | Each trial works on one of your phones and one tablet, or the plan is changed | 2-3 h |
+| 1 | **Foundation.** Sign-in, join, roles, theme, live data, outbox | A tablet joins the household and shows live quests and balances; airplane-mode test passes | 1.5-2 h |
+| 2 | **Daily loop + push: first family release.** Quests, photo proof, approvals, reward requests | A kid's chore on Android is approved from a phone and shows on the web, and the reverse | 2-3 h |
+| 3 | **Widgets, pinning, reminders: second release** | One week of family use with no lost or double-paid chore | 1-1.5 h |
+| 4 | **Parent Portal** | Kids, rewards, reports, settings and tablet internet are all managed from the phone | 1.5-2 h |
+| 5 | **Pets, profile, HQ, full shop** | Everything bought on the web appears and works on Android | 2-3 h |
+| 6 | **Brushing Battle, workout, dance, arcade** | Smooth play on the kids' tablets; brushing detection compared with the web | 3-4 h |
+| 7 | **Map, learning, stories, Rex** | A full bedtime routine works start to finish on Android; PhET opens in its locked web view | 2-3 h |
+| 8 | **Parent Studio** | Parents no longer need the web for anything on the feature list | 0.5-1 h |
+| 9 | **Google Play readiness** | Section 9 complete, closed test passed | 1-2 h |
+
+Total: roughly 17 to 25 hours of Claude's working time.
+
+Until a feature is built, Android hides it. Kids can keep using the web app beside it throughout, because both share the same data.
+
+**Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
+
+## 9. Family now, Play later
+
+**Now: a private link.** No Play account is needed.
+
+- **Where it lives:** a download page inside the web app, shown only after a parent signs in. This GitHub repo is public, so builds are never attached to its releases or left as public build files.
+- **Kids' tablets (Family Link):** in the parent's Family Link app, open the child, then *Signed-in devices*, pick the tablet and turn on *Apps from unknown sources*. Install, then turn it off again. Whether updates need it back on is a milestone 0 check.
+- **Updates:** the app tells a parent when a new version is ready and opens the download page. Android asks before each install.
+- **Google's developer checks:** from January 2027 Google starts blocking apps from unregistered developers, first in seven app stores and then for all install sources over several months. A free *limited distribution* account covers up to 50 devices with no government ID. It needs 2-Step Verification, a Google payments profile and a contact email. Registering `com.littleheroes.app` there early avoids a later block.
+- **One signing key from the first install.** Android refuses updates signed with a different key, and reinstalling would lose chores still waiting to send. The same key is given to Google Play later. It is kept as a protected GitHub environment secret, with a backup held by the owner.
+- **No Google sign-in for kids.** Tablets join with the household code, so supervised accounts don't affect signing in.
+
+Google is also requiring developers of apps installed *outside* Play to be verified. That has started in some countries and expands worldwide in 2027. A free limited account covers up to 50 devices.
+
+**Built in from the start, because adding it later is costly:**
+- No ads, no advertising ID, and no analytics tied to a child.
+- Google sign-in for parents only. Play's Families policy doesn't allow requiring kids to sign in through a service not approved for children.
+- Every added SDK is checked against child-directed use first, including Firebase and the speech service.
+- On-device speech recognition where the device supports it.
+- AI chat and stories keep using the server's existing safety filters.
+
+**Before a public launch:** privacy policy and parental consent flow, account and data deletion inside the app and on the web, data safety form, content rating, a way to report AI content, Play Integrity checks, and a legal review of children's privacy rules (COPPA). Requirements change, so recheck them then.
+
+## 10. Testing and release
+
+| Layer | What it covers |
+|---|---|
+| Unit and golden tests | Shared rules match the web exactly |
+| Firebase emulator tests | Ledger, security rules, offline replay, two devices at once |
+| Screenshot tests | Compose preview screenshots: phone and tablet sizes, both orientations, large text |
+| UI tests | Sign-in, finish chore, approve, reject, redeem. Run on Robolectric, which needs no Android emulator |
+| Real devices | Camera, microphone, voice, pinning, push, frame rate |
+
+- **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.
+- **Accessibility:** 48 dp touch targets, TalkBack labels, reduced motion, captions for spoken prompts.
+- **CI:** a path-filtered `android` job in `ci.yml`, included in the required `test` check, with `scratch/verify_ci_path_filters.mjs`, `AGENTS.md` and `CLAUDE.md` updated to match. Changes to shared data or the ledger also run Android's tests.
+- **Release:** a workflow on `main` signs the build and puts it in private storage behind the parent download page (section 9). Google Play's internal track replaces this once there is a Play account.
+- **Order:** server changes deploy before the app that needs them, and stay compatible with older app versions.
+
+## 11. Main risks
+
+| Risk | Plan |
+|---|---|
+| Two apps drift apart | Section 5; golden tests block merges |
+| Android overwrites web data | Per-item writes, field allowlist, two-client tests |
+| Games run poorly on older tablets | Tested in milestone 0 on the kids' tablets; quality levels |
+| Old Android versions break after a server change | Minimum version check and additive changes only |
+| Kids leave pinned mode | Clear setup steps; full lock possible later |
+| The rebuild stalls halfway | Every release is useful alone; web stays complete |
+
+## 12. Still to decide
+
+Defaults are used unless you say otherwise.
+
+1. **Tablet models.** Android 16 settles the software, but game speed depends on the hardware. Default: assume a mid-range tablet with 4 GB of memory.
+2. **Free limited distribution account.** Only the owner can open it. Default: during milestone 0. A full account can replace it before a public launch; Google allows moving from limited to full, but not back.
+
+## Sources
+
+Repo files are named inline. Outside facts, checked 2026-12-25:
+[Play target API level](https://support.google.com/googleplay/android-developer/answer/11926878),
+[Families policy](https://support.google.com/googleplay/android-developer/answer/9893335),
+[Families data practices](https://support.google.com/googleplay/android-developer/answer/11043825),
+[developer verification](https://support.google.com/android-developer-console/answer/16561738),
+[limited distribution accounts](https://developer.android.com/developer-verification/guides/limited-distribution),
+[2027 rollout dates](https://blog.ostorlab.co/android-requires-developer-verification-starting-from-2026.html) (third party),
+[Family Link install setting](https://support.bark.us/en/articles/13461179-install-or-update-bark-on-androids-supervised-with-family-link) (third party),
+[lock task mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode),
+[SceneView](https://sceneview.dev/docs/faq/).
+Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, installing and updating on a supervised tablet, the Android passkey origin format, and pinning details. Milestone 0 covers each.

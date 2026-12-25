@@ -1,0 +1,20 @@
+{
+  "enabledPlugins": {
+    "android-skills@android-skills": true,
+    "firebase@firebase": true
+  },
+  "extraKnownMarketplaces": {
+    "android-skills": {
+      "source": {
+        "source": "github",
+        "repo": "android/skills"
+      }
+    },
+    "firebase": {
+      "source": {
+        "source": "github",
+        "repo": "firebase/agent-skills"
+      }
+    }
+  }
+}
