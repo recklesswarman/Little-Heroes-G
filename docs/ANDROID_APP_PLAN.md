@@ -87,7 +87,7 @@ Rules for the Android app when it writes to Firestore:
 | Camera | CameraX | 1.7.0 |
 | 3D | SceneView on Filament | 4.82.1 |
 
-Dependency injection (Hilt), images (Coil), Lottie and chart library versions get pinned at project setup.
+Pictures use Coil. Lottie and chart library versions get pinned when a screen first needs them. There is no dependency injection library: the app has few shared objects, so `createHeroServices` makes them once in `HeroApplication`, and tests replace them with a made-up family (`core/testing`).
 
 The family needs only Android 16 and 17. The minimum stays at Android 12 so a later Play launch reaches more devices; it is also the first version with Android's on-device speech recognizer. Every release is tested on Android 16 and 17. Targeting 17 means tablet screens must work in any orientation and window size, so layouts adapt instead of locking rotation.
 
@@ -237,6 +237,16 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
 - Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, `/api/android/config`).
 - Next: the web app reading the shared bedtime (rest of S8), then the trials on real devices.
+
+**Milestone 4 progress**
+
+The Parent Portal is being built before milestones 1 to 3, together with the parts of milestone 1 it needs (parent sign-in, joining, live data).
+
+- Done: sign-in, joining a household, unlocking by PIN or fingerprint, and the Inbox, Rewards and Security tabs. The More tab links to the web for every other section. Checked with automatic tests only.
+- How the lock works: lists stay visible, and only actions ask for the PIN. The app always starts locked, locks again after 10 minutes without a touch, and waits 1, 5 and then 15 minutes after the fifth, sixth and later wrong PINs. The server doesn't limit wrong PINs for a signed-in parent account, so that wait is only in the app.
+- Before the kids' screens ship: going from a kid's screen to the parent's must ask for the PIN, and reward assignment and gear bonuses need a server action that requires a parent session (today any member of the household may write them, as on the web).
+- Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them.
+- Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
