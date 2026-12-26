@@ -12,6 +12,7 @@
  */
 
 import { store } from '../state/store.js';
+import { bedtimeText } from './householdBedtime.js';
 import { firebaseAI } from './firebaseAILogicService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { serverApiUrl, tracedFetch } from './serverApi.js';
@@ -118,7 +119,6 @@ export function buildGroundedHouseholdContext(selectedKidId = 'all') {
       screenTimeUsedToday: Number(h.screenTimeUsedToday) || 0,
       dailyMaxScreenTime: Number(h.dailyMaxScreenTime) || 60,
       screenTimeRate: Number(h.screenTimeRate) || 2,
-      bedtimeCurfew: h.bedtimeCurfew || '20:00',
       isScreenTimePaused: Boolean(h.isScreenTimePaused),
       readingLevel: personalization.readingLevel,
       gameDifficulty: personalization.gameDifficulty,
@@ -298,7 +298,7 @@ function generateHeuristicResponse(userQuery, context) {
       response += `• **${primaryHero.name}** currently has **${primaryHero.screenTimeMinutes} minutes** in the ${screenBankLink}.\n`;
       response += `• Screen time used today: **${primaryHero.screenTimeUsedToday}m** of the **${primaryHero.dailyMaxScreenTime}m daily cap**.\n`;
       response += `• Current conversion: 1 Point ⭐ earns **${primaryHero.screenTimeRate} minutes** of screen time.\n`;
-      response += `• Bedtime lock curfew: **${primaryHero.bedtimeCurfew}** (Screen locks automatically for restful sleep 🌙).\n`;
+      response += `• Bedtime for games: **${bedtimeText(store.bedtime)}** (Games lock by themselves for restful sleep 🌙).\n`;
       if (primaryHero.screenTimeUsedToday >= primaryHero.dailyMaxScreenTime) {
         const { safeInterests } = getSafePersonalizationSummary(primaryHero, avoidTopics);
         const fallbackActivities = ['physical play', 'reading', 'drawing', 'family time']

@@ -37,6 +37,8 @@ import {
 } from '../src/views/DancePartyView.js';
 import { store } from '../src/state/store.js';
 
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
+
 let passed = 0;
 let failures = 0;
 
