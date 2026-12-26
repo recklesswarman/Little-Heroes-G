@@ -1,0 +1,86 @@
+name: Apply main branch ruleset
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - ".github/rulesets/main-merge-queue.json"
+      - "scripts/apply-main-merge-queue-ruleset.sh"
+      - ".github/workflows/apply-main-ruleset.yml"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Preview planned ruleset changes without writing to GitHub"
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "apply-main-ruleset"
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+
+      - name: Validate ruleset payload
+        run: |
+          set -euo pipefail
+          jq empty .github/rulesets/main-merge-queue.json
+
+      - name: Reconcile main branch ruleset
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run || false }}
+          RULESET_ADMIN_TOKEN: ${{ secrets.RULESET_ADMIN_TOKEN }}
+          READ_TOKEN: ${{ github.token }}
+          TARGET_REPO: ${{ github.repository }}
+          TARGET_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            export GH_TOKEN="${RULESET_ADMIN_TOKEN:-${READ_TOKEN}}"
+            ./scripts/apply-main-merge-queue-ruleset.sh --dry-run "${TARGET_REPO}"
+            exit 0
+          fi
+
+          if [ "${TARGET_REF}" != "refs/heads/main" ]; then
+            echo "::warning::Skipping live ruleset mutation because ref '${TARGET_REF}' is not refs/heads/main. Re-run with dry_run=true or dispatch from main."
+            export GH_TOKEN="${RULESET_ADMIN_TOKEN:-${READ_TOKEN}}"
+            ./scripts/apply-main-merge-queue-ruleset.sh --dry-run "${TARGET_REPO}"
+            exit 0
+          fi
+
+          if [ -z "${RULESET_ADMIN_TOKEN:-}" ]; then
+            echo "::warning::RULESET_ADMIN_TOKEN secret is not set; skipping live ruleset mutation. Configure RULESET_ADMIN_TOKEN in repository Actions secrets or run ./scripts/apply-main-merge-queue-ruleset.sh ${TARGET_REPO} locally with admin credentials."
+            {
+              echo "### Main Branch Ruleset Reconciliation Skipped"
+              echo "Live mutation was skipped because the \`RULESET_ADMIN_TOKEN\` repository secret is not configured."
+              echo ""
+              echo "To enable automated reconciliation, add a fine-grained PAT or GitHub App token with repository Administration write access as \`RULESET_ADMIN_TOKEN\`, or apply locally:"
+              echo '```bash'
+              echo "./scripts/apply-main-merge-queue-ruleset.sh ${TARGET_REPO}"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            export GH_TOKEN="${READ_TOKEN}"
+            ./scripts/apply-main-merge-queue-ruleset.sh --dry-run "${TARGET_REPO}"
+            exit 0
+          fi
+
+          export GH_TOKEN="${RULESET_ADMIN_TOKEN}"
+          export GITHUB_TOKEN="${RULESET_ADMIN_TOKEN}"
+          ./scripts/apply-main-merge-queue-ruleset.sh "${TARGET_REPO}"
