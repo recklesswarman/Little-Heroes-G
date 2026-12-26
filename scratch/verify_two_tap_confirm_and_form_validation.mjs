@@ -394,7 +394,7 @@ await test('ParentPortalView task and reward creation forms validate empty/white
 
 await test('MealPlannerPanel [data-meal-delete] requires two taps before deleting meal', async () => {
   store.updateParentSettings({ timerMode: 'off' });
-  // The planner opens on the coming week at weekends, so use a day it always shows.
+  // The planner opens on the coming week at weekends, so use a day it shows rather than today.
   const shownDay = weekStart(localDayKey());
   const saved = store.saveMealEntry({ date: shownDay, mealType: 'dinner', title: 'Taco Night' });
   const mealId = saved.id;
