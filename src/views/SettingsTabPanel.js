@@ -141,6 +141,7 @@ export function renderSecuritySection({
   enrolledPasskeysLoading = false,
   enrolledPasskeysError = '',
   passkeyActionFeedback = null,
+  pinDraftVersion = 0,
   showDeveloperPreview = isDevBuild()
 } = {}) {
   const isLegacy = walletService.isLegacyLedger();
@@ -361,7 +362,7 @@ export function renderSecuritySection({
                 <div class="flex flex-col gap-2 pt-3 border-t border-surface-container-highest/60">
                   <label for="parent-setting-pin-input" class="text-[11px] font-black uppercase tracking-wider text-on-surface-variant">Update Parent PIN</label>
                   <div class="flex items-center gap-2">
-                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-full px-4 py-2.5 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary" />
+                    <input type="password" inputmode="numeric" pattern="[0-9]*" autocomplete="new-password" aria-label="New parent PIN (4 to 8 digits)" id="parent-setting-pin-input" data-keep-draft="parent-pin-${escapeHtml(String(pinDraftVersion))}" maxlength="8" placeholder="New 4–8 digit PIN" value="" class="w-full bg-surface-container border-2 border-surface-container-highest rounded-full px-4 py-2.5 text-sm font-headline font-black text-secondary tracking-widest text-center focus:border-secondary" />
                     <button id="save-parent-pin-btn" class="bg-secondary text-on-secondary border-secondary-container active:scale-95 font-headline text-xs font-black px-4 py-2.5 rounded-full chunky-btn-sm whitespace-nowrap">
                       Save PIN
                     </button>
@@ -738,7 +739,13 @@ export function renderCommonCoreMasterySection({ heroes = [], selectedKidId = 'a
   `;
 }
 
-export function renderRexSection({ heroes = [], settings = {}, editingCompanionPhraseId = null } = {}) {
+export function renderRexSection({
+  heroes = [],
+  settings = {},
+  editingCompanionPhraseId = null,
+  newPhraseDraftVersion = 0,
+  editPhraseDraftVersion = 0
+} = {}) {
   const phrasesOpen = phrasesSectionOpen || Boolean(editingCompanionPhraseId);
   return `
         <section id="rex-companion-section" class="flex flex-col gap-6 animate-fade-in">
@@ -876,6 +883,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                   </select>
                   <input
                     id="parent-new-phrase-input"
+                    data-keep-draft="companion-new-phrase-${escapeHtml(String(newPhraseDraftVersion))}"
                     type="text"
                     aria-label="New companion phrase"
                     maxlength="220"
@@ -903,6 +911,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                           <div class="flex-1 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                             <input
                               id="parent-edit-phrase-input"
+                              data-keep-draft="companion-edit-phrase-${escapeHtml(phrase.id)}-${escapeHtml(String(editPhraseDraftVersion))}"
                               type="text"
                               aria-label="Edit companion phrase"
                               maxlength="220"

@@ -226,7 +226,7 @@ export function renderStoryControlsTab() {
 /** Wire the tab's controls. Safe to call when the tab is not on screen (it finds nothing). */
 export function bindStoryControlsTab(root = document) {
   const q = (sel) => root.querySelector(sel);
-  const refresh = () => store.notify();
+  const refresh = () => store.notify(['parent_portal']);
 
   root.querySelectorAll('[data-story-look-redraw]').forEach((btn) => {
     btn.addEventListener('click', async () => {
