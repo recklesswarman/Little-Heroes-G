@@ -569,18 +569,36 @@ export async function flushPendingProfileWrites() {
   let flushed = 0;
   try {
     const entries = Array.from(_pendingProfileWrites.entries());
-    for (const [key, item] of entries) {
+    for (const [key] of entries) {
       _pendingProfileWrites.delete(key);
-      const ok = await updateHeroProfileFields(
-        item.code,
-        item.heroId,
-        item.fields,
-        item.counters,
-        item.firestoreOverride,
-        item.firestoreModOverride
-      );
-      if (ok) flushed += 1;
     }
+    const workerCount = Math.min(entries.length, Math.max(1, _maxConcurrentCalls));
+    let nextIndex = 0;
+    const runWorker = async () => {
+      while (nextIndex < entries.length) {
+        const item = entries[nextIndex][1];
+        nextIndex += 1;
+        try {
+          const ok = await updateHeroProfileFields(
+            item.code,
+            item.heroId,
+            item.fields,
+            item.counters,
+            item.firestoreOverride,
+            item.firestoreModOverride
+          );
+          if (ok) flushed += 1;
+        } catch (err) {
+          reportError(err, {
+            service: 'ledgerClient',
+            op: 'flushPendingProfileWrites.heroUpdate',
+            severity: 'error',
+            code: err?.code
+          });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   } finally {
     _flushingProfileWrites = false;
   }
