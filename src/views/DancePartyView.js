@@ -153,6 +153,7 @@ let memoryCards = [];
 let flippedCardIdxs = [];
 let matchedCardIds = [];
 let memoryWon = false;
+let memoryCoinsWon = 0;
 let memoryPairsTarget = 4;
 
 // 4. Disco Party State
@@ -193,6 +194,16 @@ let petHearts = false;
 // -------------------------------------------------------------
 // MAIN VIEW ENTRYPOINT
 // -------------------------------------------------------------
+// Kids can play on after today's 50 game coins; this says so before they start.
+function gameCoinsNote(hero) {
+  if (store.getGameCoinsLeft(hero) > 0) return '';
+  return `
+    <p data-game-coins-done class="max-w-2xl mx-auto mt-4 px-4 py-2.5 rounded-2xl bg-surface-container border border-secondary/40 text-sm font-bold text-secondary text-center">
+      You earned all of today's 50 game coins! Play on for fun. More coins tomorrow.
+    </p>
+  `;
+}
+
 export function renderDancePartyView() {
   const pendingSegment = typeof store.consumePendingArcadeSegment === 'function'
     ? store.consumePendingArcadeSegment()
@@ -213,19 +224,19 @@ export function renderDancePartyView() {
     return renderMovementSession(hero, activePet);
   }
   if (arcadeMode === 'treat_catch') {
-    return renderTreatCatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderTreatCatchGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'memory_match') {
-    return renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'disco_party') {
-    return renderDiscoParty(hero, activePet, petAvatarUrl, petName, state);
+    return gameCoinsNote(hero) + renderDiscoParty(hero, activePet, petAvatarUrl, petName, state);
   }
   if (arcadeMode === 'color_dash') {
-    return renderColorDashGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderColorDashGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'echo_match') {
-    return renderEchoMatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderEchoMatchGame(hero, activePet, petAvatarUrl, petName);
   }
 
   // MAIN ARCADE HUB (Games | Move segmented switcher)
@@ -237,6 +248,7 @@ export function renderDancePartyView() {
   const gamesPanelContent = `
     <div class="flex flex-col gap-5">
       <!-- 1. STARLIGHT GAMES CAROUSEL -->
+      ${gameCoinsNote(hero)}
       <section class="flex flex-col gap-3">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
@@ -1109,7 +1121,7 @@ function renderMemoryMatchGame() {
       <div class="bg-linear-to-b from-[#131b26] to-[#0a111a] rounded-3xl p-6 border-3 border-primary/40 card-shadow flex flex-col items-center gap-4">
         
         <div class="w-full text-center text-xs font-black text-primary bg-surface-container-highest/80 px-4 py-2 rounded-xl">
-          ${memoryWon ? '🎉 All Companion Pairs Matched! +25 Coins & +25 Pet XP Awarded!' : `Find all ${memoryPairsTarget} matching pairs of 3D companion figurines!`}
+          ${memoryWon ? `🎉 All Companion Pairs Matched! ${memoryCoinsWon > 0 ? `+${memoryCoinsWon} Coins & ` : ''}+25 Pet XP Awarded!` : `Find all ${memoryPairsTarget} matching pairs of 3D companion figurines!`}
         </div>
 
         <div class="grid grid-cols-4 gap-3 w-full max-w-md my-2">
@@ -2389,6 +2401,7 @@ function handleMemoryCardClick(idx, hero) {
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
         store.batch(() => {
+          memoryCoinsWon = Math.min(25, store.getGameCoinsLeft());
           store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
           const currentPet = store.getActivePet();
           if (currentPet) {
