@@ -11,12 +11,19 @@
  *    bundled inside dist/assets/index-*.js or any dist/index.html modulepreload chunk.
  * 3. Verifies dist/assets/store-*.js stays below its raw/gzip budgets and does not
  *    re-inline extracted cloud hydration or single-view workflow modules.
+ * 4. Verifies dist/assets/HeroHQView-*.js does not statically pull BattleView,
+ *    heroAgentService, or firebase-firestore into its static import closure.
  */
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import path from 'node:path';
-import { formatBytes, inspectDist, loadBudgetConfig } from './check-bundle-budgets.mjs';
+import {
+  collectStaticImportClosure,
+  formatBytes,
+  inspectDist,
+  loadBudgetConfig
+} from './check-bundle-budgets.mjs';
 
 const ROOT = process.cwd();
 const DIST_DIR = path.join(ROOT, 'dist');
@@ -138,6 +145,33 @@ for (const chunkName of FORBIDDEN_STORE_STATIC_IMPORTS) {
   }
 }
 
+const FORBIDDEN_HERO_HQ_CLOSURE_PATTERNS = [
+  ['BattleView-*.js', /^BattleView-[A-Za-z0-9_-]+\.js$/],
+  ['heroAgentService-*.js', /^heroAgentService-[A-Za-z0-9_-]+\.js$/],
+  ['firebase-firestore-*.js', /^firebase-firestore-[A-Za-z0-9_-]+\.js$/]
+];
+
+const heroHqPath = findNewestChunk(/^HeroHQView-[A-Za-z0-9_-]+\.js$/);
+let heroHqClosure = null;
+if (!heroHqPath) {
+  failures.push('Hero HQ chunk dist/assets/HeroHQView-*.js not found. Run `npm run build` first.');
+} else {
+  try {
+    heroHqClosure = collectStaticImportClosure(DIST_ASSETS, path.basename(heroHqPath));
+    for (const chunk of heroHqClosure.chunks) {
+      for (const [label, pattern] of FORBIDDEN_HERO_HQ_CLOSURE_PATTERNS) {
+        if (pattern.test(chunk.name)) {
+          failures.push(
+            `Hero HQ chunk ${path.basename(heroHqPath)} statically pulls forbidden chunk ${chunk.name} (matches ${label}) into its static import closure.`
+          );
+        }
+      }
+    }
+  } catch (err) {
+    failures.push(`Failed to inspect Hero HQ static import closure for ${path.basename(heroHqPath)}: ${err.message}`);
+  }
+}
+
 if (failures.length > 0) {
   console.error('❌ Entry & store bundle budget check failed:');
   for (const msg of failures) {
@@ -146,9 +180,13 @@ if (failures.length > 0) {
   process.exit(1);
 }
 
+const heroHqRawBytes = heroHqClosure.chunks.reduce((sum, chunk) => sum + chunk.rawBytes, 0);
 console.log(
   `✅ Entry & critical-path bundle budget OK: ${metrics.criticalPathAssets.length} critical-path assets = ${formatBytes(metrics.criticalPathGzipBytes)} (${metrics.criticalPathGzipBytes} B) gzip <= ${formatBytes(maxCriticalPathGzipBytes)} (${maxCriticalPathGzipBytes} B) budget (0 deferred subsystems across ${criticalJsRelPaths.length} entry/modulepreload JS chunks).`
 );
 console.log(
   `✅ Store bundle budget OK: ${path.basename(storePath)} = ${storeRawKb} kB raw (<= ${(MAX_STORE_RAW_BYTES / 1000).toFixed(2)} kB), ${storeGzKb} kB gzip (<= ${(MAX_STORE_GZIP_BYTES / 1000).toFixed(2)} kB) (0 extracted workflows in store).`
+);
+console.log(
+  `✅ Hero HQ closure isolation OK: ${path.basename(heroHqPath)} static closure = ${heroHqClosure.chunks.length} chunks, ${(heroHqRawBytes / 1000).toFixed(1)} kB raw, ${(heroHqClosure.totalGzipBytes / 1000).toFixed(1)} kB gzip (0 BattleView/heroAgentService/firebase-firestore chunks).`
 );

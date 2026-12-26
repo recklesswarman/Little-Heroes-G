@@ -37,7 +37,6 @@ import {
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { EXPEDITION_ARTIFACTS, getExpeditionBiome } from '../data/petExpeditionsData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
-import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import {
@@ -1348,7 +1347,9 @@ export function attachHeroHQListeners() {
       const bossId = btn.getAttribute('data-rematch-boss-id');
       if (!bossId) return;
       Sound.tap();
-      setExplicitBossSelection(true);
+      // A plain store flag (not a direct BattleView import) so Hero HQ never
+      // has to pull in BattleView's whole module graph just to request a boss
+      // rematch -- BattleView reads and clears this flag itself on mount.
       if (typeof store.setSelectedBossId === 'function') {
         store.setSelectedBossId(bossId);
       }
