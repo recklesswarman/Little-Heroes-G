@@ -232,6 +232,8 @@ export function captureOpenerForExternalModal() {
   return pendingExternalOpener;
 }
 
+const getStyle = (el) => (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null);
+
 /**
  * Returns true if the element is visible and keyboard-focusable (including
  * visually hidden `sr-only` native inputs, while excluding `display: none`,
@@ -242,10 +244,8 @@ export function isElementFocusable(el) {
   if (el.disabled) return false;
   if (el.hasAttribute?.('hidden') || el.closest?.('[hidden], [inert]')) return false;
 
-  if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-    const style = window.getComputedStyle(el);
-    if (style.display === 'none' || style.visibility === 'hidden') return false;
-  }
+  const style = getStyle(el);
+  if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
 
   if (typeof el.getClientRects === 'function') {
     if (el.getClientRects().length === 0) return false;
@@ -433,10 +433,8 @@ function isDialogVisible(dialogEl) {
     if (current.hasAttribute?.('hidden')) return false;
     if (current.classList?.contains?.('hidden')) return false;
     if (current.style?.display === 'none' || current.style?.visibility === 'hidden') return false;
-    if (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function') {
-      const style = window.getComputedStyle(current);
-      if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
-    }
+    const style = getStyle(current);
+    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
     current = current.parentElement;
   }
   return true;
@@ -448,7 +446,7 @@ function isDialogVisible(dialogEl) {
  * `document.body`, isolating both global shell siblings and in-view `<main>`
  * siblings while keeping live announcer regions and backdrops operational.
  */
-function applyBackgroundInert(topDialogEl, appRoot) {
+function applyBackgroundInert(topDialogEl, appRoot, mountedDialogs = []) {
   clearBackgroundInertAndZIndex();
   if (!topDialogEl || typeof document === 'undefined') return;
 
@@ -464,15 +462,17 @@ function applyBackgroundInert(topDialogEl, appRoot) {
   let shellContainer = null;
   let isBodyMounted = false;
 
+  const markInert = (el) => {
+    el.inert = true;
+    el.setAttribute('aria-hidden', 'true');
+    el.setAttribute(INERT_MARKER_ATTR, 'true');
+  };
+
   while (current && current.parentElement) {
     const parent = current.parentElement;
     Array.from(parent.children).forEach((child) => {
-      if (child === current) return;
-      if (SKIP_INERT_TAGS.has(child.tagName)) return;
-      if (LIVE_REGION_IDS.has(child.id)) return;
-      child.inert = true;
-      child.setAttribute('aria-hidden', 'true');
-      child.setAttribute(INERT_MARKER_ATTR, 'true');
+      if (child === current || SKIP_INERT_TAGS.has(child.tagName) || LIVE_REGION_IDS.has(child.id)) return;
+      markInert(child);
     });
 
     if (appShell && parent === appShell) {
@@ -487,19 +487,21 @@ function applyBackgroundInert(topDialogEl, appRoot) {
     current = parent;
   }
 
-  if (isBodyMounted) {
-    if (resolvedAppRoot && resolvedAppRoot !== shellContainer && !resolvedAppRoot.hasAttribute(INERT_MARKER_ATTR)) {
-      resolvedAppRoot.inert = true;
-      resolvedAppRoot.setAttribute('aria-hidden', 'true');
-      resolvedAppRoot.setAttribute(INERT_MARKER_ATTR, 'true');
-    }
-  } else if (modalStack.length > 1) {
-    // When multiple modals are stacked inside #app, ensure the top-most modal
-    // paints above lower stacked modals even if rendered earlier in DOM order
-    // (e.g., RewardModal rendered above HouseholdLinkModal in main.js).
-    const zTarget = shellContainer && shellContainer.tagName !== 'MAIN' ? shellContainer : modalRoot;
-    if (zTarget && zTarget.style) {
-      zTarget.style.zIndex = String(60 + modalStack.length * 10);
+  if (isBodyMounted && resolvedAppRoot && resolvedAppRoot !== shellContainer && !resolvedAppRoot.hasAttribute(INERT_MARKER_ATTR)) {
+    markInert(resolvedAppRoot);
+  }
+
+  if (modalStack.length > 1 || (isBodyMounted && mountedDialogs.some((el) => nodeContains(resolvedAppRoot, el)))) {
+    const zTarget = isBodyMounted || (shellContainer && shellContainer.tagName !== 'MAIN') ? shellContainer || modalRoot : modalRoot;
+    if (zTarget?.style) {
+      let maxZ = 100;
+      for (const el of mountedDialogs) {
+        for (let cur = el; cur?.nodeType === 1 && cur !== document.body && cur !== resolvedAppRoot; cur = cur.parentElement) {
+          maxZ = Math.max(maxZ, +cur.style?.zIndex || 0, +getStyle(cur)?.zIndex || 0);
+          (cur.getAttribute?.('class') || '').replace(/\bz-\[?(\d+)/g, (_, d) => (maxZ = Math.max(maxZ, +d)));
+        }
+      }
+      zTarget.style.zIndex = String(maxZ + Math.max(1, modalStack.length) * 10);
       zTarget.setAttribute(STACK_Z_MARKER_ATTR, 'true');
     }
   }
@@ -564,7 +566,7 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
 
   // 3. Apply or clear background inert + aria-hidden
   if (topDialogEl) {
-    applyBackgroundInert(topDialogEl, resolvedAppRoot);
+    applyBackgroundInert(topDialogEl, resolvedAppRoot, mountedDialogs);
   } else {
     clearBackgroundInertAndZIndex();
   }

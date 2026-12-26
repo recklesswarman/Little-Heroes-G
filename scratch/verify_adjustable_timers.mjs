@@ -243,19 +243,19 @@ check('RewardModal supports Pause, +30s, 10x extended (150s), off mode, and clea
     assert.equal(pauseBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(intervals.size, 1);
 
-    // Clicking #reward-modal-stars-btn cancels modal timer and launches celebration overlay with its own timer
+    // Clicking #reward-modal-stars-btn closes RewardModal, cancels modal timer, and launches celebration overlay with its own timer
     const starsBtn = document.getElementById('reward-modal-stars-btn');
     starsBtn.click();
+    assert.equal(store.state.rewardModal, null, 'Reward modal must close before star celebration opens');
     // Only the celebration overlay's interval should exist (not both!)
     assert.equal(intervals.size, 1, 'Modal timer must be cleared when star celebration opens');
     assert.ok(document.getElementById('interactive-celebration-container'));
 
-    // Even after ticking 10s, rewardModal stays open because celebration overlay owns the timer
+    // After ticking 10s, star celebration stays active because it owns its 15s timer
     tickAll(10);
-    assert.ok(store.state.rewardModal, 'Reward modal must remain open while star celebration is active');
+    assert.ok(document.getElementById('interactive-celebration-container'), 'Star celebration must remain active while its own timer runs');
 
     closeInteractiveCelebration();
-    dismissRewardModal();
     assert.equal(intervals.size, 0);
   });
 });
