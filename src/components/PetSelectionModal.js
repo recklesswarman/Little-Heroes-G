@@ -9,6 +9,7 @@ import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { customPetsForHero, isCustomPet } from '../state/customPets.js';
+import { walletService } from '../services/walletService.js';
 
 let activeElementFilter = 'All';
 
@@ -23,6 +24,7 @@ export function renderPetSelectionModal() {
   const modal = state.petSelectionModal;
 
   if (!modal || !modal.isOpen) return '';
+  walletService.ensureCatalog();
 
   const hero = state.selectedHero || {};
   const heroCoins = Math.max(0, Number(hero.coins) || 0);

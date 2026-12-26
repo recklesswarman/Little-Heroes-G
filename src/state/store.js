@@ -280,8 +280,6 @@ function closeInteractiveCelebration() {
 }
 
 const getHygieneBoss = (id) => getCatalog('hygieneBosses')?.getHygieneBoss?.(id) || null;
-const getExpeditionBiome = (id) => getCatalog('petExpeditions')?.getExpeditionBiome?.(id) || null;
-const calculateExpeditionAffinity = (...args) => getCatalog('petExpeditions')?.calculateExpeditionAffinity?.(...args) || { multiplier: 1, label: 'Ready' };
 
 const defaultMealPlan = () =>
   getCatalog('mealPlan')?.defaultMealPlan?.() || {
@@ -4000,22 +3998,19 @@ class Store {
       return true;
     }
     // Parent Studio pets are gifts (instant or in a magic egg), never sold for coins.
-    // Checked against the full pet list too, so a Studio pet that only an older
-    // save kept inside state.pets is never sold either.
-    if (findCustomPet(this.state.customPets, id) || findCustomPet(this.getAllPets(), id)) {
-      Sound.hit();
-      return false;
-    }
-    // Only a built-in catalog pet, by its exact id, can be bought: an unknown id
-    // would otherwise be charged for and then resolve to Rex.
-    if (!getPetsDatabase().some((p) => String(p.id) === id)) {
+    // Only a built-in catalog pet, by its exact id, can be bought.
+    if (
+      findCustomPet(this.state.customPets, id) ||
+      findCustomPet(this.getAllPets(), id) ||
+      !getPetsDatabase().some((p) => String(p.id) === id)
+    ) {
       Sound.hit();
       return false;
     }
     const price = this.getPetPrice(id);
-    if ((this.state.selectedHero.coins || 0) < price) {
+    const currentCoins = this.state.selectedHero.coins || 0;
+    if (currentCoins < price) {
       Sound.hit();
-      const currentCoins = this.state.selectedHero.coins || 0;
       this.showNotice({
         title: 'Need More Habit Coins!',
         message: `You need ${price} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
@@ -5623,66 +5618,9 @@ class Store {
   }
 
   startPetExpedition(petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
-    const hero = this.getSelectedHero();
-    this._ensureHeroJourneyFields(hero);
-    const rawPetId = petId || (hero && hero.activePetId) || '1';
-    const durationMs = durationMinutes * 60 * 1000;
-    const now = Date.now();
-
-    const activeList = hero.activeExpeditions;
-    const heroLevel = hero?.level || 1;
-    const maxSlots = heroLevel >= 3 ? 2 : 1;
-
-    const pId = Number(rawPetId) || rawPetId;
-    const isAlreadyExploring = activeList.some(e => String(e.petId) === String(pId));
-    if (!isAlreadyExploring && activeList.length < maxSlots) {
-      const builtInPets = getPetsDatabase();
-      const pet = this.state.pets.find(p => String(p.id) === String(pId)) || builtInPets.find(p => String(p.id) === String(pId)) || this.state.pets[0] || builtInPets[0];
-      const biome = getExpeditionBiome(biomeId);
-      const affinity = calculateExpeditionAffinity(pet, biomeId);
-
-      // If snack packed, deduct small treat tokens (free if insufficient)
-      if (snackPacked && (hero.coins || 0) >= 5) {
-        hero.coins -= 5;
-      }
-
-      const expeditionRecord = {
-        id: 'exp_' + now + '_' + secureRandomHex(2),
-        petId: pId,
-        petName: pet.name,
-        petAvatar: pet.avatar,
-        biomeId: biome.id,
-        biomeName: biome.name,
-        biomeEmoji: biome.emoji,
-        durationMinutes: durationMinutes,
-        startTime: now,
-        endTime: now + durationMs,
-        snackPacked: snackPacked,
-        affinityBonus: affinity.hasAffinity
-      };
-
-      activeList.push(expeditionRecord);
-
-      this.logAction(
-        `${pet.name} departed for ${biome.name}! 🎒🗺️`,
-        `${durationMinutes}-min expedition • ${affinity.hasAffinity ? '+35% Affinity Bonus 🌟' : 'Perimeter Exploration'}`
-      );
-    }
-
-    const sanct = this._syncSanctuaryExpeditionForHero(hero);
-    this.syncActiveHeroMirrorsToState();
-
-    Sound.tap();
-    if (this.state.expeditionModal) {
-      this.state.expeditionModal.activeTab = 'active';
-    }
-
-    this.saveState();
-
-    return {
-      success: true,
-      expedition: sanct.expedition
-    };
+    const mod = getCatalog('petSanctuaryWorkflow');
+    if (mod?.startPetExpedition) return mod.startPetExpedition(this, petId, biomeId, durationMinutes, snackPacked);
+    return this._reportMissingWorkflow('petSanctuaryWorkflow', 'startPetExpedition', { success: false, expedition: null });
   }
 
   applyChoreTurboBoost(minutes = 15, sourceTaskTitle = 'Chore Completion', skipSave = false) {
@@ -7653,7 +7591,6 @@ class Store {
   }
 
   openPetSelectionModal(type = 'starter') {
-    walletService.ensureCatalog();
     this.state.petSelectionModal = { isOpen: true, type };
     this.notify(['modals']);
   }
