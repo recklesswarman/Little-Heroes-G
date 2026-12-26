@@ -11021,8 +11021,8 @@ class Store {
         case 'boss_defeat_3':
           qualifies = bossDefeatCount >= 3;
           break;
-        case 'boss_cavity_king':
-          qualifies = stats.hasDefeatedCavityKing;
+        case 'boss_cavity_knight':
+          qualifies = stats.hasDefeatedCavityKnight;
           break;
         default:
           break;

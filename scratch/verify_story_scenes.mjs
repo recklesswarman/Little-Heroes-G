@@ -277,6 +277,11 @@ await check('the app sends the long prompt to FLUX without an obsolete short pro
 
 // ---- Picture prompt v3: the picture shows the realm and the place, not a default forest ----
 import { REALM_ART, clipAtClause, plainPlace } from '../shared/storyEngine/scenes.js';
+await check('every story place kids can pick has its own picture world', async () => {
+  const { ALL_BEDTIME_REALMS } = await import('../shared/storyEngine/bedtimeCatalog.js');
+  for (const realm of ALL_BEDTIME_REALMS) assert.ok(REALM_ART[realm.id]?.world && REALM_ART[realm.id].air.length === 3, realm.id);
+});
+
 await check('every realm draws its own world; no realm gets hills, dusk or horizon scenery by default', () => {
   const EARTH = /\b(hill|hills|meadow|forest|horizon|dusk|sunset)\b/i;
   for (const [id, art] of Object.entries(REALM_ART)) {
