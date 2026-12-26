@@ -17,7 +17,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { ALL_BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeStoryData.js';
+import { ALL_BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeUiCatalog.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { domainSyncService } from '../services/domainSyncService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';

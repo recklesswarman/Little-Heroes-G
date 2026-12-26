@@ -13,7 +13,7 @@
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 
 const LOADERS = {
-  bedtimeStory: () => import('../data/bedtimeStoryData.js'),
+  bedtimeStory: () => import('../data/bedtimeUiCatalog.js'),
   learningGames: () => import('../data/learningGamesData.js'),
   heroHQ: () => import('../data/heroHQData.js'),
   worldMap: () => import('../data/worldMapData.js'),
@@ -42,7 +42,7 @@ const LOADERS = {
 };
 
 const NODE_PATHS = {
-  bedtimeStory: '../data/bedtimeStoryData.js',
+  bedtimeStory: '../data/bedtimeUiCatalog.js',
   learningGames: '../data/learningGamesData.js',
   heroHQ: '../data/heroHQData.js',
   worldMap: '../data/worldMapData.js',
