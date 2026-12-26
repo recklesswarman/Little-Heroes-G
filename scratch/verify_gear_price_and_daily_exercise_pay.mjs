@@ -84,4 +84,15 @@ process.exit(0);
   assert.ok(games.length >= 6);
   for (const g of games) assert.ok(playRewardFor('dance_party', g), `the server knows ${g}`);
   console.log('✅ the server pays every exercise and quick game');
+
+  // Quick games and arcade games share 50 coins a day. After that they pay none, and say so.
+  store.state.selectedHero.arcadeCoinsLastDate = '';
+  assert.equal(store.getGameCoinsLeft(), 50, 'a new day starts with 50');
+  store._takeGameCoins(store.state.selectedHero, 45);
+  assert.equal(store._takeGameCoins(store.state.selectedHero, 25), 5, 'the last coins are paid in part');
+  const before = store.state.selectedHero.coins;
+  assert.equal(store.awardDancePartyRewards(25, 'memory_match'), null);
+  assert.equal(store.state.selectedHero.coins, before, 'no coins after 50');
+  assert.match(view, /data-game-coins-done/);
+  console.log('✅ all games share 50 coins a day');
 }
