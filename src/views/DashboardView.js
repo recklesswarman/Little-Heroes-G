@@ -403,7 +403,7 @@ function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.(
         </div>
         <div class="min-w-0">
           <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-            <span>${companion.shortNameHtml} Proactive Check-In</span>
+            <span>Message from ${companion.shortNameHtml}</span>
             ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
           </span>
           <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
@@ -481,7 +481,7 @@ export function renderDashboardView() {
         </div>
         <div class="flex flex-col min-w-0 flex-1">
           <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
-            <span>Screen Time Curfew / Lock Active</span>
+            <span>Screen Time Break</span>
             ${renderIcon('bedtime', { className: 'text-xs' })}
           </span>
           <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">

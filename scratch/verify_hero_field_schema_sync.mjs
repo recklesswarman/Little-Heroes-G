@@ -185,14 +185,14 @@ await test('3. Screen-time locks (paused, daily_cap, bank_empty, curfew) evaluat
   assert.equal(store.getScreenTimeLockReason(null, noon), 'paused');
   assert.equal(store.getScreenTimeLockMessage(), 'Maya: homework first!');
   const pausedDashboardHtml = renderDashboardView();
-  assert.ok(pausedDashboardHtml.includes('Screen Time Curfew / Lock Active'), 'Dashboard shows lock banner for paused child');
+  assert.ok(pausedDashboardHtml.includes('Screen Time Break'), 'Dashboard shows lock banner for paused child');
   assert.ok(pausedDashboardHtml.includes('Maya: homework first!'), 'Dashboard shows incoming child custom lock message');
 
   // Switch back to unpaused Leo -> lock clears immediately and Dashboard banner disappears
   store.switchHero(heroA.id);
   assert.equal(store.getScreenTimeLockReason(null, noon), null);
   const unpausedDashboardHtml = renderDashboardView();
-  assert.ok(!unpausedDashboardHtml.includes('Screen Time Curfew / Lock Active'), 'Dashboard clears outgoing lock banner after switching to unpaused sibling');
+  assert.ok(!unpausedDashboardHtml.includes('Screen Time Break'), 'Dashboard clears outgoing lock banner after switching to unpaused sibling');
 
   // Case B: Maya (B) hits daily_cap
   Object.assign(store.state.heroes.find((h) => h.id === heroB.id), {

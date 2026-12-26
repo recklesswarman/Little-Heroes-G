@@ -6,6 +6,7 @@ import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { renderFileUploadTrigger, bindFileUploadTriggers } from '../utils/formFieldHelpers.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 
@@ -347,12 +348,12 @@ export function renderProfileView() {
             <!-- Metric Row -->
             <div class="reflow-row justify-center lg:justify-start gap-2.5">
               <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-secondary/15 border border-secondary/40 text-secondary text-xs sm:text-sm font-black">
-                ${renderIcon('stars', { className: 'text-base text-secondary', filled: true })}
-                <span>${escapeHtml(currentHero.coins ?? 0)} Coins</span>
+                ${renderIcon('monetization_on', { className: 'text-base text-secondary', filled: true })}
+                <span>${escapeHtml(getHabitCoinsDisplay(currentHero))} Coins</span>
               </div>
               <div class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-tertiary/15 border border-tertiary/40 text-tertiary text-xs sm:text-sm font-black">
-                ${renderIcon('bolt', { className: 'text-base text-tertiary', filled: true })}
-                <span>${escapeHtml(currentHero.points || 0)} Points</span>
+                ${renderIcon('star', { className: 'text-base text-tertiary', filled: true })}
+                <span>${escapeHtml(getGoldPointsDisplay(currentHero))} Points</span>
               </div>
               <div id="profile-tier-badge" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-surface-container-highest/90 border border-outline-variant text-on-surface-variant text-xs sm:text-sm font-black">
                 ${renderIcon('military_tech', { className: 'text-base text-on-surface-variant' })}

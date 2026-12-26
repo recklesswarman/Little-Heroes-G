@@ -1,6 +1,13 @@
 /**
  * Canonical user-facing copy and display formatters for Little Heroes.
  * Keeps currency terminology and labels consistent across kid and parent screens.
+ *
+ * Canonical currency & reward icon mapping (pass static quoted string literals
+ * to `renderIcon()` so `scripts/build-icon-subset.mjs` includes every glyph):
+ * - Habit Coins: Material icon `'monetization_on'`, emoji `🪙`
+ * - Gold Points: Material icon `'star'`, emoji `⭐`
+ * - Pet Sparks:  Material icon `'bolt'`, emoji `⚡`
+ * - Hero XP:     emoji `✨`
  */
 import { escapeHtml } from './escapeHtml.js';
 
