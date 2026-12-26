@@ -3741,16 +3741,7 @@ class Store {
   }
 
   getActivePet() {
-    const hero = this.state.selectedHero;
-    const petId = hero?.activePetId || '1';
-    const petData = resolvePet(this.getAllPets(), petId) || getPetsDatabase()[0];
-    const level = this.getPetLevel(petData.id);
-    const xp = this.getPetXp(petData.id);
-    const levelData = getPetLevelData(level);
-    const statBonus = calculatePetStatBonus(petData, level);
-    const stats = this.getPetStats(petData.id);
-    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.webp`;
-    return { ...petData, level, xp, levelData, statBonus, ...stats, image: avatar, avatar };
+    return this.getPet(this.state.selectedHero?.activePetId || '1');
   }
 
   // petStatsMap (hunger/hygiene/energy/joy) used to live ONLY in the single
@@ -5371,55 +5362,65 @@ class Store {
   }
 
   // SUBMIT CHORE WITH OPTIONAL PHOTO PROOF (+5 BONUS TOKENS & AI VISION CONFIRMATION)
-  submitChoreWithPhoto({ task, photoUrl, aiConfidence = 92, aiFeedback = '', kidFeedback = '', badgeEarned = 'Photo Master' }) {
+  submitChoreWithPhoto({ task, heroId: explicitHeroId, photoUrl, aiConfidence = 92, aiFeedback = '', kidFeedback = '', badgeEarned = 'Photo Master' }) {
     if (!task) return;
-    const currentHero = this.state.selectedHero;
-    const heroId = currentHero?.id || 'hero_1';
+    const selected = this.state.selectedHero;
+    const reqId = explicitHeroId ? String(explicitHeroId) : null;
+    const currentHero = reqId
+      ? (selected?.id === reqId ? selected : (this.state.heroes || []).find((h) => h && h.id === reqId))
+      : selected;
+    if (!currentHero) return { success: false };
+    const heroId = currentHero.id || 'hero_1';
+    const isSelectedHero = selected?.id === heroId;
 
     if (this.isChoreClosedForNow(task.id, heroId)) {
       const waiting = this.isTaskPendingApproval(task.id, heroId);
-      this.showNotice({
-        title: waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
-        message: waiting
-          ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
-          : `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
-        tone: 'info',
-        icon: waiting ? 'hourglass_top' : 'event_available'
-      });
+      if (isSelectedHero) {
+        this.showNotice({
+          title: waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
+          message: waiting
+            ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
+            : `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
+          tone: 'info',
+          icon: waiting ? 'hourglass_top' : 'event_available'
+        });
+      }
       return { alreadyDone: true };
     }
 
     const logId = generateId('compl_photo_', 7);
     const approvalReqId = 'task_chore_photo_' + task.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
+    const timeString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    const bonusCoins = 5; // +5 Bonus for snapping photo proof!
-    const totalCoins = (task.coins || 15) + bonusCoins;
+    const totalCoins = (task.coins || 15) + 5;
     const xpAwarded = (task.xp || 20) + 15;
     const sparksAwarded = 15;
+    const zone = task.zone || 'Task Forest';
+    const points = task.points || 10;
 
     const completionLog = {
       id: logId,
       taskId: task.id,
       taskTitle: task.title,
-      zone: task.zone || 'Task Forest',
-      heroId: heroId,
+      zone,
+      heroId,
       heroName: currentHero.name,
       completedAt: nowIso,
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timeString,
       coinsAwarded: totalCoins,
-      pointsAwarded: task.points || 10,
+      pointsAwarded: points,
       xpAwarded,
       sparksAwarded,
       status: 'pending',
       approvalRequestId: approvalReqId,
       hasPhotoProof: true,
-      photoUrl: photoUrl,
-      aiConfidence: aiConfidence,
-      aiFeedback: aiFeedback,
-      badgeEarned: badgeEarned,
+      photoUrl,
+      aiConfidence,
+      aiFeedback,
+      badgeEarned,
       approvedAt: null,
       rejectedAt: null
     };
@@ -5438,36 +5439,38 @@ class Store {
     this.markDomainDirty(task.zone === 'Habit Islands' ? 'habits' : 'tasks');
 
     // 🪙 Tokens, XP, and Sparks auto-issued
-    currentHero.coins += totalCoins;
-    this.addXP(xpAwarded);
+    currentHero.coins = (currentHero.coins || 0) + totalCoins;
+    this.addXP(xpAwarded, currentHero);
     this.addPetSparks(currentHero.activePetId, sparksAwarded);
-    this.awardTaskCareSynergy(task.id, 'photo_chore');
-    Sound.coin();
-    Sound.fanfare();
+    this.awardTaskCareSynergy(task.id, 'photo_chore', currentHero.activePetId);
+    if (isSelectedHero) {
+      Sound.coin();
+      Sound.fanfare();
+    }
 
     // Enqueue into pending approvals with photo evidence and AI badge
     this.enqueuePendingApproval({
       id: approvalReqId,
-      logId: logId,
-      kidId: currentHero.id,
+      logId,
+      kidId: heroId,
       kidName: currentHero.name,
       type: 'task_point_approval',
       taskId: task.id,
       taskTitle: task.title,
       title: task.title,
-      zone: task.zone || 'Task Forest',
-      pendingPoints: task.points || 10,
+      zone,
+      pendingPoints: points,
       tokensAwarded: totalCoins,
       xpAwarded,
       sparksAwarded,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      date: timeString,
       timestamp: nowIso,
       status: 'pending',
       hasPhotoProof: true,
-      photoUrl: photoUrl,
-      aiConfidence: aiConfidence,
-      aiFeedback: aiFeedback,
-      badgeEarned: badgeEarned
+      photoUrl,
+      aiConfidence,
+      aiFeedback,
+      badgeEarned
     });
 
     this.logAction(
@@ -5475,36 +5478,38 @@ class Store {
       `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
-    const companion = getCompanionCopy(this.getActivePet?.());
-    const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
-    let safeKidFeedback = fallbackKidFeedback;
-    if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
-      if (typeof _companionReplyGuard === 'function') {
-        safeKidFeedback = _companionReplyGuard(kidFeedback, {
-          petName: companion.shortName,
-          childName: currentHero.name,
-          heroId: currentHero.id
-        }).text;
-      } else {
-        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
-        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
-        const avoidList = [...storyAvoid, ...ruleAvoid]
-          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
-          .filter(Boolean);
-        const lowerFeedback = kidFeedback.toLowerCase();
-        const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
-        safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
+    if (isSelectedHero) {
+      const companion = getCompanionCopy(this.getPet?.(currentHero.activePetId));
+      const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
+      let safeKidFeedback = fallbackKidFeedback;
+      if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
+        if (typeof _companionReplyGuard === 'function') {
+          safeKidFeedback = _companionReplyGuard(kidFeedback, {
+            petName: companion.shortName,
+            childName: currentHero.name,
+            heroId
+          }).text;
+        } else {
+          const avoidList = [
+            ...(this.getStoryControls?.()?.avoidTopics || []),
+            ...(this.getCompanionRules?.(heroId)?.restrictedTopics || [])
+          ]
+            .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+            .filter(Boolean);
+          const lowerFeedback = kidFeedback.toLowerCase();
+          safeKidFeedback = avoidList.some((topic) => lowerFeedback.includes(topic)) ? fallbackKidFeedback : kidFeedback.trim();
+        }
       }
-    }
 
-    this.showReward(
-      `📸 Proof Sent to ${companion.shortName} & Parents!`,
-      `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
-      totalCoins,
-      (task.xp || 20) + 15,
-      photoUrl,
-      'photo_camera'
-    );
+      this.showReward(
+        `📸 Proof Sent to ${companion.shortName} & Parents!`,
+        `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${points} Gold Points sent to Parent Inbox!`,
+        totalCoins,
+        xpAwarded,
+        photoUrl,
+        'photo_camera'
+      );
+    }
 
     this.completeOnboarding({ save: false });
     this.saveState();
@@ -5895,21 +5900,22 @@ class Store {
     this.saveState();
   }
 
-  addXP(amount) {
-    const hero = this.state.selectedHero;
-    hero.xp += amount;
+  addXP(amount, targetHero) {
+    const hero = targetHero || this.state.selectedHero;
+    if (!hero) return { levelsGained: 0, bonusCoinsEarned: 0 };
+    hero.xp = (hero.xp || 0) + amount;
     let levelsGained = 0;
     let bonusCoinsEarned = 0;
     while (hero.xp >= hero.xpNext) {
-      hero.level += 1;
-      hero.xp = hero.xp - hero.xpNext;
+      hero.level = (hero.level || 1) + 1;
+      hero.xp -= hero.xpNext;
       hero.xpNext = Math.round(hero.xpNext * 1.35);
-      hero.coins += 50;
+      hero.coins = (hero.coins || 0) + 50;
       levelsGained += 1;
       bonusCoinsEarned += 50;
     }
 
-    if (levelsGained > 0) {
+    if (levelsGained > 0 && hero.id === this.state.selectedHero?.id) {
       Sound.levelUp();
       Sound.sparkle();
       Sound.coin();
@@ -7569,10 +7575,9 @@ class Store {
     return true;
   }
 
-  awardTaskCareSynergy(taskId, type = 'chore') {
-    const activePet = this.getActivePet();
-    if (!activePet || !activePet.id) return;
-    const petId = activePet.id;
+  awardTaskCareSynergy(taskId, type = 'chore', explicitPetId) {
+    const petId = explicitPetId != null ? String(explicitPetId) : this.getActivePet()?.id;
+    if (!petId) return;
     const sparkAmount = type === 'ar_battle' ? 10 : 15;
     this.addPetCareXp(petId, sparkAmount);
 

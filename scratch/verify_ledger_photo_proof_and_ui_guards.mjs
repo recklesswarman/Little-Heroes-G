@@ -243,6 +243,375 @@ async function run() {
   chorePhotoProofModal.close();
   console.log('  ✅ ChorePhotoProofModal guards alreadyDone celebrations and shows inline error banner');
 
+  // Helper to create a deferred promise for async race testing
+  const createDeferred = () => {
+    let resolve;
+    let reject;
+    const promise = new Promise((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  // Ensure two distinct heroes exist in store.state.heroes for race & attribution tests
+  const hero1 = {
+    id: 'hero_1',
+    name: 'Leo',
+    coins: 50,
+    points: 20,
+    xp: 10,
+    xpNext: 100,
+    level: 1,
+    activePetId: '1',
+    unlockedPetIds: ['1']
+  };
+  const hero2 = {
+    id: 'hero_2',
+    name: 'Maya',
+    coins: 80,
+    points: 30,
+    xp: 25,
+    xpNext: 100,
+    level: 1,
+    activePetId: '2',
+    unlockedPetIds: ['2']
+  };
+  store.state.heroes = [hero1, hero2];
+  store.state.selectedHero = { ...hero1 };
+
+  // 8. Closing ChorePhotoProofModal during pending analysis aborts signal, resets isAnalyzing,
+  //    and prevents late resolve OR late reject from crediting coins/approvals/fanfare.
+  walletService.setLedgerMode('legacy');
+  store.state.pendingApprovals = [];
+  store.state.taskCompletionLogs = [];
+  store.state.selectedHero.coins = 50;
+  const raceTaskClose = { id: 'task_race_close', title: 'Tidy Bookshelf', timeWindow: 'Afternoon', icon: 'menu_book', coins: 10, points: 10, xp: 15, zone: 'Task Forest' };
+  store.state.taskForest.push(raceTaskClose);
+
+  let raceFanfareCount = 0;
+  Sound.fanfare = () => { raceFanfareCount += 1; };
+  let capturedSignal = null;
+  let deferred = createDeferred();
+  aiVisionChoreService.analyzeChorePhoto = async (params) => {
+    capturedSignal = params?.signal || null;
+    return deferred.promise;
+  };
+
+  chorePhotoProofModal.open(raceTaskClose);
+  chorePhotoProofModal.photoDataUrl = 'data:image/jpeg;base64,/9j/4AAQ';
+  const closeResolvePromise = chorePhotoProofModal.submitProof();
+  assert.equal(chorePhotoProofModal.isAnalyzing, true, 'isAnalyzing is true while analysis is pending');
+  assert.ok(capturedSignal && capturedSignal.aborted === false, 'AbortSignal is passed to analyzeChorePhoto');
+
+  chorePhotoProofModal.close();
+  assert.equal(chorePhotoProofModal.isAnalyzing, false, 'close() resets isAnalyzing to false');
+  assert.equal(capturedSignal.aborted, true, 'close() aborts the active AbortSignal');
+
+  deferred.resolve({
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/late.jpg',
+    confidenceScore: 98,
+    parentRecommendation: 'Looks great',
+    feedbackForKid: 'Awesome!',
+    badgeEarned: 'Photo Master'
+  });
+  await closeResolvePromise;
+
+  assert.equal(store.state.selectedHero.coins, 50, 'late resolve after close() does not award coins');
+  assert.equal(store.state.pendingApprovals.length, 0, 'late resolve after close() does not enqueue approval');
+  assert.equal(store.state.taskCompletionLogs.length, 0, 'late resolve after close() does not write completion log');
+  assert.equal(raceFanfareCount, 0, 'late resolve after close() does not play fanfare');
+
+  // Late rejection after close() must also not trigger the offline fallback submit
+  deferred = createDeferred();
+  chorePhotoProofModal.open(raceTaskClose);
+  chorePhotoProofModal.photoDataUrl = 'data:image/jpeg;base64,/9j/4AAQ';
+  const closeRejectPromise = chorePhotoProofModal.submitProof();
+  chorePhotoProofModal.close();
+  deferred.reject(new Error('network timeout after close'));
+  await closeRejectPromise;
+
+  assert.equal(store.state.selectedHero.coins, 50, 'late reject after close() does not trigger fallback coins');
+  assert.equal(store.state.pendingApprovals.length, 0, 'late reject after close() does not trigger fallback approval');
+
+  // Closing the modal while handleFileUpload() is in flight does not play camera audio or mutate state
+  let cameraSfxCount = 0;
+  const origCameraSfx = Sound.camera;
+  Sound.camera = () => { cameraSfxCount += 1; };
+  chorePhotoProofModal.open(raceTaskClose);
+  const staleUploadPromise = chorePhotoProofModal.handleFileUpload({ type: 'text/plain', name: 'late.txt', size: 12 });
+  chorePhotoProofModal.close();
+  await staleUploadPromise;
+  assert.equal(cameraSfxCount, 0, 'stale handleFileUpload after close() does not play camera sound');
+  assert.equal(chorePhotoProofModal.photoDataUrl, null, 'stale handleFileUpload after close() does not set photoDataUrl');
+  Sound.camera = origCameraSfx;
+  console.log('  ✅ Closing ChorePhotoProofModal during pending analysis cancels and blocks late resolve/reject');
+
+  // 9. Switching heroes during pending analysis closes modal, aborts signal, and credits neither hero
+  store.state.heroes = [{ ...hero1, coins: 50, xp: 10 }, { ...hero2, coins: 80, xp: 25 }];
+  store.state.selectedHero = { ...store.state.heroes[0] };
+  store.state.pendingApprovals = [];
+  store.state.taskCompletionLogs = [];
+  raceFanfareCount = 0;
+  capturedSignal = null;
+  deferred = createDeferred();
+
+  const raceTaskSwitch = { id: 'task_race_switch', title: 'Water Plants', timeWindow: 'Afternoon', icon: 'yard', coins: 10, points: 10, xp: 15, zone: 'Task Forest' };
+  store.state.taskForest.push(raceTaskSwitch);
+
+  chorePhotoProofModal.open(raceTaskSwitch);
+  assert.ok(document.getElementById('chore-photo-modal-root'), 'modal root is mounted when open');
+  chorePhotoProofModal.photoDataUrl = 'data:image/jpeg;base64,/9j/4AAQ';
+  const switchPromise = chorePhotoProofModal.submitProof();
+  assert.equal(chorePhotoProofModal.isAnalyzing, true);
+
+  store.switchHero('hero_2');
+  assert.equal(chorePhotoProofModal.isOpen, false, 'hero switch closes ChorePhotoProofModal');
+  assert.equal(chorePhotoProofModal.isAnalyzing, false, 'hero switch resets isAnalyzing');
+  assert.equal(document.getElementById('chore-photo-modal-root'), null, 'hero switch unmounts #chore-photo-modal-root');
+  assert.equal(capturedSignal.aborted, true, 'hero switch aborts in-flight analysis signal');
+
+  // Reset fanfare count since switchHero plays fanfare
+  raceFanfareCount = 0;
+  deferred.resolve({
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/switch.jpg',
+    confidenceScore: 95,
+    parentRecommendation: 'Plants watered',
+    feedbackForKid: 'Great job!',
+    badgeEarned: 'Photo Master'
+  });
+  await switchPromise;
+
+  const h1AfterSwitch = store.state.heroes.find((h) => h.id === 'hero_1');
+  const h2AfterSwitch = store.state.heroes.find((h) => h.id === 'hero_2');
+  assert.equal(h1AfterSwitch.coins, 50, 'hero_1 is not credited after switching away mid-analysis');
+  assert.equal(h2AfterSwitch.coins, 80, 'hero_2 is not credited by hero_1 stale submission');
+  assert.equal(store.state.selectedHero.coins, 80, 'selectedHero (hero_2) is not credited by stale submission');
+  assert.equal(store.state.pendingApprovals.length, 0, 'no approval enqueued after hero switch');
+  assert.equal(raceFanfareCount, 0, 'no fanfare played when stale submission resolves after hero switch');
+  console.log('  ✅ Switching heroes closes ChorePhotoProofModal and blocks cross-profile attribution');
+
+  // 10. Reopening after cancelling an in-flight analysis allows a fresh submission to succeed
+  //     while the older cancelled request is ignored.
+  store.switchHero('hero_1');
+  store.state.pendingApprovals = [];
+  store.state.taskCompletionLogs = [];
+  store.state.selectedHero.coins = 50;
+  const raceTaskReopen = { id: 'task_race_reopen', title: 'Sweep Porch', timeWindow: 'Afternoon', icon: 'cleaning_services', coins: 10, points: 10, xp: 15, zone: 'Task Forest' };
+  store.state.taskForest.push(raceTaskReopen);
+
+  const firstDeferred = createDeferred();
+  const secondDeferred = createDeferred();
+  let analyzeCallIdx = 0;
+  aiVisionChoreService.analyzeChorePhoto = async () => {
+    analyzeCallIdx += 1;
+    return analyzeCallIdx === 1 ? firstDeferred.promise : secondDeferred.promise;
+  };
+
+  chorePhotoProofModal.open(raceTaskReopen);
+  chorePhotoProofModal.photoDataUrl = 'data:image/jpeg;base64,/9j/4AAQ';
+  const firstSubmit = chorePhotoProofModal.submitProof();
+  chorePhotoProofModal.close();
+
+  // Reopen immediately and submit again
+  chorePhotoProofModal.open(raceTaskReopen);
+  assert.equal(chorePhotoProofModal.isAnalyzing, false, 'reopened modal starts with isAnalyzing === false');
+  chorePhotoProofModal.photoDataUrl = 'data:image/jpeg;base64,/9j/4AAQ';
+  const secondSubmit = chorePhotoProofModal.submitProof();
+  assert.equal(analyzeCallIdx, 2, 'reopened modal is not blocked by prior cancelled submission');
+
+  // Resolve stale first request first -> must be ignored
+  firstDeferred.resolve({
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/stale.jpg',
+    confidenceScore: 80,
+    parentRecommendation: 'Stale',
+    feedbackForKid: 'Stale',
+    badgeEarned: 'Stale'
+  });
+  await firstSubmit;
+  assert.equal(store.state.selectedHero.coins, 50, 'stale first request does not credit coins');
+  assert.equal(chorePhotoProofModal.isOpen, true, 'stale first request does not close reopened modal');
+
+  // Resolve second request -> must succeed
+  secondDeferred.resolve({
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/fresh.jpg',
+    confidenceScore: 97,
+    parentRecommendation: 'Fresh!',
+    feedbackForKid: 'Great job!',
+    badgeEarned: 'Photo Master'
+  });
+  await secondSubmit;
+  assert.equal(store.state.selectedHero.coins, 65, 'fresh reopened submission credits coins (+10 + 5 bonus)');
+  assert.equal(store.state.pendingApprovals.length, 1, 'fresh reopened submission enqueues exactly one approval');
+  assert.equal(store.state.pendingApprovals[0].photoUrl, 'https://storage.googleapis.com/little-heroes/proofs/fresh.jpg');
+  console.log('  ✅ Reopening after cancel allows fresh submission while ignoring stale analysis');
+
+  // 11. aiVisionChoreService.analyzeChorePhoto respects AbortSignal before compression & offline queueing
+  aiVisionChoreService.analyzeChorePhoto = origAnalyze;
+  const origCompress = aiVisionChoreService.compressImage;
+  const origQueueOffline = aiVisionChoreService.queueOfflineProof;
+  let compressCalled = 0;
+  let offlineQueueCalled = 0;
+  aiVisionChoreService.compressImage = async (src) => {
+    compressCalled += 1;
+    return src;
+  };
+  aiVisionChoreService.queueOfflineProof = () => {
+    offlineQueueCalled += 1;
+  };
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await assert.rejects(
+    () => aiVisionChoreService.analyzeChorePhoto({
+      taskId: 'task_abort_1',
+      taskTitle: 'Abort Test',
+      heroId: 'hero_1',
+      heroName: 'Leo',
+      photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      signal: preAborted.signal
+    }),
+    (err) => err?.name === 'AbortError',
+    'pre-aborted signal rejects with AbortError'
+  );
+  assert.equal(compressCalled, 0, 'pre-aborted signal skips image compression');
+  assert.equal(offlineQueueCalled, 0, 'pre-aborted signal skips offline queueing');
+
+  // Abort mid-compression stops before offline queueing
+  const midController = new AbortController();
+  aiVisionChoreService.compressImage = async (src) => {
+    compressCalled += 1;
+    midController.abort();
+    return src;
+  };
+  const origOnlineDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, 'onLine');
+  Object.defineProperty(globalThis.navigator, 'onLine', { configurable: true, value: false });
+  await assert.rejects(
+    () => aiVisionChoreService.analyzeChorePhoto({
+      taskId: 'task_abort_2',
+      taskTitle: 'Abort Mid-Compress',
+      heroId: 'hero_1',
+      heroName: 'Leo',
+      photoDataUrl: 'data:image/jpeg;base64,/9j/4AAQ',
+      signal: midController.signal
+    }),
+    (err) => err?.name === 'AbortError',
+    'mid-compression abort rejects with AbortError'
+  );
+  assert.equal(offlineQueueCalled, 0, 'mid-compression abort stops before queueOfflineProof');
+  if (origOnlineDesc) {
+    Object.defineProperty(globalThis.navigator, 'onLine', origOnlineDesc);
+  }
+  aiVisionChoreService.compressImage = origCompress;
+  aiVisionChoreService.queueOfflineProof = origQueueOffline;
+  console.log('  ✅ aiVisionChoreService.analyzeChorePhoto honors AbortSignal across async stages');
+
+  // 12. Explicit heroId attribution in store.submitChoreWithPhoto (legacy mode)
+  walletService.setLedgerMode('legacy');
+  store.state.heroes = [
+    { ...hero1, coins: 50, xp: 10, activePetId: '1' },
+    { ...hero2, coins: 80, xp: 25, activePetId: '2' }
+  ];
+  store.state.selectedHero = { ...store.state.heroes[1] }; // hero_2 is active
+  store.state.pendingApprovals = [];
+  store.state.taskCompletionLogs = [];
+  const explicitLegacyTask = { id: 'task_explicit_legacy', title: 'Fold Laundry', timeWindow: 'Afternoon', icon: 'checkroom', coins: 10, points: 10, xp: 15, zone: 'Task Forest' };
+  store.state.taskForest.push(explicitLegacyTask);
+
+  store.submitChoreWithPhoto({
+    task: explicitLegacyTask,
+    heroId: 'hero_1',
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/hero1_legacy.jpg',
+    aiConfidence: 93,
+    aiFeedback: 'Neatly folded!'
+  });
+
+  const legacyHero1 = store.state.heroes.find((h) => h.id === 'hero_1');
+  const legacyHero2 = store.state.heroes.find((h) => h.id === 'hero_2');
+  assert.equal(legacyHero1.coins, 65, 'legacy explicit heroId credits hero_1 coins (+10 + 5 bonus)');
+  assert.equal(legacyHero1.xp, 40, 'legacy explicit heroId credits hero_1 XP (+15 + 15 bonus)');
+  assert.equal(legacyHero2.coins, 80, 'legacy explicit heroId leaves selected hero_2 coins untouched');
+  assert.equal(store.state.selectedHero.coins, 80, 'legacy explicit heroId leaves selectedHero coins untouched');
+  assert.equal(store.state.taskCompletionLogs[0].heroId, 'hero_1', 'legacy completion log attributes to hero_1');
+  assert.equal(store.state.taskCompletionLogs[0].heroName, 'Leo', 'legacy completion log uses hero_1 name');
+  assert.equal(store.state.pendingApprovals[0].kidId, 'hero_1', 'legacy pending approval attributes to hero_1');
+  assert.equal(store.state.pendingApprovals[0].kidName, 'Leo', 'legacy pending approval uses hero_1 name');
+  console.log('  ✅ Explicit heroId attribution works in legacy mode even when another hero is selected');
+
+  // 13. Explicit heroId attribution in authoritative ledger mode
+  walletService._resetForTest();
+  ledgerClient._resetForTest();
+  ledgerClient.setActiveHouseholdCode('TESTPHOTO2');
+  const ledgerCalls2 = [];
+  ledgerClient.setCallableForTest(async (payload) => {
+    ledgerCalls2.push(payload);
+    return { ok: true, txnId: payload.args?.cycleId };
+  });
+  walletService.setLedgerMode('authoritative');
+  walletService._injectSnapshotForTest({
+    wallets: {
+      hero_1: {
+        heroId: 'hero_1',
+        version: 1,
+        balances: { GOLD_POINTS: 20, HABIT_TOKENS: 50, HERO_XP: 10 },
+        held: { GOLD_POINTS: 0 },
+        heroLevel: 1,
+        pets: { '1': { PET_SPARKS: 10, PET_XP: 20, level: 1 } }
+      },
+      hero_2: {
+        heroId: 'hero_2',
+        version: 1,
+        balances: { GOLD_POINTS: 30, HABIT_TOKENS: 80, HERO_XP: 25 },
+        held: { GOLD_POINTS: 0 },
+        heroLevel: 1,
+        pets: { '2': { PET_SPARKS: 5, PET_XP: 10, level: 1 } }
+      }
+    },
+    heroes: [
+      { id: 'hero_1', name: 'Leo', activePetId: '1' },
+      { id: 'hero_2', name: 'Maya', activePetId: '2' }
+    ],
+    approvals: [],
+    inventory: [],
+    fromCache: false
+  });
+  store.state.heroes = [
+    { ...hero1, coins: 50, xp: 10, activePetId: '1' },
+    { ...hero2, coins: 80, xp: 25, activePetId: '2' }
+  ];
+  store.state.selectedHero = { ...store.state.heroes[1] }; // hero_2 is active
+  store.state.pendingApprovals = [];
+  store.state.taskCompletionLogs = [];
+  const explicitLedgerTask = { id: 'task_explicit_ledger', title: 'Set the Table', timeWindow: 'Evening', icon: 'restaurant', coins: 10, points: 10, xp: 15, zone: 'Task Forest' };
+  store.state.taskForest.push(explicitLedgerTask);
+
+  store.submitChoreWithPhoto({
+    task: explicitLedgerTask,
+    heroId: 'hero_1',
+    photoUrl: 'https://storage.googleapis.com/little-heroes/proofs/hero1_ledger.jpg',
+    aiConfidence: 95,
+    aiFeedback: 'Table looks great!'
+  });
+
+  assert.equal(walletService.balanceOf('hero_1', 'HABIT_TOKENS'), 65, 'authoritative explicit heroId credits hero_1 optimistic tokens');
+  assert.equal(walletService.balanceOf('hero_2', 'HABIT_TOKENS'), 80, 'authoritative explicit heroId leaves selected hero_2 tokens untouched');
+  assert.equal(walletService.balanceOf('hero_1', 'PET_SPARKS', '1'), 25, 'authoritative explicit heroId credits hero_1 pet sparks');
+  assert.equal(walletService.balanceOf('hero_2', 'PET_SPARKS', '2'), 5, 'authoritative explicit heroId leaves hero_2 pet sparks untouched');
+  assert.ok(
+    store.state.pendingApprovals.some((r) => r.taskId === 'task_explicit_ledger' && r.kidId === 'hero_1' && r.kidName === 'Leo'),
+    'authoritative optimistic approval attributes to hero_1 (Leo)'
+  );
+  await store.__lastLedgerOp?.catch?.(() => {});
+  assert.equal(ledgerCalls2.length, 1, 'authoritative explicit heroId sent one recordActivity call');
+  assert.equal(ledgerCalls2[0].action, 'recordActivity');
+  assert.equal(ledgerCalls2[0].args.heroId, 'hero_1', 'recordActivity targets explicit hero_1');
+  assert.equal(ledgerCalls2[0].args.petId, '1', 'recordActivity targets hero_1 active petId');
+  console.log('  ✅ Explicit heroId attribution works in authoritative ledger mode');
+
+  Sound.fanfare = origFanfare;
+  ledgerClient.updateHeroProfileFields = origUpdateProfile;
+  walletService.setLedgerMode('legacy');
+
   console.log('🎉 Ledger photo proof & UI guards verification passed!');
 }
 

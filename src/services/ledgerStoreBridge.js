@@ -692,14 +692,22 @@ export function attachLedgerBridge(store) {
   _wrapShadow(store, 'submitChoreWithPhoto', function (shadow, payload = {}) {
     const {
       task,
+      heroId: explicitHeroId = null,
       photoUrl = '',
       aiConfidence = 92,
       aiFeedback = '',
       badgeEarned = 'Photo Master'
     } = payload || {};
-    if (!task || !task.id || shadow.result?.alreadyDone) return null;
-    const heroId = _heroId(this);
-    const petId = _activePetId(this);
+    if (!task || !task.id || shadow.result?.alreadyDone || shadow.result?.success === false) return null;
+    const heroId = explicitHeroId ? String(explicitHeroId) : _heroId(this);
+    const targetHero = (this.state?.heroes || []).find((h) => h && h.id === heroId)
+      || (this.state?.selectedHero?.id === heroId ? this.state.selectedHero : null);
+    const targetProfile = walletService.getHeroProfile(heroId);
+    const rawPetId = targetProfile?.activePetId || targetHero?.activePetId || null;
+    const petId = rawPetId != null ? String(rawPetId) : (explicitHeroId ? null : _activePetId(this));
+    const kidName = targetProfile?.name
+      || targetHero?.name
+      || (heroId === _heroId(this) ? (this.getSelectedHero?.()?.name || this.state?.selectedHero?.name || '') : '');
     const isHabit = (this.state.habitIslands || []).some((h) => h && h.id === task.id) || task.zone === 'Habit Islands';
     const activityType = isHabit ? 'habit' : 'task';
     const actKey = String(task.id);
@@ -732,7 +740,7 @@ export function attachLedgerBridge(store) {
       type: 'task_point_approval',
       heroId,
       kidId: heroId,
-      kidName: this.getSelectedHero?.()?.name || this.state?.selectedHero?.name || '',
+      kidName,
       taskId: task.id,
       lockKey: canonicalTaskId(task.id),
       title: task.title || task.name || actKey,
