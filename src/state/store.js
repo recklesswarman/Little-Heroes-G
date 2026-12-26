@@ -500,6 +500,7 @@ export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
       return val !== null && val !== '' && Number.isFinite(n) ? n : 60;
     }
   }),
+  // No longer read: every kid shares store.bedtime. Kept so older open copies of the app still sync.
   bedtimeCurfew: Object.freeze({
     category: 'screenTime',
     defaultValue: () => '20:00',
@@ -1067,6 +1068,8 @@ class Store {
     this._previewSignUpPrompt = null;
     this.syncService = null;
     this._cloudBootstrapHandler = null;
+    // The household's one bedtime; householdBedtime.js keeps it current.
+    this.bedtime = { enabled: true, start: '21:00', end: '07:00' };
     this._dirtyDomains = new Map();
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
@@ -8372,15 +8375,11 @@ class Store {
 
   // Clean a Screen Time policy from the Parent Panel form. Anything invalid
   // falls back to the safe default, so stored rules are always usable.
-  normalizeScreenTimePolicy({ dailyMaxScreenTime, bedtimeCurfew, screenTimeRate, screenTimeLockMessage } = {}) {
+  normalizeScreenTimePolicy({ dailyMaxScreenTime, screenTimeRate, screenTimeLockMessage } = {}) {
     const out = {};
     if (dailyMaxScreenTime !== undefined) {
       const cap = Number(dailyMaxScreenTime);
       out.dailyMaxScreenTime = Number.isInteger(cap) && cap >= 0 && cap <= SCREEN_TIME_MAX_CAP ? cap : 60;
-    }
-    if (bedtimeCurfew !== undefined) {
-      const c = String(bedtimeCurfew ?? '').trim();
-      out.bedtimeCurfew = c === '' ? '' : (/^([01]\d|2[0-3]):[0-5]\d$/.test(c) ? c : '20:00');
     }
     if (screenTimeRate !== undefined) {
       const r = Number(screenTimeRate);
@@ -8405,7 +8404,6 @@ class Store {
       if (this.state.selectedHero && this.state.selectedHero.id === h.id) {
         Object.assign(this.state.selectedHero, {
           dailyMaxScreenTime: h.dailyMaxScreenTime,
-          bedtimeCurfew: h.bedtimeCurfew,
           screenTimeRate: h.screenTimeRate,
           screenTimeLockMessage: h.screenTimeLockMessage
         });
@@ -8413,7 +8411,7 @@ class Store {
     });
 
     const anyKid = targets.find(Boolean) || {};
-    this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m, Curfew: ${anyKid.bedtimeCurfew || 'none'}`);
+    this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m`);
     this.saveState(false, false, ['parentSettings', 'heroes', 'parent_portal']);
     return clean;
   }
@@ -8456,15 +8454,14 @@ class Store {
     const cap = src.dailyMaxScreenTime !== undefined && src.dailyMaxScreenTime !== null && Number.isFinite(capNum) ? capNum : 60;
     if ((Number(src.screenTimeUsedToday) || 0) >= cap) return 'daily_cap';
     if (typeof src.screenTimeMinutes === 'number' && src.screenTimeMinutes <= 0) return 'bank_empty';
-    if (src.bedtimeCurfew && /^\d{1,2}:\d{2}$/.test(String(src.bedtimeCurfew))) {
-      const [ch, cm] = String(src.bedtimeCurfew).split(':').map(Number);
-      const curfew = ch * 60 + cm;
-      const cur = now.getHours() * 60 + now.getMinutes();
-      const WAKE = 360; // curfew lasts until 6:00 AM
-      const locked = curfew >= WAKE ? (cur >= curfew || cur < WAKE) : (cur >= curfew && cur < WAKE);
-      if (locked) return 'curfew';
-    }
-    return null;
+    return this.isBedtime(now) ? 'curfew' : null;
+  }
+
+  // Bedtime alone, whatever minutes are left: every arcade and quick game sleeps.
+  isBedtime(now = new Date()) {
+    const { enabled, start, end } = this.bedtime;
+    const at = now.toTimeString().slice(0, 5);
+    return enabled && (start < end ? at >= start && at < end : at >= start || at < end);
   }
 
   isScreenTimeLocked(hero = null, now = new Date()) {

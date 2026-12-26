@@ -103,6 +103,7 @@ const _optimisticApprovals = new Map(); // txnId -> { txnId, approval, createdAt
 const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
 const _petCatalogById = new Map();    // `pet:${petId}` -> catalog doc
 const _heroesById = new Map();        // heroId -> hero profile doc
+let _householdConfig = null;          // ledger_config/household doc (bedtime, time zone)
 const _membersByUid = new Map();      // uid -> member doc
 const _overlaysByHero = new Map();    // heroId -> Array<{ txnId, deltas, createdAt }>
 const _listeners = new Set();
@@ -338,6 +339,11 @@ export function getPendingApprovals() {
     }
   }
   return out;
+}
+
+/** The household's settings doc, or null until the server has answered. */
+export function getHouseholdConfig() {
+  return _householdConfig;
 }
 
 export function getMembers() {
@@ -872,6 +878,28 @@ function _attachListeners(normalized, token) {
     _registerHandle('heroes', _getStreamMonitor().superviseSnapshot('heroes', heroesSpec));
   }
 
+  // The household's settings doc (core boot: one bedtime for every kid)
+  if (typeof fsApi.doc === 'function') {
+    const configRef = fsApi.doc(activeDb, 'households', normalized, 'ledger_config', 'household');
+    _registerHandle('household_config', _getStreamMonitor().superviseSnapshot('household_config', {
+      attach: (onData, onErr) => fsApi.onSnapshot(configRef, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        const data = snap?.data?.();
+        // An empty answer from this device's own copy says nothing about the server.
+        if (!data && snap?.metadata?.fromCache !== false) return;
+        _householdConfig = data || {};
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] household_config listener error:', err?.code || err?.message);
+      }
+    }));
+  }
+
   // 4, 5 & 6. Inventory, Members, and Pet Catalog are demand-gated; attach immediately only if already requested.
   if (_requestedStreams.has('inventory')) {
     _attachInventoryListener(normalized, token);
@@ -937,6 +965,7 @@ export function stop() {
     _visibilityHandler = null;
   }
   _householdCode = null;
+  _householdConfig = null;
   _status = 'idle';
   _hasServerWalletSnapshot = false;
   _hasServerApprovalSnapshot = false;
@@ -970,8 +999,10 @@ export function _injectSnapshotForTest({
   catalog = null,
   heroes = null,
   members = null,
+  householdConfig = null,
   fromCache = false
 } = {}) {
+  if (householdConfig) _householdConfig = householdConfig;
   if (wallets) {
     for (const [heroId, data] of Object.entries(wallets)) {
       ingestWalletDoc(heroId, data);
@@ -1051,6 +1082,7 @@ export const walletService = {
   applyOptimisticApproval,
   clearOptimisticApproval,
   getMembers,
+  getHouseholdConfig,
   removeMemberLocal,
   getInventoryForHero,
   heroOwnsItem,
