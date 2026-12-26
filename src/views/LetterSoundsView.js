@@ -160,7 +160,7 @@ export function renderLetterSoundsView() {
         <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(soundCheck.question)}</p>
         <div class="flex flex-wrap gap-2.5">
           ${soundCheck.options.map((opt) => `
-          <button type="button" data-letter-check-option="${opt.letter}" data-check-target="${soundCheck.target.letter}" class="kid-read min-h-[44px] min-w-[76px] px-4 py-2 rounded-xl border-2 font-headline font-black text-base active:scale-95 transition-transform cursor-pointer ${checkStatus === 'correct' && opt.letter === soundCheck.target.letter ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${opt.letter} ${opt.letter.toLowerCase()}</button>`).join('')}
+          <button type="button" data-letter-check-option="${opt.letter}" data-check-target="${soundCheck.target.letter}" ${checkStatus === 'correct' ? 'disabled' : ''} class="kid-read min-h-[44px] min-w-[76px] px-4 py-2 rounded-xl border-2 font-headline font-black text-base active:scale-95 transition-transform cursor-pointer ${checkStatus === 'correct' && opt.letter === soundCheck.target.letter ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${opt.letter} ${opt.letter.toLowerCase()}</button>`).join('')}
         </div>
         ${checkFeedback ? `<p data-letter-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(checkFeedback)}</p>` : ''}
       </section>
@@ -238,6 +238,7 @@ export function attachLetterSoundsListeners() {
 
   document.querySelectorAll('[data-letter-check-option]').forEach((btn) => {
     btn.addEventListener('click', () => {
+      if (checkStatus === 'correct') return;
       const heroId = store.getState().selectedHero?.id || null;
       selectedHeroId = heroId;
       const prompt = getSoundCheckPrompt(checkIndex);

@@ -70,7 +70,9 @@ const libraryState = {
   totalPages: null,
   loading: false,
   error: '',
-  interestFilterOnly: false
+  interestFilterOnly: false,
+  requestToken: 0,
+  abortController: null
 };
 
 function apiUrl(path) {
@@ -78,7 +80,16 @@ function apiUrl(path) {
   return serverApiUrl(path);
 }
 
+function abortPendingLibraryFetch() {
+  if (libraryState.abortController) {
+    libraryState.abortController.abort();
+    libraryState.abortController = null;
+  }
+  libraryState.requestToken += 1;
+}
+
 function resetLivePagination() {
+  abortPendingLibraryFetch();
   libraryState.liveBooks = [];
   libraryState.nextPage = 1;
   libraryState.totalPages = null;
@@ -115,6 +126,12 @@ function syncLibraryWithActiveHero() {
   const prefs = store.getPictureBookLibrary(heroId);
   const heroTier = resolveAdaptiveReadingLevel(hero);
   return { hero, heroId, prefs, heroTier };
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    syncLibraryWithActiveHero();
+  });
 }
 
 function getHouseholdBlockedTopics() {
@@ -472,21 +489,32 @@ export function renderStoryLibraryView() {
 export async function loadMoreStoryWeaverBooks(fetchImpl = globalThis.fetch) {
   const { heroId, prefs } = syncLibraryWithActiveHero();
   if (libraryState.loading) return;
+  const token = ++libraryState.requestToken;
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  libraryState.abortController = controller;
   libraryState.loading = true;
   libraryState.error = '';
   store.notify();
+  const isCurrentRequest = () =>
+    libraryState.requestToken === token &&
+    libraryState.heroId === heroId &&
+    (store.getState()?.selectedHero?.id || '') === heroId;
   try {
     const avoidTopics = getHouseholdBlockedTopics();
     const level = prefs.preferredLevel === 'all' ? '' : `&level=${encodeURIComponent(prefs.preferredLevel)}`;
     const audioOnly = prefs.readAlongOnly ? '&audioOnly=1' : '';
     const topicsParam = avoidTopics.length > 0 ? `&avoidTopics=${encodeURIComponent(avoidTopics.join(','))}` : '';
-    const resp = await tracedFetch(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}${topicsParam}`), {}, fetchImpl);
+    const init = controller ? { signal: controller.signal } : {};
+    const resp = await tracedFetch(apiUrl(`/api/storyweaver/books?page=${libraryState.nextPage}${level}${audioOnly}${topicsParam}`), init, fetchImpl);
+    if (!isCurrentRequest()) return;
     const json = await resp.json().catch(() => ({}));
+    if (!isCurrentRequest()) return;
     if (!resp.ok || !json.ok) throw new Error(json.error || 'StoryWeaver is unreachable right now.');
     const liveSafety = filterSafeBooks(Array.isArray(json.books) ? json.books : [], {
       avoidTopics,
       checkBaseline: true
     });
+    if (!isCurrentRequest()) return;
     libraryState.liveBooks.push(...liveSafety.books);
     const serverReasons = Array.isArray(json.safetyReasons) ? json.safetyReasons : [];
     const combinedReasons = [...new Set([...serverReasons, ...liveSafety.reasons])];
@@ -496,11 +524,19 @@ export async function loadMoreStoryWeaverBooks(fetchImpl = globalThis.fetch) {
     libraryState.totalPages = json.totalPages || libraryState.totalPages;
     const returnedPage = Number(json.page);
     libraryState.nextPage = Math.max(libraryState.nextPage + 1, Number.isFinite(returnedPage) && returnedPage > 0 ? returnedPage + 1 : libraryState.nextPage + 1);
-  } catch {
+  } catch (err) {
+    if (err?.name === 'AbortError' || controller?.signal?.aborted || !isCurrentRequest()) {
+      return;
+    }
     libraryState.error = "Couldn't reach StoryWeaver just now. The books on the shelf still work.";
   } finally {
-    libraryState.loading = false;
-    store.notify();
+    if (libraryState.abortController === controller) {
+      libraryState.abortController = null;
+    }
+    if (isCurrentRequest()) {
+      libraryState.loading = false;
+      store.notify();
+    }
   }
 }
 
@@ -576,5 +612,15 @@ export function attachStoryLibraryListeners() {
 }
 
 export function __resetStoryLibraryStateForTests() {
-  Object.assign(libraryState, { heroId: null, liveBooks: [], nextPage: 1, totalPages: null, loading: false, error: '', interestFilterOnly: false });
+  abortPendingLibraryFetch();
+  Object.assign(libraryState, {
+    heroId: null,
+    liveBooks: [],
+    nextPage: 1,
+    totalPages: null,
+    loading: false,
+    error: '',
+    interestFilterOnly: false,
+    abortController: null
+  });
 }

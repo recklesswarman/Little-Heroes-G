@@ -88,7 +88,8 @@ console.log('\n--- 1. Persisted per-domain adaptive tiers: promotion & step-down
     const match = allPool.find((c) => quizHtml.includes(escapeHtml(c.question)));
     const rightIdx = match ? match.answer : 0;
     btns[rightIdx].click();
-    // Wait for 450ms timer or re-render after synchronous recordCorrectAnswer
+    // Wait for the 450ms quizAdvanceTimeout lock to clear before answering the next question
+    await new Promise((resolve) => setTimeout(resolve, 470));
     quizHtml = renderWorldAdventureMapView();
   }
 

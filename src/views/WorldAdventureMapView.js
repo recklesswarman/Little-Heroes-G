@@ -229,7 +229,7 @@ export function renderWorldAdventureMapView() {
 
           <div class="grid grid-cols-1 gap-3" id="world-mini-game-options">
             ${challenge.options.map((opt, optIndex) => `
-              <button data-opt-idx="${optIndex}" class="world-game-opt-btn bg-[#131d2e] hover:bg-[#1a2842] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-slate-700/80 flex items-center justify-between active:scale-98 transition-all hover:border-cyan-400/60">
+              <button data-opt-idx="${optIndex}" ${quizAdvanceTimeout !== null ? 'disabled' : ''} class="world-game-opt-btn bg-[#131d2e] hover:bg-[#1a2842] text-white font-headline text-base font-black py-4 px-6 rounded-2xl border-2 border-slate-700/80 flex items-center justify-between active:scale-98 transition-all hover:border-cyan-400/60">
                 <span class="kid-read text-lg">${escapeHtml(opt)}</span>
                 <span class="w-7 h-7 rounded-full bg-[#0b121e] flex items-center justify-center text-xs text-slate-300">${String.fromCharCode(65 + optIndex)}</span>
               </button>
@@ -1484,7 +1484,7 @@ export function attachWorldAdventureMapListeners() {
 
   document.querySelectorAll('.world-game-opt-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      if (!activeMiniGame) return;
+      if (!activeMiniGame || quizAdvanceTimeout !== null) return;
       const hero = store.getState().selectedHero;
       const lockedHeroId = sessionHeroId || hero?.id || null;
       if (!sessionHeroId && lockedHeroId) sessionHeroId = lockedHeroId;
@@ -1506,6 +1506,9 @@ export function attachWorldAdventureMapListeners() {
       const optIdx = parseInt(btn.getAttribute('data-opt-idx'), 10);
 
       if (optIdx === challenge.answer) {
+        document.querySelectorAll('.world-game-opt-btn').forEach((optBtn) => {
+          optBtn.disabled = true;
+        });
         Sound.correctAnswer();
         confetti({ particleCount: 40, spread: 60, origin: { y: 0.6 } });
         btn.classList.add('bg-emerald-500/20', 'border-emerald-400');
