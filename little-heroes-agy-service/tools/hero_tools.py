@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import re
 from datetime import datetime, timedelta, timezone
-from typing import Any, Optional
+from typing import Any
 
 from google.antigravity import ToolContext
 
@@ -50,7 +50,7 @@ def _get_state(ctx: ToolContext) -> dict:
     return request_state.get(ctx, "app_state", {})
 
 
-def _normalize_calendar_date(raw: Any) -> Optional[str]:
+def _normalize_calendar_date(raw: Any) -> str | None:
     """Parse either ISO 'YYYY-MM-DD' or legacy JS Date.toDateString() ('Fri Dec 18 2026')."""
     if not isinstance(raw, str):
         return None
@@ -85,7 +85,7 @@ def _normalize_calendar_date(raw: Any) -> Optional[str]:
 
 
 def _today_str(
-    state: Optional[dict[str, Any]] = None, now_utc: Optional[datetime] = None
+    state: dict[str, Any] | None = None, now_utc: datetime | None = None
 ) -> str:
     """Resolve the child's local calendar date (YYYY-MM-DD) from appState."""
     st: dict[str, Any] = state if isinstance(state, dict) else {}

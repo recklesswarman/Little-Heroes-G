@@ -319,13 +319,95 @@ export function playRexVoice(text, petId = null) {
   speakCompanion(text, activePetId);
 }
 
+function buildCompactBossMeta(boss) {
+  if (!boss || typeof boss !== 'object') return undefined;
+  const name = typeof boss.name === 'string' ? boss.name.trim().slice(0, 60) : '';
+  const title = typeof boss.title === 'string' ? boss.title.trim().slice(0, 80) : '';
+  const shieldName = typeof boss.shieldName === 'string' ? boss.shieldName.trim().slice(0, 60) : '';
+  const rawAttack = typeof boss.attackName === 'string' && boss.attackName.trim()
+    ? boss.attackName
+    : (typeof boss.bombName === 'string' ? boss.bombName : '');
+  const attackName = rawAttack.trim().slice(0, 60);
+  const weakness = typeof boss.weakness === 'string' ? boss.weakness.trim().slice(0, 60) : '';
+  const description = typeof boss.description === 'string' ? boss.description.trim().slice(0, 140) : '';
+  const isCustom = Boolean(boss.isCustom || boss.isCustomAI || boss.isParentCrafted);
+  if (!name && !title && !shieldName && !attackName && !weakness && !description && !isCustom) {
+    return undefined;
+  }
+  return {
+    ...(name ? { name } : {}),
+    ...(title ? { title } : {}),
+    ...(shieldName ? { shieldName } : {}),
+    ...(attackName ? { attackName } : {}),
+    ...(weakness ? { weakness } : {}),
+    ...(description ? { description } : {}),
+    isCustom,
+  };
+}
+
+function buildCompactCustomPet(activePet, petId) {
+  if (!activePet || typeof activePet !== 'object' || activePet.isCustom !== true) {
+    return undefined;
+  }
+  const name = typeof activePet.name === 'string' ? activePet.name.trim().slice(0, 40) : '';
+  const shortName = typeof activePet.shortName === 'string' ? activePet.shortName.trim().slice(0, 30) : '';
+  const species = typeof activePet.species === 'string' ? activePet.species.trim().slice(0, 30) : '';
+  const archetype = typeof activePet.archetype === 'string' ? activePet.archetype.trim().slice(0, 30) : '';
+  const backstory = typeof activePet.backstory === 'string' ? activePet.backstory.trim().slice(0, 120) : '';
+  const assignedHabit = typeof activePet.assignedHabit === 'string' ? activePet.assignedHabit.trim().slice(0, 40) : '';
+  const customVoiceLines = Array.isArray(activePet.customVoiceLines)
+    ? activePet.customVoiceLines
+        .filter((line) => typeof line === 'string' && line.trim())
+        .slice(0, 2)
+        .map((line) => line.trim().slice(0, 80))
+    : [];
+  return {
+    id: String(activePet.id || petId || 'custom_pet').slice(0, 40),
+    ...(name ? { name } : {}),
+    ...(shortName ? { shortName } : {}),
+    ...(species ? { species } : {}),
+    ...(archetype ? { archetype } : {}),
+    ...(backstory ? { backstory } : {}),
+    ...(assignedHabit ? { assignedHabit } : {}),
+    ...(customVoiceLines.length > 0 ? { customVoiceLines } : {}),
+    isCustom: true,
+  };
+}
+
 /**
  * Invokes the Battle Coach AGY agent for tactical brushing guidance
  */
-export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadrant, cadenceScore, equippedWeapon = "laser_toothbrush", heroName = null) {
+export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadrant, cadenceScore, equippedWeapon = "laser_toothbrush", heroName = null, boss = null) {
   const state = store.getState?.() || {};
   const currentHero = store.getSelectedHero?.() || state.selectedHero || {};
+  const effectiveHeroId = currentHero.id || store.getSelectedKidId?.() || null;
   const effectiveHeroName = heroName || currentHero.name || "Little Hero";
+  const fallbackPetId = String(currentHero.activePetId || '1');
+  const activePet = store.getActivePet?.()
+    || (state.pets || []).find((p) => String(p.id) === fallbackPetId)
+    || getPetById(fallbackPetId)
+    || {};
+  const effectivePetId = String(activePet.id || fallbackPetId || '1');
+  const activePetName = activePet.shortName || activePet.name || 'Rex';
+  const compactCustomPet = buildCompactCustomPet(activePet, effectivePetId);
+  const fullHeroContext = buildHeroContextPayload({
+    hero: { ...currentHero, name: effectiveHeroName },
+    parentSettings: state.parentSettings,
+    companionRules: store.getCompanionRules?.(effectiveHeroId),
+    avoidTopics: householdAvoidTopics(),
+  });
+  const heroContext = {
+    gameDifficulty: fullHeroContext.gameDifficulty,
+    readingLevel: fullHeroContext.readingLevel,
+    interests: fullHeroContext.interests,
+    focusHabits: fullHeroContext.focusHabits,
+    tone: fullHeroContext.tone,
+    avoidTopics: fullHeroContext.avoidTopics,
+  };
+  const resolvedBossObj = boss && typeof boss === 'object' && boss.boss && typeof boss.boss === 'object'
+    ? boss.boss
+    : boss;
+  const bossMeta = buildCompactBossMeta(resolvedBossObj);
   const householdId = getActiveHouseholdId(state);
   const isLocalStaticPreview = typeof window !== 'undefined' &&
     !AGY_REX_URL &&
@@ -336,30 +418,39 @@ export async function getBattleCoachAdvice(bossId, bossHpPercent, currentQuadran
     const endpoint = rexUrl('/api/rex/battle-coach');
     try {
       const headers = await getRexAuthHeaders({ 'Content-Type': 'application/json' });
+      const payload = {
+        bossId,
+        bossHpPercent,
+        currentQuadrant,
+        cadenceScore,
+        equippedWeapon,
+        heroName: effectiveHeroName,
+        childName: effectiveHeroName,
+        householdId,
+        petId: effectivePetId,
+        ...(compactCustomPet ? { activePet: compactCustomPet } : {}),
+        heroContext,
+        ...(bossMeta ? { bossMeta } : {}),
+      };
       const res = await tracedFetch(endpoint, {
         method: 'POST',
         headers,
-        body: JSON.stringify({
-          bossId,
-          bossHpPercent,
-          currentQuadrant,
-          cadenceScore,
-          equippedWeapon,
-          heroName: effectiveHeroName,
-          childName: effectiveHeroName,
-          householdId,
-        }),
+        body: JSON.stringify(payload),
         signal: AbortSignal.timeout(6000)
       });
       if (res.ok) {
-        return guardTextField(await res.json(), 'coach_text', { petName: 'Rex', childName: effectiveHeroName, heroId: currentHero.id });
+        return guardTextField(await res.json(), 'coach_text', {
+          petName: activePetName,
+          childName: effectiveHeroName,
+          heroId: effectiveHeroId,
+        });
       }
     } catch (err) {
       console.warn("[heroAgentService] Battle coach unavailable:", err?.message || err);
     }
   }
   return {
-    coach_text: `ENAMEL POWER SURGE! Keep scrubbing those sweet treats away, ${effectiveHeroName}!`,
+    coach_text: `${activePetName} cheers: Keep scrubbing strong, ${effectiveHeroName}! Raise your enamel shield!`,
     suggested_move: "scrub",
     target_quadrant: currentQuadrant,
     urgency: "normal"

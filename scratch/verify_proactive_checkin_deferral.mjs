@@ -42,13 +42,13 @@ await runCheck('DashboardView.js does not import heroAgentService.js or eagerly 
   assert.ok(dashSrc.includes('requestIdleCallback'), 'DashboardView.js must schedule proactive check-in with requestIdleCallback');
 });
 
-await runCheck('proactiveCheckinService.js depends only on entry-bundle store.js and serverApi.js', () => {
+await runCheck('proactiveCheckinService.js stays lightweight and keeps heroContext/safety inside its deferred import path', () => {
   const svcSrc = readFileSync('src/services/proactiveCheckinService.js', 'utf8');
   const importMatches = [...svcSrc.matchAll(/^\s*import\s+.*?from\s+['"]([^'"]+)['"]/gm)].map((m) => m[1]);
   assert.deepEqual(
     importMatches.sort(),
-    ['../state/store.js', './serverApi.js'],
-    `proactiveCheckinService.js must only import store.js and serverApi.js, got: ${JSON.stringify(importMatches)}`
+    ['../../shared/heroContextPayload.js', '../state/store.js', './companionSafety.js', './serverApi.js'],
+    `proactiveCheckinService.js must only import lightweight entry/context/safety modules, got: ${JSON.stringify(importMatches)}`
   );
   assert.ok(svcSrc.includes('ensureAuth: false'), 'proactiveCheckinService.js must pass ensureAuth: false to getBearerAuthHeaders');
   assert.ok(svcSrc.includes('AbortSignal.timeout(6000)'), 'proactiveCheckinService.js must enforce 6000ms AbortSignal.timeout');
@@ -189,6 +189,18 @@ await runCheck('DashboardView defers proactive check-in, skips unlinked/preview,
   const origHousehold = store.state.household;
   const origSelectedHero = store.state.selectedHero;
   const origHeroes = store.state.heroes;
+  const RealDate = globalThis.Date;
+
+  // Pin local clock to Wednesday 19:00 (inside bedtime pre-curfew window for default 20:00 curfew)
+  const pinnedEvening = new RealDate(2026, 2, 18, 19, 0, 0, 0).getTime();
+  globalThis.Date = class extends RealDate {
+    constructor(...args) {
+      super(...(args.length ? args : [pinnedEvening]));
+    }
+    static now() {
+      return pinnedEvening;
+    }
+  };
 
   const scheduledTimers = new Map();
   const scheduledIdles = new Map();
@@ -318,6 +330,7 @@ await runCheck('DashboardView defers proactive check-in, skips unlinked/preview,
     assert.equal(scheduledIdles.size, 0, 'resetDashboardAsyncState must cancel pending idle callback');
   } finally {
     resetDashboardAsyncState();
+    globalThis.Date = RealDate;
     globalThis.setTimeout = origSetTimeout;
     globalThis.clearTimeout = origClearTimeout;
     window.requestIdleCallback = origRic;

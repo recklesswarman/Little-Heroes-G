@@ -206,7 +206,7 @@ execFileSync(process.execPath, [path.join(repoRoot, 'scripts/verify-workflow-act
 {
   const dependabotYml = readRepoFile('.github/dependabot.yml');
   const ecosystemBlocks = dependabotYml.split(/\n  - package-ecosystem:/).slice(1);
-  assert.equal(ecosystemBlocks.length, 7, 'dependabot.yml should have 7 ecosystem entries');
+  assert.equal(ecosystemBlocks.length, 8, 'dependabot.yml should have 8 ecosystem entries');
   for (const block of ecosystemBlocks) {
     assert.match(block, /groups:/, `Every dependabot ecosystem must define groups: ${block.slice(0, 60)}`);
     assert.match(block, /patterns:\s*\n\s*-\s*"\*"/, 'Every group must match all packages');

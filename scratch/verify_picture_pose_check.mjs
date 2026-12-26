@@ -3,7 +3,8 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { sheetRejected, sheetMissingPet, petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, checkPictureWithGemini, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { sheetRejected, sheetMissingPet, petColourMismatch, petColourLock, redrawLine, skinFamily, PET_COLOURS, parsePoseVerdict, shouldRedrawForPose, POSE_RETRY_LINE, POSE_CHECK_PROMPT, splitPictureDataUri, MAX_CHECK_IMAGE_CHARS } from '../shared/storyEngine/picturePose.js';
+import { checkPictureWithGemini } from '../shared/storyEngine/pictureQualityCheck.js';
 import { checkPicturePose, poseCheckEnabled } from '../src/services/picturePoseCheck.js';
 import { BedtimeIllustrationService } from '../src/services/bedtimeIllustrationService.js';
 import { handlePictureCheckRequest } from '../server/geminiService.js';
@@ -102,8 +103,9 @@ await test('the route is wired on both servers and the Functions copy of the sha
   const fn = readFileSync('functions/src/voiceApi.ts', 'utf8');
   assert.ok(fn.includes('"/api/gemini/picture-check"') && fn.includes('createPictureCheckHandler') && fn.includes('./storyEngine/httpHandlers'));
   const fnHandlers = readFileSync('functions/src/storyEngine/httpHandlers.js', 'utf8');
-  assert.ok(fnHandlers.includes('checkPictureWithGemini') && fnHandlers.includes('./picturePose.js'));
+  assert.ok(fnHandlers.includes('checkPictureWithGemini') && fnHandlers.includes('./pictureQualityCheck.js'));
   assert.equal(readFileSync('functions/src/storyEngine/picturePose.js', 'utf8'), readFileSync('shared/storyEngine/picturePose.js', 'utf8'), 'synced copy');
+  assert.equal(readFileSync('functions/src/storyEngine/pictureQualityCheck.js', 'utf8'), readFileSync('shared/storyEngine/pictureQualityCheck.js', 'utf8'), 'synced quality check copy');
   const fb = JSON.parse(readFileSync('firebase.json', 'utf8'));
   const rewrites = JSON.stringify(fb.hosting?.rewrites || fb.hosting || []);
   assert.ok(rewrites.includes('/api/gemini/**'), 'classic hosting sends /api/gemini/** to the function');

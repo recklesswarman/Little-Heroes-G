@@ -1,0 +1,152 @@
+package com.littleheroes.core.data
+
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import java.time.Instant
+
+/*
+ * What screens may use. Screens never touch Firebase.
+ *
+ * Every suspend function here throws only [HeroException] (and CancellationException).
+ * Actions that need the parent's PIN or fingerprint ask for it themselves, through
+ * [ParentUnlock], and then carry on. Screens don't check for it.
+ */
+
+sealed interface Account {
+    data object Loading : Account
+
+    /** The household can't be reached yet. The app keeps trying by itself. */
+    data class CantLoad(val reason: Reason) : Account
+    data object SignedOut : Account
+
+    /** Signed in, but not linked to a household yet. */
+    data class NoHousehold(val email: String?) : Account
+
+    data class Ready(
+        val householdCode: String,
+        val uid: String,
+        val email: String?,
+        /** Decided by the server when this device joined. */
+        val isParent: Boolean,
+    ) : Account
+}
+
+interface AccountRepository {
+    val account: StateFlow<Account>
+
+    suspend fun signInWithEmail(email: String, password: String)
+    suspend fun signInWithGoogle(idToken: String)
+    suspend fun sendPasswordReset(email: String)
+
+    /** [pairingToken] comes from a pairing code, when the household asks for one. */
+    suspend fun joinHousehold(code: String, pairingToken: String? = null)
+    suspend fun signOut()
+}
+
+enum class ParentTask {
+    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, ChangeShopItem, ChangeGearBonus,
+    SetBedtime, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey,
+}
+
+/** An action that waits for the PIN, so the parent can see what entering it will do. */
+data class WaitingTask(
+    val task: ParentTask,
+    /** The request, reward or device it is about. */
+    val name: String? = null,
+    /** How many more of the same come after it. */
+    val more: Int = 0,
+)
+
+/** The server's short parent session (PIN or passkey). */
+interface ParentUnlock {
+    /** When the session ends, or null while locked. */
+    val unlockedUntil: StateFlow<Instant?>
+
+    /** True while an action waits for the parent. The app then shows the unlock screen. */
+    val unlockWanted: StateFlow<Boolean>
+
+    /** What will go ahead once the parent unlocks, oldest first. */
+    val waitingTasks: StateFlow<List<WaitingTask>>
+
+    suspend fun isPinSet(): Boolean
+
+    /** After several wrong PINs this fails with [Reason.TooManyTries] for a while. */
+    suspend fun unlockWithPin(pin: String)
+
+    /** Options for Android's passkey sheet, as JSON. [Reason.NoLongerThere] when the household has no passkey. */
+    suspend fun passkeyRequestJson(): String
+    suspend fun unlockWithPasskey(responseJson: String)
+
+    /** The parent closed the unlock screen. Waiting actions fail with [Reason.Cancelled]. */
+    fun cancelUnlock()
+    fun lock()
+}
+
+interface FamilyRepository {
+    /** In the household's own order. */
+    val kids: Flow<List<Kid>>
+    val wallets: Flow<Map<String, Wallet>>
+}
+
+interface InboxRepository {
+    /** Waiting requests, oldest first. */
+    val requests: Flow<List<ApprovalRequest>>
+
+    /** Newest first. */
+    val messages: Flow<List<KidMessage>>
+
+    /** [more] is how many answers follow this one, for the unlock screen. */
+    suspend fun approve(request: ApprovalRequest, more: Int = 0)
+    suspend fun reject(request: ApprovalRequest, more: Int = 0)
+
+    /**
+     * [heroId] null sends to every kid. Retry with the same [clientId], so nothing arrives twice.
+     * Returns when the alert will show if bedtime holds it back.
+     */
+    suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant?
+}
+
+interface RewardsRepository {
+    val rewards: Flow<List<FamilyReward>>
+
+    /** False while [rewards] is this device's saved copy and may be out of date. */
+    val rewardsAreLive: Flow<Boolean> get() = flowOf(true)
+    val shopItems: Flow<List<ShopItem>>
+
+    /** Safe to try again, also when an earlier try reached the server: see [NewReward.clientId]. */
+    suspend fun addReward(reward: NewReward)
+    suspend fun setRewardCost(rewardId: String, costPoints: Long)
+
+    /** Empty means every kid. */
+    suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>)
+
+    /** Kids' waiting requests for it stay in the inbox until a parent answers them. */
+    suspend fun removeReward(rewardId: String)
+    suspend fun setShopItemCost(item: ShopItem, costCoins: Long)
+    suspend fun setGearBonus(item: ShopItem, bonus: GearBonus)
+}
+
+interface SecurityRepository {
+    val devices: Flow<List<FamilyDevice>>
+    val bedtime: Flow<Bedtime>
+
+    suspend fun setBedtime(bedtime: Bedtime)
+    suspend fun setPin(newPin: String)
+    suspend fun createPairingCode(): PairingCode
+    suspend fun signOutDevice(device: FamilyDevice)
+    suspend fun passkeys(): List<Passkey>
+    suspend fun passkeyCreationJson(): String
+    suspend fun addPasskey(responseJson: String, label: String)
+    suspend fun removePasskey(id: String)
+}
+
+/** Everything the parent screens need. */
+interface HeroServices {
+    val account: AccountRepository
+    val unlock: ParentUnlock
+    val family: FamilyRepository
+    val inbox: InboxRepository
+    val rewards: RewardsRepository
+    val security: SecurityRepository
+}

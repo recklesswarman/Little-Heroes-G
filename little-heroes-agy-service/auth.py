@@ -14,7 +14,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
-from typing import Any, Optional
+from typing import Any
 
 from fastapi import Header, HTTPException
 from firebase_admin import auth as firebase_auth
@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 
 # Request-scoped cache populated by rate-limit middleware so Firebase ID tokens
 # are not verified twice in the same request.
-_VERIFIED_TOKEN_CLAIMS: contextvars.ContextVar[Optional[tuple[str, dict[str, Any]]]] = (
+_VERIFIED_TOKEN_CLAIMS: contextvars.ContextVar[tuple[str, dict[str, Any]] | None] = (
     contextvars.ContextVar("agy_verified_token_claims", default=None)
 )
 
@@ -41,7 +41,7 @@ _VERIFIED_TOKEN_CLAIMS: contextvars.ContextVar[Optional[tuple[str, dict[str, Any
 _RETIRED_SHARED_HOUSEHOLD_CODES = frozenset({"HERO-8842"})
 
 
-def _id_tag(prefix: str, value: Optional[str]) -> Optional[str]:
+def _id_tag(prefix: str, value: str | None) -> str | None:
     if not value:
         return None
     digest = hashlib.sha256(f"little-heroes-log:{value}".encode("utf-8")).hexdigest()[
@@ -56,9 +56,9 @@ def _log_security_warning(
     event: str,
     status: int,
     reason: str,
-    uid: Optional[str] = None,
-    household_id: Optional[str] = None,
-    extra: Optional[dict[str, Any]] = None,
+    uid: str | None = None,
+    household_id: str | None = None,
+    extra: dict[str, Any] | None = None,
 ) -> None:
     payload: dict[str, Any] = {
         "category": "security",
@@ -80,7 +80,7 @@ def _log_security_warning(
         pass
 
 
-def _extract_bearer_token(authorization: Optional[str]) -> str:
+def _extract_bearer_token(authorization: str | None) -> str:
     if not authorization or not isinstance(authorization, str):
         _log_security_warning(
             "Authentication rejected: missing Authorization header",
@@ -110,8 +110,8 @@ def _extract_bearer_token(authorization: Optional[str]) -> str:
 
 
 def verify_bearer_token_optional(
-    authorization: Optional[str],
-) -> tuple[Optional[str], Optional[dict[str, Any]], Optional[str]]:
+    authorization: str | None,
+) -> tuple[str | None, dict[str, Any] | None, str | None]:
     """Best-effort bearer token verification for rate-limit key extraction.
 
     Returns `(token, decoded_claims, validated_uid)` when a valid Bearer token
@@ -139,7 +139,7 @@ def verify_bearer_token_optional(
 
 
 def require_authenticated_uid(
-    authorization: Optional[str] = Header(default=None),
+    authorization: str | None = Header(default=None),
 ) -> str:
     """FastAPI dependency: verify Firebase ID token and return uid.
 
@@ -259,7 +259,7 @@ def clear_membership_cache() -> None:
         _membership_cache.clear()
 
 
-def authorize_household_access(household_id: Optional[str], uid: str) -> str:
+def authorize_household_access(household_id: str | None, uid: str) -> str:
     """Require householdId, validate format, reject retired codes, and verify caller membership."""
     if household_id is None:
         _log_security_warning(

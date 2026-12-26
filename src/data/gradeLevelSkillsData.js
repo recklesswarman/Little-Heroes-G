@@ -70,7 +70,7 @@ export const STANDARD_DESCRIPTIONS = {
 export const GRADE_LEVEL_GAMES = [
   {
     id: 'rex_reading_rocket',
-    title: "Rex's Reading Rocket",
+    title: '{{companionPossessive}} Reading Rocket',
     realm: 'Reading Rocket Launchpad',
     subject: 'Reading Skills (Grade Level)',
     gradeAligned: true,
@@ -105,7 +105,7 @@ export const GRADE_LEVEL_GAMES = [
         { standard: 'RF.K.3.d', question: 'Which word is "PAN"? (Look at the middle letter!)', options: ['pin', 'pen', 'pan'], answer: 2, hint: 'P-A-N has an "a" in the middle.' },
         { standard: 'RF.K.3.d', question: 'Which word is "BIG"?', options: ['bag', 'big', 'bug'], answer: 1, hint: 'B-I-G has an "i" in the middle.' },
         { standard: 'RF.K.3.c', question: "Find the word 'are'.", options: ['are', 'ear', 'era'], answer: 0, hint: 'A-R-E, like "we are heroes"!' },
-        { standard: 'RF.K.3.c', question: "Find the word 'does'.", options: ['does', 'dose', 'goes'], answer: 0, hint: 'D-O-E-S, like "Rex does a dance"!' },
+        { standard: 'RF.K.3.c', question: "Find the word 'does'.", options: ['does', 'dose', 'goes'], answer: 0, hint: 'D-O-E-S, like "{{companion}} does a dance"!' },
         { standard: 'RF.K.2.a', question: 'Which word does NOT rhyme with BED?', options: ['Red', 'Sled', 'Bat'], answer: 2, hint: 'Bed, red, sled end in -ed. Which one does not?' },
         { standard: 'RF.K.2.b', question: 'How many claps in "BUT-TER-FLY"?', options: ['2 claps', '3 claps', '4 claps'], answer: 1, hint: 'But (clap) - ter (clap) - fly (clap)!' }
       ],
@@ -127,7 +127,7 @@ export const GRADE_LEVEL_GAMES = [
   },
   {
     id: 'rex_math_mountain',
-    title: "Rex's Math Mountain",
+    title: '{{companionPossessive}} Math Mountain',
     realm: 'Math Mountain Trail',
     subject: 'Math Skills (Grade Level)',
     gradeAligned: true,
@@ -170,8 +170,8 @@ export const GRADE_LEVEL_GAMES = [
         { standard: '2.OA.B.2', question: 'Quick! 8 + 7 = ?', options: ['14', '15', '16'], answer: 1, hint: 'Make a ten: 8 + 2 = 10, then 5 more is 15.' },
         { standard: '2.OA.B.2', question: 'Quick! 13 - 6 = ?', options: ['7', '8', '6'], answer: 0, hint: 'Think addition: 6 + 7 = 13, so 13 - 6 = 7.' },
         { standard: '2.OA.B.2', question: 'Quick! 9 + 9 = ?', options: ['17', '18', '19'], answer: 1, hint: 'Doubles! 9 + 9 is one less than 10 + 10.' },
-        { standard: '2.OA.A.1', question: 'Rex had 24 stickers and got 15 more. How many now?', options: ['39', '9', '29'], answer: 0, hint: '"Got more" means add: 24 + 15. Add the tens, then the ones.' },
-        { standard: '2.OA.A.1', question: 'There were 45 coins. Rex spent 20. How many are left?', options: ['65', '25', '20'], answer: 1, hint: '"Spent" means some went away, so subtract: 45 - 20.' },
+        { standard: '2.OA.A.1', question: '{{companion}} had 24 stickers and got 15 more. How many now?', options: ['39', '9', '29'], answer: 0, hint: '"Got more" means add: 24 + 15. Add the tens, then the ones.' },
+        { standard: '2.OA.A.1', question: 'There were 45 coins. {{companion}} spent 20. How many are left?', options: ['65', '25', '20'], answer: 1, hint: '"Spent" means some went away, so subtract: 45 - 20.' },
         { standard: '2.OA.A.1', question: 'Mia has 12 shells. Leo has 8 more than Mia. How many does Leo have?', options: ['4', '20', '12'], answer: 1, hint: 'Leo has MORE than Mia, so start at 12 and add 8.' },
         { standard: '2.OA.C.3', question: 'Is 14 odd or even?', options: ['Odd', 'Even'], answer: 1, hint: 'Make pairs: 7 + 7 = 14 with nobody left over, so it is even!' },
         { standard: '2.OA.C.3', question: 'Is 9 odd or even?', options: ['Odd', 'Even'], answer: 0, hint: 'Pair them up: 4 pairs and 1 left over. Odd!' },
@@ -187,7 +187,7 @@ export const GRADE_LEVEL_GAMES = [
   },
   {
     id: 'rex_read_along',
-    title: "Rex's Read-Along",
+    title: '{{companionPossessive}} Read-Along',
     realm: 'Read-Along Campfire',
     subject: 'Reading Out Loud (Grade Level)',
     gradeAligned: true,
@@ -197,12 +197,12 @@ export const GRADE_LEVEL_GAMES = [
     color: '#ff7eb6',
     rewardCoins: 30,
     rewardXP: 35,
-    desc: 'Read sentences out loud while Rex listens. Words turn green when he hears you!',
+    desc: 'Read sentences out loud while {{companion}} listens. Words turn green when {{companion}} hears you!',
     challengesByDifficulty: READ_ALONG_CHALLENGES
   },
   {
     id: 'rex_word_wall',
-    title: "Rex's Word Wall",
+    title: '{{companionPossessive}} Word Wall',
     realm: 'Word Wall Workshop',
     subject: 'Sight Words & Phonics (Grade Level)',
     gradeAligned: true,
@@ -216,7 +216,7 @@ export const GRADE_LEVEL_GAMES = [
   },
   {
     id: 'rex_number_dash',
-    title: "Rex's Number Dash",
+    title: '{{companionPossessive}} Number Dash',
     realm: 'Number Dash Racetrack',
     subject: 'Math Facts (Grade Level)',
     gradeAligned: true,

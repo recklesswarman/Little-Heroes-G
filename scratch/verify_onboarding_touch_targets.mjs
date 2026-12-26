@@ -594,9 +594,11 @@ if (chromePath) {
       await page.waitForSelector('#header-lock-btn', { timeout: 15_000 });
       await page.click('#header-lock-btn');
 
-      await page.waitForSelector('#parent-pin-use-default-btn, #parent-pin-input, #quick-family-setup-card', { timeout: 10_000 });
-      if (await page.locator('#parent-pin-use-default-btn').isVisible().catch(() => false)) {
-        await page.click('#parent-pin-use-default-btn');
+      await page.waitForSelector('#parent-pin-setup-input, #parent-pin-input, #quick-family-setup-card', { timeout: 10_000 });
+      if (await page.locator('#parent-pin-setup-input').isVisible().catch(() => false)) {
+        await page.fill('#parent-pin-setup-input', '5921');
+        await page.fill('#parent-pin-confirm-input', '5921');
+        await page.click('#parent-pin-setup-submit');
       } else if (await page.locator('#parent-pin-input').isVisible().catch(() => false)) {
         await page.fill('#parent-pin-input', '1234');
         await page.click('#parent-pin-submit');
