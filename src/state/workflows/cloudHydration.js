@@ -927,7 +927,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
     if (mergedHeroes.length === 0) {
       // Guarantee at least 1 hero
       const freshHero = createDefaultHero({
-        id: 'hero_' + Date.now(),
+        id: 'hero_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
         avatar: KID_AVATARS[0]?.url || defaultState.selectedHero.avatar,
         habitatSlots: 1,
         equippedWeapon: null,
@@ -936,6 +936,14 @@ export function hydrateFromCloud(store, cloudData, deps) {
         consumables: {}
       });
       mergedHeroes.push(freshHero);
+    }
+
+    // Which sanctuary panel is open belongs to this screen only. Older uploads still carry
+    // it in hero records, which reopened a panel right after the child closed it.
+    const liveDrawerHeroId = store.state.selectedHero?.id;
+    const liveDrawer = store.state.selectedHero?.petSanctuary?.activeDrawer ?? null;
+    for (const hero of mergedHeroes) {
+      if (hero?.petSanctuary) hero.petSanctuary = { ...hero.petSanctuary, activeDrawer: null };
     }
 
     store.state.heroes = mergedHeroes;
@@ -955,6 +963,9 @@ export function hydrateFromCloud(store, cloudData, deps) {
           ? { petSanctuary: store._clonePetSanctuaryState(matchedHero.petSanctuary) }
           : {})
       };
+      if (store.state.selectedHero.petSanctuary && matchedHero.id === liveDrawerHeroId) {
+        store.state.selectedHero.petSanctuary.activeDrawer = liveDrawer;
+      }
       if ((!store.state.selectedHero.aiQuests || store.state.selectedHero.aiQuests.length === 0) && existingHeroQuests.length > 0) {
         store.state.selectedHero.aiQuests = existingHeroQuests;
       }

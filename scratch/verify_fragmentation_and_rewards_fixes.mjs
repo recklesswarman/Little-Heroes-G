@@ -95,8 +95,8 @@ console.log('  ✅ PASS: index.html has a build-stamped APP_BUILD_VERSION and ch
 
 const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 assert(viteCfg.includes('VitePWA(') && viteCfg.includes('cleanupOutdatedCaches: true'), 'vite-plugin-pwa must clean outdated caches');
-assert(viteCfg.includes("registerType: 'prompt'") && !viteCfg.includes('clientsClaim: true') && !viteCfg.includes('skipWaiting: true'), 'generated service worker must use prompted updates without immediate takeover');
-console.log('  ✅ PASS: vite-plugin-pwa purges old caches and uses prompted updates');
+assert(viteCfg.includes("registerType: 'autoUpdate'") && viteCfg.includes('skipWaiting: true') && viteCfg.includes('clientsClaim: true'), 'generated service worker must take over at once so open tabs never stay on a removed build');
+console.log('  ✅ PASS: vite-plugin-pwa purges old caches and updates automatically');
 
 // Test 3: Routing in main.js
 console.log('\n--- Test 3: URL Routing & /teamwork-preview in main.js ---');
