@@ -2198,16 +2198,35 @@ export function attachPetSanctuaryListeners() {
   }
 }
 
-// Exported for main.js to call when the player navigates away while an
-// expedition countdown is ticking -- otherwise it keeps running and can
-// call store.notify() (forcing a full app re-render) from behind whatever
-// screen they're now on.
+// Exported for main.js and viewRegistry to call when leaving Pet Sanctuary or
+// switching heroes -- clears active expedition countdown timers, transient
+// module filters/taps, and any open sanctuary drawer without re-notifying.
 export function abandonPetSanctuaryExpeditionIfRunning() {
   isMobileMoreOpen = false;
-  if (expeditionInterval) {
-    clearInterval(expeditionInterval);
-    expeditionInterval = null;
+  eggCrackTaps = {};
+  selectedRosterFilter = 'all';
+  selectedWardrobeCategory = 'masks';
+  selectedExpeditionBiomeId = EXPEDITION_BIOMES[0].id;
+  selectedExpeditionDurationMinutes = EXPEDITION_DURATIONS[0].minutes;
+  selectedExpeditionSnack = false;
+  clearExpeditionInterval();
+  const sanct = typeof store.getPetSanctuaryState === 'function' ? store.getPetSanctuaryState() : null;
+  if (sanct) {
+    sanct.activeDrawer = null;
+    delete sanct.wardrobeCategory;
   }
+}
+
+export const abandonSession = abandonPetSanctuaryExpeditionIfRunning;
+
+export function resetSession() {
+  abandonPetSanctuaryExpeditionIfRunning();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
 }
 
 export const subscribedSlices = Object.freeze([
