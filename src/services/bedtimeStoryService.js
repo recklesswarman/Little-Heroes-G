@@ -17,10 +17,8 @@ import {
   BEDTIME_MORALS,
   CONSTELLATION_STICKERS,
   getBedtimeRealm,
-  generateFallbackSvg,
-  generateProceduralBedtimeStory,
-  generateFullBedtimeStory
-} from '../data/bedtimeStoryData.js';
+  generateFallbackSvg
+} from '../data/bedtimeUiCatalog.js';
 import { resolvePet } from '../state/customPets.js';
 import { bedtimeIllustrationService, randomPictureSeed } from './bedtimeIllustrationService.js';
 import { sanitizeWish, cleanField } from '../../shared/storyEngine/safety.js';
@@ -42,6 +40,53 @@ import { getDailyStoryHighlights } from './journeyCoordinator.js';
 import { domainSyncService } from './domainSyncService.js';
 import { resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { createAdjustableTimer, resolveTimerDurationMs } from '../utils/adjustableTimer.js';
+
+let proceduralFallbackModule = null;
+let proceduralFallbackPromise = null;
+
+/**
+ * Lazily loads offline procedural story generators and prose banks on demand so
+ * normal online bedtime sessions never download the fallback chunk.
+ */
+async function loadProceduralFallback() {
+  if (proceduralFallbackModule) return proceduralFallbackModule;
+  if (!proceduralFallbackPromise) {
+    proceduralFallbackPromise = import('../../shared/storyEngine/bedtimeProceduralFallback.js')
+      .then((mod) => {
+        proceduralFallbackModule = mod;
+        return mod;
+      })
+      .catch((err) => {
+        proceduralFallbackPromise = null;
+        throw err;
+      });
+  }
+  return proceduralFallbackPromise;
+}
+
+/**
+ * Synchronous fallback accessor for Node unit tests calling createOfflineAct directly.
+ * Dead-code eliminated in Vite browser builds because import.meta.env is statically defined.
+ */
+function getSyncProceduralFallback() {
+  if (proceduralFallbackModule) return proceduralFallbackModule;
+  if (typeof import.meta.env !== 'undefined') return null;
+  if (!globalThis.process?.versions?.node) return null;
+  if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
+    if (!modBuiltin?.createRequire) return null;
+    const req = modBuiltin.createRequire(import.meta.url);
+    const loaded = req('../../shared/storyEngine/bedtimeProceduralFallback.js');
+    if (loaded) {
+      proceduralFallbackModule = loaded;
+      return loaded;
+    }
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable for procedural bedtime fallback', err);
+  }
+  return null;
+}
 
 /**
  * Resolves which pet's voice should narrate bedtime stories: a parent-chosen
@@ -964,7 +1009,8 @@ class BedtimeStoryService {
 
     // 3. Last resort if even the engine failed: the offline weaver, with the child's name.
     if (!generatedAct) {
-      generatedAct = this.createOfflineAct(actNumber, realm, moral, heroName, petName, customWish, previousChoice, session.childContext?.antiRepetition || {});
+      const fallbackMod = await loadProceduralFallback();
+      generatedAct = this.createOfflineAct(actNumber, realm, moral, heroName, petName, customWish, previousChoice, session.childContext?.antiRepetition || {}, fallbackMod);
     }
 
     // Keep a one-sentence recap per chapter so later chapters (any tier) can continue the story.
@@ -1244,6 +1290,7 @@ class BedtimeStoryService {
     const seed = session.childContext?.antiRepetition?.deterministicSeed ?? null;
     const baseSeed = typeof seed === 'number' && !isNaN(seed) ? seed : Date.now();
     const proceduralOpts = buildProceduralOptions(request);
+    const { generateProceduralBedtimeStory } = await loadProceduralFallback();
     const out = await generateBedtimeChapter({
       generate,
       request,
@@ -1298,7 +1345,12 @@ class BedtimeStoryService {
     };
   }
 
-  createOfflineAct(actNumber, realm, moral, heroName, petName, customWish, previousChoice, antiRepetition = {}) {
+  createOfflineAct(actNumber, realm, moral, heroName, petName, customWish, previousChoice, antiRepetition = {}, fallbackMod = null) {
+    const resolvedFallback = fallbackMod || getSyncProceduralFallback();
+    if (!resolvedFallback?.generateProceduralBedtimeStory) {
+      throw new Error('Procedural bedtime fallback module is not loaded yet.');
+    }
+    const { generateProceduralBedtimeStory } = resolvedFallback;
     const resolvedMoral = moral || BEDTIME_MORALS.find(m => m.id === 'brave_dark') || BEDTIME_MORALS[0];
     const session = this.activeSession;
     const state = store.getState ? store.getState() : (store.state || {});
@@ -1430,6 +1482,7 @@ class BedtimeStoryService {
     const fallbackOpts = buildProceduralOptions(fallbackRequest);
     const rawSeed = context.antiRepetition?.deterministicSeed ?? null;
     const baseSeed = typeof rawSeed === 'number' && !isNaN(rawSeed) ? rawSeed : Date.now();
+    const { generateFullBedtimeStory, generateProceduralBedtimeStory } = await loadProceduralFallback();
     const fullStory = generateFullBedtimeStory(
       realm.id,
       moral.id,

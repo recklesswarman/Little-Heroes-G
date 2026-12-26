@@ -4,7 +4,7 @@
 @reference './theme.css';
 
 @source '../views/BedtimeStoryView.js';
-@source '../data/bedtimeStoryData.js';
+@source '../data/bedtimeUiCatalog.js';
 @source '../services/wordHelperService.js';
 @source '../utils/formFieldHelpers.js';
 
