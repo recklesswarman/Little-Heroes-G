@@ -209,7 +209,7 @@ testAssert(!fs.existsSync('public/sw.js'), 'hand-written public/sw.js is gone (v
 const viteCfg = fs.readFileSync('vite.config.js', 'utf8');
 testAssert(viteCfg.includes("from 'vite-plugin-pwa'") && viteCfg.includes('VitePWA('), 'vite.config.js uses vite-plugin-pwa');
 testAssert(viteCfg.includes('cleanupOutdatedCaches: true'), 'Workbox deletes outdated caches on activate');
-testAssert(viteCfg.includes("registerType: 'autoUpdate'") && viteCfg.includes('skipWaiting: true') && viteCfg.includes('clientsClaim: true'), 'new service worker takes over at once so open tabs never stay on a removed build');
+testAssert(viteCfg.includes("registerType: 'prompt'") && !viteCfg.includes('skipWaiting: true') && !viteCfg.includes('clientsClaim: true'), 'new service worker waits for a safe idle boundary or user confirmation instead of reloading active sessions');
 testAssert(viteCfg.includes("filename: 'sw.js'"), 'generated worker keeps the sw.js URL (firebase.json no-cache header applies)');
 
 // =========================================================================

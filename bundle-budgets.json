@@ -1,11 +1,11 @@
 {
   "ratchetPolicy": "Calibrated to current production build baselines (~5-7% headroom). Tighten these limits downward as bundle reductions land; never raise them without explicit justification.",
-  "justification": "Precache limits cover every boot asset in index.html (the shared startup chunk was not precached before, so offline cold starts depended on the runtime cache). Critical path measured 193.4 kB (188.9 KiB) gzip after decoupling getCompanionGreeting and excluding shared/petPersonas.js and shared/heroContextPayload.js from app-shared (down from 203.3 kB gzip). Sign-in closure tightened after the sign-in UI was decoupled from Firebase.",
+  "justification": "Precache limits cover every boot asset in index.html (the shared startup chunk was not precached before, so offline cold starts depended on the runtime cache). Critical path measured 202.6 KiB gzip after eagerly bundling UpdateReadyPrompt.js into the main shell (so stale tabs can always render update recovery when old lazy chunks are removed) plus safe idle-boundary auto-apply and the Parent Portal recovery chip (up from 201.0 KiB on main). Sign-in closure tightened after the sign-in UI was decoupled from Firebase.",
   "entryJsMaxBytes": 172000,
   "entryJsMaxGzipBytes": 48500,
   "maxChunkBytes": 1090000,
   "maxPrecacheFileBytes": 592000,
   "precacheTotalMaxBytes": 845000,
-  "criticalPathMaxGzipBytes": 206000,
+  "criticalPathMaxGzipBytes": 210000,
   "authModalClosureMaxGzipBytes": 32000
 }

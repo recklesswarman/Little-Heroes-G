@@ -131,11 +131,13 @@ check('AppShell skip link and standard main container use safe-area offsets and 
   assert.match(html, /<main\b[^>]*scroll-mt-sticky pb-safe/);
 });
 
-check('UpdateReadyPrompt offsets below top safe-area inset and inside right safe-area inset', () => {
+check('UpdateReadyPrompt anchors above bottom safe-area inset on kid and parent screens', () => {
   notifyUpdateReady(() => {});
   try {
-    const html = renderUpdateReadyPrompt();
-    assert.match(html, /top-safe-18 sm:top-safe-20 md:top-safe-22 right-safe-3 sm:right-safe-6/);
+    const kidHtml = renderUpdateReadyPrompt({ hasBottomNav: true });
+    assert.match(kidHtml, /bottom-safe-20/);
+    const parentHtml = renderUpdateReadyPrompt({ hasBottomNav: false });
+    assert.match(parentHtml, /bottom-safe-4/);
   } finally {
     resetPwaUpdateStateForTest();
   }

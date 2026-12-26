@@ -38,8 +38,7 @@ const LOADERS = {
   live_rex: () => withModalStyles(() => import('./LiveRexWidget.js'), () => import('../styles/liveRexWidget.css')),
   gift_crate: () => withModalStyles(() => import('./GiftCrateModal.js'), () => import('../styles/giftCrateModal.css')),
   chore_photo_proof: () => withModalStyles(() => import('./ChorePhotoProofModal.js'), () => import('../styles/chorePhotoProofModal.css')),
-  preview_overlay: () => import('./PreviewOverlay.js'),
-  update_ready_prompt: () => import('./UpdateReadyPrompt.js')
+  preview_overlay: () => import('./PreviewOverlay.js')
 };
 
 export const LAZY_MODAL_KEYS = Object.freeze(Object.keys(LOADERS));
@@ -57,8 +56,7 @@ export const MODAL_LABELS = Object.freeze({
   live_rex: 'Live Rex',
   gift_crate: 'your gift crate',
   chore_photo_proof: 'photo proof',
-  preview_overlay: 'preview mode',
-  update_ready_prompt: 'the app update'
+  preview_overlay: 'preview mode'
 });
 
 export const RETRY_AFTER_FAILURE_MS = 15000;

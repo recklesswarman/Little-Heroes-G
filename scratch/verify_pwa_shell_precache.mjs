@@ -44,14 +44,14 @@ await test('vite.config.js restricts precaching to the initial app shell and low
     "'voice-lab.html'",
     "'404.html'",
     'maximumFileSizeToCacheInBytes: bundleBudgets.maxPrecacheFileBytes',
-    "registerType: 'autoUpdate'",
+    "registerType: 'prompt'",
     'cleanupOutdatedCaches: true',
     'navigateFallbackDenylist: [/^\\/api\\//, /\\/voice-lab\\.html$/]'
   ]) {
     assert.ok(cfg.includes(needle), `vite.config.js missing ${needle}`);
   }
   assert.ok(!cfg.includes('manualChunks('), 'deprecated rollupOptions.output.manualChunks must be replaced by rolldownOptions.output.codeSplitting');
-  assert.ok(cfg.includes('skipWaiting: true') && cfg.includes('clientsClaim: true'), 'a new worker must take over at once: old tabs cannot load chunks a release removed');
+  assert.ok(!cfg.includes('skipWaiting: true') && !cfg.includes('clientsClaim: true'), 'new worker must wait instead of interrupting active sessions');
   const budgets = JSON.parse(fs.readFileSync('bundle-budgets.json', 'utf8'));
   assert.ok(
     budgets.maxPrecacheFileBytes > 0 && budgets.maxPrecacheFileBytes <= 2.5 * 1024 * 1024,

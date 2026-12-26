@@ -13,9 +13,19 @@ import {
   attachTopHeaderListeners,
   renderParentTopHeader,
   attachParentTopHeaderListeners,
-  closeSyncStatusPopover
+  closeSyncStatusPopover,
+  isSyncStatusPopoverOpen
 } from './components/TopHeader.js';
-import { subscribePwaUpdate, isPwaUpdatePromptVisible } from './pwa/pwaUpdateState.js';
+import {
+  renderUpdateReadyPrompt,
+  attachUpdateReadyPromptListeners
+} from './components/UpdateReadyPrompt.js';
+import {
+  subscribePwaUpdate,
+  getPwaUpdateState,
+  tryApplyPendingUpdateAtSafeBoundary
+} from './pwa/pwaUpdateState.js';
+import { hasDirtyParentPortalForms } from './utils/parentPortalDirtyState.js';
 import {
   renderBottomNav,
   attachBottomNavListeners,
@@ -55,7 +65,7 @@ import {
 // Every other screen loads on first use (see views/viewRegistry.js).
 import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, abandonViewSession, hasViewLifecycle } from './views/viewRegistry.js';
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
-import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
+import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle, shouldHideBottomNav } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
 import { startFamilyCalendarSync } from './services/familyCalendarService.js';
 import {
@@ -85,6 +95,16 @@ const app = document.getElementById('app');
 
 let lastCanonicalView = null;
 let isHandlingPopState = false;
+let isColdLoadWindow = true;
+
+function markUserInteractedForUpdateBoundary() {
+  isColdLoadWindow = false;
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pointerdown', markUserInteractedForUpdateBoundary, { once: true, passive: true });
+  window.addEventListener('keydown', markUserInteractedForUpdateBoundary, { once: true, passive: true });
+}
 
 // Persistent standard shell slot state (mounted once, updated per-slot)
 let mountedViewKey = null;
@@ -348,6 +368,22 @@ function isModalOpen() {
   }
 }
 
+function getPwaUpdateBoundaryContext(state, { canonicalView, isInOnboarding = false } = {}) {
+  const activeView = canonicalView || resolveCanonicalView(state?.activeView || 'dashboard');
+  const hasActiveBattle = Boolean(state?.bossColosseum?.isBattleActive);
+  const hasOpenModal = isModalOpen() || isSyncStatusPopoverOpen();
+  const hasDirtyForm = hasDirtyParentPortalForms();
+  return {
+    isOnline: typeof navigator === 'undefined' ? true : navigator.onLine !== false,
+    activeView,
+    hasActiveTimer: hasActiveBattle,
+    hasActiveRoutine: hasActiveBattle,
+    hasOpenModal,
+    hasDirtyForm,
+    isInOnboarding: Boolean(isInOnboarding)
+  };
+}
+
 function focusMainContentAndAnnounce(pageTitle) {
   announceRouteChange(pageTitle);
   // An open dialog (e.g. the Parent Portal PIN lock Back/Forward reopens) keeps focus.
@@ -485,6 +521,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   const canonicalActiveView = resolveCanonicalView(activeView);
   const isCanonicalTransition = lastCanonicalView !== null && lastCanonicalView !== canonicalActiveView;
   if (isCanonicalTransition) {
+    isColdLoadWindow = false;
+    if (getPwaUpdateState().updateReady) {
+      const boundaryCtx = getPwaUpdateBoundaryContext(state, {
+        canonicalView: canonicalActiveView,
+        isInOnboarding: isActiveOnboardingStep(state.householdSetupStep)
+      });
+      tryApplyPendingUpdateAtSafeBoundary(boundaryCtx);
+    }
     if (mountedViewMod && typeof mountedViewMod.unmount === 'function') {
       try {
         mountedViewMod.unmount();
@@ -859,17 +903,14 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   if (!previewOverlayMod && needsPreviewOverlay) {
     requestModal('preview_overlay', renderApp);
   }
-  const updateReadyPromptMod = loadedModal('update_ready_prompt');
-  if (!updateReadyPromptMod && isPwaUpdatePromptVisible()) {
-    requestModal('update_ready_prompt', renderApp);
-  }
   const liveRexMod = loadedModal('live_rex');
+  const hasBottomNav = isGuestPreview || (!isParentView && !shouldHideBottomNav(resolvedView));
 
   // 1. Header slot update (independent of #main-content)
   let didUpdateHeader = false;
   {
     const previewBannerHtml = previewOverlayMod ? previewOverlayMod.renderPreviewBanner() : '';
-    const updateReadyPromptHtml = updateReadyPromptMod ? updateReadyPromptMod.renderUpdateReadyPrompt() : '';
+    const updateReadyPromptHtml = renderUpdateReadyPrompt({ hasBottomNav });
     const headerHtml = isGuestPreview
       ? `${previewBannerHtml}${updateReadyPromptHtml}`
       : `${isParentView ? renderParentTopHeader() : renderTopHeader()}${updateReadyPromptHtml}`;
@@ -894,9 +935,7 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
       } else {
         attachTopHeaderListeners();
       }
-      if (updateReadyPromptMod) {
-        updateReadyPromptMod.attachUpdateReadyPromptListeners();
-      }
+      attachUpdateReadyPromptListeners();
       if (liveRexMod) {
         liveRexMod.attachLiveRexWidgetListeners();
         attachedLiveRexMod = liveRexMod;
@@ -1496,7 +1535,17 @@ window.addEventListener('open-household-modal', (ev) => {
 });
 initLazyModalEventBridges(renderApp);
 store.subscribe(handleStateUpdate);
-subscribePwaUpdate(() => handleStateUpdate(store.getState(), new Set(['pwa', 'header'])));
+subscribePwaUpdate((pwaState) => {
+  if (isColdLoadWindow && pwaState?.updateReady && !pwaState.dismissed && !pwaState.isApplying && !pwaState.error) {
+    const state = store.getState();
+    const boundaryCtx = getPwaUpdateBoundaryContext(state, {
+      canonicalView: resolveCanonicalView(state?.activeView || 'dashboard'),
+      isInOnboarding: isActiveOnboardingStep(state?.householdSetupStep)
+    });
+    tryApplyPendingUpdateAtSafeBoundary(boundaryCtx);
+  }
+  handleStateUpdate(store.getState(), new Set(['pwa', 'header']));
+});
 applyReadingFontMode();
 // Calm Motion is per device: the OS setting by default, the header toggle overrides it.
 applyCalmMotionClass();

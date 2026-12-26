@@ -5,11 +5,14 @@ import {
   dismissPendingUpdate
 } from '../pwa/pwaUpdateState.js';
 import { Sound } from '../audio/soundFacade.js';
+import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 
-export function renderUpdateReadyPrompt() {
+export function renderUpdateReadyPrompt({ hasBottomNav = true } = {}) {
   if (!isPwaUpdatePromptVisible()) return '';
-  const { isApplying } = getPwaUpdateState();
+  const { isApplying, error } = getPwaUpdateState();
+  const bottomAnchorClass = hasBottomNav ? 'bottom-safe-20' : 'bottom-safe-4';
+  const primaryLabel = isApplying ? 'Updating…' : (error ? 'Try again' : 'Update Now');
 
   return `
     <aside
@@ -17,35 +20,42 @@ export function renderUpdateReadyPrompt() {
       role="status"
       aria-live="polite"
       aria-label="App update ready"
-      class="fixed top-safe-18 sm:top-safe-20 md:top-safe-22 right-safe-3 sm:right-safe-6 z-40 w-72 max-w-[calc(100vw-1.5rem)] bg-surface-container/95 backdrop-blur-md border border-primary/40 rounded-2xl p-3.5 shadow-2xl shadow-black/60 font-body"
+      class="fixed ${bottomAnchorClass} left-1/2 -translate-x-1/2 z-40 w-[calc(100%-2rem)] max-w-[360px] bg-surface-container-high/95 backdrop-blur-md border border-primary/50 rounded-2xl p-4 shadow-2xl shadow-black/60 font-body"
     >
-      <div class="flex items-start gap-2.5">
-        <div class="w-8 h-8 rounded-xl bg-primary/15 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5 text-primary">
-          ${renderIcon('auto_awesome', { className: 'text-lg' })}
-        </div>
-        <div class="flex-1 min-w-0">
-          <h2 class="font-headline text-xs font-black text-on-surface leading-tight">Update ready</h2>
-          <p class="text-[11px] text-on-surface-variant font-semibold mt-0.5 leading-snug">
-            New improvements are ready when you finish.
-          </p>
-          <div class="flex items-center gap-2 mt-2.5">
-            <button
-              type="button"
-              id="pwa-update-now-btn"
-              ${isApplying ? 'disabled' : ''}
-              class="flex-1 bg-primary hover:bg-primary-fixed text-on-primary font-headline font-black text-[11px] py-1.5 px-2.5 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
-            >
-              ${isApplying ? 'Updating…' : 'Update Now'}
-            </button>
-            <button
-              type="button"
-              id="pwa-update-later-btn"
-              ${isApplying ? 'disabled' : ''}
-              class="bg-surface hover:bg-surface-bright border border-surface-container-highest text-on-surface font-headline font-bold text-[11px] py-1.5 px-3 rounded-lg transition-colors cursor-pointer disabled:opacity-60"
-            >
-              Later
-            </button>
+      <div class="flex flex-col gap-3">
+        <div class="flex items-start gap-3">
+          <div class="w-9 h-9 rounded-xl bg-primary-container/20 border border-primary/30 flex items-center justify-center shrink-0 mt-0.5 text-primary">
+            ${renderIcon('auto_awesome', { className: 'text-[20px]', filled: true })}
           </div>
+          <div class="flex-1 min-w-0">
+            <h2 class="font-headline text-base font-black text-on-surface leading-tight">Update ready</h2>
+            <p class="text-xs sm:text-sm text-on-surface-variant font-semibold mt-1 leading-snug">
+              New improvements are ready. We will update automatically when you are idle, or refresh now.
+            </p>
+          </div>
+        </div>
+        ${
+          error
+            ? `<p id="pwa-update-error" role="alert" class="text-xs font-bold text-error bg-error/10 border border-error/40 rounded-xl px-3 py-2 leading-snug">${escapeHtml(error)}</p>`
+            : ''
+        }
+        <div class="grid grid-cols-2 gap-2.5">
+          <button
+            type="button"
+            id="pwa-update-now-btn"
+            ${isApplying ? 'disabled aria-busy="true"' : ''}
+            class="min-h-[44px] px-4 rounded-xl bg-primary hover:bg-primary-fixed text-on-primary font-headline font-black text-xs sm:text-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+          >
+            ${primaryLabel}
+          </button>
+          <button
+            type="button"
+            id="pwa-update-later-btn"
+            ${isApplying ? 'disabled' : ''}
+            class="min-h-[44px] px-4 rounded-xl bg-surface-container hover:bg-surface-variant border border-outline-variant text-on-surface font-headline font-bold text-xs sm:text-sm flex items-center justify-center transition-all active:scale-95 cursor-pointer disabled:opacity-60"
+          >
+            Later
+          </button>
         </div>
       </div>
     </aside>

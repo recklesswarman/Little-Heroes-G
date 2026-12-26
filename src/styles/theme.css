@@ -330,3 +330,11 @@
 @utility right-safe-6 {
   right: calc(1.5rem + var(--safe-area-right, env(safe-area-inset-right, 0px)));
 }
+
+@utility bottom-safe-4 {
+  bottom: calc(1rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+}
+
+@utility bottom-safe-20 {
+  bottom: calc(5rem + var(--safe-area-bottom, env(safe-area-inset-bottom, 0px)));
+}

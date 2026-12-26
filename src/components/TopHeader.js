@@ -20,6 +20,11 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
 import { getActiveNavTarget } from '../routing/routeManifest.js';
+import {
+  getPwaUpdateState,
+  isPwaUpdateDismissed,
+  applyPendingUpdate
+} from '../pwa/pwaUpdateState.js';
 
 let syncStatusPopoverOpen = false;
 let syncRetryInFlight = false;
@@ -316,6 +321,21 @@ export function renderParentTopHeader() {
   const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus, {
     pillMinHeightClass: 'min-h-[44px]'
   });
+  const pwaUpdate = getPwaUpdateState();
+  const updateReadyChipHtml = isPwaUpdateDismissed()
+    ? `
+      <button
+        type="button"
+        id="parent-header-update-ready-chip"
+        ${pwaUpdate.isApplying ? 'disabled aria-busy="true"' : ''}
+        title="Apply waiting app update"
+        class="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[44px] rounded-full border border-primary/60 bg-primary/10 hover:bg-primary/20 text-primary font-headline text-xs font-black whitespace-nowrap active:scale-95 transition-all cursor-pointer shrink-0 disabled:opacity-60"
+      >
+        <span aria-hidden="true" class="w-2 h-2 rounded-full bg-primary shrink-0"></span>
+        <span>${pwaUpdate.isApplying ? 'Updating…' : 'Update ready'}</span>
+      </button>
+    `
+    : '';
 
   return `
     <header id="parent-mode-header" class="app-parent-header sticky top-0 z-40 w-full max-w-full bg-surface/95 backdrop-blur-md border-b border-surface-container-highest px-safe-3 sm:px-safe-6 pt-safe-parent pb-2.5 select-none">
@@ -360,8 +380,9 @@ export function renderParentTopHeader() {
           </button>
         </nav>
 
-        <!-- Right: Sync Status, Calm Motion, Sound, and Lock & Exit to Kids -->
-        <div class="flex items-center gap-2 flex-wrap shrink-0">
+        <!-- Right: Update Ready Chip, Sync Status, Calm Motion, Sound, and Lock & Exit to Kids -->
+        <div class="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
+          ${updateReadyChipHtml}
           ${statusPillHtml}
           ${renderHeaderUtilityToggles({ variant: 'parent', state: utilityState })}
           <button
@@ -604,6 +625,14 @@ export function attachParentTopHeaderListeners() {
       if (store.getState().activeView === 'parent_studio') return;
       Sound.click();
       store.navigate('parent_studio');
+    });
+  }
+
+  const updateReadyChip = document.getElementById('parent-header-update-ready-chip');
+  if (updateReadyChip) {
+    updateReadyChip.addEventListener('click', () => {
+      Sound.click();
+      applyPendingUpdate();
     });
   }
 
