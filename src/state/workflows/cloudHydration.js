@@ -904,13 +904,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
         ),
         unlockedArtifacts: mergeUnlockedArtifacts(localH?.unlockedArtifacts, cloudH.unlockedArtifacts),
         gameMasteryMap: mergeGameMasteryMap(localH?.gameMasteryMap, cloudH.gameMasteryMap),
-        aiQuests: (localH?.aiQuests && localH.aiQuests.length > 0)
-          ? localH.aiQuests
-          : (store.state.heroAiQuestsMap?.[cloudH.id]?.length > 0)
+        aiQuests: (
+          (store.state.heroAiQuestsMap?.[cloudH.id]?.length > 0)
             ? store.state.heroAiQuestsMap[cloudH.id]
-            : (store.state.selectedHero?.id === cloudH.id && store.state.selectedHero?.aiQuests?.length > 0)
-              ? store.state.selectedHero.aiQuests
-              : (cloudH?.aiQuests || [])
+            : (localH?.aiQuests && localH.aiQuests.length > 0)
+              ? localH.aiQuests
+              : (store.state.selectedHero?.id === cloudH.id && store.state.selectedHero?.aiQuests?.length > 0)
+                ? store.state.selectedHero.aiQuests
+                : (cloudH?.aiQuests || [])
+        ).filter((q) => q && (!q.heroId || q.heroId === cloudH.id))
       };
     });
 
@@ -955,7 +957,10 @@ export function hydrateFromCloud(store, cloudData, deps) {
       matchedHero = store.state.heroes[0];
     }
     if (matchedHero) {
-      const existingHeroQuests = store.state.selectedHero?.aiQuests || [];
+      const previousSelectedHeroId = store.state.selectedHero?.id;
+      const existingHeroQuests = (previousSelectedHeroId && previousSelectedHeroId === matchedHero.id)
+        ? (store.state.selectedHero?.aiQuests || []).filter((q) => q && (!q.heroId || q.heroId === matchedHero.id))
+        : [];
       store.state.selectedHero = {
         ...defaultState.selectedHero,
         ...matchedHero,
@@ -1228,46 +1233,87 @@ export function hydrateFromCloud(store, cloudData, deps) {
   }
 
   // 6. Autonomous Micro-Quests (AI Spark) & Badges/Trophies
-  if (cloudData.aiQuests && Array.isArray(cloudData.aiQuests)) {
-    if (cloudData.aiQuests.length > 0) {
-      const localQuests = store.state.aiQuests || [];
-      const cloudQuestIds = new Set(cloudData.aiQuests.map((q) => q.id));
-      store.state.aiQuests = [
-        ...cloudData.aiQuests,
-        ...localQuests.filter((q) => !cloudQuestIds.has(q.id))
-      ];
-
-      const currentHeroId = store.state.selectedHero?.id;
-      if (currentHeroId) {
-        if (!store.state.heroAiQuestsMap) store.state.heroAiQuestsMap = {};
-        const localHeroQuests = store.state.heroAiQuestsMap[currentHeroId] || [];
-        const existingIds = new Set(localHeroQuests.map((q) => q.id));
-        const toAdd = cloudData.aiQuests.filter((q) => !existingIds.has(q.id));
-        if (toAdd.length > 0) {
-          store.state.heroAiQuestsMap[currentHeroId] = [...localHeroQuests, ...toAdd];
-        }
-      }
-    }
-    // If cloudData.aiQuests is empty, preserve existing local active quests
+  if (!store.state.heroAiQuestsMap || typeof store.state.heroAiQuestsMap !== 'object') {
+    store.state.heroAiQuestsMap = {};
   }
-  if (cloudData.heroAiQuestsMap && typeof cloudData.heroAiQuestsMap === 'object') {
-    if (!store.state.heroAiQuestsMap) store.state.heroAiQuestsMap = {};
-    Object.entries(cloudData.heroAiQuestsMap).forEach(([hId, quests]) => {
-      if (Array.isArray(quests) && quests.length > 0) {
-        const localHeroQuests = store.state.heroAiQuestsMap[hId] || [];
-        const cloudIds = new Set(quests.map((q) => q.id));
-        store.state.heroAiQuestsMap[hId] = [
-          ...quests,
-          ...localHeroQuests.filter((q) => !cloudIds.has(q.id))
-        ];
+  const mergeHeroAiQuests = (localQuests, cloudQuests, targetHeroId) => {
+    const localById = new Map();
+    const validLocal = [];
+    (Array.isArray(localQuests) ? localQuests : []).forEach((q) => {
+      if (!q || typeof q !== 'object' || !q.id) return;
+      if (q.heroId && targetHeroId && q.heroId !== targetHeroId) return;
+      const tagged = targetHeroId ? { ...q, heroId: targetHeroId } : { ...q };
+      localById.set(q.id, tagged);
+      validLocal.push(tagged);
+    });
+
+    const merged = [];
+    const seenIds = new Set();
+    (Array.isArray(cloudQuests) ? cloudQuests : []).forEach((q) => {
+      if (!q || typeof q !== 'object' || !q.id) return;
+      if (q.heroId && targetHeroId && q.heroId !== targetHeroId) return;
+      if (seenIds.has(q.id)) return;
+      seenIds.add(q.id);
+      const localMatch = localById.get(q.id);
+      merged.push({
+        ...q,
+        ...(targetHeroId ? { heroId: targetHeroId } : {}),
+        completed: Boolean(q.completed || localMatch?.completed)
+      });
+    });
+
+    validLocal.forEach((q) => {
+      if (!seenIds.has(q.id)) {
+        seenIds.add(q.id);
+        merged.push(q);
       }
+    });
+
+    return merged;
+  };
+
+  const cloudHeroAiQuestsMap = (cloudData.heroAiQuestsMap && typeof cloudData.heroAiQuestsMap === 'object')
+    ? cloudData.heroAiQuestsMap
+    : null;
+  const cloudHeroMapHasData = Boolean(
+    cloudHeroAiQuestsMap &&
+    Object.values(cloudHeroAiQuestsMap).some((list) => Array.isArray(list) && list.length > 0)
+  );
+
+  if (cloudHeroAiQuestsMap) {
+    Object.entries(cloudHeroAiQuestsMap).forEach(([hId, quests]) => {
+      if (Array.isArray(quests) && quests.length > 0) {
+        store.state.heroAiQuestsMap[hId] = mergeHeroAiQuests(store.state.heroAiQuestsMap[hId], quests, hId);
+      }
+    });
+  }
+
+  // Legacy single-child migration: only adopt flat cloudData.aiQuests into heroes[0]
+  // when cloud heroAiQuestsMap has no data and there is at most one hero in the household.
+  const heroCount = Array.isArray(store.state.heroes) ? store.state.heroes.length : 0;
+  if (!cloudHeroMapHasData && heroCount <= 1 && Array.isArray(cloudData.aiQuests) && cloudData.aiQuests.length > 0) {
+    const primaryHeroId = store.state.heroes?.[0]?.id || store.state.selectedHero?.id;
+    if (primaryHeroId) {
+      store.state.heroAiQuestsMap[primaryHeroId] = mergeHeroAiQuests(
+        store.state.heroAiQuestsMap[primaryHeroId],
+        cloudData.aiQuests,
+        primaryHeroId
+      );
+    }
+  }
+
+  if (Array.isArray(store.state.heroes)) {
+    store.state.heroes.forEach((h) => {
+      if (!h || !h.id) return;
+      h.aiQuests = store.getAiQuests(h.id);
     });
   }
   if (store.state.selectedHero) {
     const activeQuests = store.getAiQuests(store.state.selectedHero.id);
-    if (activeQuests.length > 0) {
-      store.state.selectedHero.aiQuests = activeQuests;
-    }
+    store.state.selectedHero.aiQuests = activeQuests;
+    store.state.aiQuests = activeQuests;
+  } else {
+    store.state.aiQuests = [];
   }
   if (cloudData.recentlyUnlocked && Array.isArray(cloudData.recentlyUnlocked) && (!Array.isArray(store.state.heroes) || store.state.heroes.length === 0)) {
     store.state.recentlyUnlocked = mergeRecentlyUnlocked(cloudData.recentlyUnlocked, store.state.recentlyUnlocked);

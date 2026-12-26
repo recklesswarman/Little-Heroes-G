@@ -1383,7 +1383,6 @@ class FirestoreSyncService {
         expeditionHistory: rawExpeditionHistory.length > 100 ? rawExpeditionHistory.slice(0, 100) : rawExpeditionHistory,
         unlockedArtifacts: state.unlockedArtifacts || [],
         gameMasteryMap: state.gameMasteryMap || {},
-        aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
         recentlyUnlocked: Array.isArray(state.recentlyUnlocked) ? state.recentlyUnlocked.slice(0, 100) : [],
         realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
@@ -1465,6 +1464,10 @@ class FirestoreSyncService {
             hasParentChanges = true;
           }
         }
+      }
+      if (!baseline || baseline.presentTopKeys.has('aiQuests')) {
+        patch.aiQuests = deleteField();
+        hasParentChanges = true;
       }
       if (split) {
         for (const key of SPLIT_TOP_LEVEL_KEYS) {

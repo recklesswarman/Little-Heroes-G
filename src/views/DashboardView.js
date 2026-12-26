@@ -1117,7 +1117,11 @@ export async function requestAiSparkQuests({
     const res = await cloudFunctionsService.generateDailyMicroQuests(payload);
     if (Array.isArray(res?.quests) && res.quests.length > 0) {
       source = res.source || 'cloud';
-      quests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+      quests = res.quests.map((q) => ({
+        ...q,
+        source: q.source || source,
+        ...(hero?.id ? { heroId: hero.id } : {})
+      }));
     }
   } catch (err) {
     console.warn('Failed to generate AI quests:', err);
