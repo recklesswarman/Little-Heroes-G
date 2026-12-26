@@ -8,8 +8,33 @@ import { getPet3DProfile, isWebGLSupported } from './pet3DService.js';
 import { safeConfetti } from '../utils/safeConfetti.js';
 import { AnimatedCanvasBase } from '../utils/canvasAnimationLoop.js';
 import { DANCE_MOVES } from '../data/danceMovesData.js';
+import { getCappedDpr, createOffscreenCanvas, drawSpriteCentered } from '../utils/offscreenSpriteCache.js';
 
 export { isWebGLSupported, DANCE_MOVES };
+
+const FEVER_TILE_COLORS = Object.freeze([
+  '#f43f5e',
+  '#eab308',
+  '#3b82f6',
+  '#10b981',
+  '#a855f7',
+  '#ec4899',
+  '#06b6d4',
+  '#f97316'
+]);
+const NORMAL_TILE_COLORS = Object.freeze(['#0284c7', '#0369a1', '#075985', '#0c4a6e']);
+const DISCO_BEAM_COLORS = Object.freeze([
+  '#f43f5e',
+  '#3b82f6',
+  '#10b981',
+  '#f59e0b',
+  '#ec4899',
+  '#06b6d4'
+]);
+const STARBURST_COLORS = Object.freeze(['#fde047', '#f472b6', '#38bdf8', '#4ade80']);
+const MUSIC_NOTE_CHARS = Object.freeze(['🎵', '🎶', '✨']);
+const FROST_CRYSTAL_CHARS = Object.freeze(['❄️', '🧊', '✨']);
+const STARBURST_BASE_RADIUS = 20;
 
 /**
  * Dance3DInteractiveCanvas
@@ -59,6 +84,22 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     this.starbursts = [];
     this.stompRipples = [];
 
+    // Cached Gradients & Pre-baked Offscreen Sprites
+    this._gradCtx = null;
+    this._gradBaseColor = null;
+    this._bodyGrad = null;
+    this._headGrad = null;
+    this._ballGrad = null;
+    this._sprites = null;
+    this._spritesDpr = 0;
+    this._spritesBaseColor = null;
+    this._starburstSprites = new Map();
+
+    if (this.ctx) {
+      this._ensureGradientCache(this.ctx);
+    }
+    this._ensureSpriteCaches();
+
     // Safe RequestAnimationFrame loop
     this.initAnimationLoop({
       maxDt: 32,
@@ -73,6 +114,188 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     this.start();
   }
 
+  _ensureGradientCache(ctx) {
+    if (!ctx) return;
+    const baseColor = this.profile?.baseColor || '#2ecc71';
+    if (this._gradCtx === ctx && this._gradBaseColor === baseColor) {
+      return;
+    }
+    this._gradCtx = ctx;
+    this._gradBaseColor = baseColor;
+
+    this._bodyGrad = typeof ctx.createRadialGradient === 'function'
+      ? ctx.createRadialGradient(-14, -18, 6, 0, 0, 48)
+      : baseColor;
+    if (this._bodyGrad && typeof this._bodyGrad.addColorStop === 'function') {
+      this._bodyGrad.addColorStop(0, '#ffffff');
+      this._bodyGrad.addColorStop(0.2, baseColor);
+      this._bodyGrad.addColorStop(0.85, baseColor);
+      this._bodyGrad.addColorStop(1, '#0f172a');
+    }
+
+    this._headGrad = typeof ctx.createRadialGradient === 'function'
+      ? ctx.createRadialGradient(-10, -12, 4, 0, 0, 36)
+      : baseColor;
+    if (this._headGrad && typeof this._headGrad.addColorStop === 'function') {
+      this._headGrad.addColorStop(0, '#ffffff');
+      this._headGrad.addColorStop(0.25, baseColor);
+      this._headGrad.addColorStop(1, '#0f172a');
+    }
+
+    this._ballGrad = typeof ctx.createRadialGradient === 'function'
+      ? ctx.createRadialGradient(-6, -6, 2, 0, 0, 22)
+      : '#cbd5e1';
+    if (this._ballGrad && typeof this._ballGrad.addColorStop === 'function') {
+      this._ballGrad.addColorStop(0, '#ffffff');
+      this._ballGrad.addColorStop(0.35, '#cbd5e1');
+      this._ballGrad.addColorStop(1, '#475569');
+    }
+  }
+
+  _bakeStarburstSprite(color, dpr) {
+    return createOffscreenCanvas(72, 72, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.beginPath();
+      octx.arc(0, 0, STARBURST_BASE_RADIUS, 0, Math.PI * 2);
+      octx.fillStyle = color;
+      octx.shadowColor = color;
+      octx.shadowBlur = 10;
+      octx.fill();
+    });
+  }
+
+  _getStarburstSprite(color) {
+    if (!this._starburstSprites) return null;
+    if (this._starburstSprites.has(color)) {
+      return this._starburstSprites.get(color);
+    }
+    const dpr = this._spritesDpr || getCappedDpr();
+    const sprite = this._bakeStarburstSprite(color, dpr);
+    this._starburstSprites.set(color, sprite);
+    return sprite;
+  }
+
+  _ensureSpriteCaches() {
+    const dpr = getCappedDpr();
+    const baseColor = this.profile?.baseColor || '#2ecc71';
+    if (this._sprites && this._spritesDpr === dpr && this._spritesBaseColor === baseColor) {
+      return this._sprites;
+    }
+
+    const dprChanged = this._spritesDpr !== dpr;
+    this._spritesDpr = dpr;
+    this._spritesBaseColor = baseColor;
+
+    const bakeTurntableShadow = (fillStyle) => createOffscreenCanvas(230, 112, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.beginPath();
+      octx.ellipse(0, 0, 85, 26, 0, 0, Math.PI * 2);
+      octx.fillStyle = fillStyle;
+      octx.filter = 'blur(12px)';
+      octx.fill();
+      octx.filter = 'none';
+    });
+
+    const bakeTurntableRim = (strokeStyle, shadowColor) => createOffscreenCanvas(204, 92, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.beginPath();
+      octx.ellipse(0, 0, 78, 22, 0, 0, Math.PI * 2);
+      octx.fillStyle = '#0f172a';
+      octx.strokeStyle = strokeStyle;
+      octx.lineWidth = 3.5;
+      octx.shadowColor = shadowColor;
+      octx.shadowBlur = 14;
+      octx.fill();
+      octx.stroke();
+    });
+
+    const petBody = createOffscreenCanvas(144, 144, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      const grad = typeof octx.createRadialGradient === 'function'
+        ? octx.createRadialGradient(-14, -18, 6, 0, 0, 48)
+        : baseColor;
+      if (grad && typeof grad.addColorStop === 'function') {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.2, baseColor);
+        grad.addColorStop(0.85, baseColor);
+        grad.addColorStop(1, '#0f172a');
+      }
+      octx.beginPath();
+      octx.arc(0, 0, 44, 0, Math.PI * 2);
+      octx.fillStyle = grad;
+      octx.shadowColor = baseColor;
+      octx.shadowBlur = 18;
+      octx.fill();
+    });
+
+    const prev = !dprChanged && this._sprites ? this._sprites : null;
+    const turntableShadowNormal = prev?.turntableShadowNormal || bakeTurntableShadow('rgba(56, 189, 248, 0.3)');
+    const turntableShadowFever = prev?.turntableShadowFever || bakeTurntableShadow('rgba(236, 72, 153, 0.45)');
+    const turntableRimNormal = prev?.turntableRimNormal || bakeTurntableRim('#38bdf8', '#0284c7');
+    const turntableRimFever = prev?.turntableRimFever || bakeTurntableRim('#f43f5e', '#ec4899');
+
+    const freezeAura = prev?.freezeAura || createOffscreenCanvas(208, 208, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.beginPath();
+      octx.arc(0, 0, 68, 0, Math.PI * 2);
+      octx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+      octx.strokeStyle = '#38bdf8';
+      octx.lineWidth = 3.5;
+      octx.shadowColor = '#0284c7';
+      octx.shadowBlur = 24;
+      octx.fill();
+      octx.stroke();
+    });
+
+    const discoBall = prev?.discoBall || createOffscreenCanvas(96, 96, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      const grad = typeof octx.createRadialGradient === 'function'
+        ? octx.createRadialGradient(-6, -6, 2, 0, 0, 22)
+        : '#cbd5e1';
+      if (grad && typeof grad.addColorStop === 'function') {
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, '#cbd5e1');
+        grad.addColorStop(1, '#475569');
+      }
+      octx.beginPath();
+      octx.arc(0, 0, 20, 0, Math.PI * 2);
+      octx.fillStyle = grad;
+      octx.shadowColor = '#38bdf8';
+      octx.shadowBlur = 18;
+      octx.fill();
+
+      octx.shadowBlur = 0;
+      octx.fillStyle = '#ffffff';
+      for (let f = 0; f < 8; f++) {
+        const ang = (f / 8) * Math.PI * 2;
+        octx.fillRect(Math.cos(ang) * 12 - 2, Math.sin(ang) * 12 - 2, 4, 4);
+      }
+    });
+
+    if (dprChanged && this._starburstSprites) {
+      this._starburstSprites.clear();
+    }
+    if (this._starburstSprites) {
+      for (let i = 0; i < STARBURST_COLORS.length; i++) {
+        const color = STARBURST_COLORS[i];
+        if (!this._starburstSprites.has(color)) {
+          this._starburstSprites.set(color, this._bakeStarburstSprite(color, dpr));
+        }
+      }
+    }
+
+    this._sprites = {
+      turntableShadowNormal,
+      turntableShadowFever,
+      turntableRimNormal,
+      turntableRimFever,
+      petBody,
+      freezeAura,
+      discoBall
+    };
+    return this._sprites;
+  }
+
   destroy() {
     this.stop();
     this.frostCrystals = [];
@@ -80,6 +303,16 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     this.musicNotes = [];
     this.starbursts = [];
     this.stompRipples = [];
+    this._sprites = null;
+    if (this._starburstSprites) {
+      this._starburstSprites.clear();
+      this._starburstSprites = null;
+    }
+    this._gradCtx = null;
+    this._gradBaseColor = null;
+    this._bodyGrad = null;
+    this._headGrad = null;
+    this._ballGrad = null;
   }
 
   setMove(moveName) {
@@ -112,7 +345,7 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
           x: (Math.random() - 0.5) * 110,
           y: (Math.random() - 0.5) * 110,
           size: Math.random() * 12 + 6,
-          char: ['❄️', '🧊', '✨'][Math.floor(Math.random() * 3)],
+          char: FROST_CRYSTAL_CHARS[Math.floor(Math.random() * FROST_CRYSTAL_CHARS.length)],
           rot: Math.random() * Math.PI * 2
         });
       }
@@ -151,7 +384,7 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
         y: -30 + (Math.random() - 0.5) * 20,
         vx: (Math.random() - 0.5) * 2,
         vy: -Math.random() * 2.5 - 1.5,
-        char: ['🎵', '🎶', '✨'][Math.floor(Math.random() * 3)],
+        char: MUSIC_NOTE_CHARS[Math.floor(Math.random() * MUSIC_NOTE_CHARS.length)],
         size: Math.random() * 10 + 14,
         life: 1.0
       });
@@ -168,7 +401,7 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         size: Math.random() * 12 + 8,
-        color: ['#fde047', '#f472b6', '#38bdf8', '#4ade80'][Math.floor(Math.random() * 4)],
+        color: STARBURST_COLORS[Math.floor(Math.random() * STARBURST_COLORS.length)],
         life: 1.0
       });
     }
@@ -377,37 +610,40 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
   // -------------------------------------------------------------------------
 
   renderDiscoTurntable(ctx, cx, cy) {
+    const sprites = this._sprites || this._ensureSpriteCaches();
     ctx.save();
     ctx.translate(cx, cy);
 
     // Ambient Floor Shadow & Glow
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 85, 26, 0, 0, Math.PI * 2);
-    ctx.fillStyle = this.isFeverActive ? 'rgba(236, 72, 153, 0.45)' : 'rgba(56, 189, 248, 0.3)';
-    ctx.filter = 'blur(12px)';
-    ctx.fill();
-    ctx.filter = 'none';
+    const shadowSprite = this.isFeverActive ? sprites?.turntableShadowFever : sprites?.turntableShadowNormal;
+    if (!drawSpriteCentered(ctx, shadowSprite, 0, 0)) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 85, 26, 0, 0, Math.PI * 2);
+      ctx.fillStyle = this.isFeverActive ? 'rgba(236, 72, 153, 0.45)' : 'rgba(56, 189, 248, 0.3)';
+      ctx.fill();
+    }
 
     // Turntable Rim
-    ctx.beginPath();
-    ctx.ellipse(0, 0, 78, 22, 0, 0, Math.PI * 2);
-    ctx.fillStyle = '#0f172a';
-    ctx.strokeStyle = this.isFeverActive ? '#f43f5e' : '#38bdf8';
-    ctx.lineWidth = 3.5;
-    ctx.shadowColor = this.isFeverActive ? '#ec4899' : '#0284c7';
-    ctx.shadowBlur = 14;
-    ctx.fill();
-    ctx.stroke();
+    const rimSprite = this.isFeverActive ? sprites?.turntableRimFever : sprites?.turntableRimNormal;
+    if (!drawSpriteCentered(ctx, rimSprite, 0, 0)) {
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 78, 22, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#0f172a';
+      ctx.strokeStyle = this.isFeverActive ? '#f43f5e' : '#38bdf8';
+      ctx.lineWidth = 3.5;
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Rotating Neon Radial Segments (Disco Floor Tiles)
     ctx.save();
     ctx.rotate(this.turntableAngle);
     const segments = 8;
+    const palette = this.isFeverActive ? FEVER_TILE_COLORS : NORMAL_TILE_COLORS;
+    const paletteLen = palette.length;
     for (let i = 0; i < segments; i++) {
       const ang = (i / segments) * Math.PI * 2;
-      const tileColor = this.isFeverActive
-        ? ['#f43f5e', '#eab308', '#3b82f6', '#10b981', '#a855f7', '#ec4899', '#06b6d4', '#f97316'][i]
-        : ['#0284c7', '#0369a1', '#075985', '#0c4a6e'][i % 4];
+      const tileColor = palette[i % paletteLen];
 
       ctx.beginPath();
       ctx.moveTo(0, 0);
@@ -471,18 +707,14 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     ctx.restore();
 
     // 2. Body: Shaded 3D Sphere
-    const bodyGrad = ctx.createRadialGradient(-14, -18, 6, 0, 0, 48);
-    bodyGrad.addColorStop(0, '#ffffff');
-    bodyGrad.addColorStop(0.2, p.baseColor);
-    bodyGrad.addColorStop(0.85, p.baseColor);
-    bodyGrad.addColorStop(1, '#0f172a');
-
-    ctx.beginPath();
-    ctx.arc(0, 0, 44, 0, Math.PI * 2);
-    ctx.fillStyle = bodyGrad;
-    ctx.shadowColor = p.baseColor;
-    ctx.shadowBlur = 18;
-    ctx.fill();
+    this._ensureGradientCache(ctx);
+    const sprites = this._ensureSpriteCaches();
+    if (!drawSpriteCentered(ctx, sprites?.petBody, 0, 0)) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 44, 0, Math.PI * 2);
+      ctx.fillStyle = this._bodyGrad || p.baseColor;
+      ctx.fill();
+    }
 
     // Belly Accent
     ctx.beginPath();
@@ -516,14 +748,9 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     ctx.translate(0, -32);
 
     // Head Sphere
-    const headGrad = ctx.createRadialGradient(-10, -12, 4, 0, 0, 36);
-    headGrad.addColorStop(0, '#ffffff');
-    headGrad.addColorStop(0.25, p.baseColor);
-    headGrad.addColorStop(1, '#0f172a');
-
     ctx.beginPath();
     ctx.arc(0, 0, 34, 0, Math.PI * 2);
-    ctx.fillStyle = headGrad;
+    ctx.fillStyle = this._headGrad || p.baseColor;
     ctx.fill();
 
     // Cheeks
@@ -658,18 +885,19 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
   // -------------------------------------------------------------------------
 
   renderFreezeStatueOverlay(ctx) {
+    const sprites = this._sprites || this._ensureSpriteCaches();
     ctx.save();
 
     // Icy Blue Sheen
-    ctx.beginPath();
-    ctx.arc(0, 0, 68, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
-    ctx.strokeStyle = '#38bdf8';
-    ctx.lineWidth = 3.5;
-    ctx.shadowColor = '#0284c7';
-    ctx.shadowBlur = 24;
-    ctx.fill();
-    ctx.stroke();
+    if (!drawSpriteCentered(ctx, sprites?.freezeAura, 0, 0)) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 68, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(186, 230, 253, 0.45)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.5;
+      ctx.fill();
+      ctx.stroke();
+    }
 
     // Render Frost Crystals & Snowflakes
     ctx.font = '18px Arial, sans-serif';
@@ -712,37 +940,34 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
     ctx.stroke();
 
     // Mirrored Disco Ball Sphere
+    this._ensureGradientCache(ctx);
+    const sprites = this._sprites || this._ensureSpriteCaches();
     ctx.save();
     ctx.rotate(this.discoBallAngle);
 
-    const ballGrad = ctx.createRadialGradient(-6, -6, 2, 0, 0, 22);
-    ballGrad.addColorStop(0, '#ffffff');
-    ballGrad.addColorStop(0.35, '#cbd5e1');
-    ballGrad.addColorStop(1, '#475569');
+    if (!drawSpriteCentered(ctx, sprites?.discoBall, 0, 0)) {
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fillStyle = this._ballGrad || '#cbd5e1';
+      ctx.fill();
 
-    ctx.beginPath();
-    ctx.arc(0, 0, 20, 0, Math.PI * 2);
-    ctx.fillStyle = ballGrad;
-    ctx.shadowColor = '#38bdf8';
-    ctx.shadowBlur = 18;
-    ctx.fill();
-
-    // Mirror facets
-    ctx.fillStyle = '#ffffff';
-    for (let f = 0; f < 8; f++) {
-      const ang = (f / 8) * Math.PI * 2;
-      ctx.fillRect(Math.cos(ang) * 12 - 2, Math.sin(ang) * 12 - 2, 4, 4);
+      // Mirror facets
+      ctx.fillStyle = '#ffffff';
+      for (let f = 0; f < 8; f++) {
+        const ang = (f / 8) * Math.PI * 2;
+        ctx.fillRect(Math.cos(ang) * 12 - 2, Math.sin(ang) * 12 - 2, 4, 4);
+      }
     }
     ctx.restore();
 
     // Rotating Colored Light Beams
-    const beamCount = 6;
+    const beamCount = DISCO_BEAM_COLORS.length;
     for (let b = 0; b < beamCount; b++) {
       const bAng = (b / beamCount) * Math.PI * 2 + this.discoBallAngle * 2;
       ctx.beginPath();
       ctx.moveTo(0, 0);
       ctx.lineTo(Math.cos(bAng) * 220, Math.sin(bAng) * 220 + 80);
-      ctx.strokeStyle = ['#f43f5e', '#3b82f6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4'][b];
+      ctx.strokeStyle = DISCO_BEAM_COLORS[b];
       ctx.lineWidth = 3;
       ctx.globalAlpha = 0.45;
       ctx.stroke();
@@ -766,13 +991,18 @@ export class Dance3DInteractiveCanvas extends AnimatedCanvasBase {
 
     // 2. Starbursts
     for (const s of this.starbursts) {
-      ctx.beginPath();
-      ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
-      ctx.fillStyle = s.color;
+      if (s.size <= 0) continue;
       ctx.globalAlpha = s.life;
-      ctx.shadowColor = s.color;
-      ctx.shadowBlur = 10;
-      ctx.fill();
+      const sprite = this._getStarburstSprite(s.color);
+      if (sprite && sprite.canvas) {
+        const scale = s.size / STARBURST_BASE_RADIUS;
+        drawSpriteCentered(ctx, sprite, s.x, s.y, scale, scale);
+      } else {
+        ctx.beginPath();
+        ctx.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+        ctx.fillStyle = s.color;
+        ctx.fill();
+      }
     }
 
     ctx.restore();
