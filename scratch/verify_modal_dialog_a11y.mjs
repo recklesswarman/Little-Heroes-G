@@ -364,6 +364,7 @@ assert.ok(
     if (s === '[data-modal-a11y-inert="true"]') return el.getAttribute('data-modal-a11y-inert') === 'true';
     if (s === '[data-modal-a11y-z="true"]') return el.getAttribute('data-modal-a11y-z') === 'true';
     if (s === '[role="dialog"][data-modal-id]') return el.getAttribute('role') === 'dialog' && el.hasAttribute('data-modal-id');
+    if (s === '[role="dialog"]') return el.getAttribute('role') === 'dialog';
     if (s === '[hidden]') return el.hasAttribute('hidden');
     if (s === '[inert]') return el.inert || el.hasAttribute('inert');
     if (s === 'button:not([disabled])') return el.tagName === 'BUTTON' && !el.disabled;
@@ -586,6 +587,208 @@ assert.ok(
     assert.equal(mockDoc.activeElement, openerBtn, 'Closing retried modal must restore focus to original page opener');
     assert.equal(openerFocusCount, 1, 'Original page opener must be focused once on final modal close');
     assert.equal(mainFocusCount, 0, 'Closing retried modal must not fall back to <main> when opener exists');
+
+    // 16g. Body-mounted overlays (#interactive-celebration-container, #chore-photo-modal-root, #arcade-modal-root)
+    // must elevate above z-[60]..z-100 #app modals and clear z-index + inert cleanly on close.
+    const appModalCases = [
+      { id: 'reward-modal-backdrop', modalId: 'reward', zClass: 'fixed inset-0 z-[60]', expectedMinZ: 100 },
+      { id: 'feedback-notice-backdrop', modalId: 'feedback-notice', zClass: 'fixed inset-0 z-[65]', expectedMinZ: 100 },
+      { id: 'preview-signup-sheet', modalId: 'preview-signup', zClass: 'fixed inset-0 z-[70]', expectedMinZ: 100, directDialog: true },
+      { id: 'gift-crate-modal-backdrop', modalId: 'gift-crate', zClass: 'fixed inset-0 z-100', expectedMinZ: 100 },
+      { id: 'custom-high-z-backdrop', modalId: 'custom-high-z', zClass: 'fixed inset-0 z-[150]', expectedMinZ: 150 }
+    ];
+    const bodyOverlayCases = [
+      {
+        rootId: 'interactive-celebration-container',
+        modalId: 'interactive-celebration',
+        hasBackdropAttr: true,
+        directDialog: false
+      },
+      {
+        rootId: 'chore-photo-modal-root',
+        modalId: 'chore-photo-proof',
+        hasBackdropAttr: false,
+        directDialog: false
+      },
+      {
+        rootId: 'arcade-modal-root',
+        modalId: 'arcade',
+        hasBackdropAttr: false,
+        directDialog: true
+      }
+    ];
+
+    for (const appCase of appModalCases) {
+      for (const overlayCase of bodyOverlayCases) {
+        resetModalDialogA11yForTests();
+        mockDoc.activeElement = openerBtn;
+
+        let lowerRoot;
+        let lowerCloseBtn;
+        if (appCase.directDialog) {
+          lowerRoot = new MiniEl('div', {
+            id: appCase.id,
+            role: 'dialog',
+            'aria-modal': 'true',
+            'data-modal-id': appCase.modalId,
+            class: appCase.zClass,
+            tabindex: '-1'
+          });
+          lowerCloseBtn = new MiniEl('button', { id: `${appCase.modalId}-close-btn` });
+          lowerRoot.appendChild(lowerCloseBtn);
+        } else {
+          lowerRoot = new MiniEl('div', { id: appCase.id, class: appCase.zClass });
+          const lowerDialog = new MiniEl('div', {
+            role: 'dialog',
+            'aria-modal': 'true',
+            'data-modal-id': appCase.modalId,
+            tabindex: '-1'
+          });
+          lowerCloseBtn = new MiniEl('button', { id: `${appCase.modalId}-close-btn` });
+          lowerDialog.appendChild(lowerCloseBtn);
+          lowerRoot.appendChild(lowerDialog);
+        }
+        appShell.appendChild(lowerRoot);
+        syncModalDialogA11y({ appRoot });
+        assert.deepEqual(getActiveModalStack(), [appCase.modalId]);
+        assert.equal(mockDoc.activeElement, lowerCloseBtn);
+
+        let overlayRoot;
+        let overlayDialog;
+        if (overlayCase.directDialog) {
+          overlayRoot = new MiniEl('div', {
+            id: overlayCase.rootId,
+            role: 'dialog',
+            'aria-modal': 'true',
+            'data-modal-id': overlayCase.modalId,
+            'data-modal-initial-focus': 'dialog',
+            class: 'fixed inset-0 z-50',
+            tabindex: '-1'
+          });
+          overlayDialog = overlayRoot;
+        } else {
+          const rootAttrs = { id: overlayCase.rootId, class: 'fixed inset-0 z-50' };
+          if (overlayCase.hasBackdropAttr) rootAttrs['data-modal-backdrop'] = '';
+          overlayRoot = new MiniEl('div', rootAttrs);
+          overlayDialog = new MiniEl('div', {
+            role: 'dialog',
+            'aria-modal': 'true',
+            'data-modal-id': overlayCase.modalId,
+            tabindex: '-1'
+          });
+          const overlayCloseBtn = new MiniEl('button', { id: `${overlayCase.modalId}-close-btn` });
+          overlayDialog.appendChild(overlayCloseBtn);
+          overlayRoot.appendChild(overlayDialog);
+        }
+        body.appendChild(overlayRoot);
+
+        syncModalDialogA11y({
+          appRoot,
+          externalOpener: { element: lowerCloseBtn, selector: `#${lowerCloseBtn.id}`, modalId: appCase.modalId }
+        });
+
+        assert.deepEqual(getActiveModalStack(), [appCase.modalId, overlayCase.modalId]);
+        assert.equal(appRoot.inert, true, `${overlayCase.rootId} must mark #app inert over ${appCase.id}`);
+        assert.equal(livePolite.inert, false, 'Polite live region must remain non-inert');
+        assert.equal(liveAssertive.inert, false, 'Assertive live region must remain non-inert');
+        assert.equal(
+          overlayRoot.getAttribute('data-modal-a11y-z'),
+          'true',
+          `${overlayCase.rootId} must receive data-modal-a11y-z="true" over ${appCase.id}`
+        );
+        const appliedZ = Number.parseInt(overlayRoot.style.zIndex, 10);
+        assert.ok(
+          Number.isFinite(appliedZ) && appliedZ > appCase.expectedMinZ,
+          `${overlayCase.rootId} inline z-index (${overlayRoot.style.zIndex}) must be > ${appCase.expectedMinZ} over ${appCase.id}`
+        );
+
+        // Hiding the body-mounted overlay while still in DOM clears data-modal-a11y-z and inline zIndex
+        overlayRoot.classList.add('hidden');
+        syncModalDialogA11y({ appRoot });
+        assert.deepEqual(getActiveModalStack(), [appCase.modalId]);
+        assert.equal(appRoot.inert, false, `Closing ${overlayCase.rootId} must remove inert from #app`);
+        assert.equal(overlayRoot.getAttribute('data-modal-a11y-z'), null, `Closing ${overlayCase.rootId} must clear data-modal-a11y-z`);
+        assert.equal(overlayRoot.style.zIndex, '', `Closing ${overlayCase.rootId} must clear inline zIndex`);
+        assert.equal(body.querySelectorAll('[data-modal-a11y-z="true"]').length, 0, 'No stale data-modal-a11y-z markers may remain');
+        assert.equal(mockDoc.activeElement, lowerCloseBtn, `Closing ${overlayCase.rootId} must restore focus to lower modal control`);
+
+        // Remove overlay from body and close lower #app modal
+        body.removeChild(overlayRoot);
+        appShell.removeChild(lowerRoot);
+        syncModalDialogA11y({ appRoot });
+        assert.deepEqual(getActiveModalStack(), []);
+        assert.equal(appRoot.inert, false);
+      }
+    }
+
+    // 16h. Closing a body-mounted overlay when RewardModal closes before stars (unlimited timer mode handoff)
+    // must clear data-modal-a11y-z, inline zIndex, and #app inert, and restore focus to <main> or live opener.
+    {
+      resetModalDialogA11yForTests();
+      mockDoc.activeElement = openerBtn;
+
+      // Mount RewardModal (z-[60]) inside #app
+      const rewardBackdrop = new MiniEl('div', { id: 'reward-modal-backdrop', class: 'fixed inset-0 z-[60]' });
+      const rewardDialog = new MiniEl('div', {
+        role: 'dialog',
+        'aria-modal': 'true',
+        'data-modal-id': 'reward',
+        tabindex: '-1'
+      });
+      const starsBtn = new MiniEl('button', { id: 'reward-modal-stars-btn' });
+      rewardDialog.appendChild(starsBtn);
+      rewardBackdrop.appendChild(rewardDialog);
+      appShell.appendChild(rewardBackdrop);
+      syncModalDialogA11y({ appRoot });
+      assert.deepEqual(getActiveModalStack(), ['reward']);
+      assert.equal(mockDoc.activeElement, starsBtn);
+
+      // Simulate clicking #reward-modal-stars-btn in unlimited timer mode:
+      // 1) Even if #interactive-celebration-container mounts before rAF removes #reward-modal-backdrop,
+      //    elevation puts it strictly above z-[60] (> 100) so touch/keyboard input is never blocked.
+      const starsOverlay = new MiniEl('div', {
+        id: 'interactive-celebration-container',
+        'data-modal-backdrop': '',
+        class: 'fixed inset-0 z-50'
+      });
+      const starsDialog = new MiniEl('div', {
+        role: 'dialog',
+        'aria-modal': 'true',
+        'data-modal-id': 'interactive-celebration',
+        'data-modal-initial-focus': 'dialog',
+        tabindex: '-1'
+      });
+      const starsDoneBtn = new MiniEl('button', { id: 'interactive-celebration-close-btn' });
+      starsDialog.appendChild(starsDoneBtn);
+      starsOverlay.appendChild(starsDialog);
+      body.appendChild(starsOverlay);
+
+      syncModalDialogA11y({
+        appRoot,
+        externalOpener: { element: starsBtn, selector: '#reward-modal-stars-btn', modalId: 'reward' }
+      });
+      assert.equal(starsOverlay.getAttribute('data-modal-a11y-z'), 'true');
+      assert.ok(Number.parseInt(starsOverlay.style.zIndex, 10) > 100, 'Celebration overlay must elevate above 100 while RewardModal is still mounted');
+      assert.equal(appRoot.inert, true);
+      assert.equal(mockDoc.activeElement, starsDialog);
+
+      // 2) Next animation frame removes #reward-modal-backdrop (store.closeReward() rendered)
+      appShell.removeChild(rewardBackdrop);
+      syncModalDialogA11y({ appRoot });
+      assert.deepEqual(getActiveModalStack(), ['interactive-celebration']);
+      assert.equal(starsOverlay.getAttribute('data-modal-a11y-z'), null, 'Elevated z marker clears once RewardModal unmounts');
+      assert.equal(starsOverlay.style.zIndex, '', 'Inline zIndex clears once RewardModal unmounts');
+      assert.equal(appRoot.inert, true, '#app stays inert while celebration overlay is active');
+
+      // 3) User taps Done / presses Escape to close celebration overlay
+      body.removeChild(starsOverlay);
+      syncModalDialogA11y({ appRoot });
+      assert.deepEqual(getActiveModalStack(), []);
+      assert.equal(appRoot.inert, false, 'Closing celebration overlay must remove inert from #app');
+      assert.equal(body.querySelectorAll('[data-modal-a11y-inert="true"]').length, 0);
+      assert.equal(body.querySelectorAll('[data-modal-a11y-z="true"]').length, 0);
+      assert.equal(mockDoc.activeElement, mainEl, 'Closing celebration after RewardModal closed must restore focus cleanly to <main>');
+    }
   } finally {
     resetModalDialogA11yForTests();
     globalThis.document = prevDocument;
@@ -674,4 +877,30 @@ try {
   }
 }
 
-console.log('✅ All 10 global modals, 18 in-view modals, 2 component overlays, ancestor-chain inert isolation, and preventScroll fallback passed!');
+// 18. Verify RewardModal #reward-modal-stars-btn closes reward timer, WebGL shader, and reward modal before launching stars
+{
+  const rewardSrc = read('src/components/RewardModal.js');
+  const starsHandlerMatch = rewardSrc.match(/const starsBtn = document\.getElementById\('reward-modal-stars-btn'\);[\s\S]*?triggerInteractiveCelebration\(55\);[\s\S]*?\}\);/);
+  assert.ok(starsHandlerMatch, 'RewardModal must bind click handler on #reward-modal-stars-btn');
+  const starsHandler = starsHandlerMatch[0];
+  const clearTimerIdx = starsHandler.indexOf('clearRewardAutoCloseTimers()');
+  const stopShaderIdx = starsHandler.indexOf('stopCelebrationShader()');
+  const closeRewardIdx = starsHandler.indexOf('store.closeReward()');
+  const triggerIdx = starsHandler.indexOf('triggerInteractiveCelebration(55)');
+  assert.ok(clearTimerIdx >= 0 && clearTimerIdx < triggerIdx, '#reward-modal-stars-btn must stop reward timer before launching stars');
+  assert.ok(stopShaderIdx >= 0 && stopShaderIdx < triggerIdx, '#reward-modal-stars-btn must stop WebGL shader before launching stars');
+  assert.ok(closeRewardIdx >= 0 && closeRewardIdx < triggerIdx, '#reward-modal-stars-btn must call store.closeReward() before launching stars');
+
+  // Ensure dismissRewardModal remains intact for Escape and backdrop clicks
+  const dismissMatch = rewardSrc.match(/export function dismissRewardModal\(\) \{[\s\S]*?\n\}/);
+  assert.ok(dismissMatch, 'RewardModal must export dismissRewardModal()');
+  assert.ok(dismissMatch[0].includes('closeInteractiveCelebration()'), 'dismissRewardModal must still close any active celebration');
+  assert.ok(dismissMatch[0].includes('store.closeReward()'), 'dismissRewardModal must still close the reward modal');
+
+  // Verify unlimited timer mode ('off') resolves celebration duration to null (no auto-close) so touch/Done button must stay accessible
+  const { resolveTimerDurationMs, TIMER_MODES } = await import('../src/utils/adjustableTimer.js');
+  assert.equal(resolveTimerDurationMs(15000, TIMER_MODES.OFF), null, 'Unlimited timer mode (off) must resolve celebration duration to null');
+  assert.equal(resolveTimerDurationMs(15000, TIMER_MODES.STANDARD), 15000, 'Standard timer mode must keep 15s celebration duration');
+}
+
+console.log('✅ All 10 global modals, 18 in-view modals, 2 component overlays, ancestor-chain inert isolation, body-mounted z-index elevation, reward-to-stars handoff, and preventScroll fallback passed!');
