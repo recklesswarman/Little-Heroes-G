@@ -77,14 +77,14 @@ await test('only one Clear Pending button exists in the entire portal (Security 
   assert.ok(!securityHtml.includes('id="developer-preview-section"'), 'Developer Preview is hidden in non-dev builds');
 });
 
-await test('Bedtime Curfew Lock and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
+await test('The household bedtime and Rex Bedtime Hour are co-located in one Bedtime Schedule card', () => {
   setActiveAdminTab('screentime');
   const html = renderParentPortalView();
   const cardStart = html.indexOf('id="bedtime-schedule-card"');
   assert.ok(cardStart > 0, 'Bedtime Schedule card exists in Safety & Screen Time');
-  const cardSlice = html.slice(cardStart, cardStart + 4000);
-  assert.ok(cardSlice.includes('id="screentime-curfew-input"'), 'Bedtime Curfew Lock input inside Bedtime Schedule card');
-  assert.ok(cardSlice.includes('id="screentime-curfew-off"'), 'No curfew checkbox inside Bedtime Schedule card');
+  const cardSlice = html.slice(cardStart, cardStart + 5000);
+  assert.ok(cardSlice.includes('id="household-bedtime-start"') && cardSlice.includes('id="household-bedtime-end"'), 'start and end inside Bedtime Schedule card');
+  assert.ok(cardSlice.includes('id="household-bedtime-off"'), 'No bedtime checkbox inside Bedtime Schedule card');
   assert.ok(cardSlice.includes('data-companion-bedtime="20"'), 'Rex Bedtime Hour buttons inside Bedtime Schedule card');
 });
 

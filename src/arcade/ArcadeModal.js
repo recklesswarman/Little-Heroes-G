@@ -1076,7 +1076,7 @@ export class ArcadeModal {
           <div class="bg-surface-container p-2.5 rounded-xl border border-secondary/30 flex flex-col items-center">
             <span class="text-xl">🪙</span>
             <span class="font-headline text-sm font-black text-secondary">+${coinsWon} Coins</span>
-            <span class="text-[9px] text-on-surface-variant">${result.coinsCapped ? 'Daily Cap Reached (50🪙/day)' : HABIT_COINS}</span>
+            <span class="text-[9px] text-on-surface-variant">${result.coinsCapped ? "All of today's 50 game coins earned. Play on for fun!" : HABIT_COINS}</span>
           </div>
 
           <div class="bg-surface-container p-2.5 rounded-xl border border-amber-500/30 flex flex-col items-center">

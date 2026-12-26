@@ -250,23 +250,14 @@ function cancelPendingProactiveCheckin() {
   }
 }
 
-function resolveProactiveCurfewMinutes(heroObj = {}, state = {}) {
-  const rawCurfew = typeof heroObj?.bedtimeCurfew === 'string' ? heroObj.bedtimeCurfew.trim() : '';
-  const match = rawCurfew.match(/^(\d{1,2}):(\d{2})$/);
-  if (match) {
-    const h = Number(match[1]);
-    const m = Number(match[2]);
-    if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      return h * 60 + m;
-    }
-  }
+// Rex checks in until the household's bedtime or Rex's own, whichever comes first in the evening.
+function resolveProactiveCurfewMinutes(state = {}) {
   const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
-  const rawHour = state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20;
-  const hour = Number(rawHour);
-  if (Number.isFinite(hour) && hour >= 0 && hour <= 23) {
-    return Math.trunc(hour) * 60;
-  }
-  return 20 * 60;
+  const hour = Number(state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20);
+  const rexMinutes = (Number.isFinite(hour) && hour >= 0 && hour <= 23 ? Math.trunc(hour) : 20) * 60;
+  const { enabled, start } = store.bedtime;
+  const [h, m] = start.split(':').map(Number);
+  return enabled && h >= 12 ? Math.min(rexMinutes, h * 60 + m) : rexMinutes;
 }
 
 export function selectProactiveTriggerType(state = store.getState(), now = new Date()) {
@@ -277,7 +268,7 @@ export function selectProactiveTriggerType(state = store.getState(), now = new D
   const brushedEveningToday = lastBrushedEvening === todayStr;
 
   const nowMinutes = d.getHours() * 60 + d.getMinutes();
-  const curfewMinutes = resolveProactiveCurfewMinutes(heroObj, state);
+  const curfewMinutes = resolveProactiveCurfewMinutes(state);
   const morningStart = 6 * 60;
   const morningEnd = 11 * 60;
   const bedtimeStart = Math.max(morningEnd, curfewMinutes - 120);

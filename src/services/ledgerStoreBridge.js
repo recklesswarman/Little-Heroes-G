@@ -13,6 +13,7 @@
  */
 
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
+import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
 import { registerLedgerServices } from './ledgerFacade.js';
 import * as parentMessagesCard from '../components/parentMessagesCard.js';
@@ -482,6 +483,7 @@ export function attachLedgerBridge(store) {
   // Last server profile seen per kid: a field that still equals it has no unsaved
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
+  loadCachedBedtime(store);
   let _lastKidMessagesSig = '[]';
   const _kidMessagesSignature = () => {
     if (typeof walletService.getAllKidMessages !== 'function') return '[]';
@@ -494,6 +496,8 @@ export function attachLedgerBridge(store) {
     );
   };
   walletService.subscribe(() => {
+    const config = walletService.getHouseholdConfig?.();
+    if (config) applyBedtime(store, config.bedtime);
     if (_notifyingFromWallet) return;
     if (isLegacyLedger()) {
       const nextMsgSig = _kidMessagesSignature();
