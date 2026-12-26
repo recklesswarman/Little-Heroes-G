@@ -8513,15 +8513,18 @@ class Store {
     const cap = src.dailyMaxScreenTime !== undefined && src.dailyMaxScreenTime !== null && Number.isFinite(capNum) ? capNum : 60;
     if ((Number(src.screenTimeUsedToday) || 0) >= cap) return 'daily_cap';
     if (typeof src.screenTimeMinutes === 'number' && src.screenTimeMinutes <= 0) return 'bank_empty';
-    if (src.bedtimeCurfew && /^\d{1,2}:\d{2}$/.test(String(src.bedtimeCurfew))) {
-      const [ch, cm] = String(src.bedtimeCurfew).split(':').map(Number);
-      const curfew = ch * 60 + cm;
-      const cur = now.getHours() * 60 + now.getMinutes();
-      const WAKE = 360; // curfew lasts until 6:00 AM
-      const locked = curfew >= WAKE ? (cur >= curfew || cur < WAKE) : (cur >= curfew && cur < WAKE);
-      if (locked) return 'curfew';
-    }
-    return null;
+    return this.isBedtime(src, now) ? 'curfew' : null;
+  }
+
+  // Bedtime alone, whatever minutes are left: every arcade and quick game sleeps.
+  isBedtime(h = this.state.selectedHero, now = new Date()) {
+    const at = String(h?.bedtimeCurfew || '');
+    if (!/^\d{1,2}:\d{2}$/.test(at)) return false;
+    const [ch, cm] = at.split(':').map(Number);
+    const curfew = ch * 60 + cm;
+    const cur = now.getHours() * 60 + now.getMinutes();
+    const WAKE = 360; // curfew lasts until 6:00 AM
+    return curfew >= WAKE ? (cur >= curfew || cur < WAKE) : (cur >= curfew && cur < WAKE);
   }
 
   isScreenTimeLocked(hero = null, now = new Date()) {
