@@ -453,6 +453,18 @@ function safeHeroId(args: Record<string, unknown>): string | null {
   const trimmed = raw.trim().slice(0, 64);
   return trimmed || null;
 }
+const GRPC_ABORTED = 10;
+
+/**
+ * A transaction still ABORTED after the SDK's own retries lost a race for locks and was rolled
+ * back. Report it as `unavailable`, which the clients queue and send again, not as `internal`,
+ * which they treat as a server bug and drop.
+ */
+function toCallerError(err: unknown): unknown {
+  if (err instanceof HttpsError || (err as { code?: unknown } | null)?.code !== GRPC_ABORTED) return err;
+  return new HttpsError("unavailable", "The ledger is busy right now. Please try again.");
+}
+
 export async function dispatchLedgerAction(
   db: Firestore,
   auth: AuthContext | null,
@@ -498,8 +510,9 @@ export async function dispatchLedgerAction(
     return result;
   } catch (err) {
     const latencyMs = Date.now() - startMs;
-    const status = statusFromError(err);
-    const errorCode = err instanceof HttpsError ? err.code : "internal";
+    const callerErr = toCallerError(err);
+    const status = statusFromError(callerErr);
+    const errorCode = callerErr instanceof HttpsError ? callerErr.code : "internal";
     const fields = {
       requestId,
       action: action || "unknown",
@@ -518,7 +531,7 @@ export async function dispatchLedgerAction(
     } else {
       logLedgerWarn("ledger_action_rejected", msg, fields);
     }
-    throw err;
+    throw callerErr;
   }
 }
 

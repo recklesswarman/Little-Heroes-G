@@ -442,6 +442,8 @@ export async function flushOutbox(nowMs = Date.now()) {
         _reportRunError(entry.action, err, { reported: !isBenignPurchaseRace });
       }
     }
+    // Keep anything queued while this flush was waiting on the server.
+    remaining.push(...readOutbox().filter((e) => !entries.some((x) => x.idemId === e.idemId && x.action === e.action)));
     _writeOutbox(remaining);
   } finally {
     _flushing = false;
