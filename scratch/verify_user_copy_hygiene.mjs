@@ -133,11 +133,13 @@ test('getCompanionCopy normalizes catalog pets, possessive grammar, custom pets,
   }
 });
 
-test('getCompanionGreeting resolves all 24 built-in pets, custom pets, and fallbacks without leaking Rex', () => {
+test('getCompanionGreeting resolves all 24 built-in pets, keys, legacy aliases, custom pets, and fallbacks without leaking Rex', () => {
+  // Hot boot modules must not statically import petPersonas.js or petGreetings.js
   const userCopySrc = fs.readFileSync(path.join(repoRoot, 'src/utils/userCopy.js'), 'utf8');
   const companionDisplaySrc = fs.readFileSync(path.join(repoRoot, 'src/components/companionDisplay.js'), 'utf8');
   assert.ok(!/petPersonas\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petPersonas.js');
-  assert.ok(!/petPersonas\.js|getCompanionGreeting/.test(companionDisplaySrc), 'src/components/companionDisplay.js must not re-export getCompanionGreeting or import shared/petPersonas.js');
+  assert.ok(!/petGreetings\.js/.test(userCopySrc), 'src/utils/userCopy.js must not import shared/petGreetings.js');
+  assert.ok(!/petPersonas\.js|petGreetings\.js|getCompanionGreeting/.test(companionDisplaySrc), 'src/components/companionDisplay.js must not re-export getCompanionGreeting or import shared/petPersonas.js or shared/petGreetings.js');
 
   // ID '1' (Rex) vs ID '2' (Raptor) must each speak their own persona greeting
   const rexGreeting = getCompanionGreeting('1');
@@ -145,6 +147,16 @@ test('getCompanionGreeting resolves all 24 built-in pets, custom pets, and fallb
   assert.ok(rexGreeting.includes('Rex'), `expected Rex greeting for ID 1, got: ${rexGreeting}`);
   assert.ok(raptorGreeting.includes('Raptor'), `expected Raptor greeting for ID 2, got: ${raptorGreeting}`);
   assert.ok(!/\bRex\b/.test(raptorGreeting), `Raptor greeting must never mention Rex: ${raptorGreeting}`);
+
+  // Short keys and legacy aliases resolve their own greetings
+  assert.equal(getCompanionGreeting('rex'), rexGreeting);
+  assert.ok(getCompanionGreeting('barnaby').includes('Barnaby'));
+  assert.ok(getCompanionGreeting('shadow').includes('Shadow'));
+  assert.ok(getCompanionGreeting('shadow-sm').includes('Shadow'));
+  assert.ok(getCompanionGreeting('aqua').includes('Aqua'));
+  assert.equal(getCompanionGreeting('aqua_drake'), getCompanionGreeting('aqua'));
+  assert.ok(getCompanionGreeting('bella').includes('Bella'));
+  assert.ok(getCompanionGreeting('pip').includes('Pip'));
 
   // All 24 built-in catalog companions resolve a non-empty greeting mentioning their own name (and non-Rex pets never mention Rex)
   for (const pet of PETS_DATABASE) {

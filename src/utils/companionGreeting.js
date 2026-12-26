@@ -1,14 +1,11 @@
-/**
- * Lazy-only companion greeting helper backed by shared/petPersonas.js.
- * Kept separate from src/utils/userCopy.js and src/components/companionDisplay.js
- * so eager startup views do not pull the 24-pet persona catalog into critical-path chunks.
- */
-import { resolvePetPersona } from '../../shared/petPersonas.js';
 import { DEFAULT_COMPANION_NAME, getCompanionCopy } from './userCopy.js';
+import { resolveBuiltInPetGreeting } from '../../shared/petGreetings.js';
 
 /**
- * Resolves a friendly spoken greeting for any built-in companion (via shared/petPersonas.js)
+ * Resolves a friendly spoken greeting for any built-in companion (via shared/petGreetings.js)
  * or custom Parent Studio pet (falling back to a friendly default built from getCompanionCopy).
+ * Kept in a dedicated lazy-only module so cold-boot paths never pull greeting tables or
+ * server persona prompts into the entry bundle.
  * @param {object | string | number | null | undefined} petOrId
  * @param {object | null | undefined} [customPet]
  * @returns {string}
@@ -31,13 +28,9 @@ export function getCompanionGreeting(petOrId = null, customPet = null) {
   }
 
   if (rawId !== undefined && rawId !== null && String(rawId).trim() !== '') {
-    const persona = resolvePetPersona(rawId, petObj);
-    if (persona && typeof persona.greeting === 'string' && persona.greeting.trim()) {
-      const normalizedRaw = String(rawId).trim().toLowerCase();
-      const fellBackToRex = persona.id === '1' && normalizedRaw !== '1' && normalizedRaw !== 'rex';
-      if (!fellBackToRex) {
-        return persona.greeting.trim();
-      }
+    const builtInGreeting = resolveBuiltInPetGreeting(rawId);
+    if (builtInGreeting) {
+      return builtInGreeting;
     }
   }
 
