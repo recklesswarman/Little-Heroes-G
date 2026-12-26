@@ -28,6 +28,8 @@ import {
   handleRemovePasskey,
   handleListPasskeys
 } from "./passkeys";
+import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -41,9 +43,12 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { playCountKey, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
+/** How late a chore done offline can arrive and still count for the day it was done. */
+const MAX_LATE_MS = 72 * 60 * 60 * 1000;
 
 export interface DispatchOptions {
   nowMs?: number;
@@ -74,6 +79,22 @@ function assertBoundedInt(val: unknown, label: string, min = 0, max = MAX_BOUND)
   return num;
 }
 
+/**
+ * When a chore was really done, for one sent later from an offline queue. Null means now.
+ * A clock that runs fast is treated as now, so a chore is never credited to a future day.
+ */
+function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
+  if (raw === undefined || raw === null) return null;
+  const ms = typeof raw === "string" ? Date.parse(raw) : NaN;
+  if (!Number.isFinite(ms)) {
+    throw new HttpsError("invalid-argument", "occurredAt must be an ISO date and time");
+  }
+  if (nowMs - ms > MAX_LATE_MS) {
+    throw new HttpsError("invalid-argument", "occurredAt is too long ago");
+  }
+  return ms >= nowMs ? null : ms;
+}
+
 async function applyExtraWrites(
   tx: Transaction,
   hRef: FirebaseFirestore.DocumentReference,
@@ -85,6 +106,8 @@ async function applyExtraWrites(
       tx.delete(ref);
     } else {
       tx.set(ref, w.data || {}, { merge: false });
+      const alert = w.collection === "approval_requests" ? approvalAlert(w.data || {}) : null;
+      if (alert) queueAlert(tx, hRef, alert, Date.parse(String(w.data?.resolvedAt ?? w.data?.createdAt)));
     }
   }
 }
@@ -414,9 +437,12 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
   if (LEDGER_AUTH_ACTIONS.has(action)) return "auth";
+  if (LEDGER_FAMILY_ACTIONS.has(action)) return "family";
   if (action === "createHousehold" || action === "upsertCatalog" || action === "upsertRewardRules") return "admin";
   return "unknown";
 }
@@ -427,6 +453,18 @@ function safeHeroId(args: Record<string, unknown>): string | null {
   const trimmed = raw.trim().slice(0, 64);
   return trimmed || null;
 }
+const GRPC_ABORTED = 10;
+
+/**
+ * A transaction still ABORTED after the SDK's own retries lost a race for locks and was rolled
+ * back. Report it as `unavailable`, which the clients queue and send again, not as `internal`,
+ * which they treat as a server bug and drop.
+ */
+function toCallerError(err: unknown): unknown {
+  if (err instanceof HttpsError || (err as { code?: unknown } | null)?.code !== GRPC_ABORTED) return err;
+  return new HttpsError("unavailable", "The ledger is busy right now. Please try again.");
+}
+
 export async function dispatchLedgerAction(
   db: Firestore,
   auth: AuthContext | null,
@@ -472,8 +510,9 @@ export async function dispatchLedgerAction(
     return result;
   } catch (err) {
     const latencyMs = Date.now() - startMs;
-    const status = statusFromError(err);
-    const errorCode = err instanceof HttpsError ? err.code : "internal";
+    const callerErr = toCallerError(err);
+    const status = statusFromError(callerErr);
+    const errorCode = callerErr instanceof HttpsError ? callerErr.code : "internal";
     const fields = {
       requestId,
       action: action || "unknown",
@@ -492,7 +531,7 @@ export async function dispatchLedgerAction(
     } else {
       logLedgerWarn("ledger_action_rejected", msg, fields);
     }
-    throw err;
+    throw callerErr;
   }
 }
 
@@ -609,6 +648,24 @@ async function dispatchLedgerActionInner(
     return handleListPasskeys(db, code, auth, args, nowMs);
   }
 
+  // --- Bedtime & messages ---
+  if (action === "setBedtime") {
+    return handleSetBedtime(db, code, auth, args, nowMs);
+  }
+  if (action === "sendKidMessage") {
+    return handleSendKidMessage(db, code, auth, args, nowMs);
+  }
+  if (action === "replyToMessage") {
+    return handleReplyToMessage(db, code, auth, args, nowMs);
+  }
+
+  if (action === "registerPush") {
+    return handleRegisterPush(db, code, auth, args, nowMs);
+  }
+  if (action === "unregisterPush") {
+    return handleUnregisterPush(db, code, auth, args);
+  }
+
   // --- Household creation ---
   if (action === "createHousehold") {
     if (!isRealAccount(auth)) {
@@ -711,10 +768,12 @@ async function dispatchLedgerActionInner(
     const entry = {
       itemId,
       kind,
-      title: String(args.title || itemId).trim().slice(0, 120),
-      costCoins: assertBoundedInt(args.costCoins ?? 0, "costCoins"),
-      costSparks: assertBoundedInt(args.costSparks ?? 0, "costSparks"),
-      costPoints: assertBoundedInt(args.costPoints ?? 0, "costPoints"),
+      // A price change sends no title, and must not replace the saved one.
+      ...(args.title ? { title: String(args.title).trim().slice(0, 120) } : {}),
+      // Nor must a new coin price clear the Sparks price. Everything that reads a missing price takes 0.
+      ...Object.fromEntries(["costCoins", "costSparks", "costPoints"]
+        .filter((field) => args[field] !== undefined && args[field] !== null)
+        .map((field) => [field, assertBoundedInt(args[field], field)])),
       ...(args.servingsPerPurchase !== undefined
         ? { servingsPerPurchase: assertBoundedInt(args.servingsPerPurchase, "servingsPerPurchase") }
         : {}),
@@ -729,7 +788,23 @@ async function dispatchLedgerActionInner(
       active: args.active !== false,
       updatedAt: nowIso
     };
-    await hRef.collection("catalog").doc(docId).set(entry, { merge: true });
+    const catRef = hRef.collection("catalog").doc(docId);
+    if (args.announce !== true) {
+      await catRef.set(entry, { merge: true });
+      return { saved: true, docId, entry };
+    }
+    // A new shop item: tell the kids it is for, once.
+    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
+      ? args.heroIds.slice(0, 20).map((id) => String(id))
+      : [null];
+    await db.runTransaction(async (tx) => {
+      const isNew = !(await tx.get(catRef)).exists;
+      tx.set(catRef, entry, { merge: true });
+      if (!isNew || !entry.active) return;
+      for (const heroId of forHeroIds) {
+        queueAlert(tx, hRef, { to: "kid", heroId, kind: "shop", text: entry.title ?? itemId, refId: docId }, nowMs);
+      }
+    });
     return { saved: true, docId, entry };
   }
 
@@ -751,6 +826,7 @@ async function dispatchLedgerActionInner(
       maxBuffPercent: assertBoundedInt(args.maxBuffPercent ?? 50, "maxBuffPercent", 0, 200),
       approvalGated: Boolean(args.approvalGated || (Number(args.points) || 0) > 0),
       active: args.active !== false,
+      source: "parent",
       updatedAt: nowIso
     };
     await hRef.collection("reward_rules").doc(ruleId).set(entry, { merge: true });
@@ -804,8 +880,14 @@ async function dispatchLedgerActionInner(
 
     return runIdempotentLedgerTransaction(db, hRef, {
       read: async (tx) => {
-        const [existing, wSnap] = await tx.getAll(txnRef, walletRef);
-        return { txnId, txnRef, walletRef, existing, wSnap, ctx: undefined };
+        const mine = (collection: string, status: string) =>
+          hRef.collection(collection).where("heroId", "==", heroId).where("status", "==", status);
+        const [[existing, wSnap], requests, holds] = await Promise.all([
+          tx.getAll(txnRef, walletRef),
+          tx.get(mine("approval_requests", "pending")),
+          tx.get(mine("holds", "authorized"))
+        ]);
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { requests, holds } };
       },
       plan: ({ wSnap }) => core.plan("closeWallet", {
         wallet: wSnap.data(),
@@ -813,7 +895,17 @@ async function dispatchLedgerActionInner(
         txnId,
         now: nowIso,
         actor: { uid: auth.uid, deviceId, role: "parent" }
-      })
+      }),
+      // An empty wallet can't answer them, so they would wait in the parent's inbox for good.
+      // Written here and not as extraWrites, because those would alert the kid.
+      afterWalletWrite: (tx, { ctx }) => {
+        ctx.requests.forEach((d) => {
+          tx.update(d.ref, { status: "rejected", resolvedBy: auth.uid, resolvedAt: nowIso });
+        });
+        ctx.holds.forEach((d) => {
+          tx.update(d.ref, { status: "voided", updatedAt: nowIso });
+        });
+      }
     });
   }
 
@@ -830,6 +922,8 @@ async function dispatchLedgerActionInner(
     if (!heroId || !activityType || (!isHabitOrTask && !clientCycleId)) {
       throw new HttpsError("invalid-argument", "heroId, activityType, and cycleId are required");
     }
+    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs);
+    const doneAtMs = occurredAtMs ?? nowMs;
 
     const walletRef = hRef.collection("wallets").doc(heroId);
     const householdConfigRef = hRef.collection("ledger_config").doc("household");
@@ -851,6 +945,17 @@ async function dispatchLedgerActionInner(
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
+    // Games, quizzes and exercises pay by the table in playRewards.js, unless a parent
+    // set (or turned off) their rule. The seeded copies are only the app's old amounts.
+    const play = playRewardFor(activityType, activityId);
+    const playUnlessRuled = (
+      specific: FirebaseFirestore.DocumentSnapshot | null,
+      generic: FirebaseFirestore.DocumentSnapshot | null
+    ) => {
+      const own = specific?.exists ? specific.data() : generic?.exists ? generic.data() : null;
+      return own && (own.active === false || own.source !== "seed_v1") ? null : play;
+    };
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
@@ -869,8 +974,8 @@ async function dispatchLedgerActionInner(
         let txnRef: FirebaseFirestore.DocumentReference;
 
         const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
-        if (!isHabitOrTask && !isBrushBattle) {
-          // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
+        if (!isHabitOrTask && !isBrushBattle && !play?.oncePerDay) {
+          // Activities that aren't once a day know their cycleId and txnId upfront,
           // so all required documents are fetched in 1 batched transaction wave.
           cycleId = clientCycleId;
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
@@ -894,7 +999,7 @@ async function dispatchLedgerActionInner(
           existing = wave1Snaps[4];
           genericSnap = wave1Snaps[5];
           specificSnap = includeSpecific ? wave1Snaps[6] : null;
-          day = formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap));
+          day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(householdConfigSnap));
         } else {
           // Wave 1: fetch all upfront documents in a single batch.
           const wave1Refs: FirebaseFirestore.DocumentReference[] = [
@@ -924,7 +1029,7 @@ async function dispatchLedgerActionInner(
           }
 
           const timeZone = parseTimeZoneSnapshot(householdConfigSnap);
-          day = formatDayInTimeZone(nowMs, timeZone);
+          day = formatDayInTimeZone(doneAtMs, timeZone);
           const specificRule = specificSnap?.exists ? specificSnap.data() : null;
 
           // Habits and brushing are once per household day per kid. Any other chore that
@@ -974,13 +1079,23 @@ async function dispatchLedgerActionInner(
           }
         }
 
+        const paidPlay = playUnlessRuled(specificSnap, genericSnap);
+        const countKey = paidPlay ? playCountKey(paidPlay, activityType, activityId) : activityType;
+        if (paidPlay && !existing.exists && paidPlay.dailyCap > 0) {
+          // Playing on after the day's last paid round is fine: it just pays nothing.
+          const count = (wSnap.data()?.activityCounts || {})[countKey];
+          if (count && count.day >= day && count.count >= paidPlay.dailyCap) {
+            return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
+          }
+        }
+
         return {
           txnId,
           txnRef,
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay, countKey }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -993,14 +1108,16 @@ async function dispatchLedgerActionInner(
           }
           ruleSnap = ctx.genericSnap;
         }
-        if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
+        if (!ctx.paidPlay && (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false)) {
           throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
         }
 
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule = ruleSnap.data() || {};
+        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+          ? playRewardRule(ctx.paidPlay, args)
+          : ruleSnap?.data() || {};
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
@@ -1020,6 +1137,7 @@ async function dispatchLedgerActionInner(
           activityType,
           activityId,
           cycleId: ctx.cycleId,
+          countKey: ctx.countKey,
           petId: args.petId ?? null,
           buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
@@ -1028,6 +1146,7 @@ async function dispatchLedgerActionInner(
           existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
           photoProof,
+          occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),
           curves,
           txnId,
           now: nowIso,

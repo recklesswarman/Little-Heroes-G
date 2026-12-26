@@ -2391,7 +2391,8 @@ class HanaBattle3DService {
     }
 
     // Boss Core Body Mesh
-    ctx.fillStyle = this.isVictory ? '#fef08a' : (this.bossData.bodyColor || '#d97706');
+    // Same body colour after the cleanse: victory must never read as "dark was dirty, pale is clean".
+    ctx.fillStyle = this.bossData.bodyColor || '#d97706';
     ctx.beginPath();
     ctx.ellipse(0, 0, baseRadius, baseRadius * 0.92, 0, 0, Math.PI * 2);
     ctx.fill();

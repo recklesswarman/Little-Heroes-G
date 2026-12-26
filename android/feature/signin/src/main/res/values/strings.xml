@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="signin_title">Sign in</string>
+    <string name="signin_detail">Use your parent account from the web app.</string>
+    <string name="signin_email">Email</string>
+    <string name="signin_password">Password</string>
+    <string name="signin_show_password">Show password</string>
+    <string name="signin_hide_password">Hide password</string>
+    <string name="signin_forgot">Forgot password?</string>
+    <string name="signin_google">Sign in with Google</string>
+    <string name="signin_fill_both">Enter your email and password.</string>
+    <string name="signin_wrong">Wrong email or password. Try again, or choose Forgot password.</string>
+    <string name="signin_too_many">Too many tries. Wait a few minutes, then try again.</string>
+    <string name="signin_not_allowed">This account can\'t sign in. Try another account.</string>
+    <string name="signin_no_google">No Google account found on this device. Use your email instead.</string>
+
+    <string name="reset_title">Reset your password</string>
+    <string name="reset_detail">We\'ll email you a link to choose a new one.</string>
+    <string name="reset_send">Send the link</string>
+    <string name="reset_fill">Enter your email address.</string>
+    <string name="reset_sent">If this email has an account, the link is on its way. Check your spam folder too.</string>
+
+    <string name="join_title">Join your household</string>
+    <string name="join_detail">Enter the household code. You\'ll find it in the Parent Portal on the web.</string>
+    <string name="join_signed_in_as">Signed in as %s</string>
+    <string name="join_code">Household code</string>
+    <string name="join_pairing">Pairing code</string>
+    <string name="join_pairing_detail">A parent makes one under Security. It works once.</string>
+    <string name="join_have_pairing">I have a pairing code</string>
+    <string name="join_button">Join</string>
+    <string name="join_other_account">Use another account</string>
+    <string name="join_bad_code">That isn\'t a household code. It has 4 to 32 letters and numbers.</string>
+    <string name="join_wrong">That didn\'t work. Check the household code. Your household may also need a new pairing code.</string>
+
+    <string name="unlock_title">Enter your parent PIN</string>
+    <string name="unlock_detail">It unlocks changes for 20 minutes.</string>
+    <string name="unlock_button">Unlock</string>
+    <string name="unlock_fingerprint">Use fingerprint</string>
+    <string name="unlock_close">Close</string>
+    <string name="unlock_delete">Delete last digit</string>
+    <plurals name="unlock_digits">
+        <item quantity="one">%d digit entered</item>
+        <item quantity="other">%d digits entered</item>
+    </plurals>
+    <string name="unlock_wrong">Wrong PIN. Try again.</string>
+    <string name="unlock_too_many">Too many wrong tries. Wait a few minutes, then try again.</string>
+    <plurals name="unlock_wait">
+        <item quantity="one">Too many wrong tries. Wait %d minute, then try again.</item>
+        <item quantity="other">Too many wrong tries. Wait %d minutes, then try again.</item>
+    </plurals>
+    <string name="unlock_easy">Too easy to guess. Don\'t use one digit repeated, or digits in a row.</string>
+    <!-- What entering the PIN will do. %s is a request, reward or device. -->
+    <string name="unlock_for_approve">This approves “%s”.</string>
+    <string name="unlock_for_reject">This rejects “%s”.</string>
+    <string name="unlock_for_message">This sends your message to the kids.</string>
+    <string name="unlock_for_new_reward">This adds the reward “%s”.</string>
+    <string name="unlock_for_change">This changes “%s”.</string>
+    <string name="unlock_for_removal">This removes “%s”.</string>
+    <string name="unlock_for_bedtime">This changes bedtime.</string>
+    <string name="unlock_for_pin">This changes the parent PIN.</string>
+    <string name="unlock_for_pair">This makes a pairing code for a new device.</string>
+    <string name="unlock_for_device">This signs out “%s”.</string>
+    <string name="unlock_for_passkey">This adds fingerprint unlock.</string>
+    <string name="unlock_for_passkey_removal">This removes a passkey.</string>
+    <string name="unlock_for_other">A change is waiting for your PIN.</string>
+    <plurals name="unlock_more">
+        <item quantity="one">%d more change is waiting too.</item>
+        <item quantity="other">%d more changes are waiting too.</item>
+    </plurals>
+    <string name="unlock_offline">No connection. Your PIN is checked online. Connect to the internet, then try again.</string>
+    <string name="unlock_not_allowed">This device can\'t unlock parent settings. Sign out, then sign in again.</string>
+    <string name="unlock_no_passkey">No fingerprint is set up here yet. Use your PIN, then add one under Security.</string>
+    <string name="unlock_passkey_failed">The fingerprint didn\'t work. Try again, or use your PIN.</string>
+    <string name="unlock_choose_title">Choose a parent PIN</string>
+    <string name="unlock_choose_detail">Your household has no PIN yet. Pick 4 to 8 digits that kids won\'t guess.</string>
+    <string name="unlock_repeat_title">Enter the PIN again</string>
+    <string name="unlock_repeat_detail">This makes sure there\'s no typo.</string>
+    <string name="unlock_next">Next</string>
+    <string name="unlock_save">Save PIN</string>
+    <string name="unlock_no_match">The two PINs don\'t match. Choose a PIN again.</string>
+
+    <string name="problem_offline">No connection. Check your internet, then try again.</string>
+    <string name="problem_other">Something went wrong. Try again.</string>
+</resources>

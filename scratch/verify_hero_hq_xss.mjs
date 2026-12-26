@@ -306,8 +306,8 @@ assert(
   'Untrusted pet avatar URL falls back to static /assets/pets/rex.webp'
 );
 assert(
-  baseAndDrawerHtml.includes('src="/assets/bosses/sugar_bandit.jpg"') &&
-  baseAndDrawerHtml.includes('src="/assets/bosses/sugar_bandit_cleansed.jpg"'),
+  baseAndDrawerHtml.includes('src="/assets/bosses/sugar_bandit_v2.jpg"') &&
+  baseAndDrawerHtml.includes('src="/assets/bosses/sugar_bandit_v2_cleansed.jpg"'),
   'Untrusted boss image URLs fall back to static local boss asset paths'
 );
 
