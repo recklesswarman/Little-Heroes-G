@@ -57,6 +57,7 @@ export function isLocalStaticPreviewHost(win = typeof window !== 'undefined' ? w
  * when the companion is disabled, on unlinked households, or on local static preview hosts.
  */
 export function canRunProactiveCheckin(state = store.getState?.() || {}, { params = null, win } = {}) {
+  if (state?.selectedHero?.isScreenTimePaused) return false;
   if (!isCompanionEnabled(state)) return false;
   if (isLocalStaticPreviewHost(win)) return false;
   return Boolean(getProactiveHouseholdId(params, state));

@@ -44,8 +44,8 @@ document.body.setMockHtml(easyHtml);
 attachDashboardListeners();
 
 assert(
-  easyHtml.includes('Tap any card to hear Rex. Tap the green Done check or Battle to finish!'),
-  'Easy Mode banner subtitle states tapping a card hears Rex and tapping Done or Battle finishes'
+  easyHtml.includes('id="dash-voice-welcome-btn"') && easyHtml.includes('Hear Rex!'),
+  'Easy Mode renders compact Hear Rex! voice guidance button in hero strip'
 );
 
 const habitCards = document.querySelectorAll('.habit-card-item');

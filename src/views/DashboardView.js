@@ -14,7 +14,7 @@ import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
-import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
+import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList, disclosureTriggerAttrs } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { reportError } from '../services/telemetryService.js';
@@ -111,9 +111,7 @@ function renderStarterDashboardView({ hero, starterQuests }) {
 
   return `
     <div class="max-w-5xl mx-auto px-3 sm:px-6 pt-3 sm:pt-6 pb-safe-24 flex flex-col gap-4 sm:gap-6 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
-      <!-- COMPACT HERO BANNER & PLAIN-LANGUAGE CURRENCY GUIDE -->
       <section data-purpose="compact-hero-greeting" class="w-full rounded-2xl sm:rounded-3xl bg-surface-container border-2 border-surface-container-highest px-4 py-3 sm:px-6 sm:py-4 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 sm:gap-4 card-shadow min-w-0">
-        <!-- Left: Hero Avatar & Level -->
         <div class="order-1 flex items-center gap-3 shrink-0 min-w-0">
           <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner shrink-0" data-purpose="static-hero-portrait">
             <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" width="48" height="48" decoding="async" fetchpriority="high" src="${escapeHtml(avatarUrl)}" alt="${escapeHtml(hero.name)}" />
@@ -124,18 +122,15 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           </div>
         </div>
 
-        <!-- Right: Docked Companion Cheer Button (zero floating overlap) -->
         <div class="order-2 lg:order-3 flex items-center gap-2 shrink-0">
           ${renderDockedCompanion('dashboard')}
         </div>
 
-        <!-- Center/Inline: Plain-Language Coins & Points Guide -->
         <p class="order-3 lg:order-2 w-full lg:w-auto lg:flex-1 text-xs sm:text-sm text-on-surface-variant text-left lg:text-center font-bold leading-snug">
           Complete a quest to earn <span class="text-secondary font-black">${COINS}</span> for fun gear and <span class="text-tertiary font-black">Points</span> for family rewards
         </p>
       </section>
 
-      <!-- TODAY'S STARTER QUESTS (ABOVE THE FOLD) -->
       <section data-purpose="starter-quests-section" class="flex flex-col gap-3 sm:gap-4 w-full min-w-0">
         <div class="flex items-center justify-between px-1">
           <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface tracking-tight">Today's Starter Quests</h2>
@@ -197,7 +192,6 @@ function renderStarterDashboardView({ hero, starterQuests }) {
         </div>
       </section>
 
-      <!-- UNLOCK FOOTER: EXPLORE ALL ACTIVITIES -->
       <div class="flex justify-center pt-1" data-purpose="explore-activities-footer">
         <button id="dash-explore-all-btn" type="button" class="px-6 py-2.5 min-w-[44px] min-h-[44px] rounded-full bg-surface-container border-2 border-surface-container-highest hover:border-primary/50 text-on-surface-variant hover:text-inverse-surface font-headline text-sm font-bold transition-all active:scale-95 cursor-pointer">
           Explore all activities
@@ -223,6 +217,22 @@ let proactiveCheckinScheduledHeroKey = null;
 let proactiveCheckinRequestSeq = 0;
 const DASHBOARD_QUEST_TABS = new Set(['habits', 'chores', 'spark']);
 let activeQuestTab = 'habits';
+const dismissedNoticesByHero = new Map();
+let alertRailExpanded = false;
+let lastAlertRailHeroId = null;
+
+const heroAlertKey = (id) => String(id || 'default');
+const isNoticeDismissed = (heroId, key) => Boolean(dismissedNoticesByHero.get(heroAlertKey(heroId))?.has(key));
+function dismissNoticeForHero(heroId, key) {
+  if (!key) return;
+  const k = heroAlertKey(heroId);
+  (dismissedNoticesByHero.get(k) || dismissedNoticesByHero.set(k, new Set()).get(k)).add(key);
+}
+store.onHeroSwitch?.(() => {
+  dismissedNoticesByHero.clear();
+  alertRailExpanded = false;
+  lastAlertRailHeroId = null;
+});
 
 function cancelPendingProactiveCheckin() {
   if (proactiveCheckinTimerId !== null) {
@@ -309,7 +319,10 @@ function isCompanionEnabledForDashboard(state = store.getState?.() || {}) {
   return true;
 }
 
-function isEligibleForProactiveCheckin(state = store.getState?.() || {}) {
+export function isEligibleForProactiveCheckin(state = store.getState?.() || {}) {
+  if (state?.selectedHero?.isScreenTimePaused) {
+    return false;
+  }
   if (!isCompanionEnabledForDashboard(state)) {
     return false;
   }
@@ -361,6 +374,9 @@ export function resetDashboardAsyncState() {
   proactiveCheckinRequestSeq += 1;
   aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 };
   proactiveCheckinCache.clear();
+  dismissedNoticesByHero.clear();
+  alertRailExpanded = false;
+  lastAlertRailHeroId = null;
   activeQuestTab = 'habits';
 }
 
@@ -373,35 +389,103 @@ function hasReadyProactiveCheckin(cached) {
   return Boolean(cached?.status === 'ready' && cached.result?.should_notify && cached.result?.rex_message?.reply);
 }
 
-function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.()) {
-  if (!hasReadyProactiveCheckin(cached)) {
-    return '';
+const ALERT_ACTION_BTN_CLASS = 'bg-primary text-on-primary font-headline text-xs font-black px-3 py-2 min-h-[44px] min-w-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer whitespace-nowrap';
+const ALERT_ICON_BOX = 'w-11 h-11 rounded-xl border flex items-center justify-center shrink-0';
+const ALERT_DISMISS_BTN_CLASS = 'w-11 h-11 min-w-[44px] min-h-[44px] rounded-full bg-surface-container-high text-on-surface-variant hover:text-inverse-surface flex items-center justify-center shrink-0 active:scale-95 cursor-pointer';
+const NEED_NUDGE_LABELS = { hunger: 'hungry', hygiene: 'a little grubby', joy: 'missing playtime', energy: 'low on energy' };
+
+function renderAlertCard(key, toneClass, iconHtml, headingHtml, bodyHtml, actionHtml = '', dismissTarget = '', id = '') {
+  const dismissHtml = dismissTarget
+    ? `<button type="button" aria-label="Dismiss ${escapeHtml(dismissTarget)}" data-dismiss-notice="${escapeHtml(key)}" class="${ALERT_DISMISS_BTN_CLASS}">${renderIcon('close', { className: 'text-lg' })}</button>`
+    : '';
+  const actions = actionHtml || dismissHtml ? `<div class="flex items-center gap-1.5 shrink-0">${actionHtml}${dismissHtml}</div>` : '';
+  return `<div${id ? ` id="${escapeHtml(id)}"` : ''} data-notice-key="${escapeHtml(key)}" class="${toneClass} border-2 rounded-2xl px-3.5 py-3 flex items-center justify-between gap-2.5 w-full min-w-0"><div class="flex items-center gap-3 min-w-0 flex-1">${iconHtml}<div class="flex flex-col min-w-0 flex-1">${headingHtml}${bodyHtml}</div></div>${actions}</div>`;
+}
+
+function buildDashboardNoticeQueue(state) {
+  const hero = state?.selectedHero || {};
+  const heroId = heroAlertKey(hero.id);
+  const activePet = store.getActivePet?.() || null;
+  const companion = getCompanionCopy(activePet);
+  const activeExpeditions = Array.isArray(hero.activeExpeditions) ? hero.activeExpeditions : (state?.activeExpeditions || []);
+  const petNeeds = activePet ? store.getPetNeedsWithDecay?.(activePet.id) : null;
+  const neediest = petNeeds ? Object.entries(petNeeds).sort((a, b) => a[1] - b[1])[0] : null;
+  const proactiveKey = isEligibleForProactiveCheckin(state) ? buildProactiveCacheKey(state) : null;
+  const cachedProactive = proactiveKey ? proactiveCheckinCache.get(proactiveKey) : null;
+  const proactiveNoticeKey = proactiveKey ? `proactive:${proactiveKey}` : 'proactive';
+  const queue = [];
+  const pushCard = (key, tone, icon, head, body, action = '', dismiss = '', id = '', extra = {}) =>
+    queue.push({ key, ...extra, html: renderAlertCard(key, tone, icon, head, body, action, dismiss, id) });
+  const petBadgeHtml = renderCompanionBadgeHtml(activePet, { imgClassName: 'w-full h-full object-cover select-none', emojiClassName: 'text-xl leading-none select-none' });
+
+  if (hero.isScreenTimePaused) {
+    pushCard(
+      'curfew',
+      'bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-amber-500/50',
+      `<div class="relative shrink-0"><div class="${ALERT_ICON_BOX} bg-amber-500/20 text-amber-300 border-amber-500/40 overflow-hidden">${petBadgeHtml}</div><span aria-hidden="true" class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-surface-container">${renderIcon('bedtime', { filled: true, className: 'text-xs' })}</span></div>`,
+      `<span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1"><span>Screen Time Curfew / Lock Active</span>${renderIcon('bedtime', { className: 'text-xs' })}</span>`,
+      `<p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">${escapeHtml(hero.screenTimeLockMessage || `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`)}</p>`
+    );
   }
 
-  const companion = getCompanionCopy(activePet);
-  const hasAction = Boolean(cached.result?.rex_message?.suggested_action);
-  const actionBtnHtml = hasAction
-    ? `
-      <button id="rex-proactive-action-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer transition-all whitespace-nowrap">
-        Let's Go! ✨
-      </button>`
-    : '';
-  return `
-    <div class="px-3.5 py-2.5 bg-linear-to-r from-emerald-500/20 via-surface-container-high to-emerald-500/10 border-2 border-emerald-400/50 rounded-2xl flex items-center justify-between gap-3 shadow-md card-shadow">
-      <div class="flex items-center gap-3 min-w-0">
-        <div class="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0 text-xl">
-          ${companion.emojiHtml}
-        </div>
-        <div class="min-w-0">
-          <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-            <span>${companion.shortNameHtml} Proactive Check-In</span>
-            ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
-          </span>
-          <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
-        </div>
-      </div>${actionBtnHtml}
-    </div>
-  `;
+  if (activeExpeditions.length > 0 && !isNoticeDismissed(heroId, 'expedition')) {
+    pushCard(
+      'expedition',
+      'bg-linear-to-r from-emerald-500/20 via-surface-container to-teal-500/15 border-emerald-500/50',
+      `<div class="${ALERT_ICON_BOX} bg-emerald-500/20 text-emerald-300 border-emerald-500/40 relative">${renderIcon('backpack', { className: 'text-xl' })}<span aria-hidden="true" class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-surface-container text-primary flex items-center justify-center border border-emerald-500/40">${renderIcon('explore', { filled: true, className: 'text-xs' })}</span></div>`,
+      `<div class="flex items-center gap-1.5 flex-wrap"><span class="font-headline text-xs font-black text-emerald-300 truncate">Companion Pet Exploring</span><span class="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap">${activeExpeditions.length} Out</span></div>`,
+      `<div class="text-[11px] text-on-surface-variant font-bold mt-0.5 truncate">${escapeHtml(activeExpeditions.map((e) => `${e.petName} (${e.biomeName})`).join(' • '))}</div>`,
+      `<button id="dash-open-expeditions-btn" type="button" class="${ALERT_ACTION_BTN_CLASS}">${renderIcon('explore', { className: 'text-sm' })} Camp</button>`,
+      'Companion Pet Exploring notice'
+    );
+  }
+
+  if (neediest && neediest[1] < 55 && !isNoticeDismissed(heroId, 'pet_needs')) {
+    pushCard(
+      'pet_needs',
+      'bg-linear-to-r from-primary/15 via-emerald-500/10 to-transparent border-primary/40',
+      `<div class="${ALERT_ICON_BOX} bg-primary/15 text-primary border-primary/40 overflow-hidden">${petBadgeHtml}</div>`,
+      `<span class="font-headline text-[11px] font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>`,
+      `<p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">${companion.fullNameHtml} is feeling ${NEED_NUDGE_LABELS[neediest[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. ${companion.emojiHtml}</p>`,
+      `<button id="dash-pet-needs-nudge-btn" type="button" class="${ALERT_ACTION_BTN_CLASS}">${renderIcon('pets', { className: 'text-base' })} Visit Sanctuary</button>`,
+      'Sanctuary Check-In notice'
+    );
+  }
+
+  if (hasReadyProactiveCheckin(cachedProactive) && !isNoticeDismissed(heroId, proactiveNoticeKey)) {
+    pushCard(
+      proactiveNoticeKey,
+      'bg-linear-to-r from-emerald-500/20 via-surface-container-high to-emerald-500/10 border-emerald-400/50 shadow-md',
+      `<div class="w-10 h-10 rounded-full bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center shrink-0 text-xl">${companion.emojiHtml}</div>`,
+      `<span class="text-[10px] font-black uppercase tracking-wide text-emerald-400 flex items-center gap-1"><span>Message from ${companion.shortNameHtml}</span>${renderIcon('auto_awesome', { className: 'text-xs' })}</span>`,
+      `<p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cachedProactive.result.rex_message.reply)}</p>`,
+      cachedProactive.result?.rex_message?.suggested_action ? `<button id="rex-proactive-action-btn" type="button" class="${ALERT_ACTION_BTN_CLASS}">Let's Go! ✨</button>` : '',
+      `message from ${companion.shortName}`,
+      'rex-proactive-container',
+      { isProactive: true, proactiveResult: cachedProactive.result }
+    );
+  }
+
+  return queue;
+}
+
+const getAlertsSlotClassName = (notices, expanded) =>
+  `relative ${(expanded && notices.length > 1) || (notices.length === 1 && notices[0].key === 'curfew') ? 'pb-0' : 'pb-6'} flex flex-col gap-2.5 w-full min-w-0`;
+
+function renderDashboardAlertsSlotInner(notices, expanded) {
+  if (!notices.length) return '';
+  const [primary, ...queued] = notices;
+  if (!queued.length) return primary.html;
+  const isExpanded = Boolean(expanded);
+  const label = isExpanded ? 'Show less' : `+${queued.length} more`;
+  const ariaLabel = escapeHtml(buildLabelInName(label, `${isExpanded ? 'Hide' : 'Show'} ${queued.length} more notices`));
+  const toggleBtn = `<button id="dashboard-alerts-more-btn" ${disclosureTriggerAttrs({ expanded: isExpanded, controls: 'dashboard-alerts-queue', alwaysMounted: true })} aria-label="${ariaLabel}" class="${isExpanded ? 'ml-auto' : 'absolute right-3 bottom-0 z-10'} min-h-[44px] min-w-[44px] px-1 py-1.5 inline-flex items-center justify-center cursor-pointer"><span class="bg-surface-container-highest border border-surface-bright hover:border-primary/50 text-on-surface-variant hover:text-inverse-surface font-headline text-[11px] font-black px-3 py-1 rounded-full inline-flex items-center gap-1 shadow-md"><span>${label}</span>${isExpanded ? renderIcon('keyboard_arrow_up', { className: 'text-base' }) : renderIcon('keyboard_arrow_down', { className: 'text-base' })}</span></button>`;
+  return `${primary.html}<div id="dashboard-alerts-queue" class="${isExpanded ? 'flex flex-col gap-2.5 w-full min-w-0' : 'hidden'}">${queued.map((n) => n.html).join('')}</div>${toggleBtn}`;
+}
+
+function renderDashboardAlertsSection(notices, expanded) {
+  if (!notices.length) return '';
+  return `<section id="dashboard-alerts-slot" class="${getAlertsSlotClassName(notices, expanded)}" aria-label="Active Notices">${renderDashboardAlertsSlotInner(notices, expanded)}</section>`;
 }
 
 export function renderDashboardView() {
@@ -430,15 +514,12 @@ export function renderDashboardView() {
   const pendingCount = state.pendingApprovals.filter(r => r.kidId === hero.id).length;
   const isEasyMode = store.isEasyMode();
 
-  // Gentle Pet Needs Nudge: surfaces only when a need has quietly decayed
-  // below a friendly threshold since the pet was last tended -- never
-  // blocks anything, just a nudge to go say hello in the Sanctuary.
-  const petNeeds = activePet ? store.getPetNeedsWithDecay(activePet.id) : null;
-  const NEED_NUDGE_LABELS = { hunger: 'hungry', hygiene: 'a little grubby', joy: 'missing playtime', energy: 'low on energy' };
-  const neediestStat = petNeeds
-    ? Object.entries(petNeeds).sort((a, b) => a[1] - b[1])[0]
-    : null;
-  const showPetNeedsNudge = Boolean(neediestStat && neediestStat[1] < 55);
+  const currentHeroAlertKey = heroAlertKey(hero?.id);
+  if (lastAlertRailHeroId && lastAlertRailHeroId !== currentHeroAlertKey) {
+    alertRailExpanded = false;
+  }
+  lastAlertRailHeroId = currentHeroAlertKey;
+
   const dailyBrushStreakCount = hero?.brushStreakData?.count ?? hero?.brushStreak ?? state.brushStreak ?? 0;
   const brushStreakMultiplier = typeof store.getBrushStreakMultiplier === 'function'
     ? store.getBrushStreakMultiplier(hero)
@@ -452,145 +533,47 @@ export function renderDashboardView() {
   const xpCurrent = Number(hero?.xp) || 0;
   const xpNext = Number(hero?.xpNext) || 100;
   const xpPercent = Math.min(100, Math.max(0, (xpCurrent / xpNext) * 100));
-  const activeExpeditions = Array.isArray(hero?.activeExpeditions) ? hero.activeExpeditions : (state.activeExpeditions || []);
 
-  // Consolidated contextual alerts (rendered only when at least one alert is active)
-  const activeAlerts = [];
-  if (hero.isScreenTimePaused) {
-    activeAlerts.push(`
-      <div class="bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-2 border-amber-500/50 rounded-2xl px-3.5 py-2.5 flex items-center gap-3 animate-fade-in">
-        <div class="relative shrink-0">
-          <div class="w-11 h-11 rounded-xl bg-amber-500/20 text-amber-300 border border-amber-500/40 flex items-center justify-center overflow-hidden">
-            ${renderCompanionBadgeHtml(activePet, {
-              imgClassName: 'w-full h-full object-cover select-none',
-              emojiClassName: 'text-xl leading-none select-none'
-            })}
-          </div>
-          <span aria-hidden="true" class="absolute -bottom-1.5 -right-1.5 w-6 h-6 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center ring-2 ring-surface-container shadow-xs">
-            ${renderIcon('bedtime', { filled: true, className: 'text-[13px] leading-none' })}
-          </span>
-        </div>
-        <div class="flex flex-col min-w-0 flex-1">
-          <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
-            <span>Screen Time Curfew / Lock Active</span>
-            ${renderIcon('bedtime', { className: 'text-xs' })}
-          </span>
-          <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
-            ${escapeHtml(hero.screenTimeLockMessage || `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`)}
-          </p>
-        </div>
-      </div>
-    `);
+  const visibleNotices = buildDashboardNoticeQueue(state);
+  if (visibleNotices.length <= 1) {
+    alertRailExpanded = false;
   }
-  if (activeExpeditions.length > 0) {
-    activeAlerts.push(`
-      <div class="bg-linear-to-r from-emerald-950/70 via-surface-container to-teal-950/70 border-2 border-emerald-500/50 rounded-2xl px-3.5 py-2.5 flex items-center justify-between gap-3 shadow-sm w-full max-w-full min-w-0">
-        <div class="flex items-center gap-2.5 min-w-0 flex-1">
-          <span class="text-xl animate-bounce shrink-0">🎒🧭</span>
-          <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-1.5 flex-wrap">
-              <span class="font-headline text-xs font-black text-emerald-300 truncate">Companion Pet Exploring</span>
-              <span class="bg-emerald-500/20 text-emerald-300 text-[9px] font-black px-2 py-0.5 rounded-full border border-emerald-500/40 whitespace-nowrap">
-                ${activeExpeditions.length} Out
-              </span>
-            </div>
-            <div class="text-[11px] text-on-surface-variant font-bold mt-0.5 truncate">
-              ${escapeHtml(activeExpeditions.map(e => `${e.petName} (${e.biomeName})`).join(' • '))}
-            </div>
-          </div>
-        </div>
-        <button id="dash-open-expeditions-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn-sm border-primary-container hover:brightness-110 active:scale-95 flex items-center gap-1 shrink-0">
-          ${renderIcon('explore', { className: 'text-sm' })} Camp
-        </button>
-      </div>
-    `);
-  }
-  if (showPetNeedsNudge) {
-    activeAlerts.push(`
-      <div class="bg-gradient-to-r from-primary/15 via-emerald-500/10 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 animate-fade-in">
-        <div class="flex items-center gap-3 min-w-0 flex-1">
-          <div class="w-11 h-11 rounded-xl bg-primary/15 text-primary border border-primary/40 flex items-center justify-center shrink-0 overflow-hidden shadow-inner">
-            ${renderCompanionBadgeHtml(activePet, {
-              imgClassName: 'w-full h-full object-cover select-none',
-              emojiClassName: 'text-xl leading-none select-none'
-            })}
-          </div>
-          <div class="flex flex-col min-w-0">
-            <span class="font-headline text-[11px] font-black text-primary uppercase tracking-wide">Sanctuary Check-In</span>
-            <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
-              ${companion.fullNameHtml} is feeling ${NEED_NUDGE_LABELS[neediestStat[0]] || 'a bit low'}! Swing by the Pet Sanctuary to say hello. ${companion.emojiHtml}
-            </p>
-          </div>
-        </div>
-        <button id="dash-pet-needs-nudge-btn" class="w-full sm:w-auto bg-primary text-on-primary font-headline text-xs font-black px-3.5 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0">
-          ${renderIcon('pets', { className: 'text-base' })} Visit Sanctuary
-        </button>
-      </div>
-    `);
-  }
-  if (isEasyMode) {
-    activeAlerts.push(`
-      <div class="bg-linear-to-r from-primary/15 via-secondary/15 to-transparent border-2 border-primary/40 rounded-2xl px-3.5 py-2.5 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2.5 text-xs animate-fade-in w-full max-w-full min-w-0">
-        <div class="flex items-center gap-2.5 min-w-0 flex-1">
-          <div class="w-9 h-9 rounded-xl bg-primary text-on-primary flex items-center justify-center text-lg shrink-0 shadow-xs">
-            ${renderIcon('volume_up', { filled: true })}
-          </div>
-          <div class="min-w-0 flex-1">
-            <span class="font-headline font-black text-primary flex items-center gap-1 flex-wrap">
-              ${companion.shortNameHtml} Spoken Voice Guide Active (Age 3-4)
-              <span class="bg-primary/20 text-primary text-[8px] font-black uppercase px-2 py-0.5 rounded-full">Easy Mode</span>
-            </span>
-            <span class="text-[11px] text-on-surface-variant font-bold block leading-snug">Tap any card to hear ${companion.shortNameHtml}. Tap the green Done check or Battle to finish!</span>
-          </div>
-        </div>
-        <button id="dash-voice-welcome-btn" class="w-full sm:w-auto bg-linear-to-r from-primary to-emerald-500 text-on-primary font-headline text-xs font-black px-4 py-2 min-h-[44px] rounded-xl chunky-btn flex items-center justify-center gap-1.5 hover:brightness-110 active:scale-95 shadow-sm shrink-0 animate-pulse border-2 border-primary-container" title="Listen to ${companion.possessiveHtml} daily guidance">
-          ${renderIcon('record_voice_over', { className: 'text-base animate-bounce' })} Hear ${companion.shortNameHtml}!
-        </button>
-      </div>
-    `);
-  }
+  const hasProactiveNotice = visibleNotices.some((n) => n.isProactive);
 
   const currentTab = DASHBOARD_QUEST_TABS.has(activeQuestTab) ? activeQuestTab : 'habits';
-  const proactiveCacheKey = isEligibleForProactiveCheckin(state) ? buildProactiveCacheKey(state) : null;
-  const cachedProactive = proactiveCacheKey ? proactiveCheckinCache.get(proactiveCacheKey) : null;
-  const proactiveBannerHtml = renderProactiveCheckinContent(cachedProactive, activePet);
-  const showProactiveBanner = Boolean(proactiveBannerHtml);
+
+  const getDayStatus = (id) => {
+    const pendingApproval = todayStatus?.getPendingApproval?.(id) ?? store.getPendingTaskApproval?.(id, hero.id) ?? null;
+    const isPending = Boolean(pendingApproval) || (todayStatus ? todayStatus.isPending(id) : store.isTaskPendingApproval(id, hero.id));
+    const hasPendingPhoto = Boolean(pendingApproval && (pendingApproval.hasPhotoProof || pendingApproval.photoUrl));
+    const completedTodayCount = (todayStatus ? todayStatus.getCompletionsToday(id) : store.getTaskCompletionsToday(id, hero.id)).length;
+    const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(id, hero.id) : false);
+    return { isPending, hasPendingPhoto, completedTodayCount, isNeedsRedo };
+  };
+
+  const cardBase = (p, extra) => ({
+    cardClass: `${p}-card-item`,
+    cardIdAttr: `data-${p}-card-id`,
+    primaryBtnClass: `${p}-card-primary-btn`,
+    checkBtnClass: `${p}-check-btn`,
+    checkAttrName: `data-${p}-id`,
+    companionNameHtml: companion.shortNameHtml,
+    ...extra
+  });
 
   const habitCardsHtml = orderedHabitIslands
     .map((h) => {
       const matchedFocus = matchFocusHabit(h, effectiveFocusHabits, { getTaskAliasGroup });
-      const pendingApproval = todayStatus && typeof todayStatus.getPendingApproval === 'function'
-        ? todayStatus.getPendingApproval(h.id)
-        : (typeof store.getPendingTaskApproval === 'function' ? store.getPendingTaskApproval(h.id, hero.id) : null);
-      const isPending = Boolean(pendingApproval) || (todayStatus ? todayStatus.isPending(h.id) : store.isTaskPendingApproval(h.id, hero.id));
-      const hasPendingPhoto = Boolean(pendingApproval && (pendingApproval.hasPhotoProof || pendingApproval.photoUrl));
-      const completionsToday = todayStatus ? todayStatus.getCompletionsToday(h.id) : store.getTaskCompletionsToday(h.id, hero.id);
-      const completedTodayCount = completionsToday.length;
-      const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(h.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(h.id, hero.id) : false);
-
-      const status = resolveQuestCardStatus({
-        isPending,
-        isNeedsRedo,
-        isCompleted: completedTodayCount > 0,
-        completedTodayCount,
-        defaultBtnTitle: 'Complete Habit'
-      });
-      const isToothbrushHabit = isToothbrushQuestItem(h);
-
-      return renderDashboardQuestCard({
+      const { isPending, hasPendingPhoto, completedTodayCount, isNeedsRedo } = getDayStatus(h.id);
+      return renderDashboardQuestCard(cardBase('habit', {
         id: h.id,
         title: h.title,
         icon: h.icon || 'star',
         iconColorClass: 'text-amber-400',
-        cardClass: 'habit-card-item',
-        cardIdAttr: 'data-habit-card-id',
-        primaryBtnClass: 'habit-card-primary-btn',
         includeIsArAttr: true,
-        isAR: isToothbrushHabit,
+        isAR: isToothbrushQuestItem(h),
         arBtnClass: 'habit-ar-launch-btn',
         arAttrName: 'data-habit-ar-id',
-        checkBtnClass: 'habit-check-btn',
-        checkAttrName: 'data-habit-id',
         titleInlineBadgeHtml: renderFocusBadge(matchedFocus),
         description: h.desc,
         coins: safeNumber(h.coins ?? h.tokens ?? 10, 10),
@@ -601,55 +584,26 @@ export function renderDashboardView() {
         isPending,
         hasPendingPhoto,
         isNeedsRedo,
-        companionNameHtml: companion.shortNameHtml,
-        status
-      });
+        status: resolveQuestCardStatus({ isPending, isNeedsRedo, isCompleted: completedTodayCount > 0, completedTodayCount, defaultBtnTitle: 'Complete Habit' })
+      }));
     })
     .join('');
 
   const choreCardsHtml = orderedTaskForest
     .map((t) => {
       const matchedFocus = matchFocusHabit(t, effectiveFocusHabits, { getTaskAliasGroup });
-      const pendingApproval = todayStatus && typeof todayStatus.getPendingApproval === 'function'
-        ? todayStatus.getPendingApproval(t.id)
-        : (typeof store.getPendingTaskApproval === 'function' ? store.getPendingTaskApproval(t.id, hero.id) : null);
-      const isPending = Boolean(pendingApproval) || (todayStatus ? todayStatus.isPending(t.id) : store.isTaskPendingApproval(t.id, hero.id));
-      const hasPendingPhoto = Boolean(pendingApproval && (pendingApproval.hasPhotoProof || pendingApproval.photoUrl));
-      const completionsToday = todayStatus ? todayStatus.getCompletionsToday(t.id) : store.getTaskCompletionsToday(t.id, hero.id);
-      const completedTodayCount = completionsToday.length;
-      const isNeedsRedo = todayStatus ? todayStatus.isNeedsRedo(t.id) : (store.isTaskNeedsRedo ? store.isTaskNeedsRedo(t.id, hero.id) : false);
+      const { isPending, hasPendingPhoto, completedTodayCount, isNeedsRedo } = getDayStatus(t.id);
+      const headerPillsHtml = `<div class="flex items-center gap-1.5 flex-wrap"><span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}${renderFocusBadge(matchedFocus, 'xs')}</div>`;
 
-      const status = resolveQuestCardStatus({
-        isPending,
-        isNeedsRedo,
-        isCompleted: completedTodayCount > 0,
-        completedTodayCount,
-        defaultBtnTitle: 'Complete Chore',
-        useCompletedBorder: !t.isAR
-      });
-
-      const headerPillsHtml = `
-        <div class="flex items-center gap-1.5 flex-wrap">
-          <span class="text-[9px] font-black uppercase text-secondary bg-surface-container-high px-2 py-0.5 rounded-md">${escapeHtml(t.timeWindow)}</span>
-          ${t.isAR ? `<span class="text-[9px] font-black uppercase text-error bg-error/15 px-2 py-0.5 rounded-md">AR Mode</span>` : ''}
-          ${renderFocusBadge(matchedFocus, 'xs')}
-        </div>
-      `;
-
-      return renderDashboardQuestCard({
+      return renderDashboardQuestCard(cardBase('task', {
         id: t.id,
         title: t.title,
         icon: t.icon || 'star',
         iconColorClass: 'text-emerald-400',
-        cardClass: 'task-card-item',
-        cardIdAttr: 'data-task-card-id',
-        primaryBtnClass: 'task-card-primary-btn',
         includeIsArAttr: true,
         isAR: Boolean(t.isAR),
         arBtnClass: 'task-ar-launch-btn',
         arAttrName: 'data-task-ar-id',
-        checkBtnClass: 'task-check-btn',
-        checkAttrName: 'data-task-id',
         headerPillsHtml,
         coins: safeNumber(t.coins),
         points: safeNumber(t.points),
@@ -659,9 +613,8 @@ export function renderDashboardView() {
         isPending,
         hasPendingPhoto,
         isNeedsRedo,
-        companionNameHtml: companion.shortNameHtml,
-        status
-      });
+        status: resolveQuestCardStatus({ isPending, isNeedsRedo, isCompleted: completedTodayCount > 0, completedTodayCount, defaultBtnTitle: 'Complete Chore', useCompletedBorder: !t.isAR })
+      }));
     })
     .join('');
 
@@ -733,27 +686,23 @@ export function renderDashboardView() {
               </div>
             `;
 
-            return renderDashboardQuestCard({
+            return renderDashboardQuestCard(cardBase('ai-quest', {
               id: q.id,
               title: q.title,
               icon: q.icon || 'auto_awesome',
               iconColorClass: 'text-tertiary',
               cardClass: 'ai-quest-card-item',
-              cardIdAttr: 'data-ai-quest-card-id',
               primaryBtnClass: 'ai-quest-card-primary-btn',
               includeIsArAttr: false,
               isAR: false,
-              checkBtnClass: 'ai-quest-check-btn',
-              checkAttrName: 'data-ai-quest-id',
               headerPillsHtml,
               description: q.description,
               coins: safeNumber(q.coinReward) || 25,
               points: safeNumber(q.pointReward) || 10,
               showPhotoProof: false,
               isPending,
-              companionNameHtml: companion.shortNameHtml,
               status
-            });
+            }));
           }).join('')}
         </div>
       `}
@@ -771,44 +720,54 @@ export function renderDashboardView() {
   const brushBonusTitle = `${brushStreakMultiplier.toFixed(2).replace(/0$/, '')}x Bonus Multiplier Active (+${Math.round((brushStreakMultiplier - 1) * 100)}%)`;
   const weeklyChallengeTitle = `${activeWeeklyChallenge?.title || 'Weekly Challenge'}: ${activeWeeklyChallenge?.description || 'Complete toothbrush boss battles this week!'}`;
 
+  const streakPillHtml = `<span class="text-[11px] bg-secondary-container/40 text-secondary font-black px-2 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap"><span>🔥 ${safeNumber(hero.streak)} Day Streak</span>${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}</span>`;
+
+  const renderQuestPanel = (key, html, emptyMsg) => renderTabPanel({
+    id: `dash-quest-panel-${key}`,
+    labelledBy: `dash-quest-tab-${key}`,
+    dataAttrs: { 'data-quest-panel': key },
+    className: currentTab === key ? 'flex flex-col gap-3 w-full min-w-0' : 'hidden',
+    content: emptyMsg
+      ? (html ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3 w-full min-w-0">${html}</div>` : `<div class="bg-surface-container/60 border-2 border-dashed border-surface-container-highest rounded-2xl p-5 text-center text-xs font-bold text-on-surface-variant">${emptyMsg}</div>`)
+      : html
+  });
+
   return `
     <div class="max-w-5xl mx-auto px-3 sm:px-4 pt-3 sm:pt-4 pb-safe-28 flex flex-col gap-3 sm:gap-4 animate-fade-in w-full max-w-full min-w-0 overflow-x-hidden">
-
-      <!-- SLIM HERO SUMMARY STRIP -->
       <section data-purpose="hero-profile-card" class="bg-surface-container rounded-2xl px-3.5 py-2.5 sm:px-4 sm:py-3 border-2 border-surface-bright card-shadow flex flex-col gap-2.5 relative overflow-hidden w-full max-w-full min-w-0">
         <div class="absolute -right-8 -bottom-8 w-36 h-36 rounded-full bg-primary/10 blur-2xl pointer-events-none"></div>
 
-        <div class="flex items-start gap-3 w-full relative min-w-0">
-          <button type="button" id="dash-hero-avatar-trigger" class="btn-reset relative shrink-0 w-12 h-12 sm:w-14 sm:h-14 min-w-[48px] min-h-[48px] cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(`LV ${safeNumber(hero.level, 1)}`, `Tap ${hero.name} to giggle or do a backflip`))}">
-            <div class="w-full h-full rounded-full bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner">
-              <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" width="48" height="48" decoding="async" fetchpriority="high" src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(hero.name)}" />
-            </div>
-            <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 bg-secondary text-on-secondary font-headline text-[9px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none whitespace-nowrap">
-              LV ${safeNumber(hero.level, 1)}
-            </div>
-          </button>
+        <div class="flex items-center justify-between gap-2.5 sm:gap-3 w-full relative min-w-0">
+          <div class="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+            <button type="button" id="dash-hero-avatar-trigger" class="btn-reset relative shrink-0 w-12 h-12 sm:w-14 sm:h-14 min-w-[48px] min-h-[48px] cursor-pointer hover:scale-105 active:scale-95 transition-transform animate-idle-bob" title="Tap your hero to giggle or do a backflip!" aria-label="${escapeHtml(buildLabelInName(`LV ${safeNumber(hero.level, 1)}`, `Tap ${hero.name} to giggle or do a backflip`))}">
+              <div class="w-full h-full rounded-full bg-surface-container-high border-2 border-primary overflow-hidden flex items-center justify-center shadow-inner">
+                <img id="dash-hero-avatar-img" class="w-full h-full object-cover select-none" width="48" height="48" decoding="async" fetchpriority="high" src="${escapeHtml(safeImageUrl(hero.avatar, KID_AVATARS[0].url))}" alt="${escapeHtml(hero.name)}" />
+              </div>
+              <div class="absolute -bottom-1 left-1/2 -translate-x-1/2 bg-secondary text-on-secondary font-headline text-[9px] font-black px-1.5 py-0.5 rounded-full shadow-sm leading-none whitespace-nowrap">
+                LV ${safeNumber(hero.level, 1)}
+              </div>
+            </button>
 
-          <div class="flex flex-col min-w-0 flex-1 gap-1.5">
-            <div class="flex items-center justify-between flex-wrap gap-1.5 sm:gap-2">
-              <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate" title="${escapeHtml(hero.title || '')}">${escapeHtml(hero.name)}</h1>
-              <span class="text-[11px] bg-secondary-container/40 text-secondary font-black px-2 py-0.5 rounded-full border border-secondary-container flex items-center gap-1 whitespace-nowrap">
-                <span>🔥 ${safeNumber(hero.streak)} Day Streak</span>
-                ${store.getPetStreakShield().isActive ? '<span class="text-[9px] badge-opaque-primary px-1.5 py-0.5 rounded-full font-black" title="Pet Streak Shield Active! Joyful companions protect your streak">🛡️ Shield</span>' : ''}
-              </span>
-            </div>
+            <div class="flex flex-col min-w-0 flex-1 gap-1.5">
+              <div class="flex items-center justify-between flex-wrap gap-1.5 sm:gap-2">
+                <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface truncate" title="${escapeHtml(hero.title || '')}">${escapeHtml(hero.name)}</h1>
+                ${isEasyMode ? '' : streakPillHtml}
+              </div>
 
-            <div class="flex items-center flex-wrap gap-1.5 sm:gap-2">
-              <span class="flex items-center gap-1 text-[11px] font-bold ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-2.5 py-0.5 rounded-full border whitespace-nowrap">
-                ${renderIcon(hero.isScreenTimePaused ? 'pause_circle' : 'schedule', { className: 'text-xs' })}
-                <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
-                ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
-              </span>
-              ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
+              <div class="flex items-center flex-wrap gap-1.5 sm:gap-2">
+                ${isEasyMode ? streakPillHtml : ''}
+                <span class="flex items-center gap-1 text-[11px] font-bold ${hero.isScreenTimePaused ? 'text-amber-300 bg-amber-500/20 border-amber-500/40' : 'text-sky-300 bg-sky-500/15 border-sky-500/30'} px-2.5 py-0.5 rounded-full border whitespace-nowrap">
+                  ${renderIcon(hero.isScreenTimePaused ? 'pause_circle' : 'schedule', { className: 'text-xs' })}
+                  <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
+                  ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
+                </span>
+                ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
+              </div>
             </div>
           </div>
+          ${isEasyMode ? `<button id="dash-voice-welcome-btn" type="button" class="${ALERT_ACTION_BTN_CLASS} shadow-sm" title="Listen to ${companion.possessiveHtml} daily guidance">${renderIcon('volume_up', { className: 'text-base', filled: true })}<span>Hear ${companion.shortNameHtml}!</span></button>` : ''}
         </div>
 
-        <!-- Slim Hero XP Progress Bar -->
         <div class="flex flex-col gap-1 w-full">
           <div class="flex items-center justify-end">
             <span class="text-[10px] text-on-surface-variant font-bold whitespace-nowrap">${xpCurrent} / ${xpNext} XP to Level ${(safeNumber(hero.level, 1) || 1) + 1}</span>
@@ -819,17 +778,9 @@ export function renderDashboardView() {
         </div>
       </section>
 
-      <!-- CONSOLIDATED CONTEXTUAL ALERT SLOT (only renders when an alert is active) -->
-      ${activeAlerts.length > 0 ? `
-      <section id="dashboard-alerts-slot" class="flex flex-col gap-2.5 w-full max-w-full min-w-0" aria-label="Active Notices">
-        ${activeAlerts.join('')}
-      </section>
-      ` : ''}
+      ${renderDashboardAlertsSection(visibleNotices, alertRailExpanded)}
+      ${hasProactiveNotice ? '' : '<div id="rex-proactive-container" class="hidden"></div>'}
 
-      <!-- Rex AGY Proactive Check-In Nudge Container (hidden unless an active notification is ready) -->
-      <div id="rex-proactive-container" class="${showProactiveBanner ? 'w-full' : 'hidden'}">${proactiveBannerHtml}</div>
-
-      <!-- SEGMENTED QUEST CATEGORY SWITCHER -->
       <section data-purpose="quest-category-section" class="flex flex-col gap-3 w-full max-w-full min-w-0">
         ${renderTabList({
           id: 'dashboard-quest-tabs',
@@ -865,36 +816,11 @@ export function renderDashboardView() {
           ]
         })}
 
-        ${renderTabPanel({
-          id: 'dash-quest-panel-habits',
-          labelledBy: 'dash-quest-tab-habits',
-          dataAttrs: { 'data-quest-panel': 'habits' },
-          className: currentTab === 'habits' ? 'flex flex-col gap-3 w-full min-w-0' : 'hidden',
-          content: orderedHabitIslands.length > 0
-            ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3 w-full min-w-0">${habitCardsHtml}</div>`
-            : `<div class="bg-surface-container/60 border-2 border-dashed border-surface-container-highest rounded-2xl p-5 text-center text-xs font-bold text-on-surface-variant">No daily habits scheduled for today.</div>`
-        })}
-
-        ${renderTabPanel({
-          id: 'dash-quest-panel-chores',
-          labelledBy: 'dash-quest-tab-chores',
-          dataAttrs: { 'data-quest-panel': 'chores' },
-          className: currentTab === 'chores' ? 'flex flex-col gap-3 w-full min-w-0' : 'hidden',
-          content: orderedTaskForest.length > 0
-            ? `<div class="grid grid-cols-1 md:grid-cols-2 gap-3 w-full min-w-0">${choreCardsHtml}</div>`
-            : `<div class="bg-surface-container/60 border-2 border-dashed border-surface-container-highest rounded-2xl p-5 text-center text-xs font-bold text-on-surface-variant">No chores scheduled for today.</div>`
-        })}
-
-        ${renderTabPanel({
-          id: 'dash-quest-panel-spark',
-          labelledBy: 'dash-quest-tab-spark',
-          dataAttrs: { 'data-quest-panel': 'spark' },
-          className: currentTab === 'spark' ? 'flex flex-col gap-3 w-full min-w-0' : 'hidden',
-          content: sparkPanelContentHtml
-        })}
+        ${renderQuestPanel('habits', orderedHabitIslands.length > 0 ? habitCardsHtml : '', 'No daily habits scheduled for today.')}
+        ${renderQuestPanel('chores', orderedTaskForest.length > 0 ? choreCardsHtml : '', 'No chores scheduled for today.')}
+        ${renderQuestPanel('spark', sparkPanelContentHtml)}
       </section>
 
-      <!-- COMPACT SECONDARY STRIP: Daily Brush Streak & Weekly Challenge -->
       <section data-purpose="streak-summary-bar" aria-label="Streaks and Weekly Challenge" class="bg-surface-container border border-surface-container-highest rounded-2xl px-3.5 py-2.5 flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 text-[11px] sm:text-xs font-bold text-on-surface-variant w-full max-w-full min-w-0">
         <div class="flex items-center gap-1.5 min-w-0" title="${escapeHtml(brushBonusTitle)}">
           <span aria-hidden="true">🔥</span>
@@ -1208,46 +1134,104 @@ export function attachDashboardListeners() {
       activeQuestTab = nextTab;
 
       // Update tabs & panels immediately so both live DOM and unit tests reflect the switch synchronously
+      const onCls = ['bg-primary', 'text-on-primary', 'font-black', 'shadow-md'];
+      const offCls = ['text-on-surface-variant', 'hover:text-inverse-surface', 'hover:bg-surface-container-high/70', 'font-bold'];
       document.querySelectorAll('.dashboard-quest-tab').forEach((btn) => {
-        const key = btn.getAttribute('data-quest-tab');
-        const isSelected = key === nextTab;
+        const isSelected = btn.getAttribute('data-quest-tab') === nextTab;
         btn.setAttribute('aria-selected', isSelected ? 'true' : 'false');
         btn.setAttribute('tabindex', isSelected ? '0' : '-1');
-        if (isSelected) {
-          btn.classList.add('bg-primary', 'text-on-primary', 'font-black', 'shadow-md');
-          btn.classList.remove('text-on-surface-variant', 'hover:text-inverse-surface', 'hover:bg-surface-container-high/70', 'font-bold');
-        } else {
-          btn.classList.remove('bg-primary', 'text-on-primary', 'font-black', 'shadow-md');
-          btn.classList.add('text-on-surface-variant', 'hover:text-inverse-surface', 'hover:bg-surface-container-high/70', 'font-bold');
-        }
+        btn.classList.add(...(isSelected ? onCls : offCls));
+        btn.classList.remove(...(isSelected ? offCls : onCls));
       });
 
+      const panelVis = ['flex', 'flex-col', 'gap-3', 'w-full', 'min-w-0'];
       document.querySelectorAll('[data-quest-panel]').forEach((panel) => {
-        const key = panel.getAttribute('data-quest-panel');
-        const isSelected = key === nextTab;
-        if (isSelected) {
-          panel.classList.remove('hidden');
-          panel.classList.add('flex', 'flex-col', 'gap-3', 'w-full', 'min-w-0');
-        } else {
-          panel.classList.add('hidden');
-          panel.classList.remove('flex', 'flex-col', 'gap-3', 'w-full', 'min-w-0');
-        }
+        const isSelected = panel.getAttribute('data-quest-panel') === nextTab;
+        if (isSelected) { panel.classList.remove('hidden'); panel.classList.add(...panelVis); }
+        else { panel.classList.add('hidden'); panel.classList.remove(...panelVis); }
       });
     }
   });
 
+  const bindAlertSlotListeners = (stateSnapshot = store.getState()) => {
+    const proactiveAction = buildDashboardNoticeQueue(stateSnapshot).find((n) => n.isProactive)?.proactiveResult?.rex_message?.suggested_action;
+    const openSanctuary = () => { Sound.tap(); store.navigate('pet_sanctuary'); };
+    document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', openSanctuary);
+    document.getElementById('dash-pet-needs-nudge-btn')?.addEventListener('click', openSanctuary);
+    if (proactiveAction) {
+      document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
+        Sound.click();
+        if (proactiveAction === 'launch:battle') launchToothbrushBattle();
+        else store.navigate(proactiveAction === 'navigate:quest_map' ? 'quest_map' : proactiveAction === 'navigate:hero_hq' ? 'hero_hq' : 'bedtime_sanctuary');
+      });
+    }
+    document.getElementById('dashboard-alerts-more-btn')?.addEventListener('click', () => {
+      Sound.click();
+      alertRailExpanded = !alertRailExpanded;
+      refreshDashboardAlertsSlot();
+    });
+    document.querySelectorAll('[data-dismiss-notice]').forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const key = btn.getAttribute('data-dismiss-notice');
+        if (!key || key === 'curfew') return;
+        Sound.click();
+        dismissNoticeForHero(store.getState()?.selectedHero?.id, key);
+        refreshDashboardAlertsSlot();
+        announceStatus('Notice dismissed.', { politeness: 'polite' });
+      });
+    });
+  };
+
+  const refreshDashboardAlertsSlot = () => {
+    const latestState = store.getState();
+    const notices = buildDashboardNoticeQueue(latestState);
+    if (notices.length <= 1) alertRailExpanded = false;
+    const slotEl = document.getElementById('dashboard-alerts-slot');
+    const proEl = document.getElementById('rex-proactive-container');
+
+    if (!notices.length) {
+      if (slotEl) {
+        if (!proEl) slotEl.insertAdjacentHTML?.('afterend', '<div id="rex-proactive-container" class="hidden"></div>');
+        slotEl.remove();
+      }
+      const rem = document.getElementById('rex-proactive-container');
+      if (rem) { rem.innerHTML = ''; rem.classList?.add('hidden'); rem.classList?.remove('w-full'); }
+      return;
+    }
+
+    const cls = getAlertsSlotClassName(notices, alertRailExpanded);
+    const inner = renderDashboardAlertsSlotInner(notices, alertRailExpanded);
+    const hasPro = notices.some((n) => n.isProactive);
+    if (slotEl) {
+      slotEl.className = cls;
+      slotEl.innerHTML = inner;
+      if (hasPro && proEl && proEl.parentElement !== slotEl) proEl.remove();
+    } else if (proEl) {
+      if (proEl.insertAdjacentHTML) {
+        proEl.insertAdjacentHTML('beforebegin', renderDashboardAlertsSection(notices, alertRailExpanded));
+        if (hasPro) proEl.remove();
+      } else {
+        proEl.className = cls;
+        proEl.innerHTML = inner;
+      }
+    }
+    bindAlertSlotListeners(latestState);
+  };
+
+  bindAlertSlotListeners(dashState);
+
+  const activeProactiveKey = (s) => (isEligibleForProactiveCheckin(s) ? buildProactiveCacheKey(s) : null);
+
   // ── Proactive AGY Companion Check-In Nudge (session-cached per hero/pet/window, deferred post-paint) ─
-  const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
-  if (isFirstQuest) {
+  if (store.isOnboardingFirstQuest?.()) {
     cancelPendingProactiveCheckin();
   } else {
-    const liveState = store.getState();
-    const proactiveEligible = isEligibleForProactiveCheckin(liveState);
-    const proactiveCacheKey = proactiveEligible ? buildProactiveCacheKey(liveState) : null;
-    if (!proactiveEligible || !proactiveCacheKey) {
+    const proactiveCacheKey = activeProactiveKey(store.getState());
+    if (!proactiveCacheKey) {
       cancelPendingProactiveCheckin();
       const container = document.getElementById('rex-proactive-container');
-      if (container) {
+      if (container && !document.getElementById('dashboard-alerts-slot')) {
         container.innerHTML = '';
         container.classList?.add('hidden');
         container.classList?.remove('w-full');
@@ -1256,30 +1240,14 @@ export function attachDashboardListeners() {
       if (proactiveCheckinScheduledHeroKey && proactiveCheckinScheduledHeroKey !== proactiveCacheKey) {
         cancelPendingProactiveCheckin();
       }
-      const bindProactiveAction = (proactiveResult) => {
-        const action = proactiveResult?.rex_message?.suggested_action;
-        if (!action) return;
-        document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
-          Sound.click();
-          if (action === 'launch:battle') {
-            launchToothbrushBattle();
-          } else if (action === 'navigate:quest_map') {
-            store.navigate('quest_map');
-          } else if (action === 'navigate:hero_hq') {
-            store.navigate('hero_hq');
-          } else {
-            store.navigate('bedtime_sanctuary');
-          }
-        });
-      };
 
-      const cachedProactive = proactiveCheckinCache.get(proactiveCacheKey);
-      if (cachedProactive) {
-        if (cachedProactive.status === 'ready' && cachedProactive.result) {
-          bindProactiveAction(cachedProactive.result);
-        }
-      } else {
+      if (!proactiveCheckinCache.get(proactiveCacheKey)) {
         const requestSeq = proactiveCheckinRequestSeq;
+        const clearPending = () => {
+          if (proactiveCheckinCache.get(proactiveCacheKey)?.status === 'pending') {
+            proactiveCheckinCache.delete(proactiveCacheKey);
+          }
+        };
         proactiveCheckinCache.set(proactiveCacheKey, { status: 'pending', result: null });
         proactiveCheckinScheduledHeroKey = proactiveCacheKey;
 
@@ -1287,132 +1255,70 @@ export function attachDashboardListeners() {
           proactiveCheckinScheduledHeroKey = null;
           if (requestSeq !== proactiveCheckinRequestSeq) return;
           const latestState = store.getState();
-          const activeCacheKey = isEligibleForProactiveCheckin(latestState)
-            ? buildProactiveCacheKey(latestState)
-            : null;
-          if (activeCacheKey !== proactiveCacheKey) {
-            if (proactiveCheckinCache.get(proactiveCacheKey)?.status === 'pending') {
-              proactiveCheckinCache.delete(proactiveCacheKey);
-            }
-            return;
-          }
+          if (activeProactiveKey(latestState) !== proactiveCacheKey) { clearPending(); return; }
           const payload = buildProactiveCheckinPayload(latestState);
-          if (!payload.triggerType) {
-            if (proactiveCheckinCache.get(proactiveCacheKey)?.status === 'pending') {
-              proactiveCheckinCache.delete(proactiveCacheKey);
-            }
-            return;
-          }
+          if (!payload.triggerType) { clearPending(); return; }
           import('../services/proactiveCheckinService.js')
             .then(({ checkProactiveTriggerAGY }) => checkProactiveTriggerAGY(payload))
             .then((proactiveResult) => {
               if (requestSeq !== proactiveCheckinRequestSeq) return;
               const currentState = store.getState();
-              const currentEligible = isEligibleForProactiveCheckin(currentState);
-              const currentCacheKey = currentEligible ? buildProactiveCacheKey(currentState) : null;
-              if (!currentEligible) {
+              if (!isEligibleForProactiveCheckin(currentState)) {
                 proactiveCheckinCache.delete(proactiveCacheKey);
-                const container = document.getElementById('rex-proactive-container');
-                if (container) {
-                  container.innerHTML = '';
-                  container.classList?.add('hidden');
-                  container.classList?.remove('w-full');
-                }
+                refreshDashboardAlertsSlot();
                 return;
               }
               const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
-              const nextEntry = hasNotify
-                ? { status: 'ready', result: proactiveResult }
-                : { status: 'none', result: null };
-              proactiveCheckinCache.set(proactiveCacheKey, nextEntry);
-              if (currentCacheKey !== proactiveCacheKey) return;
-              const container = document.getElementById('rex-proactive-container');
-              if (container) {
-                const content = renderProactiveCheckinContent(nextEntry);
-                container.innerHTML = content;
-                if (hasNotify && content) {
-                  container.classList?.remove('hidden');
-                  container.classList?.add('w-full');
-                  bindProactiveAction(proactiveResult);
-                } else {
-                  container.classList?.add('hidden');
-                  container.classList?.remove('w-full');
-                }
-              }
+              proactiveCheckinCache.set(proactiveCacheKey, hasNotify ? { status: 'ready', result: proactiveResult } : { status: 'none', result: null });
+              if (buildProactiveCacheKey(currentState) === proactiveCacheKey) refreshDashboardAlertsSlot();
             })
             .catch((err) => {
               if (requestSeq !== proactiveCheckinRequestSeq) return;
               console.warn('Companion proactive check-in failed:', err?.message || err);
-              const nextEntry = { status: 'none', result: null };
-              proactiveCheckinCache.set(proactiveCacheKey, nextEntry);
-              const currentState = store.getState();
-              const currentCacheKey = isEligibleForProactiveCheckin(currentState)
-                ? buildProactiveCacheKey(currentState)
-                : null;
-              if (currentCacheKey !== proactiveCacheKey) return;
-              const container = document.getElementById('rex-proactive-container');
-              if (container) {
-                container.innerHTML = '';
-                container.classList?.add('hidden');
-                container.classList?.remove('w-full');
-              }
+              proactiveCheckinCache.set(proactiveCacheKey, { status: 'none', result: null });
+              if (activeProactiveKey(store.getState()) === proactiveCacheKey) refreshDashboardAlertsSlot();
             });
         };
 
         proactiveCheckinTimerId = setTimeout(() => {
           proactiveCheckinTimerId = null;
           if (requestSeq !== proactiveCheckinRequestSeq) return;
+          const run = () => { proactiveCheckinIdleId = null; proactiveCheckinIdleUsingRic = false; executeProactiveCheckin(); };
           if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
             proactiveCheckinIdleUsingRic = true;
-            proactiveCheckinIdleId = window.requestIdleCallback(() => {
-              proactiveCheckinIdleId = null;
-              proactiveCheckinIdleUsingRic = false;
-              executeProactiveCheckin();
-            }, { timeout: PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS });
+            proactiveCheckinIdleId = window.requestIdleCallback(run, { timeout: PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS });
           } else {
             proactiveCheckinIdleUsingRic = false;
-            proactiveCheckinIdleId = setTimeout(() => {
-              proactiveCheckinIdleId = null;
-              executeProactiveCheckin();
-            }, 0);
+            proactiveCheckinIdleId = setTimeout(run, 0);
           }
         }, PROACTIVE_CHECKIN_DELAY_MS);
       }
     }
   }
 
-  document.getElementById('dash-open-expeditions-btn')?.addEventListener('click', () => {
-    Sound.tap();
-    store.navigate('pet_sanctuary');
-  });
+  const playCardVoice = (btn, attr, cardCls, item, id) => {
+    const esc = id ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&')) : '';
+    const card = btn.closest?.(`.${cardCls}`) || (esc ? document.querySelector(`.${cardCls}[${attr}="${esc}"]`) : null);
+    triggerQuestVoice(item?.title || '', id || '', item?.description || item?.desc || item?.subtitle || '', highlightSpeakingCard(card));
+  };
+  const bindVoiceCard = (btnSel, attr, cardCls, getItem) => {
+    document.querySelectorAll(btnSel).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute(attr);
+        playCardVoice(btn, attr, cardCls, getItem(id), id);
+      });
+    });
+  };
 
   document.querySelectorAll('.habit-check-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
-      // The Done button only completes: guidance is on the card itself, and the
-      // reward that follows has its own Rex line, so speaking here would be cut off.
       clearSpeakingCardHighlight();
       store.toggleHabitIsland(btn.getAttribute('data-habit-id'));
     });
   });
 
-  document.querySelectorAll('.habit-card-primary-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const habitId = btn.getAttribute('data-habit-card-id');
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
-      const escapedId = habitId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(habitId) : habitId.replace(/["\\]/g, '\\$&')) : '';
-      const card = btn.closest?.('.habit-card-item') || (escapedId ? document.querySelector(`.habit-card-item[data-habit-card-id="${escapedId}"]`) : null);
-      const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || habit?.subtitle || '', onSpeechEnd);
-    });
-  });
-
-  document.querySelectorAll('.habit-ar-launch-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      launchToothbrushBattle();
-    });
-  });
+  bindVoiceCard('.habit-card-primary-btn', 'data-habit-card-id', 'habit-card-item', (id) => (store.getState().habitIslands || []).find((h) => h.id === id));
 
   document.querySelectorAll('.task-check-btn').forEach((btn) => {
     btn.addEventListener('click', (e) => {
@@ -1422,23 +1328,11 @@ export function attachDashboardListeners() {
     });
   });
 
-  document.querySelectorAll('.task-card-primary-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const taskId = btn.getAttribute('data-task-card-id');
-      const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
-      const escapedId = taskId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(taskId) : taskId.replace(/["\\]/g, '\\$&')) : '';
-      const card = btn.closest?.('.task-card-item') || (escapedId ? document.querySelector(`.task-card-item[data-task-card-id="${escapedId}"]`) : null);
-      const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || task?.subtitle || '', onSpeechEnd);
-    });
-  });
+  bindVoiceCard('.task-card-primary-btn', 'data-task-card-id', 'task-card-item', (id) => (store.getState().taskForest || []).find((t) => t.id === id));
 
-  document.querySelectorAll('.task-ar-launch-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      launchToothbrushBattle();
-    });
-  });
+  const onArLaunch = (e) => { e.stopPropagation(); launchToothbrushBattle(); };
+  document.querySelectorAll('.habit-ar-launch-btn').forEach((btn) => btn.addEventListener('click', onArLaunch));
+  document.querySelectorAll('.task-ar-launch-btn').forEach((btn) => btn.addEventListener('click', onArLaunch));
 
   // Image fallbacks are bound here instead of inline onerror attributes: the
   // hero avatar falls back once to the bundled default avatar URL (never read
@@ -1485,14 +1379,6 @@ export function attachDashboardListeners() {
         spread: 45,
         origin: { y: 0.3 }
       });
-    });
-  }
-
-  const petNeedsNudgeBtn = document.getElementById('dash-pet-needs-nudge-btn');
-  if (petNeedsNudgeBtn) {
-    petNeedsNudgeBtn.addEventListener('click', () => {
-      Sound.tap();
-      store.navigate('pet_sanctuary');
     });
   }
 
@@ -1579,17 +1465,11 @@ export function attachDashboardListeners() {
     });
   });
 
-  // AI Spark Quest Card Voice Guidance on Click
   document.querySelectorAll('.ai-quest-card-primary-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const questId = btn.getAttribute('data-ai-quest-card-id');
-      const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
-      if (quest) {
-        const escapedId = questId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(questId) : questId.replace(/["\\]/g, '\\$&')) : '';
-        const card = btn.closest?.('.ai-quest-card-item') || (escapedId ? document.querySelector(`.ai-quest-card-item[data-ai-quest-card-id="${escapedId}"]`) : null);
-        const onSpeechEnd = highlightSpeakingCard(card);
-        triggerQuestVoice(quest.title, quest.id, quest.description, onSpeechEnd);
-      }
+      const id = btn.getAttribute('data-ai-quest-card-id');
+      const q = (store.getAiQuests() || []).find((x) => x.id === id);
+      if (q) playCardVoice(btn, 'data-ai-quest-card-id', 'ai-quest-card-item', q, q.id);
     });
   });
 
@@ -1598,40 +1478,25 @@ export function attachDashboardListeners() {
     const bridge = { item, handled: false };
     window.dispatchEvent(new CustomEvent('open-chore-photo-proof', { detail: bridge }));
     if (!bridge.handled) {
-      // Fallback for isolated view unit tests where main.js has not mounted initLazyModalEventBridges().
       import('../components/ChorePhotoProofModal.js')
         .then((m) => m.chorePhotoProofModal.open(item))
         .catch((err) => console.warn('Failed to load ChorePhotoProofModal:', err));
     }
   };
 
-  document.querySelectorAll('.task-proof-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
-      const taskId = btn.getAttribute('data-task-proof-id');
-      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
-      if (taskId && store.isTaskPendingApproval?.(taskId, heroId)) return;
-      const task = store.getState().taskForest.find((t) => t.id === taskId);
-      if (task) {
-        Sound.click();
-        openChorePhotoProof(task);
-      }
+  const bindProofBtn = (sel, attr, listKey) => {
+    document.querySelectorAll(sel).forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+        const id = btn.getAttribute(attr);
+        const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
+        if (id && store.isTaskPendingApproval?.(id, heroId)) return;
+        const item = store.getState()[listKey].find((x) => x.id === id);
+        if (item) { Sound.click(); openChorePhotoProof(item); }
+      });
     });
-  });
-
-  document.querySelectorAll('.habit-proof-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
-      const habitId = btn.getAttribute('data-habit-proof-id');
-      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
-      if (habitId && store.isTaskPendingApproval?.(habitId, heroId)) return;
-      const habit = store.getState().habitIslands.find((h) => h.id === habitId);
-      if (habit) {
-        Sound.click();
-        openChorePhotoProof(habit);
-      }
-    });
-  });
+  };
+  bindProofBtn('.task-proof-btn', 'data-task-proof-id', 'taskForest');
+  bindProofBtn('.habit-proof-btn', 'data-habit-proof-id', 'habitIslands');
 }
