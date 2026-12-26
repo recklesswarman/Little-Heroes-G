@@ -998,3 +998,70 @@ test("legacy hero fallback projects only hero roster fields via db.getAll and ex
   assert.equal(denyDb.getAllCalls.length, 1);
   assert.deepEqual(denyDb.getAllCalls[0].fieldMask, EXPECTED_MASK);
 });
+
+test("Guardrail B enforces per-child minute-precision bedtimeCurfew, opt-out, wraparound, and safe fallback", async () => {
+  const baseDocs = {
+    "households/FAM-BED1/members/uid_parent": { uid: "uid_parent", role: "parent" },
+    "households/FAM-BED1/heroes/hero_young": { id: "hero_young", name: "Leo" },
+    "households/FAM-BED1/heroes/hero_older": { id: "hero_older", name: "Maya" },
+    "households/FAM-BED1/heroes/hero_nocurfew": { id: "hero_nocurfew", name: "Alex" },
+    "households/FAM-BED1/heroes/hero_midnight": { id: "hero_midnight", name: "Sam" },
+    "households/FAM-BED1/heroes/hero_malformed": { id: "hero_malformed", name: "Pip" },
+    "households/FAM-BED1/heroes/hero_legacy": { id: "hero_legacy", name: "Max" },
+    "heroes/hero_young/settings/aiCompanion": { bedtimeHour: 20, bedtimeCurfew: "19:30" },
+    "heroes/hero_older/settings/aiCompanion": { bedtimeHour: 20, bedtimeCurfew: "21:00" },
+    "heroes/hero_nocurfew/settings/aiCompanion": { bedtimeHour: 20, bedtimeCurfew: "" },
+    "heroes/hero_midnight/settings/aiCompanion": { bedtimeHour: 20, bedtimeCurfew: "00:30" },
+    "heroes/hero_malformed/settings/aiCompanion": { bedtimeHour: 20, bedtimeCurfew: "not-a-time" },
+    "heroes/hero_legacy/settings/aiCompanion": { bedtimeHour: 20 },
+  };
+
+  async function ask(heroId, clientHour, clientMinute) {
+    const db = createMockFirestore({ docs: baseDocs });
+    const ai = createMockAI("*Happy Dino Giggle!* Great job!");
+    const data = { householdCode: "FAM-BED1", heroId, message: "Hi!", clientHour };
+    if (clientMinute !== undefined) data.clientMinute = clientMinute;
+    const res = await handleChatWithPet({ auth: { uid: "uid_parent" }, data }, { db, createAI: ai.createAI });
+    return { res, aiCalls: ai.calls.length };
+  }
+
+  // Younger sibling (19:30): allowed at 19:29, blocked at 19:30, blocked at 05:59, allowed at 06:00
+  const yBefore = await ask("hero_young", 19, 29);
+  assert.equal(yBefore.aiCalls, 1);
+  const yAt = await ask("hero_young", 19, 30);
+  assert.equal(yAt.aiCalls, 0);
+  assert.match(yAt.res.reply, /fast asleep/i);
+  const yEarlyMorning = await ask("hero_young", 5, 59);
+  assert.equal(yEarlyMorning.aiCalls, 0);
+  const yWake = await ask("hero_young", 6, 0);
+  assert.equal(yWake.aiCalls, 1);
+
+  // Older sibling (21:00) can chat at 20:15 even when household bedtimeHour is 20
+  const oAllowed = await ask("hero_older", 20, 15);
+  assert.equal(oAllowed.aiCalls, 1);
+  const oBlocked = await ask("hero_older", 21, 0);
+  assert.equal(oBlocked.aiCalls, 0);
+  assert.match(oBlocked.res.reply, /fast asleep/i);
+
+  // Disabled curfew ("") is never blocked by bedtime
+  const ncLate = await ask("hero_nocurfew", 22, 45);
+  assert.equal(ncLate.aiCalls, 1);
+  const ncEarly = await ask("hero_nocurfew", 3, 15);
+  assert.equal(ncEarly.aiCalls, 1);
+
+  // After-midnight curfew (00:30): allowed at 23:30 and 00:29, blocked at 00:30 and 05:59, allowed at 06:00
+  assert.equal((await ask("hero_midnight", 23, 30)).aiCalls, 1);
+  assert.equal((await ask("hero_midnight", 0, 29)).aiCalls, 1);
+  assert.equal((await ask("hero_midnight", 0, 30)).aiCalls, 0);
+  assert.equal((await ask("hero_midnight", 5, 59)).aiCalls, 0);
+  assert.equal((await ask("hero_midnight", 6, 0)).aiCalls, 1);
+
+  // Malformed bedtimeCurfew falls back safely to bedtimeHour (20) without throwing or bypassing
+  assert.equal((await ask("hero_malformed", 19, 59)).aiCalls, 1);
+  assert.equal((await ask("hero_malformed", 20, 0)).aiCalls, 0);
+
+  // Legacy doc without bedtimeCurfew & legacy client without clientMinute still enforce bedtimeHour
+  assert.equal((await ask("hero_legacy", 19, undefined)).aiCalls, 1);
+  assert.equal((await ask("hero_legacy", 20, undefined)).aiCalls, 0);
+});
+

@@ -11,10 +11,13 @@ const { check, expect, finish } = makeRunner('🛡️ --- Verifying companion ru
 const D = makeDevice(makeFS(1), { sync: false });
 const { store, safety } = D;
 const heroId = store.getState().heroes[0].id;
-const at = (h) => { const d = new Date(); d.setHours(h, 0, 0, 0); return d; };
+const at = (h, m = 0) => { const d = new Date(); d.setHours(h, m, 0, 0); return d; };
 const reset = (over = {}) => {
   store.updateParentSettings({ companionEnabled: true, bedtimeHour: 20, maxDailyTurns: 30, restrictedTopics: [], ...over });
-  const h = store.getState().heroes[0]; h.companionTurnsToday = 0; h.companionTurnsDate = '';
+  const h = store.getState().heroes[0];
+  h.companionTurnsToday = 0;
+  h.companionTurnsDate = '';
+  h.bedtimeCurfew = '20:00';
 };
 
 await check('daytime chat is allowed', async () => {
@@ -28,12 +31,54 @@ await check('Rex switched off blocks every chat', async () => {
   expect(!g.ok && g.reason === 'companion_off' && g.reply, JSON.stringify(g));
 });
 
-await check('companion bedtime blocks from the set hour until 6 AM', async () => {
+await check('companion bedtime falls back to household bedtimeHour when hero has no explicit curfew', async () => {
   reset({ bedtimeHour: 19 });
+  delete store.getState().heroes[0].bedtimeCurfew;
+  expect(store.getCompanionRules(heroId).bedtimeCurfew === '19:00', `expected 19:00, got ${store.getCompanionRules(heroId).bedtimeCurfew}`);
   for (const [h, want] of [[18, true], [19, false], [23, false], [3, false], [6, true]]) {
     const g = safety.checkCompanionRules({ heroId, now: at(h) });
     expect(g.ok === want && (want || g.reason === 'bedtime'), `${h}:00 -> ${JSON.stringify(g)}`);
   }
+});
+
+await check('per-child bedtimeCurfew enforces minute precision, staggered siblings, opt-out, and midnight wraparound', async () => {
+  reset({ bedtimeHour: 20 });
+  const youngerId = store.getState().heroes[0].id;
+  const olderId = store.addHero({ name: 'Maya' }).id;
+  const noCurfewId = store.addHero({ name: 'Alex' }).id;
+  const setCurfew = (id, val) => {
+    const h = store.getState().heroes.find((hero) => hero.id === id);
+    h.bedtimeCurfew = val;
+  };
+
+  setCurfew(youngerId, '19:30');
+  setCurfew(olderId, '21:00');
+  setCurfew(noCurfewId, '');
+
+  // Younger child (19:30): allowed at 19:29, blocked at 19:30, blocked at 05:59, allowed at 06:00
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(19, 29) }).ok, 'younger blocked at 19:29');
+  const yBlock = safety.checkCompanionRules({ heroId: youngerId, now: at(19, 30) });
+  expect(!yBlock.ok && yBlock.reason === 'bedtime', `younger not blocked at 19:30: ${JSON.stringify(yBlock)}`);
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(5, 59) }).ok, 'younger not blocked at 05:59');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(6, 0) }).ok, 'younger blocked at 06:00');
+
+  // Older sibling (21:00) can chat at 20:15 even when household bedtimeHour is 20
+  expect(safety.checkCompanionRules({ heroId: olderId, now: at(20, 15) }).ok, 'older sibling blocked at 20:15');
+  expect(!safety.checkCompanionRules({ heroId: olderId, now: at(21, 0) }).ok, 'older sibling not blocked at 21:00');
+
+  // Child with curfew disabled ("") is never blocked by bedtime
+  expect(store.getCompanionRules(noCurfewId).bedtimeCurfew === '', 'noCurfew rule should be ""');
+  for (const [h, m] of [[22, 0], [0, 30], [3, 0]]) {
+    expect(safety.checkCompanionRules({ heroId: noCurfewId, now: at(h, m) }).ok, `noCurfew blocked at ${h}:${m}`);
+  }
+
+  // After-midnight curfew (00:30) locks 00:30..05:59 only
+  setCurfew(youngerId, '00:30');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(23, 0) }).ok, '00:30 curfew blocked at 23:00');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(0, 29) }).ok, '00:30 curfew blocked at 00:29');
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(0, 30) }).ok, '00:30 curfew not blocked at 00:30');
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(5, 59) }).ok, '00:30 curfew not blocked at 05:59');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(6, 0) }).ok, '00:30 curfew blocked at 06:00');
 });
 
 await check('the daily chat turn limit counts per kid and blocks after the limit', async () => {
@@ -88,6 +133,18 @@ await check('Save Rules sends householdCode and only companion rules (never the 
   expect(si > 0, 'cloudFunctionsService.updateCompanionSettings not found');
   const svcBody = svc.slice(si, si + 350);
   expect(/householdCode/.test(svcBody), `cloudFunctionsService does not forward householdCode: ${svcBody}`);
+});
+
+await check('Screen Time curfew save triggers scheduleRexRulesSync and SettingsTabPanel explains override', async () => {
+  const view = fs.readFileSync(path.join(ROOT, 'src/views/ParentPortalView.js'), 'utf8');
+  const saveIdx = view.indexOf("getElementById('screentime-save-settings-btn')");
+  expect(saveIdx > 0, 'screentime-save-settings-btn listener not found');
+  const feedbackIdx = view.indexOf("✓ Screen Time Policy", saveIdx);
+  const saveBlock = view.slice(saveIdx, feedbackIdx > saveIdx ? feedbackIdx : saveIdx + 2500);
+  expect(/scheduleRexRulesSync\(/.test(saveBlock), 'saving Screen Time settings does not trigger scheduleRexRulesSync');
+
+  const panel = fs.readFileSync(path.join(ROOT, 'src/views/SettingsTabPanel.js'), 'utf8');
+  expect(/Per-child Screen Time curfews override/i.test(panel), 'SettingsTabPanel curfew note does not explain override');
 });
 
 finish('companion rules');

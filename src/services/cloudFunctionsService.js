@@ -20,7 +20,7 @@ function getActiveHouseholdCode() {
 /**
  * Build the unified payload sent to the chatWithPet Cloud Function so every client caller
  * sends the same contract (householdCode, heroId, petId, childName, ageTier, clientHour,
- * timezoneOffsetMinutes, avoidTopics, and message).
+ * clientMinute, timezoneOffsetMinutes, avoidTopics, and message).
  * @param {Object} [params]
  * @param {Object} [deps]
  */
@@ -54,6 +54,9 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
   const clientHour = typeof params.clientHour === "number" && Number.isFinite(params.clientHour)
     ? params.clientHour
     : now.getHours();
+  const clientMinute = typeof params.clientMinute === "number" && Number.isFinite(params.clientMinute)
+    ? params.clientMinute
+    : now.getMinutes();
   const timezoneOffsetMinutes = typeof params.timezoneOffsetMinutes === "number" && Number.isFinite(params.timezoneOffsetMinutes)
     ? params.timezoneOffsetMinutes
     : now.getTimezoneOffset();
@@ -86,6 +89,7 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
     heroName: childName,
     ageTier,
     clientHour,
+    clientMinute,
     timezoneOffsetMinutes,
     avoidTopics,
     ...(focusHabits !== undefined ? { focusHabits } : {}),

@@ -95,8 +95,9 @@ export function renderSettingControl(key, settings, { hideLabel = false } = {}) 
 }
 
 // Rex's bedtime and the household's are separate settings; show both together.
+// Per-child Screen Time curfews, when set on a hero, override the household default bedtime hour for Rex chat.
 function renderBedtimeNote() {
-  return `<span class="text-[10px] text-on-surface-variant">Bedtime for games (set in the Screen Time tab): ${bedtimeText(store.bedtime)}</span>`;
+  return `<span class="text-[10px] text-on-surface-variant">Bedtime for games (set in the Screen Time tab): ${bedtimeText(store.bedtime)}. Per-child Screen Time curfews override this household default for Rex chat when set.</span>`;
 }
 
 function _formatPasskeyDate(iso) {

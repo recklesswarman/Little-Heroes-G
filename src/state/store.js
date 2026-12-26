@@ -10081,9 +10081,19 @@ class Store {
     const focusAreas = targetHero
       ? resolveEffectiveFocusHabits(targetHero, ps)
       : resolveSettingValue('focusAreas', ps);
+    const bedtimeHour = resolveSettingValue('bedtimeHour', ps);
+    const fallbackCurfew = `${String(bedtimeHour).padStart(2, '0')}:00`;
+    let bedtimeCurfew = fallbackCurfew;
+    if (targetHero && typeof targetHero.bedtimeCurfew === 'string') {
+      const trimmedCurfew = targetHero.bedtimeCurfew.trim();
+      if (trimmedCurfew === '' || /^([01]\d|2[0-3]):[0-5]\d$/.test(trimmedCurfew)) {
+        bedtimeCurfew = trimmedCurfew;
+      }
+    }
     return {
       companionEnabled: resolveSettingValue('companionEnabled', ps),
-      bedtimeHour: resolveSettingValue('bedtimeHour', ps),
+      bedtimeHour,
+      bedtimeCurfew,
       tone: resolveSettingValue('tone', ps),
       maxDailyTurns: resolveSettingValue('maxDailyTurns', ps),
       focusAreas,

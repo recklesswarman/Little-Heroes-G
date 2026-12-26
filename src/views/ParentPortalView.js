@@ -5569,6 +5569,12 @@ export function attachParentPortalListeners() {
       }
       // Bedtime is also when the kids' tablet internet turns off (Pi-hole): push it to the Pi.
       getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
+      // Companion bedtime inherits each child's Screen Time curfew: sync updated Rex rules to Firestore.
+      loadTabModule('settings', { notify: false })
+        .then((settingsMod) => settingsMod.scheduleRexRulesSync())
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'scheduleRexRulesSync' });
+        });
 
       Sound.fanfare();
       flashFeedback('screentime-save-feedback', `✓ Screen Time Policy ${savedLabel()}`);
