@@ -7878,10 +7878,14 @@ class Store {
     return this.state.inventory.includes(item.name || item.title || item.id);
   }
 
+  // The Shop's own entry for this pet gear: its price is the one parents set.
+  getShopPetGear(item) {
+    return this.state.digitalGear?.find((g) => g?.id === item?.id && g.category === 'Pet Gear');
+  }
+
   getGearPrice(item) {
     if (!item) return 0;
-    if (typeof item.costCoins === 'number') return item.costCoins;
-    return Math.max(50, (item.level || 1) * 50);
+    return (this.getShopPetGear(item) || item).costCoins ?? Math.max(50, (item.level || 1) * 50);
   }
 
   buyAndEquipGear(petId, slot, item) {
