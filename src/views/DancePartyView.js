@@ -153,6 +153,8 @@ let memoryCards = [];
 let flippedCardIdxs = [];
 let matchedCardIds = [];
 let memoryWon = false;
+let memoryCoinsWon = 0;
+let discoCoinsWon = 0;
 let memoryPairsTarget = 4;
 
 // 4. Disco Party State
@@ -193,6 +195,31 @@ let petHearts = false;
 // -------------------------------------------------------------
 // MAIN VIEW ENTRYPOINT
 // -------------------------------------------------------------
+const QUICK_GAME_MODES = ['treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'];
+const LOCK_CHECK_MS = 30000;
+let lockTimer = null;
+
+// The quick games lock when the big ones do (paused, used up or bedtime), and show the same lock screen.
+function stopIfLocked() {
+  if (!store.isScreenTimeLocked()) return false;
+  cleanupMovementSession();
+  cleanupTimers();
+  arcadeMode = 'hub';
+  store.notify();
+  launchArcadeGame('starlight_runner'); // opens the lock screen while games are locked
+  return true;
+}
+
+// Kids can play on after today's 50 game coins; this says so before they start.
+function gameCoinsNote(hero) {
+  if (store.getGameCoinsLeft(hero) > 0) return '';
+  return `
+    <p data-game-coins-done class="max-w-2xl mx-auto mt-4 px-4 py-2.5 rounded-2xl bg-surface-container border border-secondary/40 text-sm font-bold text-secondary text-center">
+      You earned all of today's 50 game coins! Play on for fun. More coins tomorrow.
+    </p>
+  `;
+}
+
 export function renderDancePartyView() {
   const pendingSegment = typeof store.consumePendingArcadeSegment === 'function'
     ? store.consumePendingArcadeSegment()
@@ -213,19 +240,19 @@ export function renderDancePartyView() {
     return renderMovementSession(hero, activePet);
   }
   if (arcadeMode === 'treat_catch') {
-    return renderTreatCatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderTreatCatchGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'memory_match') {
-    return renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderMemoryMatchGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'disco_party') {
-    return renderDiscoParty(hero, activePet, petAvatarUrl, petName, state);
+    return gameCoinsNote(hero) + renderDiscoParty(hero, activePet, petAvatarUrl, petName, state);
   }
   if (arcadeMode === 'color_dash') {
-    return renderColorDashGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderColorDashGame(hero, activePet, petAvatarUrl, petName);
   }
   if (arcadeMode === 'echo_match') {
-    return renderEchoMatchGame(hero, activePet, petAvatarUrl, petName);
+    return gameCoinsNote(hero) + renderEchoMatchGame(hero, activePet, petAvatarUrl, petName);
   }
 
   // MAIN ARCADE HUB (Games | Move segmented switcher)
@@ -237,6 +264,7 @@ export function renderDancePartyView() {
   const gamesPanelContent = `
     <div class="flex flex-col gap-5">
       <!-- 1. STARLIGHT GAMES CAROUSEL -->
+      ${gameCoinsNote(hero)}
       <section class="flex flex-col gap-3">
         <div class="flex justify-between items-center px-1">
           <div class="flex items-center gap-2">
@@ -303,7 +331,7 @@ export function renderDancePartyView() {
                   <h3 class="font-headline text-base font-black text-inverse-surface leading-snug">${game.title}</h3>
                   <div class="flex items-center justify-between mt-1.5 text-xs">
                     <span class="text-on-surface-variant font-semibold">Best: <strong class="text-inverse-surface">${topScore}</strong></span>
-                    <span class="font-black text-amber-300">🪙 +10</span>
+                    <span class="font-black text-amber-300">${store.getGameCoinsLeft(hero) > 0 ? '🪙 +10' : ''}</span>
                   </div>
                 </div>
                 <button type="button" data-arcade-game="${game.id}" class="launch-starlight-arcade-btn w-full bg-primary hover:brightness-110 text-on-primary font-headline text-sm font-black py-2.5 min-h-[44px] rounded-xl chunky-btn-sm active:scale-[0.98] shadow-sm tracking-wide">
@@ -1109,7 +1137,7 @@ function renderMemoryMatchGame() {
       <div class="bg-linear-to-b from-[#131b26] to-[#0a111a] rounded-3xl p-6 border-3 border-primary/40 card-shadow flex flex-col items-center gap-4">
         
         <div class="w-full text-center text-xs font-black text-primary bg-surface-container-highest/80 px-4 py-2 rounded-xl">
-          ${memoryWon ? '🎉 All Companion Pairs Matched! +25 Coins & +25 Pet XP Awarded!' : `Find all ${memoryPairsTarget} matching pairs of 3D companion figurines!`}
+          ${memoryWon ? `🎉 All Companion Pairs Matched! ${memoryCoinsWon > 0 ? `+${memoryCoinsWon} Coins & ` : ''}+25 Pet XP Awarded!` : `Find all ${memoryPairsTarget} matching pairs of 3D companion figurines!`}
         </div>
 
         <div class="grid grid-cols-4 gap-3 w-full max-w-md my-2">
@@ -1240,6 +1268,7 @@ function renderEchoMatchGame(hero, activePet, _petAvatarUrl, petName) {
 // SUB-VIEW 4: DISCO DANCE PARTY
 // -------------------------------------------------------------
 function renderDiscoParty(hero, activePet, petAvatarUrl, petName) {
+  const confettiCoins = Math.min(5, store.getGameCoinsLeft(hero));
   return `
     <div class="max-w-3xl mx-auto px-4 pt-4 pb-28 flex flex-col gap-5 animate-fade-in select-none">
       
@@ -1310,7 +1339,7 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName) {
             </div>
             <span class="text-[10px] text-on-surface-variant">${discoChallengeHits} / ${discoChallengeGoal} hits</span>
           ` : discoChallengeWon ? `
-            <span class="text-sm font-black text-primary">🏆 Beat Match Complete! +30 🪙 +30 XP</span>
+            <span class="text-sm font-black text-primary">🏆 Beat Match Complete! ${discoCoinsWon > 0 ? `+${discoCoinsWon} 🪙 ` : ''}+30 XP</span>
             <button id="disco-start-challenge-btn" class="bg-primary text-on-primary font-headline text-xs font-black px-5 py-2 rounded-xl chunky-btn-sm active:scale-95">PLAY AGAIN</button>
           ` : `
             <span class="text-xs font-bold text-on-surface-variant">Ready for a Beat Match Challenge?</span>
@@ -1330,7 +1359,7 @@ function renderDiscoParty(hero, activePet, petAvatarUrl, petName) {
         </button>
 
         <button id="disco-fire-confetti-btn" class="w-full sm:w-1/2 bg-surface-container-highest hover:bg-surface-bright text-on-surface font-headline text-xs font-black py-3 rounded-2xl border-2 border-surface-container-highest chunky-btn-sm active:scale-95 flex items-center justify-center gap-2">
-          <span>🎉</span> <span>BLAST CONFETTI (+5 🪙)</span>
+          <span>🎉</span> <span>BLAST CONFETTI${confettiCoins > 0 ? ` (+${confettiCoins} 🪙)` : ''}</span>
         </button>
       </section>
 
@@ -1588,10 +1617,15 @@ export function attachDancePartyEvents() {
     });
   });
 
+  if (QUICK_GAME_MODES.includes(arcadeMode) && !lockTimer) {
+    lockTimer = setInterval(stopIfLocked, LOCK_CHECK_MS);
+  }
+
   // --- LAUNCH CLASSIC ARCADE CABINETS ---
   const launchTreatBtn = document.getElementById('launch-treat-catch-btn');
   if (launchTreatBtn) {
     launchTreatBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'treat_catch';
       startTreatCatchGame(hero);
@@ -1603,6 +1637,7 @@ export function attachDancePartyEvents() {
   const launchMemoryBtn = document.getElementById('launch-memory-match-btn');
   if (launchMemoryBtn) {
     launchMemoryBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'memory_match';
       initMemoryGame(hero);
@@ -1614,6 +1649,7 @@ export function attachDancePartyEvents() {
   const launchDiscoBtn = document.getElementById('launch-disco-party-btn');
   if (launchDiscoBtn) {
     launchDiscoBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'disco_party';
@@ -1625,6 +1661,7 @@ export function attachDancePartyEvents() {
   const launchColorDashBtn = document.getElementById('launch-color-dash-btn');
   if (launchColorDashBtn) {
     launchColorDashBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'color_dash';
@@ -1640,6 +1677,7 @@ export function attachDancePartyEvents() {
   const launchEchoMatchBtn = document.getElementById('launch-echo-match-btn');
   if (launchEchoMatchBtn) {
     launchEchoMatchBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'echo_match';
@@ -1656,6 +1694,7 @@ export function attachDancePartyEvents() {
   const startTreatBtn = document.getElementById('start-treat-game-btn');
   if (startTreatBtn) {
     startTreatBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startTreatCatchGame(hero);
       Sound.fanfare();
       store.notify();
@@ -1686,6 +1725,7 @@ export function attachDancePartyEvents() {
   const resetMemoryBtn = document.getElementById('reset-memory-game-btn');
   if (resetMemoryBtn) {
     resetMemoryBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       initMemoryGame(hero);
       Sound.click();
       store.notify();
@@ -1696,6 +1736,7 @@ export function attachDancePartyEvents() {
   const startColorDashBtn = document.getElementById('start-color-dash-btn');
   if (startColorDashBtn) {
     startColorDashBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startColorDashGame(hero);
       Sound.click();
       store.notify();
@@ -1714,6 +1755,7 @@ export function attachDancePartyEvents() {
   const startEchoMatchBtn = document.getElementById('start-echo-match-btn');
   if (startEchoMatchBtn) {
     startEchoMatchBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startEchoMatchGame(hero);
       Sound.click();
     });
@@ -1730,6 +1772,7 @@ export function attachDancePartyEvents() {
   const discoStartChallengeBtn = document.getElementById('disco-start-challenge-btn');
   if (discoStartChallengeBtn) {
     discoStartChallengeBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startDiscoChallenge(hero);
       Sound.click();
     });
@@ -1739,6 +1782,7 @@ export function attachDancePartyEvents() {
   const discoMusicBtn = document.getElementById('disco-toggle-music-btn');
   if (discoMusicBtn) {
     discoMusicBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       if (isDancing) {
         Sound.stopDisco();
         isDancing = false;
@@ -2181,6 +2225,8 @@ function cleanupMovementSession() {
 // TREAT CATCH & MEMORY MATCH HELPERS
 // -------------------------------------------------------------
 function cleanupTimers() {
+  clearInterval(lockTimer);
+  lockTimer = null;
   echoSessionToken++;
   echoActivePad = null;
   echoIsPlaying = false;
@@ -2389,6 +2435,7 @@ function handleMemoryCardClick(idx, hero) {
         Sound.fanfare();
         confetti({ particleCount: 80, spread: 70, origin: { y: 0.6 } });
         store.batch(() => {
+          memoryCoinsWon = Math.min(25, store.getGameCoinsLeft());
           store.awardDancePartyRewards(25, 'memory_match', lockedHeroId);
           const currentPet = store.getActivePet();
           if (currentPet) {
@@ -2702,6 +2749,7 @@ function finishDiscoChallenge(hero) {
   Sound.fanfare();
   confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
   store.batch(() => {
+    discoCoinsWon = Math.min(30, store.getGameCoinsLeft());
     store.awardDancePartyRewards(30, 'disco_challenge', lockedHeroId);
     const currentPet = store.getActivePet();
     if (currentPet) {

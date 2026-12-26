@@ -1,5 +1,6 @@
 import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { store, KID_AVATARS } from '../state/store.js';
+import { bedtimeText, saveBedtime } from '../services/householdBedtime.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -1700,7 +1701,7 @@ export function renderParentPortalView() {
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
-                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and automated bedtime curfews</p>
+                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and one bedtime for every kid</p>
               </div>
             </div>
 
@@ -1755,7 +1756,6 @@ export function renderParentPortalView() {
                 const usedToday = h.screenTimeUsageDate === new Date().toDateString() ? (Number(h.screenTimeUsedToday) || 0) : 0;
                 const dailyCap = Number.isFinite(Number(h.dailyMaxScreenTime)) && h.dailyMaxScreenTime !== null && h.dailyMaxScreenTime !== undefined ? Number(h.dailyMaxScreenTime) : 60;
                 const rate = h.screenTimeRate ?? 2;
-                const curfew = h.bedtimeCurfew ? h.bedtimeCurfew : 'None';
                 const usagePercent = dailyCap <= 0 ? 100 : Math.min(100, Math.round((usedToday / dailyCap) * 100));
 
                 return `
@@ -1816,11 +1816,11 @@ export function renderParentPortalView() {
                     </div>
                   </div>
 
-                  <!-- Curfew & Conversion Rate Details -->
+                  <!-- Bedtime & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
                       ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                      Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
+                      Bedtime: <strong class="text-inverse-surface">${bedtimeText(store.bedtime)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
                       ${renderIcon('star', { className: 'text-sm text-tertiary' })}
@@ -1858,9 +1858,9 @@ export function renderParentPortalView() {
             const policyKid = (selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId)) || {};
             const pRate = policyKid.screenTimeRate ?? 2;
             const pCap = policyKid.dailyMaxScreenTime ?? 60;
-            const pCurfew = policyKid.bedtimeCurfew ?? '20:00';
+            const bedtime = store.bedtime;
             const pMsg = policyKid.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
-            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.bedtimeCurfew ?? '20:00', h.screenTimeLockMessage || '']);
+            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.screenTimeLockMessage || '']);
             const kidsDiffer = selectedScreenTimeKidId === 'all' && heroes.length > 1 && new Set(heroes.map(policyKey)).size > 1;
             const rateOptions = [
               { v: 1, label: '1 Point ⭐ = 1 Minute' },
@@ -1906,28 +1906,33 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Co-Located Bedtime Schedule Card (Bedtime Curfew Lock + Rex Bedtime Hour) -->
+            <!-- Co-Located Bedtime Schedule Card (household bedtime + Rex Bedtime Hour) -->
             <div id="bedtime-schedule-card" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-amber-500/30 flex flex-col gap-4">
               <div class="flex items-center gap-2 border-b border-surface-container-highest pb-2.5">
                 ${renderIcon('bedtime', { className: 'text-amber-400 text-xl' })}
                 <div>
                   <h4 class="font-headline text-sm font-black text-inverse-surface">Bedtime Schedule</h4>
-                  <p class="text-[11px] text-on-surface-variant font-medium">Configure screen curfew lock and Rex companion bedtime together in one place.</p>
+                  <p class="text-[11px] text-on-surface-variant font-medium">When the games sleep, and when Rex rests.</p>
                 </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <!-- Bedtime Curfew Lock -->
+                <!-- One bedtime for the household, kept on the server and shared with the Android app -->
                 <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
-                  <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
+                  <span class="text-xs font-black text-inverse-surface flex items-center gap-1">
                     ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                    Bedtime Curfew Lock
-                  </label>
-                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
+                    Bedtime for every kid
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <input type="time" required aria-label="Bedtime starts" data-keep-draft="household-bedtime" id="household-bedtime-start" value="${escapeHtml(bedtime.start)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                    <span class="text-xs font-bold text-on-surface-variant">to</span>
+                    <input type="time" required aria-label="Bedtime ends" data-keep-draft="household-bedtime" id="household-bedtime-end" value="${escapeHtml(bedtime.end)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                  </div>
                   <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
-                    <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
-                    No curfew
+                    <input type="checkbox" data-keep-draft="household-bedtime" id="household-bedtime-off" ${bedtime.enabled ? '' : 'checked'} class="accent-amber-400" />
+                    No bedtime
                   </label>
+                  <span class="text-[10px] text-on-surface-variant">All games lock during bedtime. Kids' tablet internet turns off when it starts.</span>
                 </div>
 
                 <!-- Rex Bedtime Hour -->
@@ -1956,11 +1961,11 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Gentle Rex Bedtime/Curfew Message -->
+            <!-- Gentle Rex bedtime message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
                 ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
-                Rex Gentle Curfew & Pause Message (Shown to Child)
+                Rex's Bedtime & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
             </div>
@@ -5522,34 +5527,47 @@ export function attachParentPortalListeners() {
   });
 
   // SCREEN TIME BANK: Save Settings
-  const curfewOffToggle = document.getElementById('screentime-curfew-off');
-  if (curfewOffToggle) {
-    curfewOffToggle.addEventListener('change', () => {
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      if (curfewInput) {
-        curfewInput.disabled = curfewOffToggle.checked;
-        curfewInput.classList.toggle('opacity-50', curfewOffToggle.checked);
-      }
-    });
-  }
+  const bedtimeStart = document.getElementById('household-bedtime-start');
+  const bedtimeEnd = document.getElementById('household-bedtime-end');
+  const bedtimeOff = document.getElementById('household-bedtime-off');
+  bedtimeOff?.addEventListener('change', () => {
+    for (const input of [bedtimeStart, bedtimeEnd]) {
+      if (!input) continue;
+      input.disabled = bedtimeOff.checked;
+      input.classList.toggle('opacity-50', bedtimeOff.checked);
+    }
+  });
 
   const saveScreenTimeSettingsBtn = document.getElementById('screentime-save-settings-btn');
   if (saveScreenTimeSettingsBtn) {
-    saveScreenTimeSettingsBtn.addEventListener('click', () => {
+    saveScreenTimeSettingsBtn.addEventListener('click', async () => {
       const rateSelect = document.getElementById('screentime-rate-select');
       const capSelect = document.getElementById('screentime-cap-select');
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      const curfewOff = document.getElementById('screentime-curfew-off');
       const lockoutMsgInput = document.getElementById('screentime-lockout-msg');
+      const bedtime = bedtimeStart && bedtimeEnd && bedtimeOff
+        ? { enabled: !bedtimeOff.checked, start: bedtimeStart.value, end: bedtimeEnd.value }
+        : store.bedtime;
+      if (!bedtime.start || !bedtime.end || bedtime.start === bedtime.end) {
+        flashFeedback('screentime-save-feedback', 'Pick two different times for bedtime.', { error: true });
+        return;
+      }
 
-      // The store validates every value (rate 1/2/3/5, cap 0-240, HH:MM or no curfew, 1-160 char message).
+      // The store validates every value (rate 1/2/3/5, cap 0-240, 1-160 char message).
       store.updateScreenTimeSettings(selectedScreenTimeKidId, {
         screenTimeRate: rateSelect ? rateSelect.value : 2,
         dailyMaxScreenTime: capSelect ? capSelect.value : 60,
-        bedtimeCurfew: curfewOff?.checked ? '' : (curfewInput ? curfewInput.value : '20:00'),
         screenTimeLockMessage: lockoutMsgInput ? lockoutMsgInput.value : ''
       });
-      // A new curfew is also the kid's tablet internet-off time (Pi-hole): push it to the Pi.
+      if (bedtimeText(bedtime) !== bedtimeText(store.bedtime)) {
+        try {
+          await saveBedtime(store, ledgerClient, bedtime);
+        } catch (err) {
+          reportError(err, { service: 'ParentPortalView', op: 'saveBedtime' });
+          flashFeedback('screentime-save-feedback', "Bedtime wasn't saved. Check your internet, or unlock the panel again, then retry.", { error: true });
+          return;
+        }
+      }
+      // Bedtime is also when the kids' tablet internet turns off (Pi-hole): push it to the Pi.
       getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
 
       Sound.fanfare();

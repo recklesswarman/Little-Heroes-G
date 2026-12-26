@@ -9,7 +9,7 @@
 
 export const REALMS = [
   'space', 'dino_jungle', 'pirate_lagoon', 'enchanted_castle', 'whispering_woods',
-  'starlight_cove', 'cloud_kingdom', 'crystal_caverns', 'coral_sanctuary', 'dino_slumber_valley'
+  'starlight_cove', 'cloud_kingdom', 'crystal_caverns', 'coral_garden', 'dino_slumber_valley'
 ];
 
 export const MORALS = [

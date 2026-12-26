@@ -51,6 +51,8 @@ bonus percentage on top, capped by the rule's `maxBuffPercent` (50% unless set).
 
 Quick games, big arcade games, map quizzes and Dino exercises are the exception: their
 amounts and daily limits are in `shared/ledger/playRewards.js`, so they need no seeding.
+Quick games and arcade games share one pot of 50 coins per kid per day (`game_coins` in the
+wallet's `activityCounts`).
 A rule a parent sets for one of them wins, and one that is turned off stays off.
 
 ## Step 1: Dry Run & Joined-Device Check
