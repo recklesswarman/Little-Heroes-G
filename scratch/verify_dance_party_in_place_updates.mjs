@@ -9,6 +9,8 @@ import {
 import { getActiveDance3DInstance } from '../src/components/Dance3DViewer.js';
 import { LIVE_REGION_POLITE_ID, initLiveRegions } from '../src/utils/ariaControls.js';
 
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
+
 let passed = 0;
 let failed = 0;
 function assert(cond, msg) {

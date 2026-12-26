@@ -345,7 +345,6 @@ function planRecordActivity(inputs) {
     activityType,
     activityId,
     cycleId,
-    countKey = activityType,
     petId = null,
     buffPercentTokens = 0,
     buffPercentXp = 0,
@@ -370,7 +369,7 @@ function planRecordActivity(inputs) {
   const dailyCap = assertNonNegInt(rule.dailyCap ?? 20, "rule.dailyCap");
 
   // Check daily cap in household timezone
-  const prevCountEntry = w.activityCounts[countKey];
+  const prevCountEntry = w.activityCounts[activityType];
   // The wallet keeps one day's count. A chore sent late for an earlier day counts
   // toward the newer day, so it can't reset today's cap.
   const countDay = prevCountEntry && prevCountEntry.day > day ? prevCountEntry.day : day;
@@ -379,9 +378,12 @@ function planRecordActivity(inputs) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
 
-  // Some activities also stop paying coins after so many in a day.
+  // Some activities share a daily pot of coins, kept in the wallet under its own key.
   const dailyTokens = assertNonNegInt(rule.dailyTokens ?? 0, "rule.dailyTokens");
-  const prevTokens = prevCount > 0 ? (prevCountEntry.tokens ?? 0) : 0;
+  const potKey = String(rule.dailyTokensKey || `${activityType}_tokens`);
+  const pot = w.activityCounts[potKey];
+  const potDay = pot && pot.day > day ? pot.day : day;
+  const prevTokens = pot && pot.day === potDay ? (pot.tokens ?? 0) : 0;
   const ruleTokens = assertNonNegInt(rule.tokens ?? 0, "rule.tokens");
   const baseTokens = dailyTokens > 0 ? Math.min(ruleTokens, Math.max(0, dailyTokens - prevTokens)) : ruleTokens;
   const baseXp = assertNonNegInt(rule.xp ?? 0, "rule.xp");
@@ -451,11 +453,11 @@ function planRecordActivity(inputs) {
     petLevelAfter = pet.level;
   }
 
-  w.activityCounts[countKey] = {
-    day: countDay,
-    count: prevCount + 1,
-    ...(dailyTokens > 0 ? { tokens: prevTokens + awardedTokens } : {})
-  };
+  w.activityCounts[activityType] = { day: countDay, count: prevCount + 1 };
+  if (dailyTokens > 0) {
+    const plays = pot && pot.day === potDay ? pot.count : 0;
+    w.activityCounts[potKey] = { day: potDay, count: plays + 1, tokens: prevTokens + awardedTokens };
+  }
   if (lockKey && w.needsRedo[lockKey]) {
     delete w.needsRedo[lockKey];
   }

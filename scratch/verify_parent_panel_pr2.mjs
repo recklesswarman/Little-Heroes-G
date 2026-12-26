@@ -77,8 +77,8 @@ function fakeField(id, key, { value = '', defaultValue = '', type = 'text', chec
 }
 await check('unsaved drafts come back after a re-render, but not after a save or a kid switch', async () => {
   const msgOld = fakeField('screentime-lockout-msg', 'st-k1', { value: 'typed text', defaultValue: 'Saved text' });
-  const offOld = fakeField('screentime-curfew-off', 'st-k1', { type: 'checkbox', checked: true, defaultChecked: false });
-  const clean = fakeField('screentime-curfew-input', 'st-k1', { value: '20:00', defaultValue: '20:00' });
+  const offOld = fakeField('household-bedtime-off', 'st-k1', { type: 'checkbox', checked: true, defaultChecked: false });
+  const clean = fakeField('household-bedtime-start', 'st-k1', { value: '20:00', defaultValue: '20:00' });
   const drafts = captureFieldDrafts({ querySelectorAll: () => [msgOld, offOld, clean] });
   expect(drafts.length === 2, `drafts=${drafts.length}`);
 
@@ -88,10 +88,10 @@ await check('unsaved drafts come back after a re-render, but not after a save or
   try {
     // Same kid, same saved values: drafts restored, checkbox listeners told.
     byId['screentime-lockout-msg'] = fakeField('screentime-lockout-msg', 'st-k1', { value: 'Saved text', defaultValue: 'Saved text' });
-    byId['screentime-curfew-off'] = fakeField('screentime-curfew-off', 'st-k1', { type: 'checkbox' });
+    byId['household-bedtime-off'] = fakeField('household-bedtime-off', 'st-k1', { type: 'checkbox' });
     restoreFieldDrafts(drafts);
     expect(byId['screentime-lockout-msg'].value === 'typed text', 'text draft lost');
-    expect(byId['screentime-curfew-off'].checked === true && byId['screentime-curfew-off'].events.includes('change'), 'checkbox draft lost');
+    expect(byId['household-bedtime-off'].checked === true && byId['household-bedtime-off'].events.includes('change'), 'checkbox draft lost');
     expect(byId['screentime-lockout-msg'].events.length === 0, 'text field fired change (could save a half-typed value)');
 
     // The saved value changed elsewhere: show the new saved value.
