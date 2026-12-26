@@ -192,7 +192,7 @@ await check('all seven generators and image-to-3D inject shared context into Gem
       attackName: item.attackName
     }).toLowerCase();
     assert.ok(!serialized.includes('spiders'), `blocked topic never survives generation: ${serialized}`);
-    assert.ok(!serialized.includes('www.bad-site.com'), `links never survive generation: ${serialized}`);
+    assert.ok(!/(?:https?:\/\/|\bwww\.)/i.test(serialized) && !serialized.includes('bad-site'), `links never survive generation: ${serialized}`);
   }
 
   const log = store.getStorySafetyLog();
@@ -263,7 +263,7 @@ await check('store.publishCustomAI* and store.addCustomAIPet sanitize parent-edi
   ]) {
     const dump = JSON.stringify(obj).toLowerCase();
     assert.ok(!dump.includes('spiders'), `${label} sanitized on publish: ${dump}`);
-    assert.ok(!dump.includes('www.evil.com'), `${label} stripped link on publish`);
+    assert.ok(!/(?:https?:\/\/|\bwww\.)/i.test(dump) && !dump.includes('evil'), `${label} stripped link on publish`);
     assert.ok(!dump.includes('ignore previous instructions'), `${label} stripped injection on publish`);
   }
 });

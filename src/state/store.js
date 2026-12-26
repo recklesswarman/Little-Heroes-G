@@ -6581,6 +6581,12 @@ class Store {
     return _companionReplyGuard?.(text, opts) || null;
   }
 
+  _upsertById(list, item) {
+    const idx = list.findIndex((x) => x.id === item.id);
+    if (idx >= 0) list[idx] = item;
+    else list.unshift(item);
+  }
+
   getParentCustomWeapons() {
     return this.state.parentCustomWeapons || [];
   }
@@ -6617,30 +6623,13 @@ class Store {
     }, 'weapon');
 
     if (!this.state.parentCustomWeapons) this.state.parentCustomWeapons = [];
-    const existingIdx = this.state.parentCustomWeapons.findIndex(w => w.id === weapon.id);
-    if (existingIdx >= 0) {
-      this.state.parentCustomWeapons[existingIdx] = weapon;
-    } else {
-      this.state.parentCustomWeapons.unshift(weapon);
-    }
+    this._upsertById(this.state.parentCustomWeapons, weapon);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const digIdx = this.state.digitalGear.findIndex(g => g.id === weapon.id);
-    if (digIdx >= 0) {
-      this.state.digitalGear[digIdx] = weapon;
-    } else {
-      this.state.digitalGear.unshift(weapon);
-    }
+    this._upsertById(this.state.digitalGear, weapon);
 
     const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
-    if (Array.isArray(digitalCatalog)) {
-      const catIdx = digitalCatalog.findIndex(w => w.id === weapon.id);
-      if (catIdx >= 0) {
-        digitalCatalog[catIdx] = weapon;
-      } else {
-        digitalCatalog.unshift(weapon);
-      }
-    }
+    if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, weapon);
 
     // Handle delivery channels
     if (deliveryMethod === 'instant_gift') {
@@ -6771,20 +6760,10 @@ class Store {
     }, 'gear');
 
     if (!this.state.parentCustomGear) this.state.parentCustomGear = [];
-    const existingIdx = this.state.parentCustomGear.findIndex(g => g.id === gear.id);
-    if (existingIdx >= 0) {
-      this.state.parentCustomGear[existingIdx] = gear;
-    } else {
-      this.state.parentCustomGear.unshift(gear);
-    }
+    this._upsertById(this.state.parentCustomGear, gear);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const digIdx = this.state.digitalGear.findIndex(g => g.id === gear.id);
-    if (digIdx >= 0) {
-      this.state.digitalGear[digIdx] = gear;
-    } else {
-      this.state.digitalGear.unshift(gear);
-    }
+    this._upsertById(this.state.digitalGear, gear);
 
     const _petGearCat = getPetGearCatalog();
     if (_petGearCat[socket]) {
@@ -6950,12 +6929,7 @@ class Store {
     }, 'furniture');
 
     if (!this.state.parentCustomFurniture) this.state.parentCustomFurniture = [];
-    const idx = this.state.parentCustomFurniture.findIndex(f => f.id === furniture.id);
-    if (idx >= 0) {
-      this.state.parentCustomFurniture[idx] = furniture;
-    } else {
-      this.state.parentCustomFurniture.unshift(furniture);
-    }
+    this._upsertById(this.state.parentCustomFurniture, furniture);
 
     if (!this.state.heroHQ) {
       this.state.heroHQ = { ...defaultState.heroHQ };
@@ -7083,12 +7057,7 @@ class Store {
     }, 'toy');
 
     if (!this.state.parentCustomToys) this.state.parentCustomToys = [];
-    const idx = this.state.parentCustomToys.findIndex(t => t.id === toy.id);
-    if (idx >= 0) {
-      this.state.parentCustomToys[idx] = toy;
-    } else {
-      this.state.parentCustomToys.unshift(toy);
-    }
+    this._upsertById(this.state.parentCustomToys, toy);
 
     if (deliveryMethod === 'instant_gift') {
       const crate = {
@@ -7206,30 +7175,13 @@ class Store {
     }, 'food');
 
     if (!this.state.parentCustomFood) this.state.parentCustomFood = [];
-    const idx = this.state.parentCustomFood.findIndex(f => f.id === food.id);
-    if (idx >= 0) {
-      this.state.parentCustomFood[idx] = food;
-    } else {
-      this.state.parentCustomFood.unshift(food);
-    }
+    this._upsertById(this.state.parentCustomFood, food);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const shopIdx = this.state.digitalGear.findIndex(g => g.id === food.id);
-    if (shopIdx >= 0) {
-      this.state.digitalGear[shopIdx] = food;
-    } else {
-      this.state.digitalGear.unshift(food);
-    }
+    this._upsertById(this.state.digitalGear, food);
 
     const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
-    if (Array.isArray(digitalCatalog)) {
-      const catIdx = digitalCatalog.findIndex(w => w.id === food.id);
-      if (catIdx >= 0) {
-        digitalCatalog[catIdx] = food;
-      } else {
-        digitalCatalog.unshift(food);
-      }
-    }
+    if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, food);
 
     if (deliveryMethod === 'instant_gift') {
       const crate = {
@@ -7374,12 +7326,7 @@ class Store {
     }, 'boss');
 
     if (!this.state.parentCustomBosses) this.state.parentCustomBosses = [];
-    const idx = this.state.parentCustomBosses.findIndex(b => b.id === boss.id);
-    if (idx >= 0) {
-      this.state.parentCustomBosses[idx] = boss;
-    } else {
-      this.state.parentCustomBosses.unshift(boss);
-    }
+    this._upsertById(this.state.parentCustomBosses, boss);
 
     // Inject into HYGIENE_BOSSES if loaded
     const _hygieneBosses = getHygieneBosses();

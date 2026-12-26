@@ -21,6 +21,7 @@ import { buildLabelInName } from '../utils/ariaControls.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 
 const ALLOWED_GIFT_CRATE_CATEGORIES = new Set(['gear', 'furniture', 'toy', 'boss', 'food']);
+const getCrateVoiceLine = (item) => item?.petVoiceLine || item?.companionReaction || item?.cheerVoiceLine || item?.voiceLine || '';
 
 function normalizeGiftCrateCategory(rawCategory, fallbackCategory = null) {
   const resolve = (val) => {
@@ -94,7 +95,7 @@ export function renderGiftCrateModal() {
     : 0;
   const activePet = store.getActivePet?.();
   const companion = getCompanionCopy(activePet);
-  const rawVoiceLine = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine || '';
+  const rawVoiceLine = getCrateVoiceLine(item);
   const displayVoiceLine = rawVoiceLine
     ? guardReplyText(rawVoiceLine, {
       petName: companion.shortName,
@@ -271,7 +272,7 @@ export function attachGiftCrateListeners() {
     const targetCrateId = crateId || store.state.activeUnboxingCrateId;
     const crate = (store.state.pendingGiftCrates || []).find(c => c.id === targetCrateId);
     const item = crate?.item || {};
-    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine;
+    const voiceText = getCrateVoiceLine(item);
     if (voiceText && window.speakCompanionText) {
       window.speakCompanionText(voiceText);
     }
@@ -309,7 +310,7 @@ export function attachGiftCrateListeners() {
     const item = crate.item || {};
     celebrateItem(item, { event: 'unbox' });
 
-    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine;
+    const voiceText = getCrateVoiceLine(item);
     if (voiceText && window.speakCompanionText) {
       window.speakCompanionText(voiceText);
     }
