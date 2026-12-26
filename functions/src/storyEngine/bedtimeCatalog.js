@@ -526,8 +526,8 @@ export const EXTENDED_BEDTIME_REALMS = [
     act4Prompt: 'Every crystal in the cavern hums a soft, harmonious chord. Warm amber light glows like a gentle hearth. Close your eyes and dream of sparkling stars, brave spelunker.'
   },
   {
-    id: 'coral_sanctuary',
-    name: 'Underwater Coral Sanctuary',
+    id: 'coral_garden',
+    name: 'Underwater Coral Garden',
     subtitle: 'Deep marine starlight lagoons, velvet anemones & bioluminescent sea jellies',
     icon: 'scuba_diving',
     emoji: '🪸',
@@ -542,7 +542,7 @@ export const EXTENDED_BEDTIME_REALMS = [
       'The Deep Coral Nursery'
     ],
     heroHabitThemes: ['Brush coral grit from diving goggles', 'Tidy shells into organized rows', 'Drink bubbly fresh hydration'],
-    act1Prompts: ['What deep-sea gear should we bring down into the peaceful sanctuary?'],
+    act1Prompts: ['What deep-sea gear should we bring down into the peaceful coral garden?'],
     act1DefaultChips: [
       { text: 'Glowing Bubble Lantern 🫧', icon: 'lightbulb' },
       { text: 'Conch Shell Communicator 🐚', icon: 'hearing' },
@@ -614,6 +614,10 @@ export function getBedtimeRealm(realmId) {
   // Handle alias for crystal_caverns / crystal_cavern
   if (normalized === 'crystal_cavern') {
     return ALL_BEDTIME_REALMS.find(r => r.id === 'crystal_caverns') || BEDTIME_REALMS[0];
+  }
+  // The Coral Garden's id before kids could pick it
+  if (normalized === 'coral_sanctuary') {
+    return ALL_BEDTIME_REALMS.find(r => r.id === 'coral_garden') || BEDTIME_REALMS[0];
   }
   return ALL_BEDTIME_REALMS.find(r => r.id === normalized) || BEDTIME_REALMS[0];
 }
@@ -1050,7 +1054,7 @@ export function generateProceduralBedtimeStory(
   // Scene descriptor weather particles mapping based on realm
   let weatherParticles = 'fireflies';
   if (realm.id === 'space') weatherParticles = 'starlight_snow';
-  else if (realm.id === 'starlight_cove' || realm.id === 'coral_sanctuary' || realm.id === 'pirate_lagoon') weatherParticles = 'gentle_bubbles';
+  else if (realm.id === 'starlight_cove' || realm.id === 'coral_garden' || realm.id === 'pirate_lagoon') weatherParticles = 'gentle_bubbles';
   else if (realm.id === 'whispering_woods' || realm.id === 'dino_jungle') weatherParticles = 'bioluminescent_spores';
   else if (realm.id === 'cloud_kingdom' || realm.id === 'enchanted_castle') weatherParticles = 'aurora_ribbons';
 

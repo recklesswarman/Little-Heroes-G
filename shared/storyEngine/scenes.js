@@ -227,6 +227,30 @@ export const REALM_ART = {
   enchanted_castle: {
     world: 'a cozy storybook castle of warm stone walls, arched windows, glowing hearths, tapestries and star-topped towers',
     air: ['rising hearth sparks', 'drifting candle glow', 'tiny floating lanterns']
+  },
+  whispering_woods: {
+    world: 'a hushed grove of giant ancient trees with softly glowing bark, luminous mushrooms, velvet moss and little hollow-log dens',
+    air: ['a few drifting fireflies', 'slow falling golden leaves', 'soft glowing pollen']
+  },
+  starlight_cove: {
+    world: 'a sheltered sandy cove of glowing tidepools, smooth sea glass, coral arches and a gentle sleepy whale in calm teal water',
+    air: ['sparkles floating on the water', 'soft sea mist', 'a few slow shimmering bubbles']
+  },
+  cloud_kingdom: {
+    world: 'floating islands of fluffy white clouds joined by glowing moonbeam bridges, with a small cloud castle and round woolly cloud sheep',
+    air: ['tiny drifting feathers', 'soft curls of mist', 'slow golden star dust']
+  },
+  crystal_caverns: {
+    world: 'a cozy cavern of tall glowing amber and cyan crystals, sparkling round geodes and still mirror pools',
+    air: ['tiny floating crystal sparkles', 'soft rings of light over the pools', 'slow amber glints']
+  },
+  coral_garden: {
+    world: 'a calm underwater garden of rounded teal and amber coral, soft swaying anemones, pearly shells and glowing jellyfish',
+    air: ['slow rising bubbles', 'soft rays of light through the water', 'tiny glowing plankton']
+  },
+  dino_slumber_valley: {
+    world: 'a warm prehistoric valley of steaming round hot springs, mossy nests, amber glowing rocks and tall curling ferns',
+    air: ['soft rising steam', 'floating amber embers', 'a few drifting fireflies']
   }
 };
 const NEUTRAL_ART = { world: '', air: ['soft floating sparkles', 'gentle glowing motes', 'drifting starlight'] };
