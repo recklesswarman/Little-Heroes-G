@@ -18,11 +18,40 @@ function isCompanionEnabled(state = store.getState?.() || {}) {
 
 function resolveProactivePetMeta(params = null, state = store.getState?.() || {}) {
   const hero = store.getSelectedHero?.() || state?.selectedHero || {};
-  const activePet = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const activePet = params?.activePet || (typeof store.getActivePet === 'function' ? store.getActivePet() : null);
   const petId = String(params?.petId || hero?.activePetId || activePet?.id || 'rex');
   const rawPetName = String(activePet?.shortName || activePet?.name || 'Rex').trim();
   const petName = rawPetName.split(/\s+the\s+/i)[0].trim() || 'Rex';
   return { hero, activePet, petId, petName };
+}
+
+function buildCompactCustomPet(activePet, petId) {
+  if (!activePet || typeof activePet !== 'object' || activePet.isCustom !== true) {
+    return undefined;
+  }
+  const name = typeof activePet.name === 'string' ? activePet.name.trim().slice(0, 40) : '';
+  const shortName = typeof activePet.shortName === 'string' ? activePet.shortName.trim().slice(0, 30) : '';
+  const species = typeof activePet.species === 'string' ? activePet.species.trim().slice(0, 30) : '';
+  const archetype = typeof activePet.archetype === 'string' ? activePet.archetype.trim().slice(0, 30) : '';
+  const backstory = typeof activePet.backstory === 'string' ? activePet.backstory.trim().slice(0, 120) : '';
+  const assignedHabit = typeof activePet.assignedHabit === 'string' ? activePet.assignedHabit.trim().slice(0, 40) : '';
+  const customVoiceLines = Array.isArray(activePet.customVoiceLines)
+    ? activePet.customVoiceLines
+        .filter((line) => typeof line === 'string' && line.trim())
+        .slice(0, 2)
+        .map((line) => line.trim().slice(0, 80))
+    : [];
+  return {
+    id: String(activePet.id || petId || 'custom_pet').slice(0, 40),
+    ...(name ? { name } : {}),
+    ...(shortName ? { shortName } : {}),
+    ...(species ? { species } : {}),
+    ...(archetype ? { archetype } : {}),
+    ...(backstory ? { backstory } : {}),
+    ...(assignedHabit ? { assignedHabit } : {}),
+    ...(customVoiceLines.length > 0 ? { customVoiceLines } : {}),
+    isCustom: true,
+  };
 }
 
 /**
@@ -97,7 +126,8 @@ export async function checkProactiveTriggerAGY(params) {
   if (!householdId) {
     return null;
   }
-  const { hero, petId } = resolveProactivePetMeta(params, state);
+  const { hero, activePet, petId } = resolveProactivePetMeta(params, state);
+  const compactCustomPet = buildCompactCustomPet(activePet, petId);
   const companionRules = typeof store.getCompanionRules === 'function'
     ? store.getCompanionRules(hero?.id || null)
     : null;
@@ -108,6 +138,18 @@ export async function checkProactiveTriggerAGY(params) {
     avoidTopics: householdAvoidTopics()
   });
 
+  const requestBody = {
+    ...(params || {}),
+    petId,
+    heroContext,
+    householdId
+  };
+  if (compactCustomPet) {
+    requestBody.activePet = compactCustomPet;
+  } else {
+    delete requestBody.activePet;
+  }
+
   const endpoint = rexUrl('/api/rex/proactive');
   try {
     const authHeaders = await getBearerAuthHeaders({ ensureAuth: false });
@@ -115,17 +157,20 @@ export async function checkProactiveTriggerAGY(params) {
     const res = await tracedFetch(endpoint, {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        ...(params || {}),
-        petId,
-        heroContext,
-        householdId
-      }),
+      body: JSON.stringify(requestBody),
       signal: AbortSignal.timeout(6000)
     });
     if (res.ok) {
       const data = await res.json();
-      return guardProactiveResult(data, { params: { ...(params || {}), petId, heroContext }, state });
+      return guardProactiveResult(data, {
+        params: {
+          ...(params || {}),
+          petId,
+          heroContext,
+          ...(compactCustomPet ? { activePet: compactCustomPet } : {})
+        },
+        state
+      });
     }
   } catch (err) {
     console.warn('[proactiveCheckinService] AGY Proactive check unavailable:', err?.message || err);

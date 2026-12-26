@@ -446,6 +446,9 @@ class ProactiveCheckinRequest(BaseModel):
     petId: str | None = Field(
         None, description="Optional active pet companion ID or key."
     )
+    activePet: BattleCoachActivePet | None = Field(
+        None, description="Optional sanitized custom active pet metadata."
+    )
     heroContext: dict[str, Any] | None = Field(
         None,
         description="Optional sanitized hero personalization and parent-rules context.",
@@ -712,6 +715,9 @@ async def proactive_checkin(
         bosses_defeated_count=req.bossesDefeatedCount,
         pet_id=req.petId,
         hero_context=req.heroContext,
+        active_pet=(
+            req.activePet.model_dump(exclude_none=True) if req.activePet else None
+        ),
     )
 
 
