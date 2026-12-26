@@ -1,4 +1,5 @@
 import { store, KID_AVATARS } from '../state/store.js';
+import { openShopThemes } from '../routing/kidShortcuts.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
 import { resolvePet } from '../state/customPets.js';
 import { Sound } from '../audio/sfx.js';
@@ -42,6 +43,18 @@ export function resetProfileViewState() {
   presetPicker.pendingAvatar = null;
   presetPicker.notice = '';
   uploadError = '';
+}
+
+export const abandonSession = resetProfileViewState;
+
+export function resetSession() {
+  resetProfileViewState();
+}
+
+if (typeof store.onHeroSwitch === 'function') {
+  store.onHeroSwitch(() => {
+    resetSession('hero_switch');
+  });
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -591,7 +604,7 @@ export function attachProfileListeners() {
   if (shopThemesBtn) {
     shopThemesBtn.addEventListener('click', () => {
       Sound.click();
-      store.navigate('shop');
+      openShopThemes();
     });
   }
 
