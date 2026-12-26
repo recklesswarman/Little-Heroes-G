@@ -29,9 +29,9 @@ async function expectHttpsError(promise, label) {
   assert.equal(threw, true, `Expected error for: ${label}`);
 }
 
-// Firestore's own "try again" answer (gRPC ABORTED), e.g. "Transaction lock timeout.": the
-// transaction was rolled back because others held the locks, not refused by a ledger rule.
-const GRPC_ABORTED = 10;
+// How the handler reports a transaction that Firestore aborted, e.g. "Transaction lock timeout.":
+// it was rolled back because others held the locks, not refused by a ledger rule.
+const LOCK_CONTENTION_CODE = 'unavailable';
 
 // Settles many calls that race for the same documents. Every call starts at once. On a slow
 // machine the emulator can time out some of them on locks even after the SDK's own retries, so
@@ -47,7 +47,7 @@ async function settleRacingCalls(label, calls) {
       const settled = await Promise.allSettled(batch.map((i) => calls[i]()));
       batch.forEach((i, n) => { results[i] = settled[n]; });
     }
-    pending = pending.filter((i) => results[i].status === 'rejected' && results[i].reason?.code === GRPC_ABORTED);
+    pending = pending.filter((i) => results[i].status === 'rejected' && results[i].reason?.code === LOCK_CONTENTION_CODE);
     if (pending.length === 0) break;
     console.log(`  ↻ ${label}: ${pending.length} of ${calls.length} calls aborted on lock contention`);
   }
