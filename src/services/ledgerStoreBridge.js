@@ -13,6 +13,7 @@
  */
 
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
+import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
@@ -472,7 +473,10 @@ export function attachLedgerBridge(store) {
   // Last server profile seen per kid: a field that still equals it has no unsaved
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
+  loadCachedBedtime(store);
   walletService.subscribe(() => {
+    const config = walletService.getHouseholdConfig?.();
+    if (config) applyBedtime(store, config.bedtime);
     if (_notifyingFromWallet || isLegacyLedger()) return;
     _notifyingFromWallet = true;
     try {

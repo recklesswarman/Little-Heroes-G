@@ -8,6 +8,8 @@ import { summarizeHeroWeek, formatHeroWeek, isPictureBookLog, isReadingLog } fro
 import { aiDevelopmentalReportService } from '../src/services/aiDevelopmentalReportService.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
+
 let passed = 0;
 let failed = 0;
 

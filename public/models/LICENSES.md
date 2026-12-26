@@ -13,6 +13,7 @@ family app only and are not offered for download as assets.
 | `quaternius/cubeworld/` | Cube World Kit (Aug 2023) | Quaternius | CC0 1.0 | https://quaternius.com |
 | `quaternius/cute-monsters/` | Cute Animated Monsters (Aug 2020) | Quaternius | CC0 1.0 | https://quaternius.com |
 | `quaternius/monsters/` | Ultimate Monsters | Quaternius | CC0 1.0 | https://quaternius.com |
+| `littleheroes/teddy.glb` | Made for this app (`scripts/build_teddy_model.mjs`) | Little Heroes | Own work | - |
 | `../hdri/studio.hdr` | Small Empty Room 3 (1k) | Poly Haven | CC0 1.0 | https://polyhaven.com/a/small_empty_room_3 |
 | `../hdri/sunny.hdr` | Bloem Field Sunrise (1k) | Poly Haven | CC0 1.0 | https://polyhaven.com/a/bloem_field_sunrise |
 | `../hdri/forest.hdr` | Monks Forest (1k) | Poly Haven | CC0 1.0 | https://polyhaven.com/a/monks_forest |
