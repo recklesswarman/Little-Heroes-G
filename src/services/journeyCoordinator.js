@@ -397,14 +397,6 @@ export function recordJourneyCompletion(storeInstance, event = {}) {
     waypointAdvanced = true;
   }
 
-  // Keep legacy completedWaypointIds array synced for proactive triggers
-  if (matchedWaypoint) {
-    if (!Array.isArray(state.completedWaypointIds)) state.completedWaypointIds = [];
-    if (!state.completedWaypointIds.includes(matchedWaypoint.id)) {
-      state.completedWaypointIds.push(matchedWaypoint.id);
-    }
-  }
-
   const activityTitle = String(event.title || matchedWaypoint?.title || event.taskId || 'Hero Adventure').trim();
   const zone = event.zone || (event.kind === 'ai_quest' ? 'AI Spark Quests' : 'Daily Journey');
   const activityEntry = {

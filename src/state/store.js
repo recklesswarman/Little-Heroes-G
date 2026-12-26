@@ -12756,7 +12756,10 @@ class Store {
     if (!this.state.bedtimeStoryLibrary) return false;
     const story = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
     if (!story) return false;
+    const now = Date.now();
     story.isFavorite = !story.isFavorite;
+    story.favoriteUpdatedAt = now;
+    story.updatedAt = now;
     this.markDomainDirty('bedtime_stories');
     this.saveState();
     return story.isFavorite;
@@ -12766,7 +12769,9 @@ class Store {
     if (!this.state.bedtimeStoryLibrary) {
       this.state.bedtimeStoryLibrary = [];
     }
-    const storyId = storyData.id || `story_${Date.now()}`;
+    const now = Date.now();
+    const storyId = storyData.id || `story_${now}`;
+    const existingStory = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
 
     // Resolve target child identity for sibling bookshelf isolation
     const targetHeroId = heroId || storyData.heroId || this.state.selectedHero?.id || 'hero_1';
@@ -12789,7 +12794,8 @@ class Store {
       heroName: targetHeroName,
       constellationStickerId: stickerId,
       isFavorite: Boolean(storyData.isFavorite),
-      savedAt: storyData.savedAt || Date.now()
+      savedAt: storyData.savedAt || existingStory?.savedAt || now,
+      updatedAt: storyData.updatedAt ?? now
     };
 
     const idx = this.state.bedtimeStoryLibrary.findIndex(s => s.id === storyId);
