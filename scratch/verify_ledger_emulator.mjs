@@ -29,6 +29,31 @@ async function expectHttpsError(promise, label) {
   assert.equal(threw, true, `Expected error for: ${label}`);
 }
 
+// Firestore's own "try again" answer (gRPC ABORTED), e.g. "Transaction lock timeout.": the
+// transaction was rolled back because others held the locks, not refused by a ledger rule.
+const GRPC_ABORTED = 10;
+
+// Settles many calls that race for the same documents. Every call starts at once. On a slow
+// machine the emulator can time out some of them on locks even after the SDK's own retries, so
+// only those are sent again, unchanged (same idempotency key), in narrower rounds that end one
+// at a time. Refusals and any other error are final on first sight, and a call still aborted
+// after the last round stays rejected, so the caller's assertions see it.
+async function settleRacingCalls(label, calls) {
+  const results = new Array(calls.length);
+  let pending = calls.map((_, i) => i);
+  for (const width of [calls.length, 10, 5, 1]) {
+    for (let start = 0; start < pending.length; start += width) {
+      const batch = pending.slice(start, start + width);
+      const settled = await Promise.allSettled(batch.map((i) => calls[i]()));
+      batch.forEach((i, n) => { results[i] = settled[n]; });
+    }
+    pending = pending.filter((i) => results[i].status === 'rejected' && results[i].reason?.code === GRPC_ABORTED);
+    if (pending.length === 0) break;
+    console.log(`  ↻ ${label}: ${pending.length} of ${calls.length} calls aborted on lock contention`);
+  }
+  return results;
+}
+
 async function run() {
   console.log(`🧪 Running Phase 2 Ledger Emulator Suite against ${EMULATOR_HOST}:${EMULATOR_PORT}...`);
 
@@ -352,8 +377,9 @@ async function run() {
     }, { nowMs: BASE_NOW });
 
     // 6. Concurrency: 20 parallel recordActivity calls with same cycleId produce exactly 1 transaction
-    const parallelActs = await Promise.all(
-      Array.from({ length: 20 }, () =>
+    const settledActs = await settleRacingCalls(
+      'parallel recordActivity',
+      Array.from({ length: 20 }, () => () =>
         dispatchLedgerAction(adminDb, KID_AUTH, {
           action: 'recordActivity',
           code: CODE,
@@ -361,7 +387,10 @@ async function run() {
         }, { nowMs: BASE_NOW })
       )
     );
-    const createdCount = parallelActs.filter((r) => !r.alreadyDone).length;
+    for (const r of settledActs) {
+      assert.equal(r.status, 'fulfilled', `Every parallel recordActivity call must succeed, got: ${r.reason}`);
+    }
+    const createdCount = settledActs.filter((r) => !r.value.alreadyDone).length;
     assert.equal(createdCount, 1, `Expected exactly 1 created txn out of 20 parallel calls, got ${createdCount}`);
     // Once per household day per kid: a second completion the same day (any client
     // cycleId, any alias of the habit, as a habit or a task) pays nothing.
@@ -407,8 +436,9 @@ async function run() {
       code: CODE,
       args: { heroId: 'hero_b', currency: 'HABIT_TOKENS', amount: -110, memo: 'set to 90', clientUuid: 'adj_90' }
     }, { nowMs: BASE_NOW });
-    const parallelBuys = await Promise.allSettled(
-      Array.from({ length: 20 }, (_, i) =>
+    const parallelBuys = await settleRacingCalls(
+      'parallel purchases',
+      Array.from({ length: 20 }, (_, i) => () =>
         dispatchLedgerAction(adminDb, KID_AUTH, {
           action: 'purchase',
           code: CODE,
@@ -416,8 +446,21 @@ async function run() {
         }, { nowMs: BASE_NOW })
       )
     );
-    const succeededBuys = parallelBuys.filter((r) => r.status === 'fulfilled').length;
-    assert.equal(succeededBuys, 3, `Expected exactly 3 succeeded purchases with 90 tokens at 30 each, got ${succeededBuys}`);
+    for (const r of parallelBuys.filter((b) => b.status === 'rejected')) {
+      assert.equal(r.reason?.code, 'failed-precondition', `A purchase may only be refused for lack of funds, got: ${r.reason}`);
+      assert.match(r.reason.message, /^Not enough Habit Tokens \(need 30, have 0\)$/);
+    }
+    const boughtTxnIds = parallelBuys.filter((r) => r.status === 'fulfilled').map((r) => r.value.txnId).sort();
+    assert.equal(new Set(boughtTxnIds).size, boughtTxnIds.length, 'each succeeded purchase has its own transaction');
+    assert.equal(boughtTxnIds.length, 3, `Expected exactly 3 succeeded purchases with 90 tokens at 30 each, got ${boughtTxnIds.length}`);
+    // The stored ledger and wallet must agree with what the callers were told.
+    const buyTxnIds = (await adminDb.collection(`households/${CODE}/ledger_transactions`).where('heroId', '==', 'hero_b').get()).docs
+      .filter((d) => d.data().type === 'SHOP_PURCHASE')
+      .map((d) => d.id)
+      .sort();
+    assert.deepEqual(buyTxnIds, boughtTxnIds, 'the ledger holds exactly the 3 succeeded purchases');
+    const walletB = (await adminDb.doc(`households/${CODE}/wallets/hero_b`).get()).data();
+    assert.equal(walletB.balances.HABIT_TOKENS, 0, '3 purchases at 30 spend all 90 tokens');
     console.log('  ✅ 20-way parallel purchases with funds for 3 produced exactly 3');
 
     // 8. Reward hold -> approve captures; hold -> reject voids
