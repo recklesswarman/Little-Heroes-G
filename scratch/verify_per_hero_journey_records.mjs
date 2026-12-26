@@ -317,7 +317,7 @@ const hqB = store.getHeroHQ();
 check('Child B sees default Hero HQ theme (not Child A theme)', hqB.themeId === 'dino_treehouse');
 check('Child B sees daytime mode (not Child A night mode)', hqB.isNightMode === false);
 check('Child B does not inherit Child A paid furniture', !hqB.unlockedFurnitureIds.includes(paidItem.id));
-check('Local redecorateDrawerOpen UI state stays on store.state.heroHQ (not persisted on hero.heroHQ)', store.state.heroHQ.redecorateDrawerOpen === true && !('redecorateDrawerOpen' in store.state.selectedHero.heroHQ));
+check('Local redecorateDrawerOpen UI state resets on hero switch and is not persisted on hero.heroHQ', store.state.heroHQ.redecorateDrawerOpen === false && !('redecorateDrawerOpen' in store.state.selectedHero.heroHQ));
 
 // Verify Expeditions isolation for Child B
 check('Child B has 0 active expeditions', store.getState().activeExpeditions.length === 0 && store.getState().selectedHero.activeExpeditions.length === 0);
