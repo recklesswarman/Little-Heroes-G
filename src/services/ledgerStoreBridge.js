@@ -595,13 +595,42 @@ export function attachLedgerBridge(store) {
   store.__syncLedgerProfilesNow = _syncProfiles;
 
   // A cloud sync rebuilds the kids from the household copy; put the server's
-  // balances back before anything shows them.
+  // balances and authoritative per-hero wardrobe/card fields back before
+  // anything shows or re-syncs them.
+  const _WARDROBE_CARD_KEYS = Object.freeze([
+    'equippedPetGear',
+    'equippedPetGearMap',
+    'customGearDyesMap',
+    'savedHeroCards'
+  ]);
+  const _cloneWardrobeVal = (val) => {
+    if (val === undefined || val === null || typeof val !== 'object') return val;
+    try {
+      return JSON.parse(JSON.stringify(val));
+    } catch {
+      return val;
+    }
+  };
   const _origHydrate = store.hydrateFromCloud;
   if (typeof _origHydrate === 'function') {
     store.hydrateFromCloud = function (...args) {
       if (isLegacyLedger()) {
         return _origHydrate.apply(this, args);
       }
+      // Snapshot pre-hydrate per-hero wardrobe & card fields so stale/frozen
+      // household doc fields (or heroesMap) never clobber live authoritative profiles.
+      const preHydrateWardrobeById = new Map();
+      const captureHero = (h) => {
+        if (!h?.id || preHydrateWardrobeById.has(h.id)) return;
+        const snap = {};
+        for (const k of _WARDROBE_CARD_KEYS) {
+          if (Object.hasOwn(h, k)) snap[k] = _cloneWardrobeVal(h[k]);
+        }
+        preHydrateWardrobeById.set(h.id, snap);
+      };
+      captureHero(this.state?.selectedHero);
+      for (const h of this.state?.heroes || []) captureHero(h);
+
       let notifyRequested = false;
       const origNotify = this.notify;
       this.notify = () => {
@@ -613,6 +642,31 @@ export function attachLedgerBridge(store) {
       } finally {
         this.notify = origNotify;
       }
+
+      // Restore authoritative per-hero wardrobe & card fields from live
+      // households/{code}/heroes/{heroId} profiles (or pre-hydrate local edits
+      // while a local profile sync is pending / before profile loads).
+      const hasPendingProfileSync = Boolean(_profileSyncTimer);
+      const restoreWardrobe = (h) => {
+        if (!h?.id) return;
+        const serverProf = walletService.getHeroProfile(h.id);
+        const preSnap = preHydrateWardrobeById.get(h.id);
+        for (const k of _WARDROBE_CARD_KEYS) {
+          if (hasPendingProfileSync && preSnap && Object.hasOwn(preSnap, k)) {
+            h[k] = _cloneWardrobeVal(preSnap[k]);
+          } else if (serverProf && Object.hasOwn(serverProf, k)) {
+            h[k] = _cloneWardrobeVal(serverProf[k]);
+          } else if (preSnap && Object.hasOwn(preSnap, k)) {
+            h[k] = _cloneWardrobeVal(preSnap[k]);
+          }
+        }
+      };
+      for (const h of this.state?.heroes || []) restoreWardrobe(h);
+      restoreWardrobe(this.state?.selectedHero);
+      if (typeof this.syncActiveHeroMirrorsToState === 'function') {
+        this.syncActiveHeroMirrorsToState();
+      }
+
       _projectBalances(this);
       if (typeof this.reconcileOnboardingStage === 'function') {
         this.reconcileOnboardingStage({

@@ -2538,6 +2538,11 @@ class Store {
 
     // Mirror active hero's pet wardrobe, custom gear dyes, and saved hero cards
     // onto existing top-level keys (preserving the strict 78-key store.state invariant).
+    stateObj.equippedPetGear = hero.equippedPetGear !== undefined
+      ? (hero.equippedPetGear && typeof hero.equippedPetGear === 'object'
+          ? cloneValue(hero.equippedPetGear)
+          : hero.equippedPetGear)
+      : null;
     syncPerHeroTopLevelMirrors(stateObj, hero);
 
     if (stateObj.bossColosseum && typeof stateObj.bossColosseum === 'object') {

@@ -990,16 +990,21 @@ await test('firestoreSyncService logs 860 KB trim & resource-exhausted and sends
     const { store } = await import('../src/state/store.js');
     const st = store.getState();
     const origSyncCode = st.household?.syncCode;
-    const origCards = st.savedHeroCards;
+    const targetHero = st.heroes?.[0];
+    const origHeroCards = targetHero?.savedHeroCards;
+    const origSelectedCards = st.selectedHero?.savedHeroCards;
     if (st.household) st.household.syncCode = 'HERO-BIG';
-    st.savedHeroCards = [{ id: 'card_1', imageData: 'data:image/png;base64,' + 'A'.repeat(865_000) }];
+    const bigCard = [{ id: 'card_1', imageData: 'data:image/png;base64,' + 'A'.repeat(865_000) }];
+    if (targetHero) targetHero.savedHeroCards = bigCard;
+    if (st.selectedHero) st.selectedHero.savedHeroCards = bigCard;
     const { warns: sizeWarns } = await captureConsole(async () => {
       await firestoreSync._doPush();
       await firestoreSync._doPush();
       await new Promise((r) => setTimeout(r, 20));
     });
     if (st.household) st.household.syncCode = origSyncCode;
-    st.savedHeroCards = origCards;
+    if (targetHero) targetHero.savedHeroCards = origHeroCards;
+    if (st.selectedHero) st.selectedHero.savedHeroCards = origSelectedCards;
     firestoreSync._setDoc = origSetDoc;
     firestoreSync._ensureAuthReady = origEnsureAuth;
     firestoreSync.currentCode = origCurrentCode;
@@ -1010,7 +1015,7 @@ await test('firestoreSyncService logs 860 KB trim & resource-exhausted and sends
     assert.ok(sizeEvents[0].approxBytes > 850_000, 'approxBytes records > 850 KB');
     assert.equal(sizeEvents[0].trimmed, true, 'payload > 850 KB is trimmed');
     assert.ok(sizeEvents[0].trimmedBytes < sizeEvents[0].approxBytes, 'trimmedBytes is smaller than approxBytes');
-    assert.equal(writtenPayload?.savedHeroCards?.[0]?.imageData, undefined, 'inline base64 image was stripped');
+    assert.equal(writtenPayload?.heroesMap?.[targetHero?.id]?.savedHeroCards?.[0]?.imageData, undefined, 'inline base64 image was stripped');
     const sizeAlerts = ntfyCalls.filter((c) => c.body?.kind === 'firestore_size_warning');
     assert.equal(sizeAlerts.length, 1, 'only one size alert within 15-min cooldown');
   } finally {

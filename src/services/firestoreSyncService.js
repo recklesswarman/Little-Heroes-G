@@ -128,10 +128,23 @@ export function stripInlineImagesDeep(val) {
   return removed;
 }
 
-// Keys that are already synced as dedicated top-level fields on households/{CODE}.
-// Writing them inside stateSnapshot too doubled/tripled payload size (~390 KB).
-// We emit deleteField() for these keys so setDoc(..., { merge: true }) physically
-// removes the stale duplicates from existing stored household documents.
+// Flat household-level active-hero wardrobe and hero card mirrors retired in favor
+// of per-hero fields on heroesMap[heroId] (legacy) and households/{code}/heroes/{heroId} (ledger).
+export const RETIRED_FLAT_WARDROBE_KEYS = Object.freeze([
+  'equippedGearMap',
+  'equippedPetGear',
+  'equippedPetGearSlots',
+  'equippedPetGearMap',
+  'customGearDyesMap',
+  'savedHeroCards'
+]);
+
+// Keys that are already synced as dedicated top-level fields on households/{CODE}
+// or retired in favor of per-hero records.
+// Writing them inside stateSnapshot too doubled/tripled payload size (~390 KB) or
+// leaked active-hero wardrobe mirrors across siblings.
+// We emit deleteField() for these keys in legacy mode so setDoc(..., { merge: true })
+// physically removes the stale duplicates from existing stored household documents.
 export const REDUNDANT_SNAPSHOT_KEYS = [
   'heroes',
   'selectedHero',
@@ -140,6 +153,11 @@ export const REDUNDANT_SNAPSHOT_KEYS = [
   'profileThemes',
   'realLifeRewards',
   'heroHQ',
+  'equippedGearMap',
+  'equippedPetGear',
+  'equippedPetGearSlots',
+  'equippedPetGearMap',
+  'customGearDyesMap',
   'savedHeroCards',
   'taskCompletionLogs',
   'taskLedgerLogs',
@@ -161,7 +179,8 @@ export const AUTHORITATIVE_FORBIDDEN_KEYS = new Set([
   'heroHQ',
   'petXpMap',
   'petLevelMap',
-  'petSparkMap'
+  'petSparkMap',
+  ...RETIRED_FLAT_WARDROBE_KEYS
 ]);
 
 export function sanitizeForFirestore(val, inArray = false) {
@@ -1371,12 +1390,6 @@ class FirestoreSyncService {
         deletedCustomItemIds: state.deletedCustomItemIds || [],
         taskLedgerLogs: rawLedgerLogs.length > 200 ? rawLedgerLogs.slice(0, 200) : rawLedgerLogs,
         petStatsMap: state.petStatsMap || {},
-        equippedGearMap: state.equippedGearMap || {},
-        equippedPetGear: state.equippedPetGear || null,
-        equippedPetGearSlots: state.equippedPetGearSlots || {},
-        equippedPetGearMap: state.equippedPetGearMap || {},
-        customGearDyesMap: state.customGearDyesMap || {},
-        savedHeroCards: state.savedHeroCards || [],
         petSanctuary: state.petSanctuary || {},
         petStreakShield: state.petStreakShield || {},
         activeExpeditions: state.activeExpeditions || [],
@@ -1459,7 +1472,7 @@ class FirestoreSyncService {
 
       // 2. One-time top-level deleteField() sentinels for retired/split keys still in cloud
       if (!isAuthoritative) {
-        for (const key of ['heroes', 'selectedHero']) {
+        for (const key of ['heroes', 'selectedHero', ...RETIRED_FLAT_WARDROBE_KEYS]) {
           if (!baseline || baseline.presentTopKeys.has(key)) {
             patch[key] = deleteField();
             hasParentChanges = true;
@@ -1577,6 +1590,7 @@ class FirestoreSyncService {
               equippedProfileTheme: h.equippedProfileTheme || 'theme_dragon_emerald',
               unlockedThemes: h.unlockedThemes || ['theme_dragon_emerald'],
               equippedGear: h.equippedGear || {},
+              equippedPetGear: h.equippedPetGear !== undefined ? h.equippedPetGear : null,
               equippedPetGearMap: h.equippedPetGearMap || {},
               customGearDyesMap: h.customGearDyesMap || {},
               savedHeroCards: h.savedHeroCards || [],

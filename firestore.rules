@@ -397,11 +397,15 @@ service cloud.firestore {
         !(resSnap is map)
           ? reqSnap.keys().hasAny([
               'heroes', 'heroesMap', 'pendingApprovals', 'resolvedApprovals',
-              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap'
+              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap',
+              'equippedGearMap', 'equippedPetGear', 'equippedPetGearSlots',
+              'equippedPetGearMap', 'customGearDyesMap', 'savedHeroCards'
             ])
           : reqSnap.diff(resSnap).affectedKeys().hasAny([
               'heroes', 'heroesMap', 'pendingApprovals', 'resolvedApprovals',
-              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap'
+              'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap',
+              'equippedGearMap', 'equippedPetGear', 'equippedPetGearSlots',
+              'equippedPetGearMap', 'customGearDyesMap', 'savedHeroCards'
             ])
       );
     }
@@ -428,6 +432,8 @@ service cloud.firestore {
             !affected.hasAny([
               'heroes', 'heroesMap', 'pendingApprovals', 'resolvedApprovals',
               'inventory', 'heroHQ', 'selectedHero', 'petXpMap', 'petLevelMap', 'petSparkMap',
+              'equippedGearMap', 'equippedPetGear', 'equippedPetGearSlots',
+              'equippedPetGearMap', 'customGearDyesMap', 'savedHeroCards',
               // Who is a parent, who is invited, and who is revoked, is decided by the ledger Function.
               'parentUids', 'parentEmails', 'pendingParentEmails', 'parents', 'revokedDeviceIds', 'revokedUids'
             ])
