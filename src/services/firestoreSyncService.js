@@ -1140,6 +1140,7 @@ class FirestoreSyncService {
       topLevelMapKeys: new Map(),
       stateSnapshot: new Map(),
       stateSnapshotFastJson: new Map(),
+      dailyJourneyByHero: new Map(),
       heroesMap: new Map(),
       presentTopKeys: new Set(),
       presentSnapshotKeys: new Set(),
@@ -1197,6 +1198,17 @@ class FirestoreSyncService {
           baseline.presentSnapshotKeys.add(snapKey);
           const safeSnapVal = sanitizeForFirestore(snapVal);
           baseline.stateSnapshot.set(snapKey, stableStringify(safeSnapVal));
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            for (const [heroId, heroDays] of Object.entries(safeSnapVal)) {
+              if (!heroId || !isPlainObject(heroDays)) continue;
+              const dayMap = new Map();
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                dayMap.set(dayKey, stableStringify(dayRec));
+              }
+              baseline.dailyJourneyByHero.set(heroId, dayMap);
+            }
+          }
         }
         continue;
       }
@@ -1251,6 +1263,44 @@ class FirestoreSyncService {
             baseline.presentSnapshotKeys.delete(snapKey);
             baseline.stateSnapshot.delete(snapKey);
             baseline.stateSnapshotFastJson.delete(snapKey);
+            if (snapKey === 'dailyJourneyByHero') {
+              baseline.dailyJourneyByHero.clear();
+            }
+          } else if (snapKey === 'dailyJourneyByHero' && isPlainObject(snapVal)) {
+            baseline.presentSnapshotKeys.add(snapKey);
+            for (const [heroId, heroDays] of Object.entries(snapVal)) {
+              if (!heroId) continue;
+              if (isFieldSentinel(heroDays)) {
+                baseline.dailyJourneyByHero.delete(heroId);
+                continue;
+              }
+              if (!isPlainObject(heroDays)) continue;
+              let dayMap = baseline.dailyJourneyByHero.get(heroId);
+              if (!dayMap) {
+                dayMap = new Map();
+                baseline.dailyJourneyByHero.set(heroId, dayMap);
+              }
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                if (isFieldSentinel(dayRec)) {
+                  dayMap.delete(dayKey);
+                } else {
+                  const cachedDaySer = precomputed?.dailyJourneyDaySerialized?.get(heroId)?.get(dayKey);
+                  dayMap.set(dayKey, cachedDaySer !== undefined ? cachedDaySer : stableStringify(dayRec));
+                }
+              }
+            }
+            const cachedSer = precomputed?.snapshotSerialized?.get(snapKey);
+            if (cachedSer !== undefined) {
+              baseline.stateSnapshot.set(snapKey, cachedSer);
+            } else {
+              baseline.stateSnapshot.delete(snapKey);
+            }
+            if (typeof precomputed?.dailyJourneyFullFastJson === 'string') {
+              baseline.stateSnapshotFastJson.set(snapKey, precomputed.dailyJourneyFullFastJson);
+            } else {
+              baseline.stateSnapshotFastJson.delete(snapKey);
+            }
           } else {
             baseline.presentSnapshotKeys.add(snapKey);
             const cachedSer = precomputed?.snapshotSerialized?.get(snapKey);
@@ -1428,6 +1478,8 @@ class FirestoreSyncService {
       const topSerialized = new Map();
       const topSafeValues = new Map();
       const snapshotSerialized = new Map();
+      const dailyJourneyDaySerialized = new Map();
+      let dailyJourneyFullFastJson = null;
       const heroSerialized = new Map();
 
       // 1. Diff top-level data fields against synced baseline
@@ -1503,10 +1555,44 @@ class FirestoreSyncService {
             continue;
           }
           snapshotSerialized.set(snapKey, serialized);
-          snapshotPatch[snapKey] = safeSnapVal;
-          hasSnapshotChanges = true;
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            const journeyPatch = {};
+            for (const [heroId, heroDays] of Object.entries(safeSnapVal)) {
+              if (!heroId || !isPlainObject(heroDays)) continue;
+              const baseHeroDays = baseline.dailyJourneyByHero.get(heroId);
+              let heroPatch = null;
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                const daySer = stableStringify(dayRec);
+                if (baseHeroDays && baseHeroDays.get(dayKey) === daySer) continue;
+                if (!heroPatch) heroPatch = {};
+                heroPatch[dayKey] = dayRec;
+                if (!dailyJourneyDaySerialized.has(heroId)) dailyJourneyDaySerialized.set(heroId, new Map());
+                dailyJourneyDaySerialized.get(heroId).set(dayKey, daySer);
+              }
+              if (heroPatch) {
+                journeyPatch[heroId] = heroPatch;
+              }
+            }
+            if (Object.keys(journeyPatch).length === 0) {
+              if (typeof curFast === 'string') baseline.stateSnapshotFastJson.set(snapKey, curFast);
+              baseline.stateSnapshot.set(snapKey, serialized);
+              continue;
+            }
+            dailyJourneyFullFastJson = typeof curFast === 'string' ? curFast : JSON.stringify(safeSnapVal);
+            snapshotPatch[snapKey] = journeyPatch;
+            hasSnapshotChanges = true;
+          } else {
+            snapshotPatch[snapKey] = safeSnapVal;
+            hasSnapshotChanges = true;
+          }
         } else {
-          snapshotPatch[snapKey] = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          const safeSnapVal = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            dailyJourneyFullFastJson = JSON.stringify(safeSnapVal);
+            snapshotSerialized.set(snapKey, stableStringify(safeSnapVal));
+          }
+          snapshotPatch[snapKey] = safeSnapVal;
           hasSnapshotChanges = true;
         }
       }
@@ -1836,7 +1922,13 @@ class FirestoreSyncService {
               isAuthoritative,
               split,
               sanitized,
-              trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
+              trimmedByGuard ? null : {
+                topSerialized,
+                snapshotSerialized,
+                dailyJourneyDaySerialized,
+                dailyJourneyFullFastJson,
+                heroSerialized
+              }
             );
           }
         })());

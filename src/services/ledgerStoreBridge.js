@@ -603,9 +603,32 @@ export function attachLedgerBridge(store) {
         return _origHydrate.apply(this, args);
       }
       let notifyRequested = false;
+      let notifyWildcard = false;
+      const collectedSlices = new Set();
       const origNotify = this.notify;
-      this.notify = () => {
+      this.notify = (slices = null) => {
         notifyRequested = true;
+        if (slices == null || slices === '*') {
+          notifyWildcard = true;
+          return;
+        }
+        if (typeof slices === 'string') {
+          const trimmed = slices.trim();
+          if (!trimmed || trimmed === '*') notifyWildcard = true;
+          else collectedSlices.add(trimmed);
+          return;
+        }
+        if (typeof slices[Symbol.iterator] === 'function') {
+          for (const s of slices) {
+            if (s === '*') {
+              notifyWildcard = true;
+              return;
+            }
+            if (typeof s === 'string' && s.trim()) {
+              collectedSlices.add(s.trim());
+            }
+          }
+        }
       };
       let res;
       try {
@@ -621,7 +644,7 @@ export function attachLedgerBridge(store) {
         });
       }
       if (notifyRequested && typeof this.notify === 'function') {
-        this.notify();
+        this.notify(notifyWildcard || collectedSlices.size === 0 ? undefined : Array.from(collectedSlices));
       }
       return res;
     };

@@ -24,6 +24,10 @@ import {
   normalizeStoryControls
 } from '../storeFallbacks.js';
 import {
+  isSplitHousehold,
+  stableStringify
+} from '../../../shared/domainSync.js';
+import {
   mergePictureBookLibrary,
   withStoredBookPrefs
 } from '../../../shared/storyweaver/library.js';
@@ -69,6 +73,296 @@ const mergeSafetyLogs = (a, b) => {
   const fn = getCatalog('storyControls')?.mergeSafetyLogs;
   return fn ? fn(a, b) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
 };
+
+const DAILY_JOURNEY_MAX_DAYS = 7;
+const DAILY_JOURNEY_MAX_ACTIVITIES = 40;
+const DAILY_JOURNEY_MAX_HIGHLIGHTS = 15;
+
+const _dailyJourneyActivityKey = (act) => {
+  if (!act || typeof act !== 'object') return null;
+  const idPart = act.id !== undefined && act.id !== null && String(act.id).trim() !== ''
+    ? String(act.id).trim()
+    : `${act.kind || ''}:${act.title || ''}:${act.zone || ''}`;
+  const tsPart = String(act.completedAt || act.timestamp || '').trim();
+  return `${idPart}::${tsPart}`;
+};
+
+const _dailyJourneyHighlightKey = (h) => {
+  if (!h || typeof h !== 'object') return null;
+  const titlePart = String(h.title || '').trim();
+  if (!titlePart) return null;
+  const zonePart = String(h.zone || '').trim();
+  return `${titlePart}::${zonePart}`;
+};
+
+const _normalizeDayRecord = (raw) => {
+  const rec = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  const waypoints = Array.isArray(rec.completedWaypointIds)
+    ? rec.completedWaypointIds.filter((id) => typeof id === 'string' && id.trim() !== '')
+    : [];
+  const activities = Array.isArray(rec.completedActivities)
+    ? rec.completedActivities.filter((a) => a && typeof a === 'object')
+    : [];
+  const highlights = Array.isArray(rec.storyHighlights)
+    ? rec.storyHighlights.filter((h) => h && typeof h === 'object' && String(h.title || '').trim() !== '')
+    : [];
+  return {
+    completedWaypointIds: waypoints,
+    completedActivities: activities,
+    storyHighlights: highlights
+  };
+};
+
+/**
+ * Conflict-safe per-hero, per-day merge for state.dailyJourneyByHero.
+ * Keeps the newest 7 day keys per hero, unions completedWaypointIds,
+ * deduplicates completedActivities by identity + timestamp (max 40/day),
+ * and deduplicates storyHighlights by (title, zone) (max 15/day).
+ */
+export function mergeDailyJourneyByHero(localRaw, remoteRaw) {
+  const localMap = (localRaw && typeof localRaw === 'object' && !Array.isArray(localRaw)) ? localRaw : {};
+  const remoteMap = (remoteRaw && typeof remoteRaw === 'object' && !Array.isArray(remoteRaw)) ? remoteRaw : {};
+
+  const heroIds = new Set([
+    ...Object.keys(localMap),
+    ...Object.keys(remoteMap)
+  ]);
+
+  const merged = {};
+  let localRetainedNewer = false;
+
+  for (const heroId of heroIds) {
+    if (!heroId) continue;
+    const localHeroDays = (localMap[heroId] && typeof localMap[heroId] === 'object' && !Array.isArray(localMap[heroId]))
+      ? localMap[heroId]
+      : {};
+    const remoteHeroDays = (remoteMap[heroId] && typeof remoteMap[heroId] === 'object' && !Array.isArray(remoteMap[heroId]))
+      ? remoteMap[heroId]
+      : {};
+
+    const allDayKeys = Array.from(new Set([
+      ...Object.keys(localHeroDays),
+      ...Object.keys(remoteHeroDays)
+    ])).filter(Boolean).sort();
+
+    const retainedDayKeys = allDayKeys.length > DAILY_JOURNEY_MAX_DAYS
+      ? allDayKeys.slice(allDayKeys.length - DAILY_JOURNEY_MAX_DAYS)
+      : allDayKeys;
+
+    if (retainedDayKeys.length === 0) continue;
+    const mergedHeroDays = {};
+
+    for (const dayKey of retainedDayKeys) {
+      const hasRemoteDay = Object.hasOwn(remoteHeroDays, dayKey) && remoteHeroDays[dayKey] && typeof remoteHeroDays[dayKey] === 'object';
+      const localDay = _normalizeDayRecord(localHeroDays[dayKey]);
+      const remoteDay = _normalizeDayRecord(remoteHeroDays[dayKey]);
+
+      if (!hasRemoteDay) {
+        localRetainedNewer = true;
+      }
+
+      // 1. Union completedWaypointIds
+      const mergedWaypoints = [];
+      const seenWaypoints = new Set();
+      for (const wpId of [...localDay.completedWaypointIds, ...remoteDay.completedWaypointIds]) {
+        if (!seenWaypoints.has(wpId)) {
+          seenWaypoints.add(wpId);
+          mergedWaypoints.push(wpId);
+        }
+      }
+      if (hasRemoteDay) {
+        const remoteWpSet = new Set(remoteDay.completedWaypointIds);
+        if (mergedWaypoints.some((wpId) => !remoteWpSet.has(wpId))) {
+          localRetainedNewer = true;
+        }
+      }
+
+      // 2. Deduplicate completedActivities by identity + timestamp, newest first, max 40
+      const activityByKey = new Map();
+      const remoteActKeys = new Set();
+      for (const act of remoteDay.completedActivities) {
+        const k = _dailyJourneyActivityKey(act);
+        if (!k) continue;
+        remoteActKeys.add(k);
+        if (!activityByKey.has(k)) {
+          activityByKey.set(k, { ...act });
+        }
+      }
+      for (const act of localDay.completedActivities) {
+        const k = _dailyJourneyActivityKey(act);
+        if (!k) continue;
+        if (!activityByKey.has(k)) {
+          activityByKey.set(k, { ...act });
+        }
+      }
+      const mergedActivities = Array.from(activityByKey.values())
+        .sort((a, b) => (_parseLogTimestampMs(b.completedAt || b.timestamp) || 0) - (_parseLogTimestampMs(a.completedAt || a.timestamp) || 0))
+        .slice(0, DAILY_JOURNEY_MAX_ACTIVITIES);
+
+      if (hasRemoteDay) {
+        for (const act of mergedActivities) {
+          const k = _dailyJourneyActivityKey(act);
+          if (k && !remoteActKeys.has(k)) {
+            localRetainedNewer = true;
+            break;
+          }
+        }
+      }
+
+      // 3. Deduplicate storyHighlights by (title, zone), newest first, max 15
+      const highlightByKey = new Map();
+      const remoteHighlightKeys = new Set();
+      for (const h of remoteDay.storyHighlights) {
+        const k = _dailyJourneyHighlightKey(h);
+        if (!k) continue;
+        remoteHighlightKeys.add(k);
+        const existing = highlightByKey.get(k);
+        if (!existing || (_parseLogTimestampMs(h.completedAt) || 0) > (_parseLogTimestampMs(existing.completedAt) || 0)) {
+          highlightByKey.set(k, { ...(existing || {}), ...h });
+        }
+      }
+      for (const h of localDay.storyHighlights) {
+        const k = _dailyJourneyHighlightKey(h);
+        if (!k) continue;
+        const existing = highlightByKey.get(k);
+        if (!existing) {
+          highlightByKey.set(k, { ...h });
+        } else {
+          const localTs = _parseLogTimestampMs(h.completedAt) || 0;
+          const existingTs = _parseLogTimestampMs(existing.completedAt) || 0;
+          if (localTs > existingTs) {
+            highlightByKey.set(k, {
+              ...existing,
+              ...h,
+              waypointId: h.waypointId ?? existing.waypointId ?? null,
+              waypointTitle: h.waypointTitle ?? existing.waypointTitle ?? null
+            });
+          } else {
+            highlightByKey.set(k, {
+              ...h,
+              ...existing,
+              waypointId: existing.waypointId ?? h.waypointId ?? null,
+              waypointTitle: existing.waypointTitle ?? h.waypointTitle ?? null
+            });
+          }
+        }
+      }
+      const mergedHighlights = Array.from(highlightByKey.values())
+        .sort((a, b) => (_parseLogTimestampMs(b.completedAt) || 0) - (_parseLogTimestampMs(a.completedAt) || 0))
+        .slice(0, DAILY_JOURNEY_MAX_HIGHLIGHTS);
+
+      if (hasRemoteDay) {
+        for (const h of mergedHighlights) {
+          const k = _dailyJourneyHighlightKey(h);
+          if (k && !remoteHighlightKeys.has(k)) {
+            localRetainedNewer = true;
+            break;
+          }
+        }
+      }
+
+      mergedHeroDays[dayKey] = {
+        completedWaypointIds: mergedWaypoints,
+        completedActivities: mergedActivities,
+        storyHighlights: mergedHighlights
+      };
+    }
+
+    merged[heroId] = mergedHeroDays;
+  }
+
+  const changed = stableStringify(merged) !== stableStringify(localMap);
+  return { merged, changed, localRetainedNewer };
+}
+
+const _storyMetaTimestampMs = (story) => {
+  if (!story || typeof story !== 'object') return 0;
+  return _parseLogTimestampMs(story.updatedAt ?? story.savedAt ?? story.createdAt ?? 0) || 0;
+};
+
+const _storyFavoriteTimestampMs = (story) => {
+  if (!story || typeof story !== 'object') return 0;
+  return _parseLogTimestampMs(story.favoriteUpdatedAt ?? story.updatedAt ?? story.savedAt ?? story.createdAt ?? 0) || 0;
+};
+
+const _storySortTimestampMs = (story) => {
+  if (!story || typeof story !== 'object') return 0;
+  return _parseLogTimestampMs(story.savedAt ?? story.createdAt ?? story.updatedAt ?? 0) || 0;
+};
+
+/**
+ * Conflict-safe story-ID merge for state.bedtimeStoryLibrary (non-split households).
+ * Preserves stories created on either device and resolves concurrent favorite toggles
+ * and metadata updates by newest timestamp.
+ */
+export function mergeBedtimeStoryLibraries(localRaw, remoteRaw) {
+  const localList = Array.isArray(localRaw) ? localRaw.filter((s) => s && typeof s === 'object' && s.id) : [];
+  const remoteList = Array.isArray(remoteRaw) ? remoteRaw.filter((s) => s && typeof s === 'object' && s.id) : [];
+
+  const localById = new Map();
+  for (const s of localList) {
+    const id = String(s.id);
+    if (!localById.has(id)) localById.set(id, s);
+  }
+  const remoteById = new Map();
+  for (const s of remoteList) {
+    const id = String(s.id);
+    if (!remoteById.has(id)) remoteById.set(id, s);
+  }
+
+  const allIds = new Set([...localById.keys(), ...remoteById.keys()]);
+  const mergedList = [];
+  let localRetainedNewer = false;
+
+  for (const id of allIds) {
+    const localStory = localById.get(id) || null;
+    const remoteStory = remoteById.get(id) || null;
+
+    if (localStory && !remoteStory) {
+      mergedList.push({ ...localStory });
+      localRetainedNewer = true;
+      continue;
+    }
+    if (!localStory && remoteStory) {
+      mergedList.push({ ...remoteStory });
+      continue;
+    }
+
+    const localMetaTs = _storyMetaTimestampMs(localStory);
+    const remoteMetaTs = _storyMetaTimestampMs(remoteStory);
+    const localFavTs = _storyFavoriteTimestampMs(localStory);
+    const remoteFavTs = _storyFavoriteTimestampMs(remoteStory);
+
+    const mergedStory = localMetaTs > remoteMetaTs
+      ? { ...remoteStory, ...localStory }
+      : { ...localStory, ...remoteStory };
+
+    if (localFavTs > remoteFavTs) {
+      mergedStory.isFavorite = Boolean(localStory.isFavorite);
+      if (localStory.favoriteUpdatedAt !== undefined) {
+        mergedStory.favoriteUpdatedAt = localStory.favoriteUpdatedAt;
+      }
+    } else if (remoteFavTs > localFavTs) {
+      mergedStory.isFavorite = Boolean(remoteStory.isFavorite);
+      if (remoteStory.favoriteUpdatedAt !== undefined) {
+        mergedStory.favoriteUpdatedAt = remoteStory.favoriteUpdatedAt;
+      }
+    }
+
+    if (
+      (localMetaTs > remoteMetaTs && stableStringify(mergedStory) !== stableStringify(remoteStory)) ||
+      (localFavTs > remoteFavTs && Boolean(mergedStory.isFavorite) !== Boolean(remoteStory.isFavorite))
+    ) {
+      localRetainedNewer = true;
+    }
+
+    mergedList.push(mergedStory);
+  }
+
+  mergedList.sort((a, b) => _storySortTimestampMs(b) - _storySortTimestampMs(a));
+  const changed = stableStringify(mergedList) !== stableStringify(localList);
+  return { merged: mergedList, changed, localRetainedNewer };
+}
 
 function _hasNonDefaultHeroProgress(progress) {
   if (!progress || typeof progress !== 'object') return false;
@@ -389,6 +683,12 @@ export function hydrateFromCloud(store, cloudData, deps) {
   }
   store.state.isDeviceRevoked = false;
 
+  let legacyRepairPushNeeded = false;
+  let householdRepairPushNeeded = false;
+  let dailyJourneyChanged = false;
+  let bedtimeStoryLibraryChanged = false;
+  const splitHousehold = isSplitHousehold(cloudData);
+
   // Apply the generic mutable snapshot first so newly added state fields
   // participate in live sync without requiring a second hand-maintained list.
   // Feature-specific merges below retain their conflict-safe behavior.
@@ -483,6 +783,11 @@ export function hydrateFromCloud(store, cloudData, deps) {
       'heroForge',
       'gameMasteryMap',
       'movementSessionHistory',
+      // Daily journey progress and non-split bedtime story library merge
+      // conflict-safely right after this loop so concurrent device writes
+      // never wipe sibling waypoints, activities, highlights, or stories.
+      'dailyJourneyByHero',
+      'bedtimeStoryLibrary',
       // Custom pets are unioned by id further down (section 4), so another
       // device's older list can't drop a pet that was just made here.
       'customPets'
@@ -494,6 +799,26 @@ export function hydrateFromCloud(store, cloudData, deps) {
     });
     if (cloudData.stateSnapshot.mealPlan && typeof cloudData.stateSnapshot.mealPlan === 'object') {
       store.state.mealPlan = mergeMealPlans(store.state.mealPlan, cloudData.stateSnapshot.mealPlan);
+    }
+    const incomingDailyJourney = (cloudData.stateSnapshot.dailyJourneyByHero && typeof cloudData.stateSnapshot.dailyJourneyByHero === 'object')
+      ? cloudData.stateSnapshot.dailyJourneyByHero
+      : ((cloudData.dailyJourneyByHero && typeof cloudData.dailyJourneyByHero === 'object') ? cloudData.dailyJourneyByHero : null);
+    if (incomingDailyJourney || (store.state.dailyJourneyByHero && typeof store.state.dailyJourneyByHero === 'object' && Object.keys(store.state.dailyJourneyByHero).length > 0)) {
+      const journeyRes = mergeDailyJourneyByHero(store.state.dailyJourneyByHero, incomingDailyJourney || {});
+      store.state.dailyJourneyByHero = journeyRes.merged;
+      if (journeyRes.changed) dailyJourneyChanged = true;
+      if (journeyRes.localRetainedNewer) householdRepairPushNeeded = true;
+    }
+    if (!splitHousehold) {
+      const incomingStories = Array.isArray(cloudData.stateSnapshot.bedtimeStoryLibrary)
+        ? cloudData.stateSnapshot.bedtimeStoryLibrary
+        : (Array.isArray(cloudData.bedtimeStoryLibrary) ? cloudData.bedtimeStoryLibrary : null);
+      if (incomingStories || (Array.isArray(store.state.bedtimeStoryLibrary) && store.state.bedtimeStoryLibrary.length > 0)) {
+        const storyRes = mergeBedtimeStoryLibraries(store.state.bedtimeStoryLibrary, incomingStories || []);
+        store.state.bedtimeStoryLibrary = storyRes.merged;
+        if (storyRes.changed) bedtimeStoryLibraryChanged = true;
+        if (storyRes.localRetainedNewer) householdRepairPushNeeded = true;
+      }
     }
     // Merge shared household movementSessionHistory audit log by entry id
     const incomingMovement = Array.isArray(cloudData.stateSnapshot.movementSessionHistory)
@@ -534,6 +859,22 @@ export function hydrateFromCloud(store, cloudData, deps) {
           return copy;
         });
       }
+    }
+  }
+
+  // Also handle top-level dailyJourneyByHero / non-split bedtimeStoryLibrary when stateSnapshot is absent
+  if (!cloudData.stateSnapshot || typeof cloudData.stateSnapshot !== 'object') {
+    if (cloudData.dailyJourneyByHero && typeof cloudData.dailyJourneyByHero === 'object') {
+      const journeyRes = mergeDailyJourneyByHero(store.state.dailyJourneyByHero, cloudData.dailyJourneyByHero);
+      store.state.dailyJourneyByHero = journeyRes.merged;
+      if (journeyRes.changed) dailyJourneyChanged = true;
+      if (journeyRes.localRetainedNewer) householdRepairPushNeeded = true;
+    }
+    if (!splitHousehold && Array.isArray(cloudData.bedtimeStoryLibrary)) {
+      const storyRes = mergeBedtimeStoryLibraries(store.state.bedtimeStoryLibrary, cloudData.bedtimeStoryLibrary);
+      store.state.bedtimeStoryLibrary = storyRes.merged;
+      if (storyRes.changed) bedtimeStoryLibraryChanged = true;
+      if (storyRes.localRetainedNewer) householdRepairPushNeeded = true;
     }
   }
 
@@ -629,8 +970,6 @@ export function hydrateFromCloud(store, cloudData, deps) {
   const deletedCustomItemIdsSet = new Set(store.state.deletedCustomItemIds || []);
 
   // 3. Heroes & Kid Profiles (Smart Merge from heroesMap AND heroes array)
-  let legacyRepairPushNeeded = false;
-  let householdRepairPushNeeded = false;
   let incomingHeroes = [];
   if (cloudData.heroesMap && typeof cloudData.heroesMap === 'object') {
     incomingHeroes = Object.values(cloudData.heroesMap).filter(Boolean);
@@ -1824,11 +2163,14 @@ export function hydrateFromCloud(store, cloudData, deps) {
   if (cloudData.habitIslands) {
     cloudSlices.push('domains', 'habitIslands', 'habits');
   }
-  if (cloudData.bedtimeStoryLibrary) {
+  if (dailyJourneyChanged) {
+    cloudSlices.push('dailyJourney', 'dailyJourneyByHero', 'journey', 'stories');
+  }
+  if (cloudData.bedtimeStoryLibrary || bedtimeStoryLibraryChanged) {
     cloudSlices.push('domains', 'bedtimeStoryLibrary', 'stories');
   }
   if (cloudData.revokedDeviceIds || cloudData.devices) {
     cloudSlices.push('devices');
   }
-  store.notify(cloudSlices);
+  store.notify(Array.from(new Set(cloudSlices)));
 }
