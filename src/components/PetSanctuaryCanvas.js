@@ -20,6 +20,19 @@ import { Sound } from '../audio/sfx.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
+import { getCappedDpr, createOffscreenCanvas, drawSpriteCentered } from '../utils/offscreenSpriteCache.js';
+
+const PET_SANCTUARY_STORE_SLICES = Object.freeze([
+  'pets',
+  'pet_sanctuary',
+  'heroes',
+  'parent_studio',
+  'custom_studio',
+  'gear',
+  'inventory'
+]);
+
+const MAX_PLACEHOLDER_SPRITES = 32;
 
 // All 24 pet figurine images plus custom pet avatars in a static memory cache, filled when a sanctuary is drawn.
 // (It used to run when this module loaded, which downloaded every pet picture on every screen of the app.)
@@ -69,6 +82,22 @@ export class PetSanctuaryCanvas {
     this.isDestroyed = false;
     this._keydownCleanup = null;
     this._tickleIntervalId = null;
+    this._storeUnsubscribe = null;
+
+    // Cached Store Snapshot, Gradients & Offscreen Layers
+    this._petSnapshot = null;
+    this._backdropSprite = null;
+    this._backdropWidth = 0;
+    this._backdropHeight = 0;
+    this._backdropDpr = 1;
+    this._sprites = null;
+    this._spritesDpr = 0;
+    this._placeholderSprites = new Map();
+    this._gradCtx = null;
+    this._grassGrad = null;
+    this._waterGrad = null;
+    this._skyGrad = null;
+    this._skyGradHeight = 0;
 
     // Simulation Timing & Animation Clock
     this.clock = 0;
@@ -114,11 +143,271 @@ export class PetSanctuaryCanvas {
     this.floatingHearts = [];
 
     // Initialize Component
+    this._refreshStoreSnapshot();
+    if (typeof store.subscribe === 'function') {
+      this._storeUnsubscribe = store.subscribe(() => {
+        if (this.isDestroyed) return;
+        this._refreshStoreSnapshot();
+        this.renderIfPaused();
+      }, PET_SANCTUARY_STORE_SLICES);
+    }
     this.initCanvas();
     this.initPondBubbles();
     this.initStarlightSparks();
     this.bindEvents();
     this.startLoop();
+  }
+
+  _refreshStoreSnapshot() {
+    const petId = this.petId || store.getActivePet()?.id || '1';
+    const activePet = (store.getPet ? store.getPet(petId) : getPetById(petId))
+      || store.getActivePet()
+      || { id: petId, name: 'Rex', archetype: 'dino', color: '#2ecc71' };
+    const archetype = getPetArchetype(activePet);
+    const resolvedId = String(activePet.id || petId);
+    const isPearly = store.getPearlyGleamStatus ? Boolean(store.getPearlyGleamStatus(activePet.id)) : false;
+    const gearMap = this.options.gear
+      || (typeof store.getEquippedPetStudioGear === 'function' ? store.getEquippedPetStudioGear(resolvedId) : null)
+      || {};
+    this._petSnapshot = {
+      petId: resolvedId,
+      activePet,
+      archetype,
+      isPearly,
+      gearMap
+    };
+    return this._petSnapshot;
+  }
+
+  _ensureGradientCache(ctx) {
+    if (!ctx) return;
+    if (this._gradCtx !== ctx) {
+      this._gradCtx = ctx;
+      this._grassGrad = typeof ctx.createRadialGradient === 'function'
+        ? ctx.createRadialGradient(0, 0, 40, 0, 0, 240)
+        : '#1d7340';
+      if (this._grassGrad && typeof this._grassGrad.addColorStop === 'function') {
+        this._grassGrad.addColorStop(0, '#2ecc71');
+        this._grassGrad.addColorStop(0.6, '#1d7340');
+        this._grassGrad.addColorStop(1, '#124828');
+      }
+
+      this._waterGrad = typeof ctx.createRadialGradient === 'function'
+        ? ctx.createRadialGradient(0, 0, 10, 0, 0, 65)
+        : '#00d2d3';
+      if (this._waterGrad && typeof this._waterGrad.addColorStop === 'function') {
+        this._waterGrad.addColorStop(0, '#48dbfb');
+        this._waterGrad.addColorStop(0.8, '#00d2d3');
+        this._waterGrad.addColorStop(1, '#008889');
+      }
+      this._skyGrad = null;
+      this._skyGradHeight = 0;
+    }
+
+    if (!this._backdropSprite && (this._skyGrad === null || this._skyGradHeight !== this.height)) {
+      this._skyGradHeight = this.height;
+      this._skyGrad = typeof ctx.createLinearGradient === 'function'
+        ? ctx.createLinearGradient(0, 0, 0, this.height)
+        : '#09141e';
+      if (this._skyGrad && typeof this._skyGrad.addColorStop === 'function') {
+        this._skyGrad.addColorStop(0, '#050f18');
+        this._skyGrad.addColorStop(0.55, '#09141e');
+        this._skyGrad.addColorStop(1, '#0e1c28');
+      }
+    }
+  }
+
+  _drawBatchedBlueprintGrid(targetCtx, w, h) {
+    targetCtx.strokeStyle = 'rgba(46, 204, 113, 0.04)';
+    targetCtx.lineWidth = 1;
+    targetCtx.beginPath();
+    for (let x = 0; x < w; x += 36) {
+      targetCtx.moveTo(x, 0);
+      targetCtx.lineTo(x, h);
+    }
+    for (let y = 0; y < h; y += 36) {
+      targetCtx.moveTo(0, y);
+      targetCtx.lineTo(w, y);
+    }
+    targetCtx.stroke();
+  }
+
+  _rebuildBackdropCache(dpr = getCappedDpr()) {
+    const w = this.width || 600;
+    const h = this.height || 480;
+    this._backdropWidth = w;
+    this._backdropHeight = h;
+    this._backdropDpr = dpr;
+    this._backdropSprite = createOffscreenCanvas(w, h, dpr, (octx, width, height) => {
+      const skyGrad = typeof octx.createLinearGradient === 'function'
+        ? octx.createLinearGradient(0, 0, 0, height)
+        : '#09141e';
+      if (skyGrad && typeof skyGrad.addColorStop === 'function') {
+        skyGrad.addColorStop(0, '#050f18');
+        skyGrad.addColorStop(0.55, '#09141e');
+        skyGrad.addColorStop(1, '#0e1c28');
+      }
+      octx.fillStyle = skyGrad;
+      octx.fillRect(0, 0, width, height);
+      this._drawBatchedBlueprintGrid(octx, width, height);
+    });
+  }
+
+  _ensureSpriteCaches(dpr = getCappedDpr()) {
+    if (this._sprites && this._spritesDpr === dpr) return this._sprites;
+    if (this._spritesDpr !== dpr && this._placeholderSprites) {
+      this._placeholderSprites.clear();
+    }
+    this._spritesDpr = dpr;
+
+    const crystal = createOffscreenCanvas(80, 92, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.fillStyle = '#00d2d3';
+      octx.shadowColor = '#48dbfb';
+      octx.shadowBlur = 18;
+      octx.beginPath();
+      octx.moveTo(0, -18);
+      octx.lineTo(12, 0);
+      octx.lineTo(0, 18);
+      octx.lineTo(-12, 0);
+      octx.closePath();
+      octx.fill();
+    });
+
+    const pearlyAura = createOffscreenCanvas(212, 226, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.strokeStyle = '#48dbfb';
+      octx.lineWidth = 3;
+      octx.shadowColor = '#00d2d3';
+      octx.shadowBlur = 25;
+      octx.beginPath();
+      octx.ellipse(0, 0, 68, 75, 0, 0, Math.PI * 2);
+      octx.stroke();
+    });
+
+    const gearMask = createOffscreenCanvas(84, 72, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.fillStyle = '#f39c12';
+      octx.strokeStyle = '#ffb961';
+      octx.lineWidth = 2.5;
+      octx.shadowColor = '#f1c40f';
+      octx.shadowBlur = 10;
+      octx.beginPath();
+      octx.arc(0, 0, 22, Math.PI * 1.1, Math.PI * 1.9);
+      octx.stroke();
+
+      octx.fillStyle = '#00d2d3';
+      octx.beginPath();
+      octx.arc(-11, 4, 7, 0, Math.PI * 2);
+      octx.arc(11, 4, 7, 0, Math.PI * 2);
+      octx.fill();
+      octx.strokeStyle = '#ffffff';
+      octx.lineWidth = 1.5;
+      octx.stroke();
+    });
+
+    const gearCapeGlow = createOffscreenCanvas(148, 108, dpr, (octx, w) => {
+      octx.translate(w * 0.5, 22);
+      octx.fillStyle = 'rgba(231, 76, 60, 0.35)';
+      octx.shadowColor = '#e74c3c';
+      octx.shadowBlur = 12;
+      octx.beginPath();
+      octx.moveTo(-28, 0);
+      octx.quadraticCurveTo(-52, 25, -42, 60);
+      octx.lineTo(-24, 45);
+      octx.closePath();
+      octx.fill();
+
+      octx.beginPath();
+      octx.moveTo(28, 0);
+      octx.quadraticCurveTo(52, 25, 42, 60);
+      octx.lineTo(24, 45);
+      octx.closePath();
+      octx.fill();
+    });
+    if (gearCapeGlow) {
+      gearCapeGlow.anchorY = 22;
+    }
+
+    const gearArmor = createOffscreenCanvas(68, 60, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.fillStyle = '#34495e';
+      octx.strokeStyle = '#00d2d3';
+      octx.lineWidth = 2;
+      octx.shadowColor = '#00d2d3';
+      octx.shadowBlur = 8;
+      octx.beginPath();
+      octx.ellipse(0, 0, 16, 12, 0, 0, Math.PI * 2);
+      octx.fill();
+      octx.stroke();
+
+      octx.shadowBlur = 0;
+      octx.fillStyle = '#f1c40f';
+      octx.beginPath();
+      octx.arc(0, 0, 4, 0, Math.PI * 2);
+      octx.fill();
+    });
+
+    const gearBoots = createOffscreenCanvas(96, 44, dpr, (octx, w) => {
+      octx.translate(w * 0.5, 18);
+      octx.fillStyle = '#2ecc71';
+      octx.strokeStyle = '#54e98a';
+      octx.lineWidth = 2;
+      octx.shadowColor = '#2ecc71';
+      octx.shadowBlur = 8;
+      octx.beginPath();
+      if (typeof octx.roundRect === 'function') {
+        octx.roundRect(-30, 0, 16, 8, 4);
+        octx.roundRect(14, 0, 16, 8, 4);
+      } else {
+        octx.rect(-30, 0, 16, 8);
+        octx.rect(14, 0, 16, 8);
+      }
+      octx.fill();
+      octx.stroke();
+    });
+    if (gearBoots) {
+      gearBoots.anchorY = 18;
+    }
+
+    this._sprites = {
+      crystal,
+      pearlyAura,
+      gearMask,
+      gearCapeGlow,
+      gearArmor,
+      gearBoots
+    };
+    return this._sprites;
+  }
+
+  _getPlaceholderSprite(color, emoji) {
+    if (!this._placeholderSprites) return null;
+    const key = `${color}|${emoji}`;
+    if (this._placeholderSprites.has(key)) {
+      return this._placeholderSprites.get(key);
+    }
+    if (this._placeholderSprites.size >= MAX_PLACEHOLDER_SPRITES) {
+      const oldestKey = this._placeholderSprites.keys().next().value;
+      this._placeholderSprites.delete(oldestKey);
+    }
+    const dpr = this._spritesDpr || getCappedDpr();
+    const sprite = createOffscreenCanvas(144, 144, dpr, (octx, w, h) => {
+      octx.translate(w * 0.5, h * 0.5);
+      octx.fillStyle = color;
+      octx.shadowColor = '#00d2d3';
+      octx.shadowBlur = 15;
+      octx.beginPath();
+      octx.arc(0, 0, 48, 0, Math.PI * 2);
+      octx.fill();
+      octx.shadowBlur = 0;
+      octx.fillStyle = '#ffffff';
+      octx.font = '36px sans-serif';
+      octx.textAlign = 'center';
+      octx.fillText(emoji, 0, 13);
+    });
+    this._placeholderSprites.set(key, sprite);
+    return sprite;
   }
 
   initCanvas() {
@@ -138,7 +427,7 @@ export class PetSanctuaryCanvas {
     const rect = (typeof this.container.getBoundingClientRect === 'function')
       ? this.container.getBoundingClientRect()
       : { width: this.container.clientWidth || 600, height: this.container.clientHeight || 480 };
-    const dpr = Math.min((typeof window !== 'undefined' && window.devicePixelRatio) || 1, 2);
+    const dpr = getCappedDpr();
     this.width = rect.width || 600;
     this.height = rect.height || 480;
     this.canvas.width = this.width * dpr;
@@ -148,6 +437,9 @@ export class PetSanctuaryCanvas {
       this.ctx.resetTransform();
       this.ctx.scale(dpr, dpr);
     }
+    this._rebuildBackdropCache(dpr);
+    this._ensureSpriteCaches(dpr);
+    this._ensureGradientCache(this.ctx);
     this.renderIfPaused();
   }
 
@@ -455,29 +747,21 @@ export class PetSanctuaryCanvas {
 
     const w = this.width;
     const h = this.height;
-    const petId = this.petId || store.getActivePet()?.id || '1';
-    const activePet = (store.getPet ? store.getPet(petId) : getPetById(petId)) || store.getActivePet() || { name: 'Rex', archetype: 'dino', color: '#2ecc71' };
-    const archetype = getPetArchetype(activePet);
-    const isPearly = store.getPearlyGleamStatus ? store.getPearlyGleamStatus(activePet.id) : false;
+    const snapshot = this._petSnapshot || this._refreshStoreSnapshot();
+    const { activePet, archetype, isPearly, gearMap } = snapshot;
+
+    this._ensureGradientCache(ctx);
+    const sprites = this._sprites || this._ensureSpriteCaches(this._backdropDpr || getCappedDpr());
 
     // =========================================================================
     // 1. SKY DOME GRADIENT & ATMOSPHERIC STARLIGHT
     // =========================================================================
-    const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-    skyGrad.addColorStop(0, '#050f18');
-    skyGrad.addColorStop(0.55, '#09141e');
-    skyGrad.addColorStop(1, '#0e1c28');
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(0, 0, w, h);
-
-    // Ambient Blueprint Grid
-    ctx.strokeStyle = 'rgba(46, 204, 113, 0.04)';
-    ctx.lineWidth = 1;
-    for (let x = 0; x < w; x += 36) {
-      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, h); ctx.stroke();
-    }
-    for (let y = 0; y < h; y += 36) {
-      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    if (this._backdropSprite && this._backdropSprite.canvas) {
+      ctx.drawImage(this._backdropSprite.canvas, 0, 0, w, h);
+    } else {
+      ctx.fillStyle = this._skyGrad || '#09141e';
+      ctx.fillRect(0, 0, w, h);
+      this._drawBatchedBlueprintGrid(ctx, w, h);
     }
 
     // Starlight Spores drifting upward
@@ -510,11 +794,7 @@ export class PetSanctuaryCanvas {
     ctx.stroke();
 
     // Rich Emerald Meadow Grass Disk
-    const grassGrad = ctx.createRadialGradient(0, 0, 40, 0, 0, 240);
-    grassGrad.addColorStop(0, '#2ecc71');
-    grassGrad.addColorStop(0.6, '#1d7340');
-    grassGrad.addColorStop(1, '#124828');
-    ctx.fillStyle = grassGrad;
+    ctx.fillStyle = this._grassGrad || '#1d7340';
     ctx.strokeStyle = '#54e98a';
     ctx.lineWidth = 4;
     ctx.beginPath();
@@ -548,11 +828,7 @@ export class PetSanctuaryCanvas {
     ctx.fill();
 
     // Glowing Cyan Water Surface
-    const waterGrad = ctx.createRadialGradient(0, 0, 10, 0, 0, 65);
-    waterGrad.addColorStop(0, '#48dbfb');
-    waterGrad.addColorStop(0.8, '#00d2d3');
-    waterGrad.addColorStop(1, '#008889');
-    ctx.fillStyle = waterGrad;
+    ctx.fillStyle = this._waterGrad || '#00d2d3';
     ctx.beginPath();
     ctx.ellipse(0, -2, 68, 32, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -634,16 +910,16 @@ export class PetSanctuaryCanvas {
     ctx.save();
     ctx.translate(0, crystalY);
     ctx.rotate(this.clock * 1.5);
-    ctx.fillStyle = '#00d2d3';
-    ctx.shadowColor = '#48dbfb';
-    ctx.shadowBlur = 18;
-    ctx.beginPath();
-    ctx.moveTo(0, -18);
-    ctx.lineTo(12, 0);
-    ctx.lineTo(0, 18);
-    ctx.lineTo(-12, 0);
-    ctx.closePath();
-    ctx.fill();
+    if (!drawSpriteCentered(ctx, sprites?.crystal, 0, 0)) {
+      ctx.fillStyle = '#00d2d3';
+      ctx.beginPath();
+      ctx.moveTo(0, -18);
+      ctx.lineTo(12, 0);
+      ctx.lineTo(0, 18);
+      ctx.lineTo(-12, 0);
+      ctx.closePath();
+      ctx.fill();
+    }
     ctx.restore();
 
     ctx.restore(); // end pedestal
@@ -676,13 +952,13 @@ export class PetSanctuaryCanvas {
     // Pearly Gleam Starlight Halo Aura (if active)
     if (isPearly) {
       ctx.save();
-      ctx.strokeStyle = '#48dbfb';
-      ctx.lineWidth = 3;
-      ctx.shadowColor = '#00d2d3';
-      ctx.shadowBlur = 25;
-      ctx.beginPath();
-      ctx.ellipse(0, -35, 68, 75, 0, 0, Math.PI * 2);
-      ctx.stroke();
+      if (!drawSpriteCentered(ctx, sprites?.pearlyAura, 0, -35)) {
+        ctx.strokeStyle = '#48dbfb';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.ellipse(0, -35, 68, 75, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
 
       // Sparkle Star Tag
       ctx.fillStyle = '#ffffff';
@@ -696,7 +972,7 @@ export class PetSanctuaryCanvas {
     this.renderCreatureMesh(ctx, activePet, archetype);
 
     // Render 3D Attached Forged Gear
-    this.renderEquippedGear(ctx, activePet);
+    this.renderEquippedGear(ctx, activePet, gearMap);
 
     ctx.restore(); // end pet
 
@@ -738,47 +1014,51 @@ export class PetSanctuaryCanvas {
     }
 
     // Modern glowing starlight placeholder if loading on 1st frame (NEVER old procedural body parts!)
+    const placeholderColor = sanitizeHexColor(pet?.color || pet?.primaryColor, '#2ecc71');
+    const placeholderEmoji = pet?.emoji || '🐾';
+    const placeholderSprite = this._getPlaceholderSprite(placeholderColor, placeholderEmoji);
+    if (drawSpriteCentered(ctx, placeholderSprite, 0, -48)) {
+      return;
+    }
+
     ctx.save();
-    ctx.fillStyle = sanitizeHexColor(pet?.color || pet?.primaryColor, '#2ecc71');
-    ctx.shadowColor = '#00d2d3';
-    ctx.shadowBlur = 15;
+    ctx.fillStyle = placeholderColor;
     ctx.beginPath();
     ctx.arc(0, -48, 48, 0, Math.PI * 2);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
     ctx.font = '36px sans-serif';
     ctx.textAlign = 'center';
-    ctx.fillText(pet?.emoji || '🐾', 0, -35);
+    ctx.fillText(placeholderEmoji, 0, -35);
     ctx.restore();
   }
 
-  renderEquippedGear(ctx, pet) {
-    const pId = String(pet.id);
-    const gearMap = this.options.gear || store.getEquippedPetStudioGear(pId) || {};
+  renderEquippedGear(ctx, pet, cachedGearMap = null) {
+    const gearMap = cachedGearMap || this._petSnapshot?.gearMap || this.options.gear || {};
+    const sprites = this._sprites;
 
     // 1. MASKS (Head / Visor / Crown)
     if (gearMap.masks || gearMap.head || gearMap.helmet) {
       ctx.save();
       ctx.translate(0, -112 + this.petHeadRot * 8);
-      // Glowing halo visor / crest
-      ctx.fillStyle = '#f39c12';
-      ctx.strokeStyle = '#ffb961';
-      ctx.lineWidth = 2.5;
-      ctx.shadowColor = '#f1c40f';
-      ctx.shadowBlur = 10;
-      ctx.beginPath();
-      ctx.arc(0, 0, 22, Math.PI * 1.1, Math.PI * 1.9);
-      ctx.stroke();
+      if (!drawSpriteCentered(ctx, sprites?.gearMask, 0, 0)) {
+        // Non-blurred fallback when offscreen canvas is unavailable
+        ctx.fillStyle = '#f39c12';
+        ctx.strokeStyle = '#ffb961';
+        ctx.lineWidth = 2.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, 22, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
 
-      // Mini Hero Visor Goggles
-      ctx.fillStyle = '#00d2d3';
-      ctx.beginPath();
-      ctx.arc(-11, 4, 7, 0, Math.PI * 2);
-      ctx.arc(11, 4, 7, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
+        ctx.fillStyle = '#00d2d3';
+        ctx.beginPath();
+        ctx.arc(-11, 4, 7, 0, Math.PI * 2);
+        ctx.arc(11, 4, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -786,12 +1066,11 @@ export class PetSanctuaryCanvas {
     if (gearMap.capes || gearMap.back || gearMap.wings) {
       ctx.save();
       ctx.translate(0, -55);
+      drawSpriteCentered(ctx, sprites?.gearCapeGlow, 0, 0);
       const flap = Math.sin(this.clock * 4) * 6;
       ctx.fillStyle = '#e74c3c';
       ctx.strokeStyle = '#f39c12';
       ctx.lineWidth = 2;
-      ctx.shadowColor = '#e74c3c';
-      ctx.shadowBlur = 8;
       // Flowing superhero cape sides
       ctx.beginPath();
       ctx.moveTo(-28, 0);
@@ -815,21 +1094,20 @@ export class PetSanctuaryCanvas {
     if (gearMap.armor || gearMap.chest) {
       ctx.save();
       ctx.translate(0, -32);
-      ctx.fillStyle = '#34495e';
-      ctx.strokeStyle = '#00d2d3';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = '#00d2d3';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, 16, 12, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
+      if (!drawSpriteCentered(ctx, sprites?.gearArmor, 0, 0)) {
+        ctx.fillStyle = '#34495e';
+        ctx.strokeStyle = '#00d2d3';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 16, 12, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
 
-      // Hero emblem star
-      ctx.fillStyle = '#f1c40f';
-      ctx.beginPath();
-      ctx.arc(0, 0, 4, 0, Math.PI * 2);
-      ctx.fill();
+        ctx.fillStyle = '#f1c40f';
+        ctx.beginPath();
+        ctx.arc(0, 0, 4, 0, Math.PI * 2);
+        ctx.fill();
+      }
       ctx.restore();
     }
 
@@ -837,16 +1115,21 @@ export class PetSanctuaryCanvas {
     if (gearMap.boots || gearMap.legs || gearMap.feet) {
       ctx.save();
       ctx.translate(0, 20);
-      ctx.fillStyle = '#2ecc71';
-      ctx.strokeStyle = '#54e98a';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = '#2ecc71';
-      ctx.shadowBlur = 8;
-      ctx.beginPath();
-      ctx.roundRect(-30, 0, 16, 8, 4);
-      ctx.roundRect(14, 0, 16, 8, 4);
-      ctx.fill();
-      ctx.stroke();
+      if (!drawSpriteCentered(ctx, sprites?.gearBoots, 0, 0)) {
+        ctx.fillStyle = '#2ecc71';
+        ctx.strokeStyle = '#54e98a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        if (typeof ctx.roundRect === 'function') {
+          ctx.roundRect(-30, 0, 16, 8, 4);
+          ctx.roundRect(14, 0, 16, 8, 4);
+        } else {
+          ctx.rect(-30, 0, 16, 8);
+          ctx.rect(14, 0, 16, 8);
+        }
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -876,11 +1159,16 @@ export class PetSanctuaryCanvas {
   
   setPetId(petId) {
     this.petId = String(petId);
+    this._refreshStoreSnapshot();
     this.renderIfPaused();
   }
 
   destroy() {
     this.isDestroyed = true;
+    if (typeof this._storeUnsubscribe === 'function') {
+      this._storeUnsubscribe();
+      this._storeUnsubscribe = null;
+    }
     if (this._tickleIntervalId !== null) {
       clearInterval(this._tickleIntervalId);
       this._tickleIntervalId = null;
@@ -901,6 +1189,17 @@ export class PetSanctuaryCanvas {
     if (this.container && this.canvas && this.canvas.parentNode === this.container) {
       this.container.removeChild(this.canvas);
     }
+    this._backdropSprite = null;
+    this._sprites = null;
+    if (this._placeholderSprites) {
+      this._placeholderSprites.clear();
+      this._placeholderSprites = null;
+    }
+    this._gradCtx = null;
+    this._grassGrad = null;
+    this._waterGrad = null;
+    this._skyGrad = null;
+    this._petSnapshot = null;
     this.canvas = null;
     this.ctx = null;
   }
