@@ -1036,7 +1036,10 @@ export default {
         }
       }
 
-      for (const model of bytes ? [] : buildModelOrder(requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel)) {
+      // The requested model goes first. Only when klein 4B has just failed with the references does the chain start
+      // at its own first model instead of trying klein again straight away.
+      const firstModel = attempts.length && requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel;
+      for (const model of bytes ? [] : buildModelOrder(firstModel)) {
         try {
           const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
