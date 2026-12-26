@@ -7,6 +7,8 @@
 
 import { getWorkoutByIdSafe as getWorkoutById } from '../petFallbacks.js';
 import { DINO_WORKOUTS } from '../../data/petsData.js';
+import { isLegacyLedger, ledgerClientFacade as ledgerClient } from '../../services/ledgerFacade.js';
+import { reportError } from '../../services/telemetryService.js';
 import { generateId } from '../../utils/idGenerator.js';
 
 const CIRCUIT_ID = 'circuit_full';
@@ -22,9 +24,9 @@ const formatLocalDate = (d) => {
  * Each exercise pays once a day per kid. The full circuit is all of the exercises,
  * so it pays for the ones this kid has not been paid for yet today.
  *
- * @returns {number} the share of the rewards still to pay: 0 to 1
+ * @returns {string[]} the ids of the exercises still to pay
  */
-export function getUnpaidWorkoutShare(store, workoutId, heroId = store.state.selectedHero?.id, now = new Date()) {
+function getUnpaidExercises(store, workoutId, heroId, now) {
   const today = formatLocalDate(now);
   const paid = new Set();
   for (const log of store.state.taskCompletionLogs || []) {
@@ -32,9 +34,31 @@ export function getUnpaidWorkoutShare(store, workoutId, heroId = store.state.sel
     if (log.taskId !== CIRCUIT_ID && !DINO_WORKOUTS.some((w) => w.id === log.taskId)) continue;
     if (formatLocalDate(new Date(log.completedAt || log.timestamp)) === today) paid.add(log.taskId);
   }
-  if (paid.has(CIRCUIT_ID)) return 0;
-  if (workoutId !== CIRCUIT_ID) return paid.has(workoutId) ? 0 : 1;
-  return (DINO_WORKOUTS.length - paid.size) / DINO_WORKOUTS.length;
+  if (paid.has(CIRCUIT_ID)) return [];
+  const ids = workoutId === CIRCUIT_ID ? DINO_WORKOUTS.map((w) => w.id) : [workoutId];
+  return ids.filter((id) => !paid.has(id));
+}
+
+/** The share of a workout's rewards still to pay today: 0 to 1. */
+export function getUnpaidWorkoutShare(store, workoutId, heroId = store.state.selectedHero?.id, now = new Date()) {
+  const unpaid = getUnpaidExercises(store, workoutId, heroId, now).length;
+  return workoutId === CIRCUIT_ID ? unpaid / DINO_WORKOUTS.length : unpaid;
+}
+
+// Each exercise is its own payment for the day, so the server can tell which ones it
+// already paid, whichever tablet they were done on.
+function sendWorkoutRewards(exerciseIds, heroId, petId, day, totals) {
+  const each = (total) => Math.round(total / exerciseIds.length);
+  return Promise.all(exerciseIds.map((activityId) => ledgerClient.run('play', {
+    heroId,
+    activityType: 'dino_workout',
+    activityId,
+    cycleId: day,
+    petId: String(petId),
+    requestedTokens: each(totals.coins),
+    requestedSparks: each(totals.sparks),
+    requestedPetXp: each(totals.xp)
+  }))).catch((err) => reportError(err, { service: 'workoutWorkflow', op: 'sendWorkoutRewards' }));
 }
 
 export function recordWorkoutCompletion(store, workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15, meta = {}) {
@@ -46,7 +70,10 @@ export function recordWorkoutCompletion(store, workoutId, xpAwarded = 50, coinsA
   sparksAwarded = Math.round(sparksAwarded * share);
   xpAwarded = Math.round(xpAwarded * share);
   coinsAwarded = Math.round(coinsAwarded * share);
-  if (share > 0) {
+  if (share > 0 && !isLegacyLedger()) {
+    sendWorkoutRewards(getUnpaidExercises(store, workoutId, hero?.id, new Date()), hero?.id, petId,
+      formatLocalDate(new Date()), { coins: coinsAwarded, sparks: sparksAwarded, xp: xpAwarded });
+  } else if (share > 0) {
     store.addPetSparks(petId, sparksAwarded);
     store.addPetTrainingXp(petId, xpAwarded);
     store.addCoins(coinsAwarded);

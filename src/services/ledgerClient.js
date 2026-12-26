@@ -14,6 +14,8 @@ import { walletService } from './walletService.js';
 import { createCallableTracePayload } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { activityTxnId } from '../../shared/ledger/ids.js';
 import {
   mergeHeroProfile,
   hasTransactionalProfileFields,
@@ -308,6 +310,20 @@ async function _invokeCallable(payload, opts = {}) {
   }
 }
 
+// A game, quiz or exercise's winnings. The server pays up to its limit (shared/ledger/playRewards.js).
+function _runPlayReward(args) {
+  const play = { cycleId: String(Date.now()), requestedTokens: 0, requestedXp: 0, ...args };
+  const idemId = activityTxnId(play.heroId, play.activityType, play.activityId, play.cycleId);
+  return run('recordActivity', play, {
+    idemId,
+    optimistic: {
+      heroId: play.heroId,
+      txnId: idemId,
+      deltas: { [CURRENCIES.HABIT_TOKENS]: play.requestedTokens, [CURRENCIES.HERO_XP]: play.requestedXp }
+    }
+  });
+}
+
 /**
  * Execute a ledger Cloud Function action.
  *
@@ -321,6 +337,7 @@ async function _invokeCallable(payload, opts = {}) {
  *   omitted/null for non-hero auth actions so they are not blocked by hero money queues)
  */
 export async function run(action, args = {}, opts = {}) {
+  if (action === 'play') return _runPlayReward(args);
   const code = String(opts.code || args.code || _activeHouseholdCode || '').trim().toUpperCase();
   const idemId = opts.idemId || args.activityId || args.clientTxnId || null;
   const queueOnNetworkError = opts.queueOnNetworkError !== undefined ? Boolean(opts.queueOnNetworkError) : Boolean(idemId);
@@ -341,6 +358,10 @@ export async function run(action, args = {}, opts = {}) {
     const data = queueKey
       ? await _enqueueScheduledCall(queueKey, invoke)
       : await invoke();
+    // Nothing was added, so no wallet update will come to replace what the app showed.
+    if (data?.alreadyDone && opts.optimistic?.heroId) {
+      walletService.clearOptimistic(opts.optimistic.heroId, opts.optimistic.txnId || idemId);
+    }
     return data;
   } catch (err) {
     if (queueOnNetworkError && idemId && _isNetworkError(err)) {

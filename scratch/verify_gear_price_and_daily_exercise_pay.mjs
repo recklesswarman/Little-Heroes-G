@@ -65,3 +65,23 @@ assert.equal(getUnpaidWorkoutShare(store, a, hero.id, tomorrow), 1, 'it pays aga
 
 console.log('✅ Gear costs the Shop price, and each exercise pays once a day');
 process.exit(0);
+
+// The server pays every exercise and quick game the app has, up to at least what the app gives.
+{
+  const { playRewardFor } = await import('../shared/ledger/playRewards.js');
+  const { DINO_WORKOUTS } = await import('../src/data/petsData.js');
+  const { DURATION_TIERS, getWorkoutRewards } = await import('../src/views/DinoWorkoutView.js');
+  for (const { id } of DINO_WORKOUTS) {
+    for (const tier of Object.keys(DURATION_TIERS)) {
+      const r = getWorkoutRewards('practice', tier, true);
+      const most = playRewardFor('dino_workout', id);
+      assert.ok(most && most.tokens >= r.coins && most.sparks >= r.sparks && most.petXp >= r.xp, `${id} (${tier}) is paid in full`);
+    }
+  }
+  const { readFileSync } = await import('node:fs');
+  const view = readFileSync(new URL('../src/views/DancePartyView.js', import.meta.url), 'utf8');
+  const games = [...view.matchAll(/awardDancePartyRewards\([^,]+, '(\w+)'/g)].map((m) => m[1]);
+  assert.ok(games.length >= 6);
+  for (const g of games) assert.ok(playRewardFor('dance_party', g), `the server knows ${g}`);
+  console.log('✅ the server pays every exercise and quick game');
+}

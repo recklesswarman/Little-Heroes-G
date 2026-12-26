@@ -1001,6 +1001,9 @@ export function attachLedgerBridge(store) {
       activityId: actKey,
       cycleId: actCycle,
       taskId: gameId,
+      petId: _activePetId(this),
+      requestedTokens: shadow.result?.coinsWon ?? 0,
+      requestedSparks: shadow.result?.sparksWon ?? 0,
       metadata: { score, options }
     }, { idemId: actId });
   });
@@ -1083,7 +1086,7 @@ export function attachLedgerBridge(store) {
     return ledgerClient.run('recordActivity', {
       heroId,
       ..._observed(shadow, heroId),
-      activityType: 'toy_box',
+      activityType: 'bonus_xp',
       activityId: actKey,
       cycleId: actCycle,
       requestedXp: amt
