@@ -827,24 +827,15 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
   const isMainViewMount = isInitialShellMount || isCanonicalTransition || mountedViewKey !== effectiveViewKey;
 
   // Determine whether #main-content needs a DOM update before capturing focus/drafts.
-  // A tagged change the view does not subscribe to (sync, wallet, connectivity...) still
-  // re-renders when the view's markup would differ, so nothing on screen goes stale.
-  let nextMainHtml = null;
+  // Trust declared view slices and SHELL_ONLY_SLICES for O(1) render skipping without
+  // speculatively running viewSpec.renderFn() on unsubscribed tagged updates.
   let shouldUpdateMain = isMainViewMount || changedSlices == null;
-  let viewIgnoresChange = false;
   if (!shouldUpdateMain) {
     const usesLifecycle = typeof mountedViewMod?.update === 'function';
     const viewSlices = mountedViewMod?.subscribedSlices;
-    const subscribed = usesLifecycle
+    shouldUpdateMain = usesLifecycle
       ? (!viewSlices || viewSlices.some((s) => changedSlices.has(s)))
       : !isShellOnlyUpdate(changedSlices);
-    if (subscribed) {
-      shouldUpdateMain = true;
-    } else {
-      nextMainHtml = viewSpec.renderFn();
-      shouldUpdateMain = nextMainHtml !== lastMainHtml;
-      viewIgnoresChange = usesLifecycle && shouldUpdateMain;
-    }
   }
 
   // Capture focus/drafts before any slot is rewritten
@@ -1059,11 +1050,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     mountedViewKey = effectiveViewKey;
   } else if (shouldUpdateMain) {
     if (mountedViewMod && typeof mountedViewMod.update === 'function') {
-      mountedViewMod.update(state, viewIgnoresChange ? null : changedSlices, slots.mainSlot, viewCtx);
-      // Patched in place (charts): remember the markup this state renders to.
-      if (!didReplaceMainHtml) lastMainHtml = nextMainHtml ?? viewSpec.renderFn();
+      mountedViewMod.update(state, changedSlices, slots.mainSlot, viewCtx);
     } else {
-      const renderedMainHtml = nextMainHtml ?? viewSpec.renderFn();
+      const renderedMainHtml = viewSpec.renderFn();
       if (renderedMainHtml !== lastMainHtml) {
         setMainContent(renderedMainHtml);
         viewSpec.attachFn();

@@ -2,7 +2,7 @@
  * scratch/verify_dashboard_main_content_diff.mjs
  *
  * Regression test verifying:
- * 1. src/main.js caches viewSpec.renderFn() in nextMainHtml, skips #main-content DOM
+ * 1. src/main.js trusts SHELL_ONLY_SLICES for O(1) render skipping, skips #main-content DOM
  *    replacement and viewSpec.attachFn() when rendered markup matches lastMainHtml,
  *    and calls ensureDashboardPetGearCatalog(state) when Dashboard is active and auth is ready.
  * 2. Stage-2 auth settlement in cloudBootstrap.js and firebaseAuthService.js emits
@@ -49,11 +49,10 @@ console.log('🧪 Running Dashboard #main-content HTML Diff & Slice Tag Tests...
 // ---------------------------------------------------------------------------
 // 1. Static contracts across main.js, cloudBootstrap.js, firebaseAuthService.js, DashboardView.js
 // ---------------------------------------------------------------------------
-await test('src/main.js caches nextMainHtml, guards non-lifecycle #main-content writes, and invokes ensureDashboardPetGearCatalog', () => {
+await test('src/main.js skips shell-only updates in O(1), guards non-lifecycle #main-content writes, and invokes ensureDashboardPetGearCatalog', () => {
   const mainSrc = readFileSync(path.join(ROOT, 'src/main.js'), 'utf8');
-  assert.match(mainSrc, /let\s+nextMainHtml\s*=\s*null;/, 'declares nextMainHtml cache');
-  assert.match(mainSrc, /nextMainHtml\s*=\s*viewSpec\.renderFn\(\);/, 'caches viewSpec.renderFn() in unsubscribed branch');
-  assert.match(mainSrc, /const\s+renderedMainHtml\s*=\s*nextMainHtml\s*\?\?\s*viewSpec\.renderFn\(\);/, 'reuses cached nextMainHtml without double render');
+  assert.doesNotMatch(mainSrc, /nextMainHtml\s*=\s*viewSpec\.renderFn\(\);/, 'does not speculatively render on unsubscribed tagged updates');
+  assert.match(mainSrc, /const\s+renderedMainHtml\s*=\s*viewSpec\.renderFn\(\);/, 'renders non-lifecycle view only when update is required');
   assert.match(mainSrc, /if\s*\(renderedMainHtml\s*!==\s*lastMainHtml\)/, 'guards non-lifecycle setMainContent and attachFn with lastMainHtml equality');
   assert.match(
     mainSrc,
@@ -139,16 +138,9 @@ await test('untagged and shell-only updates with identical Dashboard markup trig
 
   // Mirrors _renderAppInternal in src/main.js for non-lifecycle views
   const runRenderPass = ({ isMainViewMount = false, changedSlices = null } = {}) => {
-    let nextMainHtml = null;
     let shouldUpdateMain = isMainViewMount || changedSlices == null;
     if (!shouldUpdateMain) {
-      const subscribed = !isShellOnlyUpdate(changedSlices);
-      if (subscribed) {
-        shouldUpdateMain = true;
-      } else {
-        nextMainHtml = viewSpec.renderFn();
-        shouldUpdateMain = nextMainHtml !== lastMainHtml;
-      }
+      shouldUpdateMain = !isShellOnlyUpdate(changedSlices);
     }
 
     let didReplaceMainHtml = false;
@@ -168,7 +160,7 @@ await test('untagged and shell-only updates with identical Dashboard markup trig
       setMainContent(viewSpec.renderFn());
       viewSpec.attachFn();
     } else if (shouldUpdateMain) {
-      const renderedMainHtml = nextMainHtml ?? viewSpec.renderFn();
+      const renderedMainHtml = viewSpec.renderFn();
       if (renderedMainHtml !== lastMainHtml) {
         setMainContent(renderedMainHtml);
         viewSpec.attachFn();
@@ -195,24 +187,24 @@ await test('untagged and shell-only updates with identical Dashboard markup trig
   assert.equal(destroyCanvasCalls, 1, 'untagged notify with identical HTML skips destroyActiveCanvas');
   assert.ok(renderCalls <= 1, `expected at most 1 renderDashboardView call, got ${renderCalls}`);
 
-  // Shell-only ['sync', 'header'] notify (Stage-2 auth settle) with identical markup: 0 writes, 0 attaches, <=1 render
+  // Shell-only ['sync', 'header'] notify (Stage-2 auth settle): O(1) skip -> 0 writes, 0 attaches, 0 renders
   renderCalls = 0;
   store.state.isAuthReady = true;
   store.state.household.lastSync = 'Auto-Synced';
   const shellRes = runRenderPass({ isMainViewMount: false, changedSlices: new Set(['sync', 'header']) });
-  assert.equal(shellRes.didReplaceMainHtml, false, 'shell-only notify with identical HTML keeps didReplaceMainHtml false');
-  assert.equal(mainSlotWrites, 1, 'shell-only notify with identical HTML triggers 0 #main-content writes');
-  assert.equal(attachCalls, 1, 'shell-only notify with identical HTML skips attachFn');
-  assert.ok(renderCalls <= 1, `expected at most 1 renderDashboardView call, got ${renderCalls}`);
+  assert.equal(shellRes.didReplaceMainHtml, false, 'shell-only notify keeps didReplaceMainHtml false');
+  assert.equal(mainSlotWrites, 1, 'shell-only notify triggers 0 #main-content writes');
+  assert.equal(attachCalls, 1, 'shell-only notify skips attachFn');
+  assert.equal(renderCalls, 0, `expected 0 renderDashboardView calls on shell-only notify, got ${renderCalls}`);
 
-  // Shell-only notify when Dashboard markup DOES change: reuses cached nextMainHtml (1 render total, 1 write, 1 attach)
+  // Subscribed non-shell-only notify when Dashboard markup DOES change: 1 render, 1 write, 1 attach
   renderCalls = 0;
   store.state.selectedHero.name = 'Leo the Brave';
-  const shellChangedRes = runRenderPass({ isMainViewMount: false, changedSlices: new Set(['sync', 'header']) });
-  assert.equal(shellChangedRes.didReplaceMainHtml, true, 'changed markup during shell-only notify still updates #main-content');
+  const heroChangedRes = runRenderPass({ isMainViewMount: false, changedSlices: new Set(['heroes']) });
+  assert.equal(heroChangedRes.didReplaceMainHtml, true, 'changed markup during subscribed notify updates #main-content');
   assert.equal(mainSlotWrites, 2, 'changed markup writes #main-content once');
   assert.equal(attachCalls, 2, 'changed markup re-attaches listeners once');
-  assert.equal(renderCalls, 1, 'changed markup reuses cached nextMainHtml without calling renderDashboardView twice');
+  assert.equal(renderCalls, 1, 'changed markup calls renderDashboardView exactly once');
 
   // Untagged notify when Dashboard markup DOES change: 1 render, 1 write, 1 attach
   renderCalls = 0;

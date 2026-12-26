@@ -19,6 +19,21 @@ import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
 import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAccessibility.js';
 import { createCanvasAnimationLoop } from '../utils/canvasAnimationLoop.js';
 
+export const WORLD_MAP_CANVAS_SUBSCRIBED_SLICES = Object.freeze([
+  'world_map',
+  'adventure_games',
+  'adaptive_mastery',
+  'custom_studio',
+  'habits',
+  'habitIslands',
+  'chores',
+  'taskForest',
+  'domains',
+  'heroes',
+  'pets',
+  'parentSettings'
+]);
+
 export class WorldAdventureMapCanvas {
   constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
@@ -231,7 +246,7 @@ export class WorldAdventureMapCanvas {
         if (!this._suppressStoreRender) {
           this.renderIfPaused();
         }
-      });
+      }, WORLD_MAP_CANVAS_SUBSCRIBED_SLICES);
     }
 
     // Touch Pinch Zoom
