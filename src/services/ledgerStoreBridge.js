@@ -1266,7 +1266,8 @@ export function attachLedgerBridge(store) {
     const clientTxnId = _nextNonce(`buy_pet_gear_${itemId}`);
     return ledgerClient.run('purchase', {
       heroId,
-      kind: 'pet_gear',
+      // Gear the Shop also sells is bought at the Shop's price.
+      kind: this.getShopPetGear?.(item) ? 'digital_gear' : 'pet_gear',
       itemId: String(itemId),
       petId: _activePetId(this, petId),
       metadata: { slot },
