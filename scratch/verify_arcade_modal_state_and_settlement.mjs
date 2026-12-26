@@ -28,6 +28,8 @@ import { GermBustersGame } from '../src/arcade/GermBustersGame.js';
 import { BubbleCannonGame } from '../src/arcade/BubbleCannonGame.js';
 import { MazeExplorerGame } from '../src/arcade/MazeExplorerGame.js';
 
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
+
 let passed = 0;
 let failures = 0;
 
