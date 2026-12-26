@@ -16,6 +16,7 @@ import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
+import { MESSAGE_REPLIES } from '../../shared/ledger/messages.js';
 import {
   mergeHeroProfile,
   hasTransactionalProfileFields,
@@ -516,6 +517,33 @@ export async function revokeInviteTokens(code = '') {
   return await run('revokeInviteTokens', {}, { code: normalized, queueOnNetworkError: false, silent: true });
 }
 
+/**
+ * Kid emoji answer to a parent message (`households/{code}/kid_messages/{messageId}`).
+ * Uses a deterministic idempotency key so offline/network failures queue in `ledger_outbox_v1`
+ * and retry automatically when connectivity returns without losing the child's tap.
+ */
+export async function replyToMessage({ messageId, heroId, reply } = {}, opts = {}) {
+  const cleanMessageId = String(messageId || '').trim();
+  const cleanHeroId = String(heroId || '').trim();
+  const cleanReply = String(reply || '').trim();
+  if (!cleanMessageId || !cleanHeroId || !Object.prototype.hasOwnProperty.call(MESSAGE_REPLIES, cleanReply)) {
+    const err = new Error('Invalid message reply arguments');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+  _ensureAutoFlushListeners();
+  const idemId = opts.idemId || `reply:${cleanMessageId}:${cleanHeroId}`;
+  return await run(
+    'replyToMessage',
+    { messageId: cleanMessageId, heroId: cleanHeroId, reply: cleanReply },
+    {
+      ...opts,
+      idemId,
+      queueOnNetworkError: opts.queueOnNetworkError !== undefined ? Boolean(opts.queueOnNetworkError) : true
+    }
+  );
+}
+
 function _isOfflineOrNetworkError(err) {
   const code = String(err?.code || '').replace(/^firestore\//, '').toLowerCase();
   const msg = String(err?.message || '').toLowerCase();
@@ -760,6 +788,7 @@ export const ledgerClient = {
   joinHouseholdWithInvite,
   createInviteToken,
   revokeInviteTokens,
+  replyToMessage,
   updateHeroProfileFields,
   _setFirebaseLoaderForTest,
   _resetForTest

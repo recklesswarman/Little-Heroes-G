@@ -102,6 +102,8 @@ const _optimisticApprovals = new Map(); // txnId -> { txnId, approval, createdAt
 const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
 const _heroesById = new Map();        // heroId -> hero profile doc
 const _membersByUid = new Map();      // uid -> member doc
+const _kidMessagesById = new Map();   // messageId -> kid message doc
+const _optimisticMessageReplies = new Map(); // messageId -> { reply, repliedAt, pending }
 const _overlaysByHero = new Map();    // heroId -> Array<{ txnId, deltas, createdAt }>
 const _listeners = new Set();
 
@@ -348,6 +350,107 @@ export function removeMemberLocal(uid) {
   _membersByUid.delete(key);
   _notify();
   return true;
+}
+
+function _toMillis(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'object') {
+    if (typeof value.toMillis === 'function') {
+      const ms = Number(value.toMillis());
+      return Number.isFinite(ms) ? ms : null;
+    }
+    const sec = value.seconds ?? value._seconds;
+    if (typeof sec === 'number' && Number.isFinite(sec)) {
+      const nanos = Number(value.nanoseconds ?? value._nanoseconds) || 0;
+      return sec * 1000 + Math.floor(nanos / 1e6);
+    }
+  }
+  return null;
+}
+
+function _reconcileOptimisticMessageReplies() {
+  if (_optimisticMessageReplies.size === 0) return;
+  for (const messageId of Array.from(_optimisticMessageReplies.keys())) {
+    const doc = _kidMessagesById.get(messageId);
+    if (!doc || doc.reply) {
+      _optimisticMessageReplies.delete(messageId);
+    }
+  }
+}
+
+export function getKidMessages(heroId, nowMs = _nowFn()) {
+  if (!heroId) return [];
+  const targetHeroId = String(heroId);
+  const messages = [];
+  for (const msg of _kidMessagesById.values()) {
+    if (!msg || msg.heroId !== targetHeroId) continue;
+    if (typeof msg.text !== 'string' || !msg.text.trim()) continue;
+    const expireMs = _toMillis(msg.expireAt);
+    if (expireMs !== null && expireMs <= nowMs) continue;
+    const opt = !msg.reply ? _optimisticMessageReplies.get(msg.messageId) : null;
+    messages.push(
+      opt
+        ? { ...msg, reply: opt.reply, repliedAt: opt.repliedAt, pendingReply: Boolean(opt.pending) }
+        : { ...msg }
+    );
+  }
+  messages.sort((a, b) => {
+    const aMs = _toMillis(a.sentAt) ?? 0;
+    const bMs = _toMillis(b.sentAt) ?? 0;
+    if (bMs !== aMs) return bMs - aMs;
+    const aId = String(a.messageId || '');
+    const bId = String(b.messageId || '');
+    return aId < bId ? 1 : aId > bId ? -1 : 0;
+  });
+  return messages;
+}
+
+export function getAllKidMessages() {
+  const out = [];
+  for (const msg of _kidMessagesById.values()) {
+    if (!msg) continue;
+    const opt = !msg.reply ? _optimisticMessageReplies.get(msg.messageId) : null;
+    out.push(
+      opt
+        ? { ...msg, reply: opt.reply, repliedAt: opt.repliedAt, pendingReply: Boolean(opt.pending) }
+        : { ...msg }
+    );
+  }
+  return out;
+}
+
+export function applyOptimisticMessageReply(messageId, reply, { pending = false } = {}) {
+  const id = String(messageId || '').trim();
+  const key = String(reply || '').trim();
+  if (!id || !key) return;
+  _optimisticMessageReplies.set(id, {
+    reply: key,
+    repliedAt: new Date(_nowFn()).toISOString(),
+    pending: Boolean(pending)
+  });
+  _notify();
+}
+
+export function clearOptimisticMessageReply(messageId) {
+  const id = String(messageId || '').trim();
+  if (!id) {
+    if (_optimisticMessageReplies.size === 0) return;
+    _optimisticMessageReplies.clear();
+    _notify();
+    return;
+  }
+  if (_optimisticMessageReplies.delete(id)) {
+    _notify();
+  }
 }
 
 export function getInventoryForHero(heroId) {
@@ -704,6 +807,22 @@ function _attachMembersListener(normalized, token) {
   return true;
 }
 
+function _attachKidMessagesListener(normalized, token) {
+  if (_attachedStreams.has('kid_messages')) return true;
+  const spec = _buildMapStreamSpec('kid_messages', normalized, token, {
+    map: _kidMessagesById,
+    idKey: 'messageId',
+    includeMetadata: true,
+    onServer: () => {
+      _reconcileOptimisticMessageReplies();
+      return false;
+    }
+  });
+  if (!spec) return false;
+  _registerHandle('kid_messages', _getStreamMonitor().superviseSnapshot('kid_messages', spec));
+  return true;
+}
+
 export function ensureInventory() {
   _requestedStreams.add('inventory');
   if (!_householdCode || _attachedStreams.has('inventory')) return _attachedStreams.has('inventory');
@@ -714,6 +833,12 @@ export function ensureMembers() {
   _requestedStreams.add('members');
   if (!_householdCode || _attachedStreams.has('members')) return _attachedStreams.has('members');
   return _attachMembersListener(_householdCode, _startToken);
+}
+
+export function ensureKidMessages() {
+  _requestedStreams.add('kid_messages');
+  if (!_householdCode || _attachedStreams.has('kid_messages')) return _attachedStreams.has('kid_messages');
+  return _attachKidMessagesListener(_householdCode, _startToken);
 }
 
 export function isStreamAttached(name) {
@@ -826,12 +951,15 @@ function _attachListeners(normalized, token) {
     _registerHandle('heroes', _getStreamMonitor().superviseSnapshot('heroes', heroesSpec));
   }
 
-  // 4 & 5. Inventory and Members are demand-gated; attach immediately only if already requested.
+  // 4, 5 & 6. Inventory, Members, and Kid Messages are demand-gated; attach immediately only if already requested.
   if (_requestedStreams.has('inventory')) {
     _attachInventoryListener(normalized, token);
   }
   if (_requestedStreams.has('members')) {
     _attachMembersListener(normalized, token);
+  }
+  if (_requestedStreams.has('kid_messages')) {
+    _attachKidMessagesListener(normalized, token);
   }
 
   _notify();
@@ -901,6 +1029,8 @@ export function stop() {
   _inventoryByKey.clear();
   _heroesById.clear();
   _membersByUid.clear();
+  _kidMessagesById.clear();
+  _optimisticMessageReplies.clear();
   _overlaysByHero.clear();
 }
 
@@ -919,6 +1049,7 @@ export function _injectSnapshotForTest({
   inventory = null,
   heroes = null,
   members = null,
+  kidMessages = null,
   fromCache = false
 } = {}) {
   if (wallets) {
@@ -960,6 +1091,16 @@ export function _injectSnapshotForTest({
       _membersByUid.set(m.uid, m);
     }
   }
+  if (kidMessages) {
+    _kidMessagesById.clear();
+    for (const msg of kidMessages) {
+      if (!msg) continue;
+      const id = msg.messageId || msg.id;
+      if (!id) continue;
+      _kidMessagesById.set(id, { messageId: id, ...msg });
+    }
+    _reconcileOptimisticMessageReplies();
+  }
   _notify();
 }
 
@@ -992,6 +1133,10 @@ export const walletService = {
   clearOptimisticApproval,
   getMembers,
   removeMemberLocal,
+  getKidMessages,
+  getAllKidMessages,
+  applyOptimisticMessageReply,
+  clearOptimisticMessageReply,
   getInventoryForHero,
   heroOwnsItem,
   hasPendingLock,
@@ -1004,6 +1149,7 @@ export const walletService = {
   refreshFromServer,
   ensureInventory,
   ensureMembers,
+  ensureKidMessages,
   isStreamAttached,
   start,
   stop,
