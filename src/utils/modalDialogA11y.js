@@ -21,21 +21,12 @@ import { LIVE_REGION_POLITE_ID, LIVE_REGION_ASSERTIVE_ID } from './liveAnnouncer
 // hidden or made inert, or status messages from inside a dialog are not read.
 const LIVE_REGION_IDS = new Set([LIVE_REGION_POLITE_ID, LIVE_REGION_ASSERTIVE_ID]);
 
-const FOCUSABLE_SELECTOR = [
-  'a[href]',
-  'area[href]',
-  'button:not([disabled])',
-  'input:not([disabled]):not([type="hidden"])',
-  'select:not([disabled])',
-  'textarea:not([disabled])',
-  'iframe',
-  '[tabindex]:not([tabindex="-1"])',
-  '[contenteditable="true"]'
-].join(', ');
+const FOCUSABLE_SELECTOR =
+  'a[href], area[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), iframe, [tabindex]:not([tabindex="-1"]), [contenteditable="true"]';
 
 const INERT_MARKER_ATTR = 'data-modal-a11y-inert';
 const STACK_Z_MARKER_ATTR = 'data-modal-a11y-z';
-const SKIP_INERT_TAGS = new Set(['SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT']);
+const SKIP_INERT_TAGS = /^(SCRIPT|STYLE|LINK|NOSCRIPT)$/;
 
 // Ordered stack of currently open modals: [{ modalId, opener }]
 let modalStack = [];
@@ -63,10 +54,7 @@ function escapeAttrValue(value) {
 }
 
 function escapeCssIdent(value) {
-  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
-    return CSS.escape(String(value));
-  }
-  return String(value).replace(/([^\w-])/g, '\\$1');
+  return typeof CSS !== 'undefined' && CSS.escape ? CSS.escape(String(value)) : String(value).replace(/([^\w-])/g, '\\$1');
 }
 
 /**
@@ -110,24 +98,20 @@ export function buildStableSelector(el) {
   if (!tag) return null;
 
   // Prefer distinguishing data-* attributes commonly used across views & modals
-  const dataAttrs = [];
   if (el.attributes) {
-    const sortedAttrs = Array.from(el.attributes)
+    const dataAttrs = Array.from(el.attributes)
       .filter(
         (attr) =>
           attr.name.startsWith('data-') &&
-          attr.name !== 'data-modal-a11y-inert' &&
-          attr.name !== 'data-modal-a11y-z' &&
+          attr.name !== INERT_MARKER_ATTR &&
+          attr.name !== STACK_Z_MARKER_ATTR &&
           attr.name !== 'data-aria-tab-keyboard-bound' &&
           attr.value !== ''
       )
-      .sort((a, b) => a.name.localeCompare(b.name));
-    for (const attr of sortedAttrs) {
-      dataAttrs.push(`[${attr.name}="${escapeAttrValue(attr.value)}"]`);
-    }
-  }
-  if (dataAttrs.length > 0) {
-    return `${tag}${dataAttrs.join('')}`;
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((attr) => `[${attr.name}="${escapeAttrValue(attr.value)}"]`)
+      .join('');
+    if (dataAttrs) return `${tag}${dataAttrs}`;
   }
 
   const ariaLabel = el.getAttribute?.('aria-label');
@@ -150,19 +134,6 @@ export function buildStableSelector(el) {
   return null;
 }
 
-function isAriaControlElement(el) {
-  if (!el || typeof el.getAttribute !== 'function') return false;
-  const role = el.getAttribute('role');
-  if (role === 'tab' || role === 'switch') return true;
-  if (el.hasAttribute('aria-pressed') || el.hasAttribute('aria-current')) return true;
-  if (el.hasAttribute('data-nav-id') || el.hasAttribute('data-async-focus-key')) return true;
-  if (el.tagName === 'INPUT') {
-    const type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'radio' || type === 'checkbox') return true;
-  }
-  return false;
-}
-
 /**
  * Captures a descriptor of a focused element (live ref + stable selector + text field state).
  */
@@ -177,9 +148,19 @@ function describeFocusTarget(el) {
   const inputType = tag === 'INPUT' ? (el.getAttribute?.('type') || 'text').toLowerCase() : '';
   const isTextInput =
     tag === 'TEXTAREA' ||
-    (tag === 'INPUT' &&
-      !['radio', 'checkbox', 'button', 'submit', 'reset', 'file', 'range', 'color', 'image', 'hidden'].includes(inputType));
-  const isAriaControl = isAriaControlElement(el);
+    (tag === 'INPUT' && !/^(radio|checkbox|button|submit|reset|file|range|color|image|hidden)$/.test(inputType));
+  const role = el.getAttribute?.('role');
+  const isAriaControl = Boolean(
+    typeof el.getAttribute === 'function' &&
+      (role === 'tab' ||
+        role === 'switch' ||
+        el.hasAttribute('aria-pressed') ||
+        el.hasAttribute('aria-current') ||
+        el.hasAttribute('data-nav-id') ||
+        el.hasAttribute('data-async-focus-key') ||
+        inputType === 'radio' ||
+        inputType === 'checkbox')
+  );
 
   const descriptor = {
     element: el,
@@ -211,8 +192,7 @@ function nodeContains(container, target) {
 export function captureFocusBeforeRender(appRoot) {
   if (typeof document === 'undefined') return null;
   const el = document.activeElement;
-  if (!el || el === document.body || el === document.documentElement) return null;
-  if (appRoot && !nodeContains(appRoot, el)) return null;
+  if (!el || (appRoot && !nodeContains(appRoot, el))) return null;
 
   const desc = describeFocusTarget(el);
   if (desc && !desc.modalId) {
@@ -233,6 +213,17 @@ export function captureOpenerForExternalModal() {
 }
 
 const getStyle = (el) => (typeof window !== 'undefined' && typeof window.getComputedStyle === 'function' ? window.getComputedStyle(el) : null);
+const isHiddenStyle = (s) => Boolean(s && (s.display === 'none' || s.visibility === 'hidden'));
+
+function safeQuerySelector(root, selector) {
+  if (!root || typeof root.querySelector !== 'function') return null;
+  try {
+    return root.querySelector(selector);
+  } catch (err) {
+    ignoreExpectedError('invalid focus selector', err);
+    return null;
+  }
+}
 
 /**
  * Returns true if the element is visible and keyboard-focusable (including
@@ -244,8 +235,7 @@ export function isElementFocusable(el) {
   if (el.disabled) return false;
   if (el.hasAttribute?.('hidden') || el.closest?.('[hidden], [inert]')) return false;
 
-  const style = getStyle(el);
-  if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+  if (isHiddenStyle(getStyle(el))) return false;
 
   if (typeof el.getClientRects === 'function') {
     if (el.getClientRects().length === 0) return false;
@@ -318,29 +308,15 @@ function resolveFocusDescriptor(descriptor, scope = document) {
     return descriptor.element;
   }
 
-  if (descriptor.selector && scope && typeof scope.querySelector === 'function') {
-    try {
-      const found = scope.querySelector(descriptor.selector);
-      if (found && isElementFocusable(found)) {
-        return found;
-      }
-    } catch (err) {
-      ignoreExpectedError('saved focus descriptor selector may be invalid in DOM', err);
-    }
+  if (descriptor.selector) {
+    const found = safeQuerySelector(scope, descriptor.selector);
+    if (found && isElementFocusable(found)) return found;
   }
 
   return null;
 }
 
-const NATIVELY_FOCUSABLE_FALLBACK_TAGS = new Set([
-  'A',
-  'AREA',
-  'BUTTON',
-  'INPUT',
-  'SELECT',
-  'TEXTAREA',
-  'SUMMARY'
-]);
+const NATIVELY_FOCUSABLE_FALLBACK_RE = /^(A|AREA|BUTTON|INPUT|SELECT|TEXTAREA|SUMMARY)$/i;
 
 /**
  * Resolves a comma-separated list of fallback selectors for an unmounted async
@@ -348,30 +324,13 @@ const NATIVELY_FOCUSABLE_FALLBACK_TAGS = new Set([
  */
 function resolveAsyncFocusFallback(selectorList, scope = document) {
   if (!selectorList || typeof document === 'undefined') return null;
-  const selectors = String(selectorList)
-    .split(',')
-    .map((s) => s.trim())
-    .filter(Boolean);
 
-  for (const sel of selectors) {
-    let found = null;
-    if (scope && typeof scope.querySelector === 'function') {
-      try {
-        found = scope.querySelector(sel);
-      } catch (err) {
-        ignoreExpectedError('async focus fallback selector may be invalid in scope', err);
-      }
-    }
-    if (!found && scope !== document && typeof document.querySelector === 'function') {
-      try {
-        found = document.querySelector(sel);
-      } catch (err) {
-        ignoreExpectedError('async focus fallback selector may be invalid in document', err);
-      }
-    }
+  for (const rawSel of String(selectorList).split(',')) {
+    const sel = rawSel.trim();
+    if (!sel) continue;
+    const found = safeQuerySelector(scope, sel) || (scope !== document ? safeQuerySelector(document, sel) : null);
     if (found && isElementFocusable(found)) {
-      const tag = String(found.tagName || '').toUpperCase();
-      if (!NATIVELY_FOCUSABLE_FALLBACK_TAGS.has(tag) && !found.hasAttribute?.('tabindex')) {
+      if (!NATIVELY_FOCUSABLE_FALLBACK_RE.test(found.tagName || '') && !found.hasAttribute?.('tabindex')) {
         found.setAttribute?.('tabindex', '-1');
       }
       return found;
@@ -430,11 +389,8 @@ function isDialogVisible(dialogEl) {
   if (!dialogEl || dialogEl.nodeType !== 1) return false;
   let current = dialogEl;
   while (current && current.nodeType === 1) {
-    if (current.hasAttribute?.('hidden')) return false;
-    if (current.classList?.contains?.('hidden')) return false;
-    if (current.style?.display === 'none' || current.style?.visibility === 'hidden') return false;
-    const style = getStyle(current);
-    if (style && (style.display === 'none' || style.visibility === 'hidden')) return false;
+    if (current.hasAttribute?.('hidden') || current.classList?.contains?.('hidden')) return false;
+    if (isHiddenStyle(current.style) || isHiddenStyle(getStyle(current))) return false;
     current = current.parentElement;
   }
   return true;
@@ -471,7 +427,7 @@ function applyBackgroundInert(topDialogEl, appRoot, mountedDialogs = []) {
   while (current && current.parentElement) {
     const parent = current.parentElement;
     Array.from(parent.children).forEach((child) => {
-      if (child === current || SKIP_INERT_TAGS.has(child.tagName) || LIVE_REGION_IDS.has(child.id)) return;
+      if (child === current || SKIP_INERT_TAGS.test(child.tagName) || LIVE_REGION_IDS.has(child.id)) return;
       markInert(child);
     });
 
@@ -492,7 +448,7 @@ function applyBackgroundInert(topDialogEl, appRoot, mountedDialogs = []) {
   }
 
   if (modalStack.length > 1 || (isBodyMounted && mountedDialogs.some((el) => nodeContains(resolvedAppRoot, el)))) {
-    const zTarget = isBodyMounted || (shellContainer && shellContainer.tagName !== 'MAIN') ? shellContainer || modalRoot : modalRoot;
+    const zTarget = shellContainer && (isBodyMounted || shellContainer.tagName !== 'MAIN') ? shellContainer : modalRoot;
     if (zTarget?.style) {
       let maxZ = 100;
       for (const el of mountedDialogs) {
@@ -501,7 +457,7 @@ function applyBackgroundInert(topDialogEl, appRoot, mountedDialogs = []) {
           (cur.getAttribute?.('class') || '').replace(/\bz-\[?(\d+)/g, (_, d) => (maxZ = Math.max(maxZ, +d)));
         }
       }
-      zTarget.style.zIndex = String(maxZ + Math.max(1, modalStack.length) * 10);
+      zTarget.style.zIndex = String(maxZ + modalStack.length * 10);
       zTarget.setAttribute(STACK_Z_MARKER_ATTR, 'true');
     }
   }
@@ -540,22 +496,18 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
   // 2. Push any newly mounted modals onto the top of the stack
   const inheritedFallbackOpener =
     topWasClosed && prevTop?.modalId === 'lazy-modal-fallback' ? closedTopOpener : null;
-  const existingIds = new Set(nextStack.map((e) => e.modalId));
   let newlyOpenedTop = false;
-  for (const [modalId] of mountedById.entries()) {
-    if (!existingIds.has(modalId)) {
-      const effectiveBeforeRenderFocus =
-        beforeRenderFocus && beforeRenderFocus.modalId === 'lazy-modal-fallback' ? null : beforeRenderFocus;
+  for (const modalId of mountedById.keys()) {
+    if (!nextStack.some((e) => e.modalId === modalId)) {
       const opener =
         inheritedFallbackOpener ||
         externalOpener ||
         pendingExternalOpener ||
-        effectiveBeforeRenderFocus ||
+        (beforeRenderFocus?.modalId === 'lazy-modal-fallback' ? null : beforeRenderFocus) ||
         lastKnownPageFocus ||
         null;
       pendingExternalOpener = null;
       nextStack.push({ modalId, opener });
-      existingIds.add(modalId);
       newlyOpenedTop = true;
     }
   }
@@ -575,29 +527,16 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
   if (topDialogEl) {
     if (newlyOpenedTop || !prevTop || prevTop.modalId !== currentTop.modalId) {
       // A new modal opened (or became top-most after a stacked modal above it closed)
-      if (topWasClosed && closedTopOpener) {
-        const prevModalControl = resolveFocusDescriptor(closedTopOpener, topDialogEl);
-        if (prevModalControl) {
-          focusElement(prevModalControl);
-        } else {
-          focusInsideDialog(topDialogEl);
-        }
-      } else {
-        focusInsideDialog(topDialogEl);
-      }
-    } else {
+      const prevModalControl = topWasClosed && closedTopOpener ? resolveFocusDescriptor(closedTopOpener, topDialogEl) : null;
+      if (prevModalControl) focusElement(prevModalControl);
+      else focusInsideDialog(topDialogEl);
+    } else if (beforeRenderFocus?.modalId === currentTop.modalId) {
       // Same top-most modal re-rendered (e.g. tab switch, filter click, egg tap)
-      if (beforeRenderFocus && beforeRenderFocus.modalId === currentTop.modalId) {
-        const preserved = resolveFocusDescriptor(beforeRenderFocus, topDialogEl);
-        if (preserved) {
-          focusElement(preserved, beforeRenderFocus.fieldState || null);
-        } else {
-          // Previously focused element disappeared (e.g. #mystery-tap-target -> #mystery-claim-reward-btn)
-          focusInsideDialog(topDialogEl);
-        }
-      } else if (!nodeContains(topDialogEl, document.activeElement)) {
-        focusInsideDialog(topDialogEl);
-      }
+      const preserved = resolveFocusDescriptor(beforeRenderFocus, topDialogEl);
+      if (preserved) focusElement(preserved, beforeRenderFocus.fieldState || null);
+      else focusInsideDialog(topDialogEl);
+    } else if (!nodeContains(topDialogEl, document.activeElement)) {
+      focusInsideDialog(topDialogEl);
     }
   } else if (topWasClosed) {
     // Last open modal just closed -> restore focus to opener (or <main>)
@@ -624,9 +563,9 @@ export function syncModalDialogA11y({ appRoot = null, beforeRenderFocus = null, 
  */
 function handleGlobalKeydown(e) {
   if (typeof document === 'undefined') return;
+  const topEntry = modalStack[modalStack.length - 1];
 
-  if (e.key === 'Tab' && modalStack.length > 0) {
-    const topEntry = modalStack[modalStack.length - 1];
+  if (e.key === 'Tab' && topEntry) {
     const topDialogEl = document.querySelector(`[role="dialog"][data-modal-id="${escapeAttrValue(topEntry.modalId)}"]`);
     if (!topDialogEl || !isDialogVisible(topDialogEl)) return;
 
@@ -660,15 +599,9 @@ function handleGlobalKeydown(e) {
   }
 
   if (e.key === 'Escape') {
-    if (modalStack.length > 0) {
-      const topEntry = modalStack[modalStack.length - 1];
+    if (topEntry) {
       const handler = dismissHandlers.get(topEntry.modalId);
-      if (handler) {
-        const handled = handler();
-        if (handled !== false) {
-          e.preventDefault();
-        }
-      }
+      if (handler && handler() !== false) e.preventDefault();
       return;
     }
 
