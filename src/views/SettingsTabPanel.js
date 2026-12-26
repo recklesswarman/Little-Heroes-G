@@ -24,6 +24,11 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 import { describeLastSeen } from '../utils/describeLastSeen.js';
 import { VOICE_COPY } from '../utils/userFacingCopy.js';
+import {
+  getPwaUpdateState,
+  isPwaUpdateDismissed,
+  applyPendingUpdate
+} from '../pwa/pwaUpdateState.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -410,6 +415,29 @@ export function renderSecuritySection({
               ${renderIcon('kitchen', { className: 'text-base', filled: true })} Turn on Fridge Mode
             </button>
           </div>
+
+          ${(() => {
+            if (!isPwaUpdateDismissed()) return '';
+            const { isApplying } = getPwaUpdateState();
+            return `
+          <!-- Inline Update Ready recovery card (visible when update is waiting and toast was dismissed) -->
+          <div id="settings-update-ready-card" class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-primary/50 card-shadow flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div class="flex items-center gap-3 min-w-0">
+              <div class="w-11 h-11 rounded-2xl bg-primary-container/20 text-primary border border-primary/40 flex items-center justify-center shrink-0">
+                ${renderIcon('auto_awesome', { filled: true })}
+              </div>
+              <div class="min-w-0">
+                <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface">Update ready</h3>
+                <p class="text-xs text-on-surface-variant font-bold">New improvements are ready for this device. Refresh now or keep going until you finish.</p>
+              </div>
+            </div>
+            <button id="settings-apply-update-btn" type="button" ${isApplying ? 'disabled aria-busy="true"' : ''} class="shrink-0 bg-primary hover:bg-primary-fixed text-on-primary font-headline text-xs sm:text-sm font-black px-5 py-2.5 min-h-[44px] rounded-2xl chunky-btn-sm flex items-center justify-center gap-1.5 active:scale-95 cursor-pointer disabled:opacity-60">
+              ${renderIcon('system_update', { className: 'text-base' })}
+              <span>${isApplying ? 'Updating…' : 'Update Now'}</span>
+            </button>
+          </div>
+            `;
+          })()}
 
           <!-- Collapsed Troubleshooting & App Info disclosure -->
           <details id="troubleshooting-app-info-section" class="group bg-surface-container rounded-3xl border-2 border-surface-container-highest card-shadow overflow-hidden">
@@ -1210,6 +1238,14 @@ export function bindSettingsTab({ flashFeedback = null, savedLabel = null } = {}
 
   const phrases = document.getElementById('companion-phrases-section');
   if (phrases) phrases.addEventListener('toggle', () => { phrasesSectionOpen = phrases.open; });
+
+  const settingsApplyUpdateBtn = document.getElementById('settings-apply-update-btn');
+  if (settingsApplyUpdateBtn) {
+    settingsApplyUpdateBtn.addEventListener('click', () => {
+      Sound.click();
+      applyPendingUpdate();
+    });
+  }
 
   document.querySelectorAll('[data-setting-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {
