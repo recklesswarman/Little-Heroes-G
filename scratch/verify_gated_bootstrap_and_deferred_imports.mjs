@@ -205,6 +205,10 @@ await test('2. src/main.js eliminates eager pre-paint imports and unconditional 
   assert.ok(mainSrc.includes('scheduleAfterFirstPaint('), 'src/main.js schedules post-paint work via rAF chain');
   assert.ok(mainSrc.includes('scheduleOnLoadOrIdle('), 'src/main.js defers background imports to load/idle');
   assert.ok(mainSrc.includes('shouldAutoBootstrapCloudServices('), 'src/main.js gates auto bootstrap on session predicate');
+  assert.ok(
+    /function scheduleCloudBootstrap\(\)\s*\{\s*\r?\n\s*if \(!shouldAutoBootstrapCloudServices\(store\.getState\(\)\)\) return;\s*\r?\n\s*scheduleAfterFirstPaint\(ensureCloudBootstrapTriggered\);/.test(mainSrc),
+    'scheduleCloudBootstrap() must check shouldAutoBootstrapCloudServices(store.getState()) before scheduling bootstrap'
+  );
   assert.ok(mainSrc.includes('store.setCloudBootstrapHandler('), 'src/main.js registers on-demand cloud bootstrap handler on store');
   assert.ok(mainSrc.includes('recordedAppMountMs = appMountMs;'), 'recordAppMounted() captures appMountMs synchronously');
   assert.ok(
@@ -347,6 +351,124 @@ await test('8. simulateLocalParentAuth survives late deferred handleAuthUser(nul
     } else {
       delete state.household.parentUser;
     }
+  }
+});
+
+await test('9. attachParentAuthPanelListeners skips cloud bootstrap on unauthenticated mount and triggers on Google click, Email submit, and pointerdown', async () => {
+  const { store } = await import('../src/state/store.js');
+  const { firebaseAuth } = await import('../src/services/firebaseAuthService.js');
+  const {
+    renderParentAuthPanel,
+    attachParentAuthPanelListeners
+  } = await import('../src/components/parentAuthPanel.js');
+
+  const origSync = store.syncService;
+  const origHandler = store._cloudBootstrapHandler;
+  const origGoogle = firebaseAuth.signInWithGoogle;
+  const origEmail = firebaseAuth.signInWithEmail;
+
+  const ids = {
+    tablistId: 'test-auth-tablist',
+    googleTabId: 'test-auth-tab-google',
+    emailTabId: 'test-auth-tab-email',
+    googlePanelId: 'test-auth-panel-google',
+    emailPanelId: 'test-auth-panel-email',
+    googleBtnId: 'test-auth-google-btn',
+    emailFormId: 'test-auth-email-form',
+    emailInputId: 'test-auth-email-input',
+    passwordInputId: 'test-auth-password-input',
+    togglePasswordBtnId: 'test-auth-toggle-pw',
+    submitBtnId: 'test-auth-submit-btn',
+    modeSignUpBtnId: 'test-auth-mode-signup',
+    modeResetBtnId: 'test-auth-mode-reset',
+    modeSignInBtnId: 'test-auth-mode-signin',
+    errorBannerId: 'test-auth-error-banner'
+  };
+
+  let bootstrapCalls = 0;
+  let googleCalls = 0;
+  let emailCalls = 0;
+
+  try {
+    store.setSyncService(null);
+    store.setCloudBootstrapHandler(async () => {
+      bootstrapCalls += 1;
+    });
+    firebaseAuth.signInWithGoogle = async () => {
+      googleCalls += 1;
+    };
+    firebaseAuth.signInWithEmail = async () => {
+      emailCalls += 1;
+    };
+
+    const mountPanel = (activeTab) => {
+      let currentTab = activeTab;
+      let emailMode = 'signin';
+      let isLoading = false;
+      let authError = '';
+      document.body.setMockHtml(renderParentAuthPanel({
+        activeTab: currentTab,
+        emailMode,
+        ids,
+        tabDataAttr: 'data-test-auth-tab',
+        eyeOpenAttr: 'data-test-eye-open',
+        eyeClosedAttr: 'data-test-eye-closed',
+        ariaLabel: 'Parent sign-in'
+      }));
+      attachParentAuthPanelListeners({
+        ids,
+        tabDataAttr: 'data-test-auth-tab',
+        eyeOpenAttr: 'data-test-eye-open',
+        eyeClosedAttr: 'data-test-eye-closed',
+        getActiveTab: () => currentTab,
+        setActiveTab: (t) => { currentTab = t; },
+        getEmailMode: () => emailMode,
+        setEmailMode: (m) => { emailMode = m; },
+        setDraftEmail: () => {},
+        getIsLoading: () => isLoading,
+        setIsLoading: (v) => { isLoading = v; },
+        getAuthError: () => authError,
+        setAuthError: (msg) => { authError = msg; },
+        clearAuthError: () => { authError = ''; },
+        setAuthSuccess: () => {},
+        clearFeedback: () => {}
+      });
+    };
+
+    // Mount Google tab: must NOT trigger cloud bootstrap eagerly
+    mountPanel('google');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bootstrapCalls, 0, 'mounting Google auth panel must not trigger store.ensureCloudServicesBootstrapped()');
+
+    // User pointerdown on Google button warms up cloud services on intent
+    document.getElementById(ids.googleBtnId).dispatchEvent({ type: 'pointerdown' });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bootstrapCalls, 1, 'pointerdown on Google button warms up cloud bootstrap');
+
+    // Clicking Google button triggers cloud bootstrap and Google sign-in
+    document.getElementById(ids.googleBtnId).click();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bootstrapCalls, 2, 'Google click triggers store.ensureCloudServicesBootstrapped()');
+    assert.equal(googleCalls, 1, 'Google click invokes firebaseAuth.signInWithGoogle()');
+
+    // Mount Email tab: must NOT trigger cloud bootstrap eagerly
+    bootstrapCalls = 0;
+    mountPanel('email');
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bootstrapCalls, 0, 'mounting Email auth panel must not trigger store.ensureCloudServicesBootstrapped()');
+
+    // Submitting Email form triggers cloud bootstrap and email sign-in
+    document.getElementById(ids.emailInputId).value = 'parent@example.com';
+    document.getElementById(ids.passwordInputId).value = 'secret1234';
+    document.getElementById(ids.emailFormId).dispatchEvent({ type: 'submit', preventDefault: () => {} });
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(bootstrapCalls, 1, 'Email form submit triggers store.ensureCloudServicesBootstrapped()');
+    assert.equal(emailCalls, 1, 'Email form submit invokes firebaseAuth.signInWithEmail()');
+  } finally {
+    store.setSyncService(origSync);
+    store.setCloudBootstrapHandler(origHandler);
+    firebaseAuth.signInWithGoogle = origGoogle;
+    firebaseAuth.signInWithEmail = origEmail;
   }
 });
 

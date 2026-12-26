@@ -455,15 +455,17 @@ export function attachParentAuthPanelListeners({
     }
   };
 
-  const googleBtn = document.getElementById(googleBtnId);
-  if (googleBtn || (emailFormId && document.getElementById(emailFormId))) {
-    // Load sign-in services while the panel is on screen: a download between the tap
-    // and signInWithPopup would let the browser block the popup.
+  const warmUpCloudAuth = () => {
     Promise.all([store.ensureCloudServicesBootstrapped?.(), loadFirebaseAuth()]).catch((err) => {
-      ignoreExpectedError('Cloud services preload failed; the sign-in tap retries', err);
+      ignoreExpectedError('Cloud services warm-up failed; the sign-in tap retries', err);
     });
+  };
+  if (emailForm) {
+    emailForm.addEventListener('pointerdown', warmUpCloudAuth, { once: true });
   }
+  const googleBtn = document.getElementById(googleBtnId);
   if (googleBtn) {
+    googleBtn.addEventListener('pointerdown', warmUpCloudAuth, { once: true });
     googleBtn.addEventListener('click', runGoogleSignIn);
   }
 
