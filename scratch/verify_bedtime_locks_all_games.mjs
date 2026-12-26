@@ -1,5 +1,5 @@
 /**
- * At bedtime all nine games sleep: the four big arcade games and the five quick ones.
+ * At bedtime, when paused, or when screen time is used up, all nine games lock: the four big arcade games and the five quick ones.
  */
 import assert from 'node:assert/strict';
 import './setup_mock_env.js';
@@ -64,12 +64,12 @@ walletService.setLedgerMode('legacy');
 console.log('✅ one bedtime for the household');
 
 const view = readFileSync(new URL('../src/views/DancePartyView.js', import.meta.url), 'utf8');
-const guarded = (btn) => new RegExp(`${btn}\\.addEventListener\\('click', \\(\\) => \\{\\s+if \\(stopForBedtime\\(\\)\\) return;`).test(view);
+const guarded = (btn) => new RegExp(`${btn}\\.addEventListener\\('click', \\(\\) => \\{\\s+if \\(stopIfLocked\\(\\)\\) return;`).test(view);
 for (const btn of ['launchTreatBtn', 'launchMemoryBtn', 'launchDiscoBtn', 'launchColorDashBtn', 'launchEchoMatchBtn', 'startTreatBtn', 'resetMemoryBtn', 'startColorDashBtn', 'startEchoMatchBtn', 'discoStartChallengeBtn', 'discoMusicBtn']) {
-  assert.ok(guarded(btn), `${btn} checks bedtime first`);
+  assert.ok(guarded(btn), `${btn} checks the lock first`);
 }
 
-// Play it: a quick game opens by day, closes when bedtime comes, and does not open again.
+// Play it: a quick game opens by day, closes when screen time locks, and does not open again.
 const buttons = new Map();
 const realGet = document.getElementById.bind(document);
 document.getElementById = (id) => {
@@ -82,25 +82,35 @@ const realSetInterval = globalThis.setInterval;
 globalThis.setInterval = (fn, ms) => { if (ms === 30000) { ticks.push(fn); return { unref() {} }; } const t = realSetInterval(fn, ms); t.unref?.(); return t; };
 const { renderDancePartyView, attachDancePartyEvents, abandonDancePartyIfRunning } = await import('../src/views/DancePartyView.js');
 const inHub = () => renderDancePartyView().includes('launch-memory-match-btn');
-let night = false;
-store.isBedtime = () => night;
-store.isScreenTimeLocked = () => night;
-
-attachDancePartyEvents();
-buttons.get('launch-memory-match-btn').click();
-assert.equal(inHub(), false, 'the game opens by day');
-attachDancePartyEvents();
-assert.equal(ticks.length, 1, 'an open quick game watches the clock');
-ticks[0]();
-assert.equal(inHub(), false, 'and stays open while it is still day');
-night = true;
-ticks[0]();
-assert.equal(inHub(), true, 'it closes when bedtime comes');
-for (const id of buttons.keys()) {
+const live = store.state.selectedHero;
+const open = { isScreenTimePaused: false, screenTimeMinutes: 30, screenTimeUsedToday: 0, screenTimeUsageDate: new Date().toDateString(), dailyMaxScreenTime: 60 };
+const locks = {
+  paused: () => { live.isScreenTimePaused = true; },
+  daily_cap: () => { live.screenTimeUsedToday = 60; },
+  bank_empty: () => { live.screenTimeMinutes = 0; },
+  curfew: () => { store.isBedtime = () => true; }
+};
+for (const [reason, lock] of Object.entries(locks)) {
+  Object.assign(live, open);
+  store.isBedtime = () => false;
+  ticks.length = 0;
   attachDancePartyEvents();
-  buttons.get(id).click();
-  assert.equal(inHub(), true, `${id} stays shut at bedtime`);
+  buttons.get('launch-memory-match-btn').click();
+  assert.equal(inHub(), false, `${reason}: the game opens while screen time is open`);
+  attachDancePartyEvents();
+  assert.equal(ticks.length, 1, 'an open quick game watches the lock');
+  ticks[0]();
+  assert.equal(inHub(), false, 'and stays open until then');
+  lock();
+  assert.equal(store.getScreenTimeLockReason(), reason);
+  ticks[0]();
+  assert.equal(inHub(), true, `${reason}: it closes`);
+  for (const id of buttons.keys()) {
+    attachDancePartyEvents();
+    buttons.get(id).click();
+    assert.equal(inHub(), true, `${reason}: ${id} stays shut`);
+  }
 }
 abandonDancePartyIfRunning();
-console.log('✅ all quick games sleep at bedtime');
+console.log('✅ all quick games lock with the big ones');
 process.exit(0);
