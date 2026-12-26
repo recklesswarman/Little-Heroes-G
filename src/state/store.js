@@ -468,124 +468,48 @@ function deepCloneHeroFieldValue(val) {
   return out;
 }
 
+const cloneHeroNum = (fallback, nonNegative = false) => (val) => {
+  if (nonNegative && typeof val !== 'number' && typeof val !== 'string') return fallback;
+  const n = Number(val);
+  return val !== null && val !== '' && Number.isFinite(n) && (!nonNegative || n >= 0) ? n : fallback;
+};
+const cloneHeroStr = (fallback = '') => (val) => (typeof val === 'string' ? val : fallback);
+const cloneHeroObj = (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {});
+const cloneHeroArr = (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : []);
+const heroSyncField = (category, defaultValue, clone, extra) => Object.freeze({ category, ...extra, defaultValue, clone });
+
 // Canonical schema for per-hero screen-time, arcade, companion turn, pet wardrobe, and hero card fields
 // derived from defaultState.selectedHero. Every hero switch, hero sync, mirror update,
 // and addHero call derives defaults and deep-clone semantics from this single spec.
 export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
   // Screen-time governance (8 fields)
-  screenTimeMinutes: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 45,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 45;
-    }
-  }),
-  screenTimeUsedToday: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 0,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
-    }
-  }),
-  screenTimeUsageDate: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => '',
-    clone: (val) => (typeof val === 'string' ? val : '')
-  }),
-  dailyMaxScreenTime: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 60,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 60;
-    }
-  }),
-  bedtimeCurfew: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => '20:00',
-    clone: (val) => (typeof val === 'string' ? val : '20:00')
-  }),
-  screenTimeRate: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 2,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 2;
-    }
-  }),
-  isScreenTimePaused: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => false,
-    clone: (val) => Boolean(val)
-  }),
-  screenTimeLockMessage: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
-    clone: (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
-  }),
+  screenTimeMinutes: heroSyncField('screenTime', () => 45, cloneHeroNum(45)),
+  screenTimeUsedToday: heroSyncField('screenTime', () => 0, cloneHeroNum(0)),
+  screenTimeUsageDate: heroSyncField('screenTime', () => '', cloneHeroStr()),
+  dailyMaxScreenTime: heroSyncField('screenTime', () => 60, cloneHeroNum(60)),
+  bedtimeCurfew: heroSyncField('screenTime', () => '20:00', cloneHeroStr('20:00')),
+  screenTimeRate: heroSyncField('screenTime', () => 2, cloneHeroNum(2)),
+  isScreenTimePaused: heroSyncField('screenTime', () => false, Boolean),
+  screenTimeLockMessage: heroSyncField(
+    'screenTime',
+    () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
+    (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
+  ),
 
   // Arcade progression (4 fields)
-  arcadeHighScores: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  arcadeSessionHistory: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => [],
-    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
-  }),
-  arcadeCoinsEarnedToday: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => 0,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
-    }
-  }),
-  arcadeCoinsLastDate: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => '',
-    clone: (val) => (typeof val === 'string' ? val : '')
-  }),
+  arcadeHighScores: heroSyncField('arcade', () => ({}), cloneHeroObj),
+  arcadeSessionHistory: heroSyncField('arcade', () => [], cloneHeroArr),
+  arcadeCoinsEarnedToday: heroSyncField('arcade', () => 0, cloneHeroNum(0)),
+  arcadeCoinsLastDate: heroSyncField('arcade', () => '', cloneHeroStr()),
 
   // Pet wardrobe & hero cards (3 fields; also mirrored onto existing top-level store.state keys)
-  equippedPetGearMap: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  customGearDyesMap: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  savedHeroCards: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => [],
-    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
-  }),
+  equippedPetGearMap: heroSyncField('wardrobe', () => ({}), cloneHeroObj, { mirrorToTopLevelState: true }),
+  customGearDyesMap: heroSyncField('wardrobe', () => ({}), cloneHeroObj, { mirrorToTopLevelState: true }),
+  savedHeroCards: heroSyncField('wardrobe', () => [], cloneHeroArr, { mirrorToTopLevelState: true }),
 
   // Companion daily chat turns (2 fields)
-  companionTurnsToday: Object.freeze({
-    category: 'companion',
-    defaultValue: () => 0,
-    clone: (val) => {
-      if (typeof val !== 'number' && typeof val !== 'string') return 0;
-      const n = Number(val);
-      return val !== '' && Number.isFinite(n) && n >= 0 ? n : 0;
-    }
-  }),
-  companionTurnsDate: Object.freeze({
-    category: 'companion',
-    defaultValue: () => '',
-    clone: (val) => (typeof val === 'string' ? val : '')
-  })
+  companionTurnsToday: heroSyncField('companion', () => 0, cloneHeroNum(0, true)),
+  companionTurnsDate: heroSyncField('companion', () => '', cloneHeroStr())
 });
 
 export function createDefaultPerHeroSyncFields() {
@@ -614,6 +538,41 @@ function syncPerHeroTopLevelMirrors(stateObj, hero) {
     const raw = hero?.[key] !== undefined ? hero[key] : spec.defaultValue();
     stateObj[key] = spec.clone(raw);
   }
+}
+
+function normalizeLoadedHeroSyncFields(h) {
+  if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
+  if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
+  ALL_24_PET_IDS.forEach((pId) => {
+    if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
+    if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
+  });
+  // Screen Time Bank, Companion Turns, Arcade, and Wardrobe Migration
+  if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
+  if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
+  if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
+  if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
+  if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
+  if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
+  if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
+  if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+  h.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(h.companionTurnsToday);
+  h.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(h.companionTurnsDate);
+  // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
+  h.storyMemory = normalizeStoryMemory(h.storyMemory);
+  // Per-child story profile (reading level, tone, pronouns). Always reconciled.
+  h.storyProfile = normalizeStoryProfile(h.storyProfile);
+  // Per-child Picture Book Library preferences, bookmarks, and recent reads.
+  if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
+    h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
+  }
+  if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
+  if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
+  if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
+  if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
+  if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
+  if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
+  if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
 }
 
 function createDefaultPetSanctuaryState() {
@@ -1361,38 +1320,7 @@ class Store {
                 hasCustomHeroName
               );
             }
-            if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-            if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
-            ALL_24_PET_IDS.forEach((pId) => {
-              if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
-              if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
-            });
-            // Screen Time Bank, Arcade, and Wardrobe Migration
-            if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
-            if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
-            if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
-            if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
-            if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
-            if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
-            if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
-            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-            h.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(h.companionTurnsToday);
-            h.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(h.companionTurnsDate);
-            // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
-            h.storyMemory = normalizeStoryMemory(h.storyMemory);
-            // Per-child story profile (reading level, tone, pronouns). Always reconciled.
-            h.storyProfile = normalizeStoryProfile(h.storyProfile);
-            // Per-child Picture Book Library preferences, bookmarks, and recent reads.
-            if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
-              h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
-            }
-            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
-            if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
-            if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
-            if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
-            if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
-            if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
-            if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
+            normalizeLoadedHeroSyncFields(h);
           });
         }
 
@@ -1433,34 +1361,7 @@ class Store {
               hasCustomHeroName
             );
           }
-          if (!parsed.selectedHero.petLevelMap) parsed.selectedHero.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-          if (!parsed.selectedHero.petXpMap) parsed.selectedHero.petXpMap = { ...DEFAULT_PET_XP_MAP };
-          ALL_24_PET_IDS.forEach((pId) => {
-            if (!parsed.selectedHero.petLevelMap[pId]) parsed.selectedHero.petLevelMap[pId] = 1;
-            if (parsed.selectedHero.petXpMap[pId] === undefined) parsed.selectedHero.petXpMap[pId] = 0;
-          });
-          if (parsed.selectedHero.screenTimeMinutes === undefined) parsed.selectedHero.screenTimeMinutes = 45;
-          if (parsed.selectedHero.screenTimeUsedToday === undefined) parsed.selectedHero.screenTimeUsedToday = 0;
-          if (parsed.selectedHero.screenTimeUsageDate === undefined) parsed.selectedHero.screenTimeUsageDate = '';
-          if (parsed.selectedHero.dailyMaxScreenTime === undefined) parsed.selectedHero.dailyMaxScreenTime = 60;
-          if (parsed.selectedHero.bedtimeCurfew === undefined) parsed.selectedHero.bedtimeCurfew = '20:00';
-          if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
-          if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
-          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-          parsed.selectedHero.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(parsed.selectedHero.companionTurnsToday);
-          parsed.selectedHero.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(parsed.selectedHero.companionTurnsDate);
-          parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
-          parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
-          if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
-            parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
-          }
-          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object' || Array.isArray(parsed.selectedHero.arcadeHighScores)) parsed.selectedHero.arcadeHighScores = {};
-          if (!Array.isArray(parsed.selectedHero.arcadeSessionHistory)) parsed.selectedHero.arcadeSessionHistory = [];
-          if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
-          if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
-          if (!parsed.selectedHero.equippedPetGearMap || typeof parsed.selectedHero.equippedPetGearMap !== 'object' || Array.isArray(parsed.selectedHero.equippedPetGearMap)) parsed.selectedHero.equippedPetGearMap = {};
-          if (!parsed.selectedHero.customGearDyesMap || typeof parsed.selectedHero.customGearDyesMap !== 'object' || Array.isArray(parsed.selectedHero.customGearDyesMap)) parsed.selectedHero.customGearDyesMap = {};
-          if (!Array.isArray(parsed.selectedHero.savedHeroCards)) parsed.selectedHero.savedHeroCards = [];
+          normalizeLoadedHeroSyncFields(parsed.selectedHero);
         }
 
         // Overlay lightweight view-navigation state persisted by navigate()
