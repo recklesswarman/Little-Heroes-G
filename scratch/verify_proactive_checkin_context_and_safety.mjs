@@ -42,7 +42,7 @@ await runCheck('DashboardView keeps heroContextPayload and companionSafety insid
 
 // ── 2. Deterministic local-time trigger selector ─────────────────────────────
 await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_checkin, weekly_recap, or null deterministically', () => {
-  const baseHero = { id: 'h1', name: 'Nova', bedtimeCurfew: '20:00', lastBrushedEvening: '', lastBrushedMorning: '' };
+  const baseHero = { id: 'h1', name: 'Nova', lastBrushedEvening: '', lastBrushedMorning: '' };
   const baseState = { selectedHero: baseHero, parentSettings: { bedtimeHour: 20 } };
 
   // Wednesday 08:30 -> morning_streak
@@ -53,7 +53,7 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   const wedAfternoon = new Date(2026, 2, 18, 14, 0, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedAfternoon), null);
 
-  // Wednesday 18:30 (pre-curfew 20:00, not brushed) -> bedtime_checkin
+  // Wednesday 18:30 (before Rex's bedtime 20:00, not brushed) -> bedtime_checkin
   const wedEvening = new Date(2026, 2, 18, 18, 30, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedEvening), 'bedtime_checkin');
 
@@ -64,7 +64,7 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   };
   assert.equal(selectProactiveTriggerType(brushedState, wedEvening), null);
 
-  // Wednesday 20:15 (past curfew 20:00) -> null
+  // Wednesday 20:15 (past Rex's bedtime 20:00) -> null
   const wedLate = new Date(2026, 2, 18, 20, 15, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedLate), null);
 
@@ -72,22 +72,19 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   const wedEarly = new Date(2026, 2, 18, 5, 30, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedEarly), null);
 
-  // Custom hero.bedtimeCurfew = '19:30' -> 17:45 is inside pre-curfew window
-  const earlyCurfewState = {
-    selectedHero: { ...baseHero, bedtimeCurfew: '19:30' },
-    parentSettings: { bedtimeHour: 21 }
-  };
-  const wed1745 = new Date(2026, 2, 18, 17, 45, 0, 0);
-  assert.equal(selectProactiveTriggerType(earlyCurfewState, wed1745), 'bedtime_checkin');
+  // A household bedtime of 7:30 PM comes before Rex's 9 PM -> 17:45 is inside the window
+  const lateRexState = { selectedHero: baseHero, parentSettings: { bedtimeHour: 21 } };
+  store.bedtime = { enabled: true, start: '19:30', end: '07:00' };
+  assert.equal(selectProactiveTriggerType(lateRexState, new Date(2026, 2, 18, 17, 45, 0, 0)), 'bedtime_checkin');
 
-  // Empty hero.bedtimeCurfew falls back to parentSettings.bedtimeHour (21 -> 19:00..21:00)
-  const fallbackHourState = {
-    selectedHero: { ...baseHero, bedtimeCurfew: '' },
-    parentSettings: { bedtimeHour: 21 }
-  };
-  assert.equal(selectProactiveTriggerType(fallbackHourState, wedEvening), null);
+  // Off, or after midnight: Rex's own hour decides (21 -> 19:00..21:00)
   const wed1930 = new Date(2026, 2, 18, 19, 30, 0, 0);
-  assert.equal(selectProactiveTriggerType(fallbackHourState, wed1930), 'bedtime_checkin');
+  for (const bedtime of [{ enabled: false, start: '19:30', end: '07:00' }, { enabled: true, start: '00:30', end: '07:00' }]) {
+    store.bedtime = bedtime;
+    assert.equal(selectProactiveTriggerType(lateRexState, wedEvening), null);
+    assert.equal(selectProactiveTriggerType(lateRexState, wed1930), 'bedtime_checkin');
+  }
+  store.bedtime = { enabled: true, start: '21:00', end: '07:00' };
 
   // Sunday 14:00 -> weekly_recap (2026-03-22 is a Sunday)
   const sunAfternoon = new Date(2026, 2, 22, 14, 0, 0, 0);
