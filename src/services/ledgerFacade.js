@@ -138,6 +138,14 @@ export const walletFacade = {
     return _walletService ? _walletService.heroOwnsItem(heroId, kind, itemId) : false;
   },
 
+  getPetPrice(petId) {
+    return _walletService ? _walletService.getPetPrice(petId) : null;
+  },
+
+  ensureCatalog() {
+    return _walletService ? _walletService.ensureCatalog() : false;
+  },
+
   hasPendingLock(heroId, lockKey) {
     return _walletService ? _walletService.hasPendingLock(heroId, lockKey) : false;
   },

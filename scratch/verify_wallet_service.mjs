@@ -129,6 +129,79 @@ assert.equal(walletService.balanceOf('hero_legacy', CURRENCIES.PET_SPARKS, '99',
 assert.equal(walletService.balanceOf('hero_legacy', 'EVOLUTION_SPARKS', null, { activePetId: '1', evolutionSparks: 7 }), 7);
 console.log('  ✅ Legacy ledger mode balances verified for all 5 currencies and EVOLUTION_SPARKS');
 
+// 8. Demand-gated pet catalog listener and getPetPrice()
+walletService._resetForTest();
+walletService.setLedgerMode('authoritative');
+{
+  const whereCalls = [];
+  const snapshotsByPath = new Map();
+  let catalogNotifyCount = 0;
+  const unsubSub = walletService.subscribe(() => { catalogNotifyCount += 1; });
+
+  const mockApi = {
+    collection: (_db, ...segs) => ({ path: segs.join('/') }),
+    where: (field, op, val) => {
+      whereCalls.push([field, op, val]);
+      return { field, op, val };
+    },
+    query: (ref, ...clauses) => ({ ...ref, clauses }),
+    getDocsFromServer: async () => ({ forEach() {} }),
+    onSnapshot(ref, optsOrNext, maybeNext) {
+      const onNext = typeof optsOrNext === 'function' ? optsOrNext : maybeNext;
+      snapshotsByPath.set(ref.path, { ref, onNext });
+      return () => {};
+    }
+  };
+  walletService._setTestHooks({ firestore: { fake: true }, firestoreApi: mockApi });
+  walletService.start('FAMCAT1');
+  assert.equal(walletService.isStreamAttached('catalog'), false, 'catalog stream is demand-gated on boot');
+
+  assert.equal(walletService.ensureCatalog(), true);
+  assert.equal(walletService.isStreamAttached('catalog'), true);
+  assert.ok(snapshotsByPath.has('households/FAMCAT1/catalog'), 'catalog listener attached');
+  assert.ok(
+    whereCalls.some(([f, op, v]) => f === 'kind' && op === '==' && v === 'pet'),
+    'catalog query filters where(kind == pet)'
+  );
+  // Idempotent second call
+  const countBefore = whereCalls.length;
+  assert.equal(walletService.ensureCatalog(), true);
+  assert.equal(whereCalls.length, countBefore, 'ensureCatalog is idempotent');
+
+  // Deliver live catalog snapshot
+  const notifBefore = catalogNotifyCount;
+  const catalogEntry = snapshotsByPath.get('households/FAMCAT1/catalog');
+  const docs = [
+    { id: 'pet:2', data: () => ({ kind: 'pet', itemId: '2', costCoins: 80, active: true }) },
+    { id: 'pet:3', data: () => ({ kind: 'pet', itemId: '3', costCoins: 250 }) },
+    { id: 'pet:4', data: () => ({ kind: 'pet', itemId: '4', costCoins: 90, active: false }) },
+    { id: 'pet:5', data: () => ({ kind: 'pet', itemId: '5', costCoins: 0, active: true }) },
+    { id: 'pet:6', data: () => ({ kind: 'pet', itemId: '6', costCoins: -15, active: true }) }
+  ];
+  catalogEntry.onNext({ forEach: (cb) => docs.forEach(cb) });
+  assert.ok(catalogNotifyCount > notifBefore, 'catalog snapshot notifies subscribers');
+
+  assert.equal(walletService.getPetPrice('2'), 80);
+  assert.equal(walletService.getPetPrice(2), 80);
+  assert.equal(walletService.getPetPrice('3'), 250);
+  assert.equal(walletService.getPetPrice('4'), null, 'inactive catalog doc falls back');
+  assert.equal(walletService.getPetPrice('5'), null, 'zero costCoins falls back');
+  assert.equal(walletService.getPetPrice('6'), null, 'negative costCoins falls back');
+  assert.equal(walletService.getPetPrice('99'), null, 'missing catalog doc falls back');
+
+  // Legacy mode ignores catalog prices
+  walletService.setLedgerMode('legacy');
+  assert.equal(walletService.getPetPrice('2'), null, 'legacy mode ignores catalog prices');
+
+  // stop() clears cached pet catalog
+  walletService.setLedgerMode('authoritative');
+  assert.equal(walletService.getPetPrice('2'), 80);
+  walletService.stop();
+  assert.equal(walletService.getPetPrice('2'), null, 'stop() clears pet catalog map');
+  unsubSub();
+}
+console.log('  ✅ Demand-gated pet catalog stream & getPetPrice fallbacks verified');
+
 walletService._resetForTest();
 console.log('✅ All Phase 3 wallet service tests passed!');
 process.exit(0);

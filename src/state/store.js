@@ -3985,6 +3985,10 @@ class Store {
     return true;
   }
 
+  getPetPrice(petId) {
+    return walletService.getPetPrice(petId) ?? PET_PRICE_COINS;
+  }
+
   // Pet Economy: purchase an individual companion with Habit Coins.
   buyPet(petId) {
     const id = String(petId);
@@ -4008,26 +4012,27 @@ class Store {
       Sound.hit();
       return false;
     }
-    if ((this.state.selectedHero.coins || 0) < PET_PRICE_COINS) {
+    const price = this.getPetPrice(id);
+    if ((this.state.selectedHero.coins || 0) < price) {
       Sound.hit();
       const currentCoins = this.state.selectedHero.coins || 0;
       this.showNotice({
         title: 'Need More Habit Coins!',
-        message: `You need ${PET_PRICE_COINS} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
+        message: `You need ${price} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
         tone: 'warning',
         icon: 'generating_tokens',
-        pill: `You have ${currentCoins} · Need ${PET_PRICE_COINS} Habit Coins`
+        pill: `You have ${currentCoins} · Need ${price} Habit Coins`
       });
       return false;
     }
     const pet = resolvePet(this.getAllPets(), id);
-    this.state.selectedHero.coins -= PET_PRICE_COINS;
+    this.state.selectedHero.coins -= price;
     hero.coins = this.state.selectedHero.coins;
     hero.unlockedPetIds.push(id);
     this.state.selectedHero.unlockedPetIds = [...hero.unlockedPetIds];
     Sound.fanfare();
     confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-    this.logAction(`${hero.name} unlocked ${pet.name}!`, `-${PET_PRICE_COINS} Habit Coins 🪙`);
+    this.logAction(`${hero.name} unlocked ${pet.name}!`, `-${price} Habit Coins 🪙`);
     this.showReward(
       'New Companion Unlocked! 🎉',
       `${pet.name} has joined your sanctuary!`,
@@ -7648,6 +7653,7 @@ class Store {
   }
 
   openPetSelectionModal(type = 'starter') {
+    walletService.ensureCatalog();
     this.state.petSelectionModal = { isOpen: true, type };
     this.notify(['modals']);
   }

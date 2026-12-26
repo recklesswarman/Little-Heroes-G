@@ -152,6 +152,7 @@ export function renderPetSelectionModal() {
                 const isAlreadyUnlocked = unlockedIds.includes(String(pet.id));
                 const isLocked = isSwitchMode && !isAlreadyUnlocked;
                 const isCustom = Boolean(pet.isCustom);
+                const petPrice = typeof store.getPetPrice === 'function' ? store.getPetPrice(pet.id) : PET_PRICE_COINS;
 
                 const statusPillClass = isCurrentActive
                   ? 'bg-primary text-on-primary border-primary/40'
@@ -166,7 +167,7 @@ export function renderPetSelectionModal() {
                   : isCustom
                     ? 'Parent Crafted'
                     : isLocked
-                      ? `Locked • ${PET_PRICE_COINS} Coins`
+                      ? `Locked • ${petPrice} Coins`
                       : isSwitchMode
                         ? 'Owned Companion'
                         : 'Stage 1 (Egg/Baby)';
@@ -183,7 +184,7 @@ export function renderPetSelectionModal() {
                   : isAlreadyUnlocked
                     ? 'Equip This Pet!'
                     : isLocked
-                      ? `Unlock ${PET_PRICE_COINS} Coins`
+                      ? `Unlock ${petPrice} Coins`
                       : 'Adopt This Pet!';
 
                 return `
