@@ -57,7 +57,17 @@ import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, 
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
-import { startFamilyCalendarSync } from './services/familyCalendarService.js';
+let calendarSyncBootRequested = false;
+function startFamilyCalendarSync() {
+  if (calendarSyncBootRequested) return;
+  calendarSyncBootRequested = true;
+  import('./services/familyCalendarService.js')
+    .then((mod) => mod.startFamilyCalendarSync())
+    .catch((err) => {
+      calendarSyncBootRequested = false;
+      reportError(err, { service: 'main', op: 'startFamilyCalendarSync' });
+    });
+}
 import {
   deferAnalyticsUntilPostPaint,
   enableAndLoadAnalytics,

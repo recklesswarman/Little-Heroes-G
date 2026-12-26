@@ -11,7 +11,6 @@ import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
-import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
@@ -419,7 +418,7 @@ export function renderDashboardView() {
   // Calendar "get ready" chores only show for their kids, on their evening, and
   // "school days only" chores rest on no-school days (the Pi's newest school calendar).
   const todayKey = dayKey(Date.now());
-  const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
+  const choreOpts = { hero, schoolCalendar: store.getActiveSchoolCalendar?.() || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const effectiveFocusHabits = resolveEffectiveFocusHabits(hero, state.parentSettings);

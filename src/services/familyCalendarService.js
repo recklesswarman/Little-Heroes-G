@@ -7,10 +7,12 @@
 import { store } from '../state/store.js';
 import { getServerApiBase, serverApiUrl, tracedFetch } from './serverApi.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { createVisibilityInterval } from '../utils/visibilityInterval.js';
 
 const REFRESH_MS = 30 * 60 * 1000;
+const INITIAL_REFRESH_DELAY_MS = 4000;
 let lastPlan = null;
-let timer = null;
+let calendarScheduler = null;
 let inFlight = null;
 
 function isPrivateOrLocalHostname(hostname) {
@@ -107,14 +109,30 @@ export async function refreshFamilyCalendar({
   return inFlight;
 }
 
+/** Stop the half-hourly refresh and remove its visibility listener. */
+export function stopFamilyCalendarSync() {
+  if (calendarScheduler) {
+    calendarScheduler.stop();
+    calendarScheduler = null;
+  }
+}
+
 /** Start the half-hourly refresh (safe to call more than once). */
 export function startFamilyCalendarSync() {
-  if (timer || typeof window === 'undefined') return;
+  if (calendarScheduler || typeof window === 'undefined') return;
   const state = store.getState();
   // Same rule as refreshFamilyCalendar(): a device without a usable code (none, or the
   // retired shared one) stays local-only, so no calendar polling either.
   const householdCode = usableHouseholdCode(state.household?.syncCode);
   if (!state.isHouseholdConfigured || !householdCode) return;
-  setTimeout(() => { refreshFamilyCalendar(); }, 4000);
-  timer = setInterval(() => { refreshFamilyCalendar(); }, REFRESH_MS);
+  calendarScheduler = createVisibilityInterval({
+    callback: () => {
+      refreshFamilyCalendar();
+    },
+    intervalMs: REFRESH_MS,
+    initialDelayMs: INITIAL_REFRESH_DELAY_MS,
+    catchUpOnResume: true,
+    staleThresholdMs: REFRESH_MS
+  });
+  calendarScheduler.start();
 }

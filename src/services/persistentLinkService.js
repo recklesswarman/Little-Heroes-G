@@ -5,6 +5,7 @@ import { isQuotaExhaustedGlobal, markQuotaExhaustedGlobal, isQuotaError } from "
 import { secureRandomHex } from "../utils/secureRandom.js";
 import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { usableHouseholdCode } from "../utils/householdHeuristics.js";
+import { createVisibilityInterval } from "../utils/visibilityInterval.js";
 
 const LINK_SESSION_STORAGE_KEY = 'stitch_persistent_link_session';
 // 30 days sliding window duration (in milliseconds)
@@ -70,6 +71,7 @@ class PersistentLinkService {
     this.sessionGeneration = 0;
     this.cloudSyncChain = Promise.resolve();
     this.heartbeatTimer = null;
+    this._onlineListenerAttached = false;
     this.lastLinkError = null;
     this.cloudWriteTimeoutMs = DEFAULT_CLOUD_WRITE_TIMEOUT_MS;
     this._listeners = new Set();
@@ -131,21 +133,38 @@ class PersistentLinkService {
     };
   }
 
+  stopHeartbeat() {
+    if (this.heartbeatTimer) {
+      this.heartbeatTimer.stop();
+      this.heartbeatTimer = null;
+    }
+  }
+
   init() {
     // 1. Check validity of current session upon startup
     this.validateAndSlide();
 
-    // 2. Periodic sliding window check (heartbeat)
+    // 2. Periodic sliding window check (heartbeat, paused while tab is hidden).
+    // Resume catch-up is disabled because cloudBootstrap.js -> syncNow() already calls slideWindow().
     if (typeof window !== 'undefined') {
-      this.heartbeatTimer = setInterval(() => {
-        this.validateAndSlide();
-      }, SLIDE_CHECK_INTERVAL_MS);
+      this.stopHeartbeat();
+      this.heartbeatTimer = createVisibilityInterval({
+        callback: () => {
+          this.validateAndSlide();
+        },
+        intervalMs: SLIDE_CHECK_INTERVAL_MS,
+        catchUpOnResume: false
+      });
+      this.heartbeatTimer.start();
 
       // 3. Network reconnect listener: slide window when returning online
-      window.addEventListener('online', () => {
-        console.log("🌐 Network reconnected: sliding persistent link window forward");
-        this.validateAndSlide();
-      });
+      if (!this._onlineListenerAttached && typeof window.addEventListener === 'function') {
+        this._onlineListenerAttached = true;
+        window.addEventListener('online', () => {
+          console.log("🌐 Network reconnected: sliding persistent link window forward");
+          this.validateAndSlide();
+        });
+      }
     }
   }
 
