@@ -17,6 +17,7 @@ import {
   getRewardRarityBadge
 } from '../utils/rewardGraphics.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
@@ -320,7 +321,7 @@ export function renderShopView() {
         </div>
         <div class="flex flex-col">
           <span class="text-[10px] text-on-surface-variant uppercase font-black tracking-wider">Gold Points</span>
-          <span class="font-headline text-lg font-black text-inverse-surface leading-none">${heroPoints.toLocaleString()}</span>
+          <span class="font-headline text-lg font-black text-inverse-surface leading-none">${escapeHtml(getGoldPointsDisplay(hero))}</span>
         </div>
       </div>
       <span class="text-[11px] font-bold text-tertiary bg-surface-container-low border border-tertiary/30 px-2.5 py-1 rounded-full shrink-0">
@@ -338,7 +339,7 @@ export function renderShopView() {
         </div>
         <div class="flex flex-col">
           <span class="text-[9px] text-on-surface-variant uppercase font-black tracking-wider">${HABIT_COINS}</span>
-          <span class="font-headline text-sm font-black text-secondary leading-none">${heroCoins.toLocaleString()}</span>
+          <span class="font-headline text-sm font-black text-secondary leading-none">${escapeHtml(getHabitCoinsDisplay(hero))}</span>
         </div>
       </div>
 

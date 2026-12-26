@@ -1293,6 +1293,7 @@ function renderVictoryModal(colState, selectedBoss) {
   const validatedCleansedImage = safeImageUrl(currentBoss.cleansedImage);
   const resolvedCleansedImage = validatedCleansedImage ? safeImageUrl(resolvePublicAssetUrl(validatedCleansedImage)) : '';
   const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
+  const returnContext = resolveBattleReturnContext();
 
   return `
     <div id="colosseum-victory-modal" data-modal-backdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -1350,7 +1351,7 @@ function renderVictoryModal(colState, selectedBoss) {
           </div>
           <div class="h-6 w-0.5 bg-slate-800"></div>
           <div class="flex flex-col items-center">
-            <span class="text-xs text-slate-400 font-bold">XP ⭐</span>
+            <span class="text-xs text-slate-400 font-bold">XP ✨</span>
             <span class="font-headline font-black text-base text-cyan-400">+${reward.xp}</span>
           </div>
           <div class="h-6 w-0.5 bg-slate-800"></div>
@@ -1380,13 +1381,13 @@ function renderVictoryModal(colState, selectedBoss) {
             ${renderIcon('apartment', { className: 'text-lg font-bold' })} VIEW TROPHY IN HERO HQ
           </button>
 
-          ${resolveBattleReturnContext().targetView === 'bedtime_story' ? `
+          ${returnContext.targetView === 'bedtime_story' ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
               ${renderIcon('auto_stories', { className: 'text-base' })} CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
-          ` : resolveBattleReturnContext().targetView === 'quest_map' ? `
+          ` : returnContext.targetView === 'quest_map' ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-              ${renderIcon('explore', { className: 'text-base' })} RETURN TO WORLD MAP (QUEST 7)
+              ${renderIcon('explore', { className: 'text-base' })} ${escapeHtml(returnContext.returnLabel)}
             </button>
           ` : ''}
           
