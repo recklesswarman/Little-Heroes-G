@@ -468,7 +468,7 @@ function deepCloneHeroFieldValue(val) {
   return out;
 }
 
-// Canonical schema for per-hero screen-time, arcade, pet wardrobe, and hero card fields
+// Canonical schema for per-hero screen-time, arcade, companion turn, pet wardrobe, and hero card fields
 // derived from defaultState.selectedHero. Every hero switch, hero sync, mirror update,
 // and addHero call derives defaults and deep-clone semantics from this single spec.
 export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
@@ -569,6 +569,22 @@ export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
     mirrorToTopLevelState: true,
     defaultValue: () => [],
     clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
+  }),
+
+  // Companion daily chat turns (2 fields)
+  companionTurnsToday: Object.freeze({
+    category: 'companion',
+    defaultValue: () => 0,
+    clone: (val) => {
+      if (typeof val !== 'number' && typeof val !== 'string') return 0;
+      const n = Number(val);
+      return val !== '' && Number.isFinite(n) && n >= 0 ? n : 0;
+    }
+  }),
+  companionTurnsDate: Object.freeze({
+    category: 'companion',
+    defaultValue: () => '',
+    clone: (val) => (typeof val === 'string' ? val : '')
   })
 });
 
@@ -1360,6 +1376,8 @@ class Store {
             if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
             if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
             if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+            h.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(h.companionTurnsToday);
+            h.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(h.companionTurnsDate);
             // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
             h.storyMemory = normalizeStoryMemory(h.storyMemory);
             // Per-child story profile (reading level, tone, pronouns). Always reconciled.
@@ -1429,6 +1447,8 @@ class Store {
           if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
           if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
           if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+          parsed.selectedHero.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(parsed.selectedHero.companionTurnsToday);
+          parsed.selectedHero.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(parsed.selectedHero.companionTurnsDate);
           parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
           parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
           if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
