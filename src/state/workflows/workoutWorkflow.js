@@ -6,27 +6,56 @@
  */
 
 import { getWorkoutByIdSafe as getWorkoutById } from '../petFallbacks.js';
+import { DINO_WORKOUTS } from '../../data/petsData.js';
 import { generateId } from '../../utils/idGenerator.js';
+
+const CIRCUIT_ID = 'circuit_full';
+
+const formatLocalDate = (d) => {
+  const year = d.getFullYear();
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+};
+
+/**
+ * Each exercise pays once a day per kid. The full circuit is all of the exercises,
+ * so it pays for the ones this kid has not been paid for yet today.
+ *
+ * @returns {number} the share of the rewards still to pay: 0 to 1
+ */
+export function getUnpaidWorkoutShare(store, workoutId, heroId = store.state.selectedHero?.id, now = new Date()) {
+  const today = formatLocalDate(now);
+  const paid = new Set();
+  for (const log of store.state.taskCompletionLogs || []) {
+    if (!log || log.heroId !== heroId || !(log.coinsAwarded > 0)) continue;
+    if (log.taskId !== CIRCUIT_ID && !DINO_WORKOUTS.some((w) => w.id === log.taskId)) continue;
+    if (formatLocalDate(new Date(log.completedAt || log.timestamp)) === today) paid.add(log.taskId);
+  }
+  if (paid.has(CIRCUIT_ID)) return 0;
+  if (workoutId !== CIRCUIT_ID) return paid.has(workoutId) ? 0 : 1;
+  return (DINO_WORKOUTS.length - paid.size) / DINO_WORKOUTS.length;
+}
 
 export function recordWorkoutCompletion(store, workoutId, xpAwarded = 50, coinsAwarded = 50, sparksAwarded = 15, meta = {}) {
   const hero = store.state.selectedHero;
   const petId = hero?.activePetId || '1';
 
-  // 1. Award Sparks, XP, and Coins
-  store.addPetSparks(petId, sparksAwarded);
-  store.addPetTrainingXp(petId, xpAwarded);
-  store.addCoins(coinsAwarded);
+  // 1. Award Sparks, XP, and Coins, once a day per exercise
+  const share = getUnpaidWorkoutShare(store, workoutId);
+  sparksAwarded = Math.round(sparksAwarded * share);
+  xpAwarded = Math.round(xpAwarded * share);
+  coinsAwarded = Math.round(coinsAwarded * share);
+  if (share > 0) {
+    store.addPetSparks(petId, sparksAwarded);
+    store.addPetTrainingXp(petId, xpAwarded);
+    store.addCoins(coinsAwarded);
+  }
 
   // 2. Boost Pet Joy to 100%
   store.boostPetJoy(petId);
 
   // 3. Update 7-Day Workout Streak Stamp Card using local calendar dates so lastDate matches getDay()
-  const formatLocalDate = (d) => {
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  };
   const now = new Date();
   const streakData = store.getWorkoutStreak();
   const todayStr = formatLocalDate(now);
@@ -46,7 +75,7 @@ export function recordWorkoutCompletion(store, workoutId, xpAwarded = 50, coinsA
   }
 
   // 4. Append per-hero movement session & task completion logs (without pendingApprovals)
-  const isCircuit = workoutId === 'circuit_full';
+  const isCircuit = workoutId === CIRCUIT_ID;
   const workoutInfo = isCircuit ? null : getWorkoutById(workoutId);
   const rawDurationSec = Number(meta?.durationSeconds);
   const durationSeconds = Number.isFinite(rawDurationSec) && rawDurationSec > 0
