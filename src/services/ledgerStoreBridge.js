@@ -1214,6 +1214,7 @@ export function attachLedgerBridge(store) {
     // but never send a purchase for it.
     if (!_charged(shadow, heroId)) return null;
     const clientTxnId = _nextNonce(`buy_pet_${petId}`);
+    const price = typeof this.getPetPrice === 'function' ? this.getPetPrice(petId) : 150;
     return ledgerClient.run('purchase', {
       heroId,
       kind: 'pet',
@@ -1221,7 +1222,7 @@ export function attachLedgerBridge(store) {
       clientUuid: clientTxnId
     }, {
       idemId: clientTxnId,
-      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -150 } }
+      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -price } }
     });
   });
 
