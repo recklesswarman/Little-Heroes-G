@@ -7,10 +7,77 @@ import {
   sanitizeReadingLevel,
   sanitizeFocusHabits
 } from '../../shared/heroPersonalization.js';
+import { sanitizeAvoidTopics } from '../../shared/heroContextPayload.js';
 import { mapSuggestedHabitToSlug } from '../../shared/heroPersonalizationPresets.js';
+import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
+import { householdAvoidTopics } from './companionSafety.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const REPORT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+const REWARD_POOL_ACTIVE = [
+  { text: 'Backyard Campout', keywords: 'camping campout outdoors' },
+  { text: 'Family Board Game Night', keywords: 'board game games' },
+  { text: 'Living Room Dance Party', keywords: 'dance music' },
+  { text: 'Creative Art & Drawing Time', keywords: 'art craft drawing' },
+  { text: "Pick Tonight's Family Dinner", keywords: 'dinner food cooking' },
+  { text: 'Extra 15 Minutes of Family Playtime', keywords: 'play playtime' },
+  { text: 'Special Family Celebration Together', keywords: '' }
+];
+
+const REWARD_POOL_EMPTY = [
+  { text: '15-Minute Family Story Night', keywords: 'story stories reading bedtime' },
+  { text: 'Family Board Game Night', keywords: 'board game games' },
+  { text: 'Creative Art & Drawing Time', keywords: 'art craft drawing' },
+  { text: "Pick Tonight's Family Dinner", keywords: 'dinner food cooking' },
+  { text: 'Extra 15 Minutes of Family Playtime', keywords: 'play playtime' },
+  { text: 'Special Family Celebration Together', keywords: '' }
+];
+
+const NEUTRAL_HABIT_FALLBACK_SLUGS = [
+  'morning_routine',
+  'cleaning_toys',
+  'helping_family',
+  'daily_check_in'
+];
+
+function expandAvoidTopicVariants(avoidTopics = []) {
+  const expanded = [];
+  const seen = new Set();
+  const add = (term) => {
+    const t = String(term || '').trim().toLowerCase();
+    if (t.length > 1 && !seen.has(t)) {
+      seen.add(t);
+      expanded.push(t);
+    }
+  };
+  for (const raw of (Array.isArray(avoidTopics) ? avoidTopics : [])) {
+    const t = String(raw || '').trim().toLowerCase();
+    if (t.length <= 1) continue;
+    add(t);
+    if (t.endsWith('ies') && t.length >= 5) add(`${t.slice(0, -3)}y`);
+    if (t.endsWith('es') && t.length >= 5) add(t.slice(0, -2));
+    if (t.endsWith('s') && !t.endsWith('ss') && t.length >= 4) add(t.slice(0, -1));
+    if (t.endsWith('ing') && t.length >= 6) add(t.slice(0, -3));
+  }
+  return expanded;
+}
+
+function textMatchesAvoidTopics(text, avoidTopics = []) {
+  if (!text || !Array.isArray(avoidTopics) || avoidTopics.length === 0) return false;
+  return matchesAvoidTopic(text, expandAvoidTopicVariants(avoidTopics));
+}
+
+function pickSafePoolEntry(pool, avoidTopics = [], ultimateFallback = 'Special Family Celebration Together') {
+  for (const entry of pool) {
+    const candidate = typeof entry === 'string' ? entry : entry.text;
+    const probe = typeof entry === 'string' ? entry : `${entry.text} ${entry.keywords || ''}`.trim();
+    if (!textMatchesAvoidTopics(probe, avoidTopics)) {
+      return candidate;
+    }
+  }
+  return ultimateFallback;
+}
 
 /**
  * Service to aggregate multi-kid activity logs, pet care, games, and routines
@@ -147,10 +214,27 @@ class AIDevelopmentalReportService {
   }
 
   /**
+   * Resolves the unified sanitized household avoidTopics list from an explicit override,
+   * passed state snapshot, and store-backed householdAvoidTopics().
+   */
+  resolveAvoidTopics({ avoidTopics = null, state = null } = {}) {
+    if (Array.isArray(avoidTopics)) {
+      return sanitizeAvoidTopics(avoidTopics);
+    }
+    const merged = [
+      ...householdAvoidTopics(),
+      ...(Array.isArray(state?.storyControls?.avoidTopics) ? state.storyControls.avoidTopics : []),
+      ...(Array.isArray(state?.parentSettings?.restrictedTopics) ? state.parentSettings.restrictedTopics : [])
+    ];
+    return sanitizeAvoidTopics(merged);
+  }
+
+  /**
    * Builds the canonical sanitized per-hero personalization list and 7-day metricsSummary
    * shared identically by POST /api/rex/parent-report and getParentInsights.
    */
-  buildUnifiedReportPayload({ hero = null, heroes = [], metrics = {}, petStats = {} } = {}) {
+  buildUnifiedReportPayload({ hero = null, heroes = [], metrics = {}, petStats = {}, avoidTopics = null, state = null } = {}) {
+    const safeAvoidTopics = this.resolveAvoidTopics({ avoidTopics, state });
     const targetHeroes = hero ? [hero] : (Array.isArray(heroes) ? heroes : []);
     const sanitizedHeroes = targetHeroes.filter(Boolean).map((h) => ({
       name: h.name || 'Little Hero',
@@ -160,8 +244,10 @@ class AIDevelopmentalReportService {
       streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
       gameDifficulty: h.gameDifficulty || 'medium',
       readingLevel: sanitizeReadingLevel(h.readingLevel),
-      interests: sanitizeInterests(h.interests),
-      focusHabits: sanitizeFocusHabits(h.focusHabits)
+      interests: sanitizeInterests(h.interests).filter((item) => !textMatchesAvoidTopics(item, safeAvoidTopics)),
+      focusHabits: sanitizeFocusHabits(h.focusHabits).filter(
+        (slug) => !textMatchesAvoidTopics(slug, safeAvoidTopics) && !textMatchesAvoidTopics(slug.replace(/_/g, ' '), safeAvoidTopics)
+      )
     }));
 
     const petJoy = Number.isFinite(Number(petStats?.joy)) ? Number(petStats.joy) : null;
@@ -177,7 +263,8 @@ class AIDevelopmentalReportService {
       hygieneBattles: Math.max(0, Number(metrics.hygieneBattles) || 0),
       totalGames: Math.max(0, Number(metrics.totalGames) || 0),
       totalGameStars: Math.max(0, Number(metrics.totalGameStars) || 0),
-      uniqueSubjects: Array.isArray(metrics.uniqueSubjects) ? [...metrics.uniqueSubjects] : [],
+      uniqueSubjects: (Array.isArray(metrics.uniqueSubjects) ? [...metrics.uniqueSubjects] : [])
+        .filter((subj) => !textMatchesAvoidTopics(subj, safeAvoidTopics)),
       totalMovementMinutes: Math.max(0, Number(metrics.totalMovementMinutes) || 0),
       totalMovementSessions: Math.max(0, Number(metrics.totalMovementSessions) || 0),
       feverBursts: Math.max(0, Number(metrics.feverBursts) || 0),
@@ -195,6 +282,7 @@ class AIDevelopmentalReportService {
     return {
       heroes: sanitizedHeroes,
       metricsSummary,
+      avoidTopics: safeAvoidTopics,
       petJoy,
       petHygiene
     };
@@ -202,18 +290,21 @@ class AIDevelopmentalReportService {
 
   /**
    * Computes a deterministic fingerprint from 7-day activity counts, latest activity timestamps,
-   * and per-hero Journey Steering personalization so cached reports invalidate automatically.
+   * blocked topics, and per-hero Journey Steering personalization so cached reports invalidate automatically.
    */
-  computeReportFingerprint({ hero = null, heroes = [], metrics = {}, petStats = {} } = {}) {
-    const { heroes: sanitizedHeroes, metricsSummary } = this.buildUnifiedReportPayload({
+  computeReportFingerprint({ hero = null, heroes = [], metrics = {}, petStats = {}, avoidTopics = null, state = null } = {}) {
+    const { heroes: sanitizedHeroes, metricsSummary, avoidTopics: safeAvoidTopics } = this.buildUnifiedReportPayload({
       hero,
       heroes,
       metrics,
-      petStats
+      petStats,
+      avoidTopics,
+      state
     });
     const canonical = {
       metrics: metricsSummary,
       latestActivityAt: Number.isFinite(Number(metrics?.latestActivityAt)) ? Number(metrics.latestActivityAt) : 0,
+      avoidTopics: safeAvoidTopics.map((t) => t.toLowerCase()).sort(),
       heroes: sanitizedHeroes.map((h) => ({
         name: h.name,
         level: h.level,
@@ -264,6 +355,7 @@ class AIDevelopmentalReportService {
 
     const petJoy = Number.isFinite(Number(petStats?.joy)) ? Number(petStats.joy) : null;
     const petHygiene = Number.isFinite(Number(petStats?.hygiene)) ? Number(petStats.hygiene) : null;
+    const safeAvoidTopics = this.resolveAvoidTopics({ state });
 
     return this.formatFourPillarReport({
       childName,
@@ -273,6 +365,7 @@ class AIDevelopmentalReportService {
       ...metrics,
       petJoy,
       petHygiene,
+      avoidTopics: safeAvoidTopics,
       source: 'local',
       isLocalFallback: true
     });
@@ -289,6 +382,7 @@ class AIDevelopmentalReportService {
     movementSessionHistory = [],
     pendingApprovals = [],
     petStats = {},
+    avoidTopics = null,
     weekOffset = 0,
     forceRefresh = false,
     now = Date.now()
@@ -313,7 +407,9 @@ class AIDevelopmentalReportService {
       hero,
       heroes: targetHeroes,
       metrics,
-      petStats
+      petStats,
+      avoidTopics,
+      state
     });
 
     if (!forceRefresh) {
@@ -333,6 +429,8 @@ class AIDevelopmentalReportService {
       heroes: targetHeroes,
       metrics,
       petStats,
+      avoidTopics,
+      state,
       weekKey,
       weekLabel: this.getWeekLabel(weekOffset),
       householdId,
@@ -418,14 +516,26 @@ class AIDevelopmentalReportService {
     }
   }
 
-  async synthesizeReport({ hero, heroes, metrics, petStats, weekKey, weekLabel, householdId = null, householdCode }) {
+  async synthesizeReport({
+    hero,
+    heroes,
+    metrics,
+    petStats,
+    avoidTopics = null,
+    state = null,
+    weekKey,
+    weekLabel,
+    householdId = null,
+    householdCode
+  }) {
     const childName = hero ? hero.name : 'The Little Heroes Household';
     const {
       heroes: sanitizedHeroes,
       metricsSummary,
+      avoidTopics: safeAvoidTopics,
       petJoy,
       petHygiene
-    } = this.buildUnifiedReportPayload({ hero, heroes, metrics, petStats });
+    } = this.buildUnifiedReportPayload({ hero, heroes, metrics, petStats, avoidTopics, state });
     const activeHouseholdId = String(householdId || householdCode || '').trim() || null;
 
     // 1. Try Google Antigravity (AGY) Parent Intelligence Agent
@@ -451,6 +561,7 @@ class AIDevelopmentalReportService {
         weekLabel,
         heroes: sanitizedHeroes,
         metricsSummary,
+        avoidTopics: safeAvoidTopics,
         ...(activeHouseholdId ? { householdId: activeHouseholdId } : {})
       };
 
@@ -472,6 +583,7 @@ class AIDevelopmentalReportService {
             ...metrics,
             petJoy,
             petHygiene,
+            avoidTopics: safeAvoidTopics,
             executiveSummary: agyReport.executive_summary,
             praisePoints: [agyReport.standout_milestone, agyReport.routine_mastery_pillar?.key_achievement].filter(Boolean),
             habitFocusAreas: Array.isArray(agyReport.habit_focus_areas) && agyReport.habit_focus_areas.length > 0
@@ -498,7 +610,8 @@ class AIDevelopmentalReportService {
           completedHabitsCount: metricsSummary.totalChores,
           pendingApprovalsCount: metricsSummary.pendingChores,
           heroes: sanitizedHeroes,
-          metricsSummary
+          metricsSummary,
+          avoidTopics: safeAvoidTopics
         });
 
         if (cloudData && cloudData.insights) {
@@ -511,6 +624,7 @@ class AIDevelopmentalReportService {
             ...metrics,
             petJoy,
             petHygiene,
+            avoidTopics: safeAvoidTopics,
             executiveSummary: cloudData.insights.executiveSummary,
             praisePoints: cloudData.insights.praiseHighlights,
             habitFocusAreas: cloudData.insights.habitFocusAreas,
@@ -533,6 +647,7 @@ class AIDevelopmentalReportService {
       ...metrics,
       petJoy,
       petHygiene,
+      avoidTopics: safeAvoidTopics,
       source: 'local',
       isLocalFallback: true
     });
@@ -575,9 +690,11 @@ class AIDevelopmentalReportService {
     habitFocusAreas,
     tips,
     recommendedReward,
+    avoidTopics = [],
     source = 'local',
     isLocalFallback = true
   } = {}) {
+    const safeAvoidTopics = sanitizeAvoidTopics(avoidTopics);
     const safeTotalChores = Math.max(0, Number(totalChores) || 0);
     const safeApprovedChores = Math.max(0, Number(approvedChores) || 0);
     const safeActiveDays = Math.max(0, Number(activeDays) || 0);
@@ -592,6 +709,8 @@ class AIDevelopmentalReportService {
     const safeStreak = Math.max(0, Number(streak) || 0);
     const safeGames = Math.max(0, Number(totalGames) || 0);
     const safeGameStars = Math.max(0, Number(totalGameStars) || 0);
+    const safeUniqueSubjects = (Array.isArray(uniqueSubjects) ? uniqueSubjects : [])
+      .filter((subj) => !textMatchesAvoidTopics(subj, safeAvoidTopics));
 
     const hasActivity = safeTotalChores > 0
       || safeBrushSessions > 0
@@ -607,20 +726,84 @@ class AIDevelopmentalReportService {
       ? Math.min(100, Math.round((safeApprovedChores / safeTotalChores) * 100))
       : 0;
 
-    const normalizedFocusAreas = Array.isArray(habitFocusAreas) && habitFocusAreas.length > 0
-      ? habitFocusAreas.map((item) => ({
+    const filterFocusItems = (items) => items.filter(
+      (item) => item.label
+        && !textMatchesAvoidTopics(item.label, safeAvoidTopics)
+        && !textMatchesAvoidTopics(item.slug, safeAvoidTopics)
+    );
+
+    const incomingFocusAreas = Array.isArray(habitFocusAreas) && habitFocusAreas.length > 0
+      ? filterFocusItems(habitFocusAreas.map((item) => ({
           label: String(item).trim(),
           slug: mapSuggestedHabitToSlug(String(item))
-        })).filter((item) => item.label)
-      : this.deriveSuggestedFocusHabits({
-          brushSessions: safeBrushSessions,
-          readingSessions: safeReadingSessions,
-          totalChores: safeTotalChores,
-          activeDays: safeActiveDays
-        }).map((slug) => ({ label: slug.replace(/_/g, ' '), slug }));
+        })))
+      : [];
 
-    const resolvedReward = recommendedReward
-      || (hasActivity ? 'Backyard Campout' : '15-Minute Family Story Night');
+    const derivedFocusAreas = filterFocusItems(
+      this.deriveSuggestedFocusHabits({
+        brushSessions: safeBrushSessions,
+        readingSessions: safeReadingSessions,
+        totalChores: safeTotalChores,
+        activeDays: safeActiveDays
+      }).map((slug) => ({ label: slug.replace(/_/g, ' '), slug }))
+    );
+
+    const fallbackFocusAreas = filterFocusItems(
+      NEUTRAL_HABIT_FALLBACK_SLUGS.map((slug) => ({ label: slug.replace(/_/g, ' '), slug }))
+    );
+
+    const normalizedFocusAreas = incomingFocusAreas.length > 0
+      ? incomingFocusAreas
+      : (derivedFocusAreas.length > 0
+        ? derivedFocusAreas
+        : (fallbackFocusAreas.length > 0 ? [fallbackFocusAreas[0]] : [{ label: 'daily routine', slug: 'daily_routine' }]));
+
+    const candidateReward = typeof recommendedReward === 'string' ? recommendedReward.trim() : '';
+    const resolvedReward = (candidateReward && !textMatchesAvoidTopics(candidateReward, safeAvoidTopics))
+      ? candidateReward
+      : pickSafePoolEntry(hasActivity ? REWARD_POOL_ACTIVE : REWARD_POOL_EMPTY, safeAvoidTopics);
+
+    const safePraisePoints = (Array.isArray(praisePoints) ? praisePoints : [])
+      .map((item) => String(item || '').trim())
+      .filter((item) => item && !textMatchesAvoidTopics(item, safeAvoidTopics));
+
+    const defaultSummaryPool = !hasActivity
+      ? [
+          `Start ${childName} with one easy morning or bedtime focus habit in the steering panel to kick off this week's streak.`,
+          `Pick one simple daily habit for ${childName} in the steering panel to start building momentum this week.`,
+          `${childName} is ready to begin a fresh weekly habit streak.`
+        ]
+      : [
+          `${childName} completed ${safeTotalChores} routines across ${safeActiveDays} active days. Use the Journey Steering panel to focus Rex on next week's top habit.`,
+          `${childName} completed ${safeTotalChores} routines across ${safeActiveDays} active days. Celebrate steady daily effort this week.`,
+          `${childName} made steady weekly progress across daily routines.`
+        ];
+    const candidateSummary = typeof executiveSummary === 'string' ? executiveSummary.trim() : '';
+    const safeExecutiveSummary = (candidateSummary && !textMatchesAvoidTopics(candidateSummary, safeAvoidTopics))
+      ? candidateSummary
+      : pickSafePoolEntry(defaultSummaryPool, safeAvoidTopics, `${childName} is building steady daily habits.`);
+
+    const incomingTips = (Array.isArray(tips) ? tips : [])
+      .map((item) => String(item || '').trim())
+      .filter((item) => item && !textMatchesAvoidTopics(item, safeAvoidTopics));
+    const fallbackTipPool = !hasActivity
+      ? [
+          `Pick 1–2 focus habits for ${childName} in the steering panel so Rex gently nudges them during chat.`,
+          `Choose one simple daily goal for ${childName} and celebrate every small step.`,
+          `Celebrate ${childName}'s effort as you start a new weekly routine together.`
+        ]
+      : [
+          `Praise ${childName}'s effort on multi-step routines rather than perfection.`,
+          'Use the Focus Habits chips to steer Rex toward one priority routine next week.',
+          `Celebrate ${childName}'s consistency and small daily wins together.`,
+          'Keep daily goals simple, positive, and encouraging.'
+        ];
+    const safeFallbackTips = fallbackTipPool.filter((t) => !textMatchesAvoidTopics(t, safeAvoidTopics));
+    const resolvedTips = incomingTips.length > 0
+      ? incomingTips
+      : (safeFallbackTips.length > 0
+        ? safeFallbackTips.slice(0, hasActivity ? 2 : 1)
+        : ['Celebrate steady effort and small wins together.']);
 
     const petJoyLabel = Number.isFinite(Number(petJoy)) ? `${Math.round(Number(petJoy))}%` : '—';
     const petHygieneLabel = Number.isFinite(Number(petHygiene)) ? `${Math.round(Number(petHygiene))}%` : '—';
@@ -686,7 +869,7 @@ class AIDevelopmentalReportService {
           status: !hasActivity ? 'No Logs Yet' : 'Weekly',
           summary: !hasActivity
             ? `No brushing battles, reading chores, or movement sessions recorded for ${childName} this week.`
-            : `${safeBrushSessions} brushing ${safeBrushSessions === 1 ? 'session' : 'sessions'}, ${safeMovementMins} active ${safeMovementMins === 1 ? 'min' : 'mins'}, and ${safeReadingSessions} reading ${safeReadingSessions === 1 ? 'session' : 'sessions'}${safeGames > 0 ? ` (${safeGames} learning challenges, ${safeGameStars} stars in ${uniqueSubjects.join(', ') || 'quests'})` : ''}.${extraSurfaceNote}`,
+            : `${safeBrushSessions} brushing ${safeBrushSessions === 1 ? 'session' : 'sessions'}, ${safeMovementMins} active ${safeMovementMins === 1 ? 'min' : 'mins'}, and ${safeReadingSessions} reading ${safeReadingSessions === 1 ? 'session' : 'sessions'}${safeGames > 0 ? ` (${safeGames} learning challenges, ${safeGameStars} stars in ${safeUniqueSubjects.join(', ') || 'quests'})` : ''}.${extraSurfaceNote}`,
           metrics: [
             { label: 'brushing sessions', value: `${safeBrushSessions}` },
             { label: 'active mins', value: `${safeMovementMins}` },
@@ -714,16 +897,9 @@ class AIDevelopmentalReportService {
           icon: 'tips_and_updates',
           score: 100,
           status: 'Coaching Tip',
-          summary: executiveSummary || (!hasActivity
-            ? `Start ${childName} with one easy morning or bedtime focus habit in the steering panel to kick off this week's streak.`
-            : `${childName} completed ${safeTotalChores} routines across ${safeActiveDays} active days. Use the Journey Steering panel to focus Rex on next week's top habit.`),
-          praisePoints: Array.isArray(praisePoints) ? praisePoints : [],
-          recommendations: Array.isArray(tips) && tips.length > 0 ? tips : (!hasActivity
-            ? [`Pick 1–2 focus habits for ${childName} in the steering panel so Rex gently nudges them during chat.`]
-            : [
-                `Praise ${childName}'s effort on multi-step routines rather than perfection.`,
-                'Use the Focus Habits chips to steer Rex toward one priority routine next week.'
-              ]),
+          summary: safeExecutiveSummary,
+          praisePoints: safePraisePoints,
+          recommendations: resolvedTips,
           recommendedReward: resolvedReward
         }
       ]

@@ -476,6 +476,136 @@ await test('ParentPortalView clears cached reports on Journey Steering saves', (
     portalSrc.includes('aiDevelopmentalReportService.clearCachedReports(reportHero.id)'),
     'ParentPortalView invalidates cached reports when Journey Steering changes are saved'
   );
+  assert.ok(
+    portalSrc.includes('const avoidTopics = householdAvoidTopics();'),
+    'ParentPortalView generateInsightsHandler collects householdAvoidTopics()'
+  );
+  const storyControlsSrc = fs.readFileSync('src/views/StoryControlsPanel.js', 'utf8');
+  assert.ok(
+    storyControlsSrc.includes('aiDevelopmentalReportService.clearCachedReports()'),
+    'StoryControlsPanel clears cached developmental reports when blocked topics change'
+  );
+});
+
+await test('avoidTopics propagates to AGY and Cloud Function payloads, updates cache fingerprint, and filters blocked interests/subjects', async () => {
+  aiDevelopmentalReportService.clearCachedReports();
+  const prevTopics = [...(store.getStoryControls().avoidTopics || [])];
+  try {
+    for (const t of prevTopics) store.removeBlockedTopic(t);
+    const hero = {
+      id: 'hero_avoid_1',
+      name: 'Maya',
+      level: 3,
+      points: 90,
+      coins: 120,
+      streak: 3,
+      gameDifficulty: 'medium',
+      readingLevel: 'early',
+      interests: ['Camping', 'Space'],
+      focusHabits: ['brushing_teeth']
+    };
+    const state = {
+      heroes: [hero],
+      taskCompletionLogs: [
+        {
+          id: 't_avoid_1',
+          heroId: hero.id,
+          taskId: 'math_game',
+          taskTitle: 'Camp Math',
+          zone: 'Adventure Learning Games',
+          subject: 'Camping Trivia',
+          starsEarned: 2,
+          status: 'approved',
+          pointsAwarded: 15,
+          completedAt: new Date(NOW - 3600_000).toISOString()
+        }
+      ],
+      movementSessionHistory: [],
+      pendingApprovals: []
+    };
+
+    const metrics = aiDevelopmentalReportService.computeWindowMetrics({ state, hero, now: NOW });
+    const fpBefore = aiDevelopmentalReportService.computeReportFingerprint({ hero, heroes: [hero], metrics, state });
+
+    store.addBlockedTopic('camping');
+    const fpAfter = aiDevelopmentalReportService.computeReportFingerprint({ hero, heroes: [hero], metrics, state });
+    assert.notEqual(fpBefore, fpAfter, 'adding a blocked topic produces a new report fingerprint');
+
+    const unified = aiDevelopmentalReportService.buildUnifiedReportPayload({ hero, heroes: [hero], metrics, state });
+    assert.deepEqual(unified.avoidTopics, ['camping']);
+    assert.deepEqual(unified.heroes[0].interests, ['Space'], 'blocked hero interest filtered out');
+    assert.deepEqual(unified.metricsSummary.uniqueSubjects, [], 'blocked activity subject filtered out');
+
+    const originalFetch = globalThis.fetch;
+    const originalGetParentInsights = cloudFunctionsService.getParentInsights;
+    let capturedAgyBody = null;
+    let capturedCloudBody = null;
+    try {
+      globalThis.fetch = async (url, init) => {
+        if (String(url).includes('/api/rex/parent-report')) {
+          capturedAgyBody = JSON.parse(init.body);
+        }
+        return { ok: false, status: 503, json: async () => ({ detail: 'unavailable' }) };
+      };
+      cloudFunctionsService.getParentInsights = async (payload) => {
+        capturedCloudBody = payload;
+        return {
+          success: true,
+          insights: {
+            executiveSummary: 'Maya loved camping this week!',
+            praiseHighlights: ['Camping badge', 'Consistent routines'],
+            habitFocusAreas: ['camping_prep', 'brushing_teeth'],
+            parentTips: ['Plan a backyard campout', 'Celebrate daily effort together'],
+            recommendedReward: 'Backyard Campout'
+          }
+        };
+      };
+
+      const report = await aiDevelopmentalReportService.synthesizeReport({
+        hero,
+        heroes: [hero],
+        metrics,
+        petStats: { joy: 90, hygiene: 90 },
+        state,
+        weekKey: '2026-W47',
+        weekLabel: 'This Week (Current)'
+      });
+
+      assert.deepEqual(capturedAgyBody.avoidTopics, ['camping'], 'AGY receives avoidTopics');
+      assert.deepEqual(capturedCloudBody.avoidTopics, ['camping'], 'getParentInsights receives avoidTopics');
+      const serialized = JSON.stringify(report).toLowerCase();
+      assert.ok(!serialized.includes('camp'), `client report output guard must strip blocked topic: ${serialized}`);
+      assert.deepEqual(report.pillars[3].praisePoints, ['Consistent routines']);
+      assert.deepEqual(report.pillars[3].recommendations, ['Celebrate daily effort together']);
+      assert.deepEqual(report.habitFocusAreas.map((h) => h.slug), ['brushing_teeth']);
+    } finally {
+      globalThis.fetch = originalFetch;
+      cloudFunctionsService.getParentInsights = originalGetParentInsights;
+    }
+  } finally {
+    store.removeBlockedTopic('camping');
+    for (const t of prevTopics) store.addBlockedTopic(t);
+  }
+});
+
+await test('formatFourPillarReport never emits hardcoded rewards or tips matching avoidTopics when offline', () => {
+  const activeReport = aiDevelopmentalReportService.formatFourPillarReport({
+    childName: 'Leo',
+    totalChores: 4,
+    approvedChores: 4,
+    activeDays: 3,
+    avoidTopics: ['camping', 'board games']
+  });
+  assert.ok(!activeReport.recommendedReward.toLowerCase().includes('camp'), 'active fallback skips Backyard Campout');
+  assert.ok(!activeReport.recommendedReward.toLowerCase().includes('board game'), 'active fallback skips Board Game Night');
+
+  const emptyReport = aiDevelopmentalReportService.formatFourPillarReport({
+    childName: 'Leo',
+    totalChores: 0,
+    avoidTopics: ['stories', 'bedtime']
+  });
+  assert.ok(!emptyReport.recommendedReward.toLowerCase().includes('story'), 'empty fallback skips Story Night');
+  assert.ok(!emptyReport.pillars[3].summary.toLowerCase().includes('bedtime'), 'empty fallback summary avoids bedtime');
 });
 
 console.log('\n=============================================');
