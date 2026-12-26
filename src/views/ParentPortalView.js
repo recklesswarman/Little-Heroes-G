@@ -60,6 +60,8 @@ import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
+import { householdAvoidTopics } from '../services/companionSafety.js';
+import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   MAX_HERO_INTERESTS,
@@ -8037,9 +8039,11 @@ export function attachParentPortalListeners() {
       const householdCode = typeof state.household?.syncCode === 'string' && state.household.syncCode.trim()
         ? state.household.syncCode.trim().toUpperCase()
         : undefined;
+      const avoidTopics = householdAvoidTopics();
       const payload = {
         ...(householdCode ? { householdCode } : {}),
         householdName: state.household?.name || 'The Hero Family',
+        avoidTopics,
         heroes: targetHeroes.map((h) => ({
           name: h.name,
           level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
@@ -8048,8 +8052,10 @@ export function attachParentPortalListeners() {
           streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
           gameDifficulty: h.gameDifficulty || 'medium',
           readingLevel: sanitizeReadingLevel(h.readingLevel),
-          interests: sanitizeInterests(h.interests),
-          focusHabits: sanitizeFocusHabits(h.focusHabits)
+          interests: sanitizeInterests(h.interests).filter((item) => !matchesAvoidTopic(item, avoidTopics)),
+          focusHabits: sanitizeFocusHabits(h.focusHabits).filter(
+            (slug) => !matchesAvoidTopic(slug, avoidTopics) && !matchesAvoidTopic(slug.replace(/_/g, ' '), avoidTopics)
+          )
         })),
         completedHabitsCount: (state.taskCompletionLogs || []).filter((l) => l && l.status !== 'rejected').length,
         pendingApprovalsCount: (state.pendingApprovals || []).length
