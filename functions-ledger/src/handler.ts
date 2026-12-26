@@ -43,6 +43,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { playIsSpent, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
@@ -452,6 +453,18 @@ function safeHeroId(args: Record<string, unknown>): string | null {
   const trimmed = raw.trim().slice(0, 64);
   return trimmed || null;
 }
+const GRPC_ABORTED = 10;
+
+/**
+ * A transaction still ABORTED after the SDK's own retries lost a race for locks and was rolled
+ * back. Report it as `unavailable`, which the clients queue and send again, not as `internal`,
+ * which they treat as a server bug and drop.
+ */
+function toCallerError(err: unknown): unknown {
+  if (err instanceof HttpsError || (err as { code?: unknown } | null)?.code !== GRPC_ABORTED) return err;
+  return new HttpsError("unavailable", "The ledger is busy right now. Please try again.");
+}
+
 export async function dispatchLedgerAction(
   db: Firestore,
   auth: AuthContext | null,
@@ -497,8 +510,9 @@ export async function dispatchLedgerAction(
     return result;
   } catch (err) {
     const latencyMs = Date.now() - startMs;
-    const status = statusFromError(err);
-    const errorCode = err instanceof HttpsError ? err.code : "internal";
+    const callerErr = toCallerError(err);
+    const status = statusFromError(callerErr);
+    const errorCode = callerErr instanceof HttpsError ? callerErr.code : "internal";
     const fields = {
       requestId,
       action: action || "unknown",
@@ -517,7 +531,7 @@ export async function dispatchLedgerAction(
     } else {
       logLedgerWarn("ledger_action_rejected", msg, fields);
     }
-    throw err;
+    throw callerErr;
   }
 }
 
@@ -812,6 +826,7 @@ async function dispatchLedgerActionInner(
       maxBuffPercent: assertBoundedInt(args.maxBuffPercent ?? 50, "maxBuffPercent", 0, 200),
       approvalGated: Boolean(args.approvalGated || (Number(args.points) || 0) > 0),
       active: args.active !== false,
+      source: "parent",
       updatedAt: nowIso
     };
     await hRef.collection("reward_rules").doc(ruleId).set(entry, { merge: true });
@@ -930,6 +945,17 @@ async function dispatchLedgerActionInner(
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
+    // Games, quizzes and exercises pay by the table in playRewards.js, unless a parent
+    // set (or turned off) their rule. The seeded copies are only the app's old amounts.
+    const play = playRewardFor(activityType, activityId);
+    const playUnlessRuled = (
+      specific: FirebaseFirestore.DocumentSnapshot | null,
+      generic: FirebaseFirestore.DocumentSnapshot | null
+    ) => {
+      const own = specific?.exists ? specific.data() : generic?.exists ? generic.data() : null;
+      return own && (own.active === false || own.source !== "seed_v1") ? null : play;
+    };
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
@@ -948,8 +974,8 @@ async function dispatchLedgerActionInner(
         let txnRef: FirebaseFirestore.DocumentReference;
 
         const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
-        if (!isHabitOrTask && !isBrushBattle) {
-          // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
+        if (!isHabitOrTask && !isBrushBattle && !play?.oncePerDay) {
+          // Activities that aren't once a day know their cycleId and txnId upfront,
           // so all required documents are fetched in 1 batched transaction wave.
           cycleId = clientCycleId;
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
@@ -1053,13 +1079,24 @@ async function dispatchLedgerActionInner(
           }
         }
 
+        const paidPlay = playUnlessRuled(specificSnap, genericSnap);
+        const counts = wSnap.data()?.activityCounts || {};
+        const today = (key: string) => {
+          const c = counts[key];
+          return c && c.day >= day ? { count: Number(c.count) || 0, tokens: Number(c.tokens) || 0 } : { count: 0, tokens: 0 };
+        };
+        if (paidPlay && !existing.exists && playIsSpent(paidPlay, activityType, today)) {
+          // Playing on after the day's last paid round is fine: it just pays nothing.
+          return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
+        }
+
         return {
           txnId,
           txnRef,
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -1072,14 +1109,16 @@ async function dispatchLedgerActionInner(
           }
           ruleSnap = ctx.genericSnap;
         }
-        if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
+        if (!ctx.paidPlay && (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false)) {
           throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
         }
 
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule = ruleSnap.data() || {};
+        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+          ? playRewardRule(ctx.paidPlay, args)
+          : ruleSnap?.data() || {};
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);

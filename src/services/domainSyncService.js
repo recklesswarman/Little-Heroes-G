@@ -337,7 +337,9 @@ const STORY_VIEWS = new Set([
   'storybook', 'story_library', 'picture_books'
 ]);
 const LOG_VIEWS = new Set([
-  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile',
+  // Each exercise pays once a day, counted from the logs of every device.
+  'dino_workout'
 ]);
 
 export function ensureViewDataListeners(activeView) {

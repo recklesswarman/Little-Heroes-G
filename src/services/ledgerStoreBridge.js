@@ -13,6 +13,7 @@
  */
 
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
+import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
@@ -472,7 +473,10 @@ export function attachLedgerBridge(store) {
   // Last server profile seen per kid: a field that still equals it has no unsaved
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
+  loadCachedBedtime(store);
   walletService.subscribe(() => {
+    const config = walletService.getHouseholdConfig?.();
+    if (config) applyBedtime(store, config.bedtime);
     if (_notifyingFromWallet || isLegacyLedger()) return;
     _notifyingFromWallet = true;
     try {
@@ -1001,6 +1005,9 @@ export function attachLedgerBridge(store) {
       activityId: actKey,
       cycleId: actCycle,
       taskId: gameId,
+      petId: _activePetId(this),
+      requestedTokens: shadow.result?.coinsWon ?? 0,
+      requestedSparks: shadow.result?.sparksWon ?? 0,
       metadata: { score, options }
     }, { idemId: actId });
   });
@@ -1083,7 +1090,7 @@ export function attachLedgerBridge(store) {
     return ledgerClient.run('recordActivity', {
       heroId,
       ..._observed(shadow, heroId),
-      activityType: 'toy_box',
+      activityType: 'bonus_xp',
       activityId: actKey,
       cycleId: actCycle,
       requestedXp: amt
@@ -1266,7 +1273,8 @@ export function attachLedgerBridge(store) {
     const clientTxnId = _nextNonce(`buy_pet_gear_${itemId}`);
     return ledgerClient.run('purchase', {
       heroId,
-      kind: 'pet_gear',
+      // Gear the Shop also sells is bought at the Shop's price.
+      kind: this.getShopPetGear?.(item) ? 'digital_gear' : 'pet_gear',
       itemId: String(itemId),
       petId: _activePetId(this, petId),
       metadata: { slot },

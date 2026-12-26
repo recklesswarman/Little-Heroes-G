@@ -106,7 +106,11 @@ function cloneWallet(wallet) {
   const activityCounts = {};
   for (const [k, v] of Object.entries(countsIn)) {
     if (v && typeof v === "object") {
-      activityCounts[k] = { day: String(v.day || ""), count: assertNonNegInt(v.count ?? 0, `activityCounts.${k}`) };
+      activityCounts[k] = {
+        day: String(v.day || ""),
+        count: assertNonNegInt(v.count ?? 0, `activityCounts.${k}`),
+        ...(v.tokens ? { tokens: assertNonNegInt(v.tokens, `activityCounts.${k}.tokens`) } : {})
+      };
     }
   }
   const needsRedoIn = w.needsRedo || {};
@@ -374,7 +378,14 @@ function planRecordActivity(inputs) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
 
-  const baseTokens = assertNonNegInt(rule.tokens ?? 0, "rule.tokens");
+  // Some activities share a daily pot of coins, kept in the wallet under its own key.
+  const dailyTokens = assertNonNegInt(rule.dailyTokens ?? 0, "rule.dailyTokens");
+  const potKey = String(rule.dailyTokensKey || `${activityType}_tokens`);
+  const pot = w.activityCounts[potKey];
+  const potDay = pot && pot.day > day ? pot.day : day;
+  const prevTokens = pot && pot.day === potDay ? (pot.tokens ?? 0) : 0;
+  const ruleTokens = assertNonNegInt(rule.tokens ?? 0, "rule.tokens");
+  const baseTokens = dailyTokens > 0 ? Math.min(ruleTokens, Math.max(0, dailyTokens - prevTokens)) : ruleTokens;
   const baseXp = assertNonNegInt(rule.xp ?? 0, "rule.xp");
   const baseSparks = assertNonNegInt(rule.sparks ?? 0, "rule.sparks");
   const basePetXp = assertNonNegInt(rule.petXp ?? 0, "rule.petXp");
@@ -443,6 +454,10 @@ function planRecordActivity(inputs) {
   }
 
   w.activityCounts[activityType] = { day: countDay, count: prevCount + 1 };
+  if (dailyTokens > 0) {
+    const plays = pot && pot.day === potDay ? pot.count : 0;
+    w.activityCounts[potKey] = { day: potDay, count: plays + 1, tokens: prevTokens + awardedTokens };
+  }
   if (lockKey && w.needsRedo[lockKey]) {
     delete w.needsRedo[lockKey];
   }
