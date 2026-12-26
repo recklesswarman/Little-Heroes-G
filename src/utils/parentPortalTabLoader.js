@@ -158,7 +158,7 @@ export function loadTabModule(key, { notify = true, catalogs = [] } = {}) {
       loaded.set(key, mod);
       failed.delete(key);
       if (notify) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
       return mod;
     })
@@ -166,7 +166,7 @@ export function loadTabModule(key, { notify = true, catalogs = [] } = {}) {
       failed.set(key, err);
       reportError(err, { service: 'parentPortalTabLoader', op: `load:${key}` });
       if (notify) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
       throw err;
     })
@@ -192,7 +192,7 @@ export function ensureTabModuleOrPlaceholder(key, { label, compact = false, cata
       Promise.all(missing.map((c) => ensureCatalog(c)))
         .then((results) => {
           // Re-render only on success, so a failed download does not loop.
-          if (results.every(Boolean)) store.notify();
+          if (results.every(Boolean)) store.notify(['parent_portal']);
         })
         .catch((err) => {
           reportError(err, { service: 'parentPortalTabLoader', op: `catalog:${key}` });
@@ -248,7 +248,7 @@ export function bindTabModuleRetryButtons() {
       const key = btn.getAttribute('data-portal-module-retry');
       if (!key) return;
       failed.delete(key);
-      store.notify();
+      store.notify(['parent_portal']);
       loadTabModule(key, { notify: true }).catch((err) => {
         ignoreExpectedError('Retry failure already recorded and reported by loadTabModule', err);
       });

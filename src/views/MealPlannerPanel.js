@@ -210,7 +210,7 @@ async function fetchWeek(slug, from, { force = false } = {}) {
   schoolCache.begin(key);
   if (force) {
     announceStatus('Retrying school menu...', { politeness: 'polite' });
-    if (document.getElementById('meal-planner-tab')) store.notify();
+    if (document.getElementById('meal-planner-tab')) store.notify(['parent_portal']);
   }
   const failMessage = 'Could not load the school menu. Showing your own meals only.';
   try {
@@ -233,7 +233,7 @@ async function fetchWeek(slug, from, { force = false } = {}) {
     schoolCache.end(key);
   }
   if (document.getElementById('meal-planner-tab')) {
-    store.notify(force ? null : ['meals']);
+    store.notify(force ? ['parent_portal'] : ['meals']);
   }
 }
 
@@ -242,7 +242,7 @@ export function bindMealPlannerTab(root = document) {
   const tab = root.querySelector('#meal-planner-tab');
   if (!tab) return;
   const q = (sel) => root.querySelector(sel);
-  const refresh = () => store.notify();
+  const refresh = () => store.notify(['parent_portal']);
   const s = store.getMealPlan().settings;
   if (s.showSchoolMenu) fetchWeek(s.schoolSlug, currentWeek());
 
