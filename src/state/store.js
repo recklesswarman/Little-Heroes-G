@@ -26,7 +26,7 @@ import {
 } from '../services/ledgerFacade.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
+import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
   registerCustomPetsProvider,
@@ -8577,6 +8577,22 @@ class Store {
     return Array.isArray(list) ? [...list] : [];
   }
 
+  // All games share 50 coins per kid per household day (GAME_COINS_A_DAY on the server).
+  getGameCoinsLeft(h = this.getSelectedHero()) {
+    return h?.arcadeCoinsLastDate === this.householdDayKey() ? Math.max(0, 50 - (h.arcadeCoinsEarnedToday || 0)) : 50;
+  }
+
+  _takeGameCoins(h, coins) {
+    const left = this.getGameCoinsLeft(h);
+    const paid = Math.min(coins, left);
+    for (const x of [h, this.state.heroes?.find((o) => o.id === h.id)]) {
+      if (!x) continue;
+      x.arcadeCoinsEarnedToday = 50 - left + paid;
+      x.arcadeCoinsLastDate = this.householdDayKey();
+    }
+    return paid;
+  }
+
   recordArcadeResult(gameId, score = 0, options = {}) {
     const h = this.state.selectedHero;
     if (!h) return { success: false, reason: 'no_hero' };
@@ -8610,18 +8626,9 @@ class Store {
       }
     }
 
-    // Daily coin cap tracking: 50 coins/day max from arcade games
-    const todayStr = new Date().toISOString().slice(0, 10);
-    if (h.arcadeCoinsLastDate !== todayStr) {
-      h.arcadeCoinsEarnedToday = 0;
-      h.arcadeCoinsLastDate = todayStr;
-    }
-
     // Base coins: 5–15 coins based on performance/options
     const requestedCoins = Math.min(15, Math.max(5, options.coinsWon !== undefined ? options.coinsWon : (5 + Math.min(10, Math.floor(score / 50)))));
-    const remainingCap = Math.max(0, 50 - (h.arcadeCoinsEarnedToday || 0));
-    const actualCoins = Math.min(requestedCoins, remainingCap);
-    h.arcadeCoinsEarnedToday = (h.arcadeCoinsEarnedToday || 0) + actualCoins;
+    const actualCoins = this._takeGameCoins(h, requestedCoins);
     h.coins = (h.coins || 0) + actualCoins;
 
     // Pet Sparks: 5–10 sparks per round
@@ -8698,8 +8705,6 @@ class Store {
     if (matchedHero && matchedHero !== h) {
       matchedHero.coins = h.coins;
       matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
-      matchedHero.arcadeCoinsEarnedToday = h.arcadeCoinsEarnedToday;
-      matchedHero.arcadeCoinsLastDate = h.arcadeCoinsLastDate;
       matchedHero.arcadeSessionHistory = deepCloneHeroFieldValue(h.arcadeSessionHistory);
     }
 
@@ -13305,25 +13310,15 @@ class Store {
 
   awardDancePartyRewards(coins, sourceKey = 'dance_party', heroId = null) {
     if (this._isHeroMismatch(heroId)) return null;
-    const amt = Math.trunc(Number(coins) || 0);
-    if (amt <= 0) return null;
-    const hero = this.getSelectedHero() || this.state.selectedHero;
+    const hero = this.getSelectedHero();
     if (!hero) return null;
+    const amt = this._takeGameCoins(hero, Math.trunc(Number(coins) || 0));
+    if (amt <= 0) return null;
     if (isLegacyLedger()) {
       hero.coins = (Number(hero.coins) || 0) + amt; // LEGACY_LEDGER
       return { coins: hero.coins };
     }
-    const actId = activityTxnId(hero.id, 'dance_party', sourceKey, String(Date.now()));
-    return ledgerClient.run('recordActivity', {
-      heroId: hero.id,
-      activityType: 'dance_party',
-      activityId: actId,
-      taskId: sourceKey,
-      requestedTokens: amt
-    }, {
-      idemId: actId,
-      optimistic: { heroId: hero.id, txnId: actId, deltas: { [CURRENCIES.HABIT_TOKENS]: amt } }
-    });
+    return ledgerClient.run('play', { heroId: hero.id, activityType: 'dance_party', activityId: sourceKey, requestedTokens: amt });
   }
 
   awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
@@ -13347,25 +13342,7 @@ class Store {
       if (x > 0) hero.xp = (Number(hero.xp) || 0) + x; // LEGACY_LEDGER
       return { coins: hero.coins, xp: hero.xp };
     }
-    const actId = activityTxnId(hero.id, 'world_map', sourceKey, String(Date.now()));
-    return ledgerClient.run('recordActivity', {
-      heroId: hero.id,
-      activityType: 'world_map',
-      activityId: actId,
-      taskId: sourceKey,
-      requestedTokens: c,
-      requestedXp: x
-    }, {
-      idemId: actId,
-      optimistic: {
-        heroId: hero.id,
-        txnId: actId,
-        deltas: {
-          [CURRENCIES.HABIT_TOKENS]: c,
-          [CURRENCIES.HERO_XP]: x
-        }
-      }
-    });
+    return ledgerClient.run('play', { heroId: hero.id, activityType: 'world_map', activityId: sourceKey, requestedTokens: c, requestedXp: x });
   }
 
   getHeroBalance(heroId, currency, petId = null) {

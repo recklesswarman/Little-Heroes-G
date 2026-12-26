@@ -1,7 +1,7 @@
 # Python 3.12. Keep exact `==` pins so CI/Docker builds stay reproducible and the
 # nightly security fix (.github/scripts/security-remediate.mjs) can bump them.
 google-antigravity==0.1.24
-fastapi==0.168.3
+fastapi==0.168.4
 uvicorn[standard]==0.58.0
 firebase-admin==7.8.0
 python-dotenv==1.2.4
