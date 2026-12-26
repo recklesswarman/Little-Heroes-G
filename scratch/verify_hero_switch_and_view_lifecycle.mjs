@@ -73,6 +73,8 @@ await test('WorldAdventureMapView resets mid-quiz on switchHero and leave-view, 
 });
 
 await test('DancePartyView resets arcadeMode to hub on hero switch and leave-view', () => {
+  // No bedtime, so the games open at whatever hour the test runs.
+  for (const h of [store.state.selectedHero, ...store.state.heroes]) h.bedtimeCurfew = '';
   store.switchHero(heroA.id);
   document.body.innerHTML = dancePartyMod.renderDancePartyView();
   dancePartyMod.attachDancePartyListeners();
