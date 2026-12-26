@@ -43,6 +43,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { playCountKey, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
@@ -812,6 +813,7 @@ async function dispatchLedgerActionInner(
       maxBuffPercent: assertBoundedInt(args.maxBuffPercent ?? 50, "maxBuffPercent", 0, 200),
       approvalGated: Boolean(args.approvalGated || (Number(args.points) || 0) > 0),
       active: args.active !== false,
+      source: "parent",
       updatedAt: nowIso
     };
     await hRef.collection("reward_rules").doc(ruleId).set(entry, { merge: true });
@@ -930,6 +932,17 @@ async function dispatchLedgerActionInner(
     const genericRuleRef = hRef.collection("reward_rules").doc(ids.sanitizeIdSegment(activityType, "activityType"));
     const specificRuleRef = specificRuleId ? hRef.collection("reward_rules").doc(specificRuleId) : null;
 
+    // Games, quizzes and exercises pay by the table in playRewards.js, unless a parent
+    // set (or turned off) their rule. The seeded copies are only the app's old amounts.
+    const play = playRewardFor(activityType, activityId);
+    const playUnlessRuled = (
+      specific: FirebaseFirestore.DocumentSnapshot | null,
+      generic: FirebaseFirestore.DocumentSnapshot | null
+    ) => {
+      const own = specific?.exists ? specific.data() : generic?.exists ? generic.data() : null;
+      return own && (own.active === false || own.source !== "seed_v1") ? null : play;
+    };
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
@@ -948,8 +961,8 @@ async function dispatchLedgerActionInner(
         let txnRef: FirebaseFirestore.DocumentReference;
 
         const includeSpecific = Boolean(specificRuleRef && specificRuleRef.path !== genericRuleRef.path);
-        if (!isHabitOrTask && !isBrushBattle) {
-          // Non-habit/non-task/non-brush-battle activities know their cycleId and txnId upfront,
+        if (!isHabitOrTask && !isBrushBattle && !play?.oncePerDay) {
+          // Activities that aren't once a day know their cycleId and txnId upfront,
           // so all required documents are fetched in 1 batched transaction wave.
           cycleId = clientCycleId;
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
@@ -1053,13 +1066,23 @@ async function dispatchLedgerActionInner(
           }
         }
 
+        const paidPlay = playUnlessRuled(specificSnap, genericSnap);
+        const countKey = paidPlay ? playCountKey(paidPlay, activityType, activityId) : activityType;
+        if (paidPlay && !existing.exists && paidPlay.dailyCap > 0) {
+          // Playing on after the day's last paid round is fine: it just pays nothing.
+          const count = (wSnap.data()?.activityCounts || {})[countKey];
+          if (count && count.day >= day && count.count >= paidPlay.dailyCap) {
+            return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
+          }
+        }
+
         return {
           txnId,
           txnRef,
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay, countKey }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -1072,14 +1095,16 @@ async function dispatchLedgerActionInner(
           }
           ruleSnap = ctx.genericSnap;
         }
-        if (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false) {
+        if (!ctx.paidPlay && (!ruleSnap || !ruleSnap.exists || ruleSnap.data()?.active === false)) {
           throw new HttpsError("failed-precondition", `Missing or inactive reward rule for ${activityType}`);
         }
 
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule = ruleSnap.data() || {};
+        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+          ? playRewardRule(ctx.paidPlay, args)
+          : ruleSnap?.data() || {};
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
@@ -1099,6 +1124,7 @@ async function dispatchLedgerActionInner(
           activityType,
           activityId,
           cycleId: ctx.cycleId,
+          countKey: ctx.countKey,
           petId: args.petId ?? null,
           buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),

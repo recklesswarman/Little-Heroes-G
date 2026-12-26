@@ -26,7 +26,7 @@ import {
 } from '../services/ledgerFacade.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
-import { activityTxnId, getTaskAliasGroup } from '../../shared/ledger/ids.js';
+import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
   registerCustomPetsProvider,
@@ -13313,17 +13313,7 @@ class Store {
       hero.coins = (Number(hero.coins) || 0) + amt; // LEGACY_LEDGER
       return { coins: hero.coins };
     }
-    const actId = activityTxnId(hero.id, 'dance_party', sourceKey, String(Date.now()));
-    return ledgerClient.run('recordActivity', {
-      heroId: hero.id,
-      activityType: 'dance_party',
-      activityId: actId,
-      taskId: sourceKey,
-      requestedTokens: amt
-    }, {
-      idemId: actId,
-      optimistic: { heroId: hero.id, txnId: actId, deltas: { [CURRENCIES.HABIT_TOKENS]: amt } }
-    });
+    return ledgerClient.run('play', { heroId: hero.id, activityType: 'dance_party', activityId: sourceKey, requestedTokens: amt });
   }
 
   awardWorldMapRewards(coins, xp, sourceKey = 'world_map', heroId = null) {
@@ -13347,25 +13337,7 @@ class Store {
       if (x > 0) hero.xp = (Number(hero.xp) || 0) + x; // LEGACY_LEDGER
       return { coins: hero.coins, xp: hero.xp };
     }
-    const actId = activityTxnId(hero.id, 'world_map', sourceKey, String(Date.now()));
-    return ledgerClient.run('recordActivity', {
-      heroId: hero.id,
-      activityType: 'world_map',
-      activityId: actId,
-      taskId: sourceKey,
-      requestedTokens: c,
-      requestedXp: x
-    }, {
-      idemId: actId,
-      optimistic: {
-        heroId: hero.id,
-        txnId: actId,
-        deltas: {
-          [CURRENCIES.HABIT_TOKENS]: c,
-          [CURRENCIES.HERO_XP]: x
-        }
-      }
-    });
+    return ledgerClient.run('play', { heroId: hero.id, activityType: 'world_map', activityId: sourceKey, requestedTokens: c, requestedXp: x });
   }
 
   getHeroBalance(heroId, currency, petId = null) {
