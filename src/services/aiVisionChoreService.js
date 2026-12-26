@@ -1,6 +1,8 @@
 import { getCompanionCopy } from '../utils/userCopy.js';
 import { store } from '../state/store.js';
 
+const MAX_CONCURRENT_HERO_SYNCS = 4;
+
 /**
  * Service to handle client-side image compression, offline queuing,
  * and AI vision analysis for chore photo proof submissions.
@@ -8,6 +10,8 @@ import { store } from '../state/store.js';
 class AIVisionChoreService {
   constructor() {
     this.storageKey = 'little_heroes_offline_chore_proofs';
+    this._syncPromise = null;
+    this.maxConcurrentHeroSyncs = MAX_CONCURRENT_HERO_SYNCS;
     if (typeof window !== 'undefined') {
       window.addEventListener('online', () => {
         this.syncOfflineProofs();
@@ -246,16 +250,31 @@ class AIVisionChoreService {
   }
 
   /**
-   * Syncs queued offline proofs when internet connectivity is restored
+   * Syncs queued offline proofs when internet connectivity is restored.
+   * Deduplicates overlapping runs with an in-flight guard and runs distinct
+   * hero chains concurrently under a bounded worker pool while keeping each
+   * hero's own proofs strictly serial.
    */
-  async syncOfflineProofs() {
+  syncOfflineProofs() {
+    if (this._syncPromise) {
+      return this._syncPromise;
+    }
+
+    const run = this._runOfflineProofSync().finally(() => {
+      if (this._syncPromise === run) {
+        this._syncPromise = null;
+      }
+    });
+    this._syncPromise = run;
+    return run;
+  }
+
+  async _runOfflineProofSync() {
     try {
       const queue = JSON.parse(localStorage.getItem(this.storageKey) || '[]');
-      if (!queue.length) return;
+      if (!Array.isArray(queue) || !queue.length) return;
 
       console.log('🌐 Syncing ' + queue.length + ' offline chore proofs...');
-      const remaining = [];
-      const throttledHeroes = new Set();
 
       let cloudFunctionsService;
       try {
@@ -265,44 +284,97 @@ class AIVisionChoreService {
         console.warn('[AIVisionChoreService] Cloud verification unavailable, keeping queued proofs:', err?.message || err);
         return;
       }
-      for (const item of queue) {
-        const heroKey = String(item.heroId || item.heroName || '').trim();
-        if (heroKey && throttledHeroes.has(heroKey)) {
-          remaining.push(item);
-          continue;
-        }
 
-        try {
-          await cloudFunctionsService.verifyChoreSubmission({
-            heroId: item.heroId || item.heroName,
-            ...(item.heroName ? { heroName: item.heroName } : {}),
-            ...(item.childName ? { childName: item.childName } : {}),
-            taskId: item.taskId,
-            taskTitle: item.taskTitle,
-            ...(item.childAge !== undefined ? { childAge: item.childAge } : {}),
-            ...(item.ageTier !== undefined ? { ageTier: item.ageTier } : {}),
-            ...(item.readingLevel !== undefined ? { readingLevel: item.readingLevel } : {}),
-            ...(item.gameDifficulty !== undefined ? { gameDifficulty: item.gameDifficulty } : {}),
-            ...(Array.isArray(item.interests) ? { interests: item.interests } : {}),
-            ...(Array.isArray(item.focusHabits) ? { focusHabits: item.focusHabits } : {}),
-            ...(item.tone !== undefined ? { tone: item.tone } : {}),
-            ...(Array.isArray(item.avoidTopics) ? { avoidTopics: item.avoidTopics } : {}),
-            ...(item.petId !== undefined ? { petId: item.petId } : {}),
-            ...(item.petName !== undefined ? { petName: item.petName } : {}),
-            ...(item.customPet ? { customPet: item.customPet } : {}),
-            evidenceText: 'Submitted via Little Heroes Kid Camera',
-            evidenceImageBase64: item.photoUrl?.split(',')[1] || item.photoUrl
-          });
-        } catch (err) {
-          if (heroKey && (err?.code === 'resource-exhausted' || err?.code === 'functions/resource-exhausted')) {
-            throttledHeroes.add(heroKey);
+      // Group proofs by hero in insertion order. Proofs missing both heroId
+      // and heroName share the empty-string bucket so household-level
+      // cooldowns remain strictly serialized.
+      const heroBuckets = new Map();
+      for (let index = 0; index < queue.length; index += 1) {
+        const item = queue[index];
+        const heroKey = String(item?.heroId || item?.heroName || '').trim();
+        let bucket = heroBuckets.get(heroKey);
+        if (!bucket) {
+          bucket = [];
+          heroBuckets.set(heroKey, bucket);
+        }
+        bucket.push({ item, index });
+      }
+
+      const failedIndices = new Set();
+      const bucketEntries = Array.from(heroBuckets.values());
+      const workerCap = Number.isInteger(this.maxConcurrentHeroSyncs) && this.maxConcurrentHeroSyncs > 0
+        ? this.maxConcurrentHeroSyncs
+        : MAX_CONCURRENT_HERO_SYNCS;
+      const concurrency = Math.max(1, Math.min(workerCap, bucketEntries.length));
+      let nextBucketIndex = 0;
+
+      const processHeroBucket = async (bucket) => {
+        for (let i = 0; i < bucket.length; i += 1) {
+          const { item, index } = bucket[i];
+          try {
+            await cloudFunctionsService.verifyChoreSubmission({
+              heroId: item.heroId || item.heroName,
+              ...(item.heroName ? { heroName: item.heroName } : {}),
+              ...(item.childName ? { childName: item.childName } : {}),
+              taskId: item.taskId,
+              taskTitle: item.taskTitle,
+              ...(item.childAge !== undefined ? { childAge: item.childAge } : {}),
+              ...(item.ageTier !== undefined ? { ageTier: item.ageTier } : {}),
+              ...(item.readingLevel !== undefined ? { readingLevel: item.readingLevel } : {}),
+              ...(item.gameDifficulty !== undefined ? { gameDifficulty: item.gameDifficulty } : {}),
+              ...(Array.isArray(item.interests) ? { interests: item.interests } : {}),
+              ...(Array.isArray(item.focusHabits) ? { focusHabits: item.focusHabits } : {}),
+              ...(item.tone !== undefined ? { tone: item.tone } : {}),
+              ...(Array.isArray(item.avoidTopics) ? { avoidTopics: item.avoidTopics } : {}),
+              ...(item.petId !== undefined ? { petId: item.petId } : {}),
+              ...(item.petName !== undefined ? { petName: item.petName } : {}),
+              ...(item.customPet ? { customPet: item.customPet } : {}),
+              evidenceText: 'Submitted via Little Heroes Kid Camera',
+              evidenceImageBase64: item.photoUrl?.split(',')[1] || item.photoUrl
+            });
+          } catch (err) {
+            failedIndices.add(index);
+            if (err?.code === 'resource-exhausted' || err?.code === 'functions/resource-exhausted') {
+              for (let j = i + 1; j < bucket.length; j += 1) {
+                failedIndices.add(bucket[j].index);
+              }
+              break;
+            }
           }
-          remaining.push(item);
+        }
+      };
+
+      const runWorker = async () => {
+        while (nextBucketIndex < bucketEntries.length) {
+          const bucket = bucketEntries[nextBucketIndex];
+          nextBucketIndex += 1;
+          await processHeroBucket(bucket);
+        }
+      };
+
+      await Promise.all(Array.from({ length: concurrency }, () => runWorker()));
+
+      const remaining = [];
+      for (let index = 0; index < queue.length; index += 1) {
+        if (failedIndices.has(index)) {
+          remaining.push(queue[index]);
         }
       }
 
-      localStorage.setItem(this.storageKey, JSON.stringify(remaining));
-      if (remaining.length === 0) {
+      // Preserve any proofs queued while this sync pass was in flight.
+      let appendedDuringSync = [];
+      try {
+        const latestQueue = JSON.parse(localStorage.getItem(this.storageKey) || '[]');
+        if (Array.isArray(latestQueue) && latestQueue.length > queue.length) {
+          appendedDuringSync = latestQueue.slice(queue.length);
+        }
+      } catch (readErr) {
+        console.warn('[AIVisionChoreService] Failed to re-read offline proof queue after sync:', readErr);
+      }
+
+      const nextQueue = remaining.concat(appendedDuringSync);
+      localStorage.setItem(this.storageKey, JSON.stringify(nextQueue));
+      if (nextQueue.length === 0) {
         console.log('✅ All offline chore proofs successfully synchronized!');
       }
     } catch (err) {
