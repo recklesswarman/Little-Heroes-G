@@ -1470,25 +1470,28 @@ class Store {
         if (!parsed.expeditionHistory || !Array.isArray(parsed.expeditionHistory)) {
           parsed.expeditionHistory = [];
         }
-        if (!parsed.aiQuests || !Array.isArray(parsed.aiQuests)) {
-          parsed.aiQuests = [];
+        if (!Array.isArray(parsed.aiQuests)) parsed.aiQuests = [];
+        if (!parsed.heroAiQuestsMap || typeof parsed.heroAiQuestsMap !== 'object') parsed.heroAiQuestsMap = {};
+        const scopeQuests = (list, id) => {
+          const seen = new Set();
+          return (Array.isArray(list) ? list : [])
+            .filter((q) => q?.id && (!q.heroId || q.heroId === id) && !seen.has(q.id) && seen.add(q.id))
+            .map((q) => ({ ...q, heroId: id }));
+        };
+        const qMap = parsed.heroAiQuestsMap;
+        Object.keys(qMap).forEach((id) => { qMap[id] = scopeQuests(qMap[id], id); });
+        const loadedHeroes = parsed.heroes || [];
+        loadedHeroes.forEach((h) => {
+          if (h?.id && !qMap[h.id]?.length && h.aiQuests?.length) qMap[h.id] = scopeQuests(h.aiQuests, h.id);
+        });
+        if (!Object.values(qMap).some((l) => l.length) && loadedHeroes.length <= 1 && parsed.aiQuests.length) {
+          const pId = loadedHeroes[0]?.id || parsed.selectedHero?.id;
+          if (pId) qMap[pId] = scopeQuests(parsed.aiQuests, pId);
         }
-        if (!parsed.heroAiQuestsMap || typeof parsed.heroAiQuestsMap !== 'object') {
-          parsed.heroAiQuestsMap = {};
-        }
-        if (parsed.selectedHero) {
-          const sHeroId = parsed.selectedHero.id;
-          if (!parsed.selectedHero.aiQuests || !Array.isArray(parsed.selectedHero.aiQuests) || parsed.selectedHero.aiQuests.length === 0) {
-            parsed.selectedHero.aiQuests = parsed.heroAiQuestsMap?.[sHeroId] || parsed.aiQuests || [];
-          }
-        }
-        if (parsed.heroes && parsed.heroes.length > 0) {
-          parsed.heroes.forEach((h) => {
-            if (!h.aiQuests || !Array.isArray(h.aiQuests) || h.aiQuests.length === 0) {
-              h.aiQuests = parsed.heroAiQuestsMap?.[h.id] || [];
-            }
-          });
-        }
+        loadedHeroes.forEach((h) => { if (h?.id) h.aiQuests = qMap[h.id] || []; });
+        const selQuests = (parsed.selectedHero?.id && qMap[parsed.selectedHero.id]) || [];
+        if (parsed.selectedHero) parsed.selectedHero.aiQuests = selQuests;
+        parsed.aiQuests = selQuests;
         if (!parsed.heroHQ || typeof parsed.heroHQ !== 'object') {
           parsed.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
         } else {
@@ -2783,7 +2786,7 @@ class Store {
       ...extractPerHeroSyncFields(sHero, listHero),
       inventory: Array.isArray(sHero.inventory) ? [...sHero.inventory] : [],
       consumables: Array.isArray(sHero.consumables) ? [...sHero.consumables] : { ...(sHero.consumables || {}) },
-      aiQuests: [...(sHero.aiQuests || this.state.heroAiQuestsMap?.[heroId] || this.state.aiQuests || [])],
+      aiQuests: [...this.getAiQuests(heroId)],
       // Per-kid pet progress (training level/XP, hunger/hygiene/joy/energy,
       // bond levels, sanctuary drawer/eggs). Without flushing these back into
       // the heroes[] record here, switching to another kid on a shared
@@ -5733,9 +5736,11 @@ class Store {
   // AI SPARK AUTONOMOUS MICRO-QUESTS
   // ---------------------------------------------------------
   setAiQuests(quests, heroId = null) {
-    const questList = Array.isArray(quests) ? quests : [];
     const currentHero = this.state.selectedHero;
     const hId = heroId || currentHero?.id || 'hero_1';
+    const questList = (Array.isArray(quests) ? quests : [])
+      .filter((q) => q && typeof q === 'object')
+      .map((q) => ({ ...q, heroId: hId }));
     // Quests that arrive after the kid switched heroes belong to the hero they were
     // asked for, never to whoever is selected now.
     const isForSelectedHero = !currentHero || !currentHero.id || currentHero.id === hId;
@@ -5759,37 +5764,17 @@ class Store {
 
   getAiQuests(heroId = null) {
     const hId = heroId || this.state.selectedHero?.id;
-    const heroMapQuests = (hId && this.state.heroAiQuestsMap?.[hId]) || [];
-    const selectedHeroQuests = (hId && this.state.selectedHero?.id === hId && this.state.selectedHero?.aiQuests) || [];
-    const globalQuests = this.state.aiQuests || [];
-
-    const all = [...heroMapQuests];
-    const seen = new Set(all.map((q) => q.id));
-
-    selectedHeroQuests.forEach((q) => {
-      if (q && q.id && !seen.has(q.id)) {
-        seen.add(q.id);
-        all.push(q);
-      }
-    });
-
-    if (!hId || (this.state.selectedHero && this.state.selectedHero.id === hId)) {
-      globalQuests.forEach((q) => {
-        if (q && q.id && !seen.has(q.id)) {
-          seen.add(q.id);
-          all.push(q);
-        }
-      });
-    }
-
-    return all;
+    const list = hId && this.state.heroAiQuestsMap?.[hId];
+    if (!Array.isArray(list) || !list.length) return [];
+    const seen = new Set();
+    return list.filter((q) => q?.id && (!q.heroId || q.heroId === hId) && !seen.has(q.id) && seen.add(q.id));
   }
 
   completeAiQuest(questId, verifiedResult = null) {
     const currentHero = this.state.selectedHero;
     const heroId = currentHero?.id || 'hero_1';
     const quests = this.getAiQuests(heroId);
-    const quest = (this.state.aiQuests || []).find((q) => q.id === questId) || quests.find((q) => q.id === questId);
+    const quest = quests.find((q) => q.id === questId);
     if (!quest) return;
 
     const coins = verifiedResult?.coinsEarned ?? quest.coinReward ?? 25;
@@ -5830,10 +5815,11 @@ class Store {
     this.markDomainDirty('task_logs');
 
     quest.completed = true;
-    if (this.state.heroAiQuestsMap?.[heroId]) {
-      const qInMap = this.state.heroAiQuestsMap[heroId].find((q) => q.id === questId);
-      if (qInMap) qInMap.completed = true;
-    }
+    const updatedHeroQuests = this.getAiQuests(heroId);
+    if (currentHero) currentHero.aiQuests = updatedHeroQuests;
+    this.state.aiQuests = updatedHeroQuests;
+    const completedHero = (this.state.heroes || []).find((h) => h.id === heroId);
+    if (completedHero) completedHero.aiQuests = updatedHeroQuests;
 
     currentHero.coins += coins;
     this.addXP(xp);
@@ -9313,7 +9299,9 @@ class Store {
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
       // Restore hero-specific AI Spark Quests, Sanctuary Expedition, Bedtime Session & Journey/Hygiene Mirrors
-      this.state.aiQuests = this.getAiQuests(hero.id);
+      const incomingAiQuests = this.getAiQuests(hero.id);
+      this.state.selectedHero.aiQuests = incomingAiQuests;
+      this.state.aiQuests = incomingAiQuests;
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
       this.state.bedtimeSanctuaryState = this.getBedtimeSanctuaryState(hero.id);
       this._persistBedtimeSessions();
