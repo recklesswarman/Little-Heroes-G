@@ -55,6 +55,11 @@ function createInMemoryFirestore(FieldValue, { includeGetAll = true } = {}) {
   let autoId = 0;
   const getCalls = [];
   const getAllCalls = [];
+  const txGetCalls = [];
+  const txGetAllCalls = [];
+  let txCommits = 0;
+  let batchCalls = 0;
+  let batchCommits = 0;
   let projectedPayloadBytes = 0;
   let roundTrips = 0;
   let roundTripScheduled = false;
@@ -168,11 +173,22 @@ function createInMemoryFirestore(FieldValue, { includeGetAll = true } = {}) {
     _metrics: {
       getCalls,
       getAllCalls,
+      txGetCalls,
+      txGetAllCalls,
+      getTxCommits: () => txCommits,
+      getBatchCalls: () => batchCalls,
+      getBatchCommits: () => batchCommits,
       getRoundTrips: () => roundTrips,
+      getTotalDataRpcs: () => roundTrips + txCommits + batchCommits,
       getProjectedPayloadBytes: () => projectedPayloadBytes,
       reset() {
         getCalls.length = 0;
         getAllCalls.length = 0;
+        txGetCalls.length = 0;
+        txGetAllCalls.length = 0;
+        txCommits = 0;
+        batchCalls = 0;
+        batchCommits = 0;
         projectedPayloadBytes = 0;
         roundTrips = 0;
         roundTripScheduled = false;
@@ -181,11 +197,48 @@ function createInMemoryFirestore(FieldValue, { includeGetAll = true } = {}) {
     collection(name) {
       return makeCollectionRef(name);
     },
+    batch() {
+      batchCalls += 1;
+      const staged = [];
+      return {
+        set(ref, data, opts = {}) {
+          staged.push({ op: 'set', ref, data, opts });
+          return this;
+        },
+        update(ref, data) {
+          staged.push({ op: 'update', ref, data });
+          return this;
+        },
+        delete(ref) {
+          staged.push({ op: 'delete', ref });
+          return this;
+        },
+        async commit() {
+          batchCommits += 1;
+          for (const s of staged) {
+            if (s.op === 'update' && !store.has(s.ref.path)) {
+              throw new Error(`NOT_FOUND: ${s.ref.path}`);
+            }
+          }
+          for (const s of staged) {
+            if (s.op === 'set') await s.ref.set(s.data, s.opts);
+            else if (s.op === 'update') await s.ref.update(s.data);
+            else if (s.op === 'delete') await s.ref.delete();
+          }
+        }
+      };
+    },
     async runTransaction(fn) {
       const staged = [];
       const tx = {
         async get(ref) {
+          txGetCalls.push(ref.path);
           return ref.get();
+        },
+        async getAll(...refs) {
+          recordRoundTrip();
+          txGetAllCalls.push(refs.map((ref) => ref.path));
+          return refs.map((ref) => makeSnap(ref.path));
         },
         set(ref, data, opts = {}) {
           staged.push({ op: 'set', ref, data, opts });
@@ -198,6 +251,9 @@ function createInMemoryFirestore(FieldValue, { includeGetAll = true } = {}) {
         }
       };
       const result = await fn(tx);
+      if (staged.length > 0) {
+        txCommits += 1;
+      }
       for (const s of staged) {
         if (s.op === 'set') await s.ref.set(s.data, s.opts);
         else if (s.op === 'update') await s.ref.update(s.data);
@@ -1012,6 +1068,75 @@ try {
         legacyDb._metrics.getProjectedPayloadBytes() < fullHouseholdBytes / 5,
         `expected projected payload (${legacyDb._metrics.getProjectedPayloadBytes()}B) << full household (${fullHouseholdBytes}B)`
       );
+    });
+
+    await check('handleVerifyChoreSubmission batches cooldown reads with tx.getAll and commits post-AI writes with db.batch()', async () => {
+      const batchDb = createInMemoryFirestore(FieldValue);
+      await batchDb.collection('households').doc('BATCH123').set({
+        syncCode: 'BATCH123',
+        parentUids: ['batch_parent']
+      });
+      await batchDb.collection('households').doc('BATCH123').collection('members').doc('batch_kid').set({
+        uid: 'batch_kid',
+        role: 'device'
+      });
+      await batchDb.collection('households').doc('BATCH123').collection('heroes').doc('hero_batch_1').set({
+        id: 'hero_batch_1',
+        name: 'Nova'
+      });
+
+      // 1. Happy path with heroId + explicit householdCode
+      batchDb._metrics.reset();
+      const happyAi = createSpyAi();
+      const happyRes = await handleVerifyChoreSubmission(
+        batchDb,
+        { uid: 'batch_kid' },
+        { heroId: 'hero_batch_1', householdCode: 'BATCH123', questTitle: 'Clean Toys' },
+        { ai: happyAi, nowMs: () => T0 + 3_000_000 }
+      );
+      assert.equal(happyRes.verified, true);
+      assert.equal(batchDb._metrics.txGetAllCalls.length, 1, 'reserveChoreCooldown must issue 1 tx.getAll');
+      assert.deepEqual(batchDb._metrics.txGetAllCalls[0], [
+        'subagent_rate_limits/chore_hh_BATCH123',
+        'heroes/hero_batch_1'
+      ]);
+      assert.equal(batchDb._metrics.txGetCalls.length, 0, 'must not call sequential tx.get when heroId is present');
+      assert.equal(batchDb._metrics.getTxCommits(), 1, 'only cooldown reservation uses a transaction');
+      assert.equal(batchDb._metrics.getBatchCommits(), 1, 'post-AI persistence uses one WriteBatch commit');
+      // 1 parallel auth read RT + 1 reserve tx.getAll + 1 reserve commit + 1 post-AI batch commit = 4 total data RPCs (down from 6)
+      assert.equal(batchDb._metrics.getRoundTrips(), 2, 'happy path with explicitCode executes 2 read RTs');
+      assert.equal(batchDb._metrics.getTotalDataRpcs(), 4, 'happy path with explicitCode executes 4 total Firestore data RPCs');
+
+      // 2. Gemini failure rollback with heroId
+      batchDb._metrics.reset();
+      const failAi = createSpyAi({ failOnCall: 1 });
+      const failRes = await handleVerifyChoreSubmission(
+        batchDb,
+        { uid: 'batch_kid' },
+        { heroId: 'hero_batch_1', householdCode: 'BATCH123', questTitle: 'Make Bed' },
+        { ai: failAi, nowMs: () => T0 + 3_000_000 + CHORE_SUBMISSION_COOLDOWN_MS + 5_000 }
+      );
+      assert.equal(failRes.verified, false);
+      assert.equal(batchDb._metrics.txGetAllCalls.length, 2, 'reserve + release both batch reads via tx.getAll');
+      assert.equal(batchDb._metrics.txGetCalls.length, 0);
+      assert.equal(batchDb._metrics.getTxCommits(), 2);
+      assert.equal(batchDb._metrics.getBatchCommits(), 0);
+      // 1 auth RT + 1 reserve getAll + 1 reserve commit + 1 release getAll + 1 release commit = 5 total data RPCs (down from 7)
+      assert.equal(batchDb._metrics.getTotalDataRpcs(), 5, 'Gemini failure rollback executes 5 total Firestore data RPCs');
+
+      // 3. Omitted heroId uses single tx.get and skips WriteBatch
+      batchDb._metrics.reset();
+      const noHeroAi = createSpyAi();
+      const noHeroRes = await handleVerifyChoreSubmission(
+        batchDb,
+        { uid: 'batch_kid' },
+        { householdCode: 'BATCH123', questTitle: 'Drink Water' },
+        { ai: noHeroAi, nowMs: () => T0 + 3_000_000 + CHORE_SUBMISSION_COOLDOWN_MS * 3 }
+      );
+      assert.equal(noHeroRes.verified, true);
+      assert.equal(batchDb._metrics.txGetCalls.length, 1, 'omitted heroId must use single tx.get');
+      assert.equal(batchDb._metrics.txGetAllCalls.length, 0, 'omitted heroId must not call tx.getAll');
+      assert.equal(batchDb._metrics.getBatchCommits(), 0, 'omitted heroId must skip WriteBatch');
     });
   }
 } finally {
