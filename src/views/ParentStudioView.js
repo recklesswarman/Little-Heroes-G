@@ -3,7 +3,10 @@ import { Sound } from '../audio/sfx.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
+import { householdAvoidTopics } from '../services/companionSafety.js';
+import { sanitizeStudioItem } from '../services/studioSafety.js';
+import { resolveUnifiedPet } from '../state/petProfileResolver.js';
 import { formatSavedLabel } from '../utils/userFacingCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
@@ -2898,6 +2901,27 @@ export function attachParentStudioListeners() {
       });
     }
 
+    function resolveStudioGenerationContext() {
+      const state = store.getState();
+      const heroes = Array.isArray(state.heroes) ? state.heroes : [];
+      const targetHero = studioTargetChildProfile && studioTargetChildProfile !== 'all'
+        ? (heroes.find(h => h && String(h.id) === String(studioTargetChildProfile)) || state.selectedHero)
+        : state.selectedHero;
+      const pet = resolveUnifiedPet(studioSelectedPetId, state.customPets) || store.getActivePet?.() || null;
+      const companion = getCompanionCopy(pet);
+      return {
+        targetChildProfile: studioTargetChildProfile || 'all',
+        heroId: targetHero?.id || null,
+        childName: targetHero?.name || 'Little Hero',
+        readingLevel: targetHero?.readingLevel || 'early',
+        interests: Array.isArray(targetHero?.interests) ? targetHero.interests.filter(Boolean) : [],
+        petId: pet?.id || studioSelectedPetId,
+        pet,
+        companion,
+        avoidTopics: householdAvoidTopics()
+      };
+    }
+
     // 17. AI generation (text idea, photo or re-roll). One run at a time, always ends with a visible result or error.
     async function runStudioGeneration({ fromPhoto = false } = {}) {
       if (studioGenStatus !== 'idle') return;
@@ -2909,6 +2933,7 @@ export function attachParentStudioListeners() {
 
       const category = studioActiveCategory;
       const typed = (studioPromptText || '').trim();
+      const studioCtx = resolveStudioGenerationContext();
       const opts = {
         category,
         promptText: typed || studioItemName || studioSelectedTheme,
@@ -2916,7 +2941,14 @@ export function attachParentStudioListeners() {
         archetype: category === 'pet' ? studioPetArchetype : undefined,
         habitSynergy: studioPetSynergy,
         socket: studioSelectedSocket,
-        petId: studioSelectedPetId,
+        petId: studioCtx.petId,
+        pet: studioCtx.pet,
+        targetChildProfile: studioCtx.targetChildProfile,
+        heroId: studioCtx.heroId,
+        childName: studioCtx.childName,
+        readingLevel: studioCtx.readingLevel,
+        interests: studioCtx.interests,
+        avoidTopics: studioCtx.avoidTopics,
         furnitureType: studioFurnitureType,
         toyType: studioToyType,
         domain: studioBossDomain,
@@ -2968,44 +3000,53 @@ export function attachParentStudioListeners() {
     }
 
     function mergeStudioGenerated(generated, category) {
-      studioItemName = generated.name || studioItemName;
-      studioItemDesc = generated.desc || studioItemDesc;
-      studioItemPrice = generated.costCoins || generated.rewardCoins || studioItemPrice;
+      const studioCtx = resolveStudioGenerationContext();
+      const safe = sanitizeStudioItem(generated, {
+        category,
+        petName: studioCtx.companion.shortName,
+        childName: studioCtx.childName,
+        heroId: studioCtx.heroId,
+        avoidTopics: studioCtx.avoidTopics
+      }) || {};
+      studioItemName = safe.name || studioItemName;
+      studioItemDesc = safe.desc || studioItemDesc;
+      studioItemPrice = safe.costCoins || safe.rewardCoins || studioItemPrice;
       if (category === 'gear') {
-        studioSelectedSocket = generated.socket || studioSelectedSocket;
-        studioItemArchetype = generated.meshArchetype || studioItemArchetype;
-        studioSelectedDye = generated.primaryColor || studioSelectedDye;
-        studioItemAura = generated.aura || studioItemAura;
-        studioStatType = generated.statBonusType || studioStatType;
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioSelectedSocket = safe.socket || studioSelectedSocket;
+        studioItemArchetype = safe.meshArchetype || studioItemArchetype;
+        studioSelectedDye = safe.primaryColor || studioSelectedDye;
+        studioItemAura = safe.aura || studioItemAura;
+        studioStatType = safe.statBonusType || studioStatType;
+        studioStatPercent = safe.statBonusPercent || studioStatPercent;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'weapon') {
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioStatPercent = safe.statBonusPercent || studioStatPercent;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'furniture') {
-        studioFurnitureType = generated.slot || studioFurnitureType;
-        studioFurnitureComfort = generated.comfort || studioFurnitureComfort;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioFurnitureType = safe.slot || studioFurnitureType;
+        studioFurnitureComfort = safe.comfort || studioFurnitureComfort;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'toy') {
-        studioToyType = generated.toyType || studioToyType;
-        studioToyStat = generated.statRefillType || generated.statRefillTarget || studioToyStat;
-        studioToyAmount = generated.statRefillAmount || studioToyAmount;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
+        studioToyType = safe.toyType || studioToyType;
+        studioToyStat = safe.statRefillType || safe.statRefillTarget || studioToyStat;
+        studioToyAmount = safe.statRefillAmount || studioToyAmount;
+        studioPetVoiceLine = safe.cheerVoiceLine || safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'food') {
-        studioFoodHungerFill = generated.hungerFill || studioFoodHungerFill;
-        studioFoodEnergyFill = generated.energyFill || studioFoodEnergyFill;
-        studioFoodJoyBoost = generated.joyBoost || studioFoodJoyBoost;
-        studioFoodQuantity = generated.quantityPerPurchase || studioFoodQuantity;
+        studioFoodHungerFill = safe.hungerFill || studioFoodHungerFill;
+        studioFoodEnergyFill = safe.energyFill || studioFoodEnergyFill;
+        studioFoodJoyBoost = safe.joyBoost || studioFoodJoyBoost;
+        studioFoodQuantity = safe.quantityPerPurchase || studioFoodQuantity;
+        studioPetVoiceLine = safe.petVoiceLine || safe.voiceLine || studioPetVoiceLine;
       } else if (category === 'pet') {
-        studioPetArchetype = generated.archetype || studioPetArchetype;
-        studioSelectedDye = generated.color || studioSelectedDye;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
-        studioPetSleep = generated.sleepVoiceLine || studioPetSleep;
+        studioPetArchetype = safe.archetype || studioPetArchetype;
+        studioSelectedDye = safe.color || studioSelectedDye;
+        studioPetVoiceLine = safe.cheerVoiceLine || studioPetVoiceLine;
+        studioPetSleep = safe.sleepVoiceLine || studioPetSleep;
       } else if (category === 'boss') {
-        studioBossHp = generated.maxHp || studioBossHp;
-        studioBossCoins = generated.rewardCoins || studioBossCoins;
-        studioBossTaunt = generated.taunt || studioBossTaunt;
-        studioBossRally = generated.rallyCall || studioBossRally;
+        studioBossHp = safe.maxHp || studioBossHp;
+        studioBossCoins = safe.rewardCoins || studioBossCoins;
+        studioBossTaunt = safe.taunt || studioBossTaunt;
+        studioBossRally = safe.rallyCall || studioBossRally;
       }
     }
 
@@ -3295,7 +3336,7 @@ export function attachParentStudioListeners() {
             id: `parent_weapon_${Date.now()}`,
             name: nameVal.trim() || 'Hero Battle Saber',
             title: nameVal.trim() || 'Hero Battle Saber',
-            desc: descVal.trim() || 'Legendary combat weapon handcrafted for toothbrush battles!',
+            desc: descVal.trim() || 'Legendary battle saber handcrafted for toothbrush battles!',
             category: 'Weapons',
             archetype: studioItemArchetype || 'laser_sword',
             statBonusType: studioStatType || 'damage_boost',
@@ -3396,6 +3437,7 @@ export function attachParentStudioListeners() {
             quantityPerPurchase: studioFoodQuantity,
             costCoins: studioItemPrice,
             craftedBy: craftedByVal,
+            ...(voiceVal.trim() ? { voiceLine: voiceVal.trim(), petVoiceLine: voiceVal.trim() } : {}),
             ...studioDeliveryFields(),
             ...pictureFields,
             isCustom: true

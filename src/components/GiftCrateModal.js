@@ -11,7 +11,8 @@ import { renderItemCredit } from '../utils/itemCredit.js';
 import { store } from '../state/store.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { formatItemCategory } from '../utils/userCopy.js';
+import { formatItemCategory, getCompanionCopy } from '../utils/userCopy.js';
+import { guardReplyText } from '../services/companionSafety.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { realModelUrl } from '../utils/itemModel.js';
@@ -91,6 +92,17 @@ export function renderGiftCrateModal() {
   const foodServings = safeCategory === 'food'
     ? Math.max(1, Number(item.quantityPerPurchase || item.quantity || item.maxServings) || 3)
     : 0;
+  const activePet = store.getActivePet?.();
+  const companion = getCompanionCopy(activePet);
+  const rawVoiceLine = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine || '';
+  const displayVoiceLine = rawVoiceLine
+    ? guardReplyText(rawVoiceLine, {
+      petName: companion.shortName,
+      childName: state.selectedHero?.name || 'Little Hero',
+      heroId: currentHeroId,
+      allowShort: true
+    }).text
+    : '';
 
   let categoryBadge = '👑 Pet Wearable Gear';
   let categoryColor = 'from-purple-500 to-indigo-600';
@@ -218,18 +230,23 @@ export function renderGiftCrateModal() {
             </div>
 
             <!-- Companion Spoken Reaction -->
-            ${item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine ? `
+            ${displayVoiceLine ? `
               <div class="w-full bg-white/5 border border-white/10 rounded-2xl p-3 flex items-start gap-2.5 text-left mb-4">
-                <span class="text-2xl">🦖</span>
-                <div class="flex-1 text-xs text-amber-100 font-medium italic">
-                  "${escapeHtml(item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine)}"
+                <span class="text-2xl" aria-hidden="true">${companion.emojiHtml}</span>
+                <div class="flex-1 min-w-0">
+                  <div class="text-[11px] font-extrabold uppercase tracking-wider text-amber-300 mb-0.5">
+                    ${companion.shortNameHtml} says
+                  </div>
+                  <div class="text-xs text-amber-100 font-medium italic">
+                    "${escapeHtml(displayVoiceLine)}"
+                  </div>
                 </div>
                 <button type="button"
                   data-gift-crate-action="replay-voice"
                   class="text-amber-400 hover:text-amber-300 p-1 cursor-pointer transition-colors"
                   data-crate-id="${escapeHtml(crate.id)}"
-                  title="Replay Voice"
-                  aria-label="Replay Companion Voice">
+                  title="Replay ${companion.shortNameHtml}'s Voice"
+                  aria-label="Replay ${companion.shortNameHtml}'s Voice">
                   🔊
                 </button>
               </div>
@@ -254,7 +271,7 @@ export function attachGiftCrateListeners() {
     const targetCrateId = crateId || store.state.activeUnboxingCrateId;
     const crate = (store.state.pendingGiftCrates || []).find(c => c.id === targetCrateId);
     const item = crate?.item || {};
-    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine;
+    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine;
     if (voiceText && window.speakCompanionText) {
       window.speakCompanionText(voiceText);
     }
@@ -292,7 +309,7 @@ export function attachGiftCrateListeners() {
     const item = crate.item || {};
     celebrateItem(item, { event: 'unbox' });
 
-    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine;
+    const voiceText = item.petVoiceLine || item.companionReaction || item.cheerVoiceLine || item.voiceLine;
     if (voiceText && window.speakCompanionText) {
       window.speakCompanionText(voiceText);
     }
@@ -316,7 +333,7 @@ export function attachGiftCrateListeners() {
 
   window.speakCompanionText = (text) => {
     if (!text) return;
-    const petId = store.state?.equippedPetId || 'rex';
+    const petId = store.getActivePet?.()?.id || store.state?.equippedPetId || 'rex';
     speakCompanion(text, petId).catch((err) => {
       console.warn('Gift crate companion speech notice:', err);
     });

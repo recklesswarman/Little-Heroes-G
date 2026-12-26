@@ -18,11 +18,13 @@ import { Sound } from '../audio/sfx.js';
 import { isLocalVoiceAvailable, fetchLocalSpeechUrl } from './localVoiceService.js';
 import {
   resolveCustomPet,
+  resolveUnifiedPet,
   getCustomPetVoiceKey,
   normalizePetArchetype,
   sanitizeCustomText
 } from '../state/petProfileResolver.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
 
 // Default voice timeout contract
 export const VOICE_DEFAULT_TIMEOUT_MS = 14000;
@@ -1391,7 +1393,25 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
     petId = 'rex';
   }
 
-  const cleanSpoken = cleanDialogueText(text);
+  const companion = getCompanionCopy(resolveUnifiedPet(petId) || store?.getActivePet?.());
+  const hero = store?.getState?.()?.selectedHero;
+  const guarded = store?._guardReply?.(text, {
+    petName: companion.shortName,
+    childName: hero?.name || 'Little Hero',
+    heroId: hero?.id || null,
+    allowShort: true,
+    maxLength: 0
+  });
+  let spokenText = guarded ? guarded.text : text;
+  if (!guarded && typeof spokenText === 'string') {
+    const blocked = (store?.getUnifiedBlockedTopics?.() || [])
+      .map(t => String(t || '').trim().toLowerCase())
+      .filter(Boolean);
+    if (blocked.some(t => spokenText.toLowerCase().includes(t))) {
+      spokenText = `Woohoo! ${companion.shortName} is cheering you on, ${hero?.name || 'Little Hero'}!`;
+    }
+  }
+  const cleanSpoken = cleanDialogueText(spokenText);
   if (!cleanSpoken) {
     if (typeof callback === 'function') callback();
     return true;
