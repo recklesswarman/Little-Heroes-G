@@ -19,8 +19,16 @@ internal interface Documents {
     /** Null while the document doesn't exist. With [only], just those fields are read. */
     fun watch(path: String, vararg only: String): Flow<Seen<Fields?>>
 
-    /** In document ID order. [where] keeps the documents whose field has that value. */
-    fun watchAll(path: String, where: Pair<String, Any>? = null): Flow<Seen<List<Doc>>>
+    /**
+     * In document ID order unless [orderBy] is set (`field to descending`).
+     * [where] keeps the documents whose field has that value, and [limit] caps how many are read.
+     */
+    fun watchAll(
+        path: String,
+        where: Pair<String, Any>? = null,
+        orderBy: Pair<String, Boolean>? = null,
+        limit: Long? = null,
+    ): Flow<Seen<List<Doc>>>
 
     /** The server turned a listener down, for example because this device was logged out elsewhere. */
     val refusals: Flow<Unit>
