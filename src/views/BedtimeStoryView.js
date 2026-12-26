@@ -17,7 +17,7 @@ import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { renderToggleButton, renderToggleGroup, renderTabList, renderTabPanel, bindTabList, renderTimingControls, syncTimingControls, announceStatus } from '../utils/ariaControls.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 
-import { BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeUiCatalog.js';
+import { ALL_BEDTIME_REALMS, CONSTELLATION_STICKERS, getBedtimeRealm, generateFallbackSvg } from '../data/bedtimeUiCatalog.js';
 import { bedtimeStoryService, resolveBedtimeNarratorPetId, buildTodayAdventureChips } from '../services/bedtimeStoryService.js';
 import { domainSyncService } from '../services/domainSyncService.js';
 import { bedtimeIllustrationService } from '../services/bedtimeIllustrationService.js';
@@ -168,7 +168,7 @@ function continueFromSavedStory(story, heroId) {
   const chapters = savedStoryChapters(story);
   const firstAct = chapters[0] || {};
   const summarySource = String(firstAct.summary || firstAct.text || firstAct.chapterText || '').replace(/\s+/g, ' ').trim();
-  const matchedRealm = BEDTIME_REALMS.find(r => r.id === story.realmId);
+  const matchedRealm = ALL_BEDTIME_REALMS.find(r => r.id === story.realmId);
   const realmId = matchedRealm ? matchedRealm.id : (story.realmId || '');
   const realmName = story.realmName || matchedRealm?.name || '';
   sequelContinuationByHero.set(heroId, {
@@ -655,15 +655,15 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
           `;
         })()}
 
-        <!-- 1. REALM SELECTION (4 CANONICAL REALMS - 2x2 on Mobile, 4x1 on Desktop) -->
+        <!-- 1. REALM SELECTION (all 10 realms: 2 columns on mobile, 5 on desktop) -->
         <div>
           <label class="block text-xs font-headline font-black uppercase text-slate-300 tracking-wider mb-2.5">
             1. Select Fantasy Realm:
           </label>
           ${renderToggleGroup({
             ariaLabel: 'Fantasy realm',
-            className: 'grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3',
-            items: BEDTIME_REALMS.map((realm) => {
+            className: 'grid grid-cols-2 lg:grid-cols-5 gap-2.5 sm:gap-3',
+            items: ALL_BEDTIME_REALMS.map((realm) => {
               const isSelected = realm.id === selectedRealmId;
               return {
                 pressed: isSelected,
@@ -678,7 +678,7 @@ function renderSanctuaryHub(library, sanctuary, hero, pet, availableMorals) {
                     <span class="text-2xl">${realm.emoji}</span>
                     ${renderIcon(isSelected ? 'radio_button_checked' : 'radio_button_unchecked', { className: `text-sm ${isSelected ? 'text-[#00d2d3]' : 'text-muted-accessible'}` })}
                   </div>
-                  <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors truncate">
+                  <h4 class="font-headline font-black text-xs sm:text-sm text-white group-hover:text-[#00d2d3] transition-colors leading-tight line-clamp-2">
                     ${realm.name}
                   </h4>
                   <p class="text-[10px] sm:text-[11px] text-slate-400 mt-0.5 line-clamp-2">

@@ -107,6 +107,8 @@ assert.equal(uiCatalog.getBedtimeRealm('space').id, 'space');
 assert.equal(uiCatalog.getBedtimeRealm('whispering_woods').id, 'whispering_woods');
 assert.equal(uiCatalog.getBedtimeRealm('crystal_caverns').id, 'crystal_caverns');
 assert.equal(uiCatalog.getBedtimeRealm('crystal_cavern').id, 'crystal_caverns');
+assert.equal(uiCatalog.getBedtimeRealm('coral_garden').id, 'coral_garden');
+assert.equal(uiCatalog.getBedtimeRealm('coral_sanctuary').id, 'coral_garden');
 assert.equal(uiCatalog.BEDTIME_REALMS.find((r) => r.id === 'whispering_woods')?.id, 'whispering_woods');
 assert.equal(uiCatalog.BEDTIME_REALMS.find((r) => r.id === 'crystal_caverns')?.id, 'crystal_caverns');
 assert.equal(uiCatalog.BEDTIME_REALMS, compatData.BEDTIME_REALMS, 'barrel re-exports identical BEDTIME_REALMS reference');

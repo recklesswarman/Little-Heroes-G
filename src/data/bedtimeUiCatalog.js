@@ -386,7 +386,7 @@ export function generateFallbackSvg(realmId, chapterNumber = 1, customItemText =
     `;
   }
 
-  if (realm.id === 'crystal_caverns' || realm.id === 'coral_sanctuary') {
+  if (realm.id === 'crystal_caverns' || realm.id === 'coral_garden') {
     return `
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" class="w-full h-full rounded-3xl overflow-hidden shadow-2xl">
         <defs>

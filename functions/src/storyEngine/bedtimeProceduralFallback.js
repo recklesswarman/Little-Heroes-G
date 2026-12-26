@@ -438,7 +438,7 @@ export function generateProceduralBedtimeStory(
   // Scene descriptor weather particles mapping based on realm
   let weatherParticles = 'fireflies';
   if (realm.id === 'space') weatherParticles = 'starlight_snow';
-  else if (realm.id === 'starlight_cove' || realm.id === 'coral_sanctuary' || realm.id === 'pirate_lagoon') weatherParticles = 'gentle_bubbles';
+  else if (realm.id === 'starlight_cove' || realm.id === 'coral_garden' || realm.id === 'pirate_lagoon') weatherParticles = 'gentle_bubbles';
   else if (realm.id === 'whispering_woods' || realm.id === 'dino_jungle') weatherParticles = 'bioluminescent_spores';
   else if (realm.id === 'cloud_kingdom' || realm.id === 'enchanted_castle') weatherParticles = 'aurora_ribbons';
 
