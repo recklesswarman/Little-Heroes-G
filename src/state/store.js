@@ -6,6 +6,9 @@ let _companionReplyGuard = null;
 export function registerCompanionReplyGuard(fn) {
   _companionReplyGuard = typeof fn === 'function' ? fn : null;
 }
+
+let _studioItemSanitizer = null;
+export const registerStudioItemSanitizer = (fn) => { _studioItemSanitizer = typeof fn === 'function' ? fn : null; };
 import {
   resolveRouteEntry,
   resolveCanonicalView,
@@ -5482,17 +5485,16 @@ class Store {
     const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
     let safeKidFeedback = fallbackKidFeedback;
     if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
-      if (typeof _companionReplyGuard === 'function') {
-        safeKidFeedback = _companionReplyGuard(kidFeedback, {
-          petName: companion.shortName,
-          childName: currentHero.name,
-          heroId: currentHero.id
-        }).text;
+      const guarded = this._guardReply(kidFeedback, {
+        petName: companion.shortName,
+        childName: currentHero.name,
+        heroId: currentHero.id
+      });
+      if (guarded) {
+        safeKidFeedback = guarded.text;
       } else {
-        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
-        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
-        const avoidList = [...storyAvoid, ...ruleAvoid]
-          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+        const avoidList = (this.getUnifiedBlockedTopics?.(currentHero.id) || [])
+          .map((t) => String(t || '').trim().toLowerCase())
           .filter(Boolean);
         const lowerFeedback = kidFeedback.toLowerCase();
         const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
@@ -6574,6 +6576,20 @@ class Store {
     }
   }
 
+  _cleanItem(item, category) {
+    return _studioItemSanitizer?.(item, { category }) || item;
+  }
+
+  _guardReply(text, opts) {
+    return _companionReplyGuard?.(text, opts) || null;
+  }
+
+  _upsertById(list, item) {
+    const idx = list.findIndex((x) => x.id === item.id);
+    if (idx >= 0) list[idx] = item;
+    else list.unshift(item);
+  }
+
   getParentCustomWeapons() {
     return this.state.parentCustomWeapons || [];
   }
@@ -6581,12 +6597,12 @@ class Store {
   publishCustomAIWeapon(weaponItem) {
     if (!weaponItem || (!weaponItem.name && !weaponItem.title)) return null;
 
-    const name = weaponItem.name || weaponItem.title || 'Custom Battle Weapon';
+    const name = weaponItem.name || weaponItem.title || 'Hero Battle Saber';
     const deliveryMethod = weaponItem.deliveryMethod || 'instant_gift';
     const targetChildProfile = weaponItem.targetChildProfile || 'all';
     const craftedBy = weaponItem.craftedBy || 'Mom & Dad';
 
-    const weapon = {
+    const weapon = this._cleanItem({
       ...weaponItem,
       id: weaponItem.id || `parent_weapon_${Date.now()}`,
       name,
@@ -6605,35 +6621,18 @@ class Store {
       costCoins: Number(weaponItem.costCoins || weaponItem.coinPrice) || 200,
       image: weaponItem.image || '',
       icon: weaponItem.icon || 'swords',
-      voiceLine: weaponItem.voiceLine || 'Enamel power surge! Ready to vanquish sugar bandits!',
+      voiceLine: weaponItem.voiceLine || weaponItem.petVoiceLine || 'Enamel power surge! Ready to vanquish sugar bandits!',
       createdAt: weaponItem.createdAt || new Date().toISOString()
-    };
+    }, 'weapon');
 
     if (!this.state.parentCustomWeapons) this.state.parentCustomWeapons = [];
-    const existingIdx = this.state.parentCustomWeapons.findIndex(w => w.id === weapon.id);
-    if (existingIdx >= 0) {
-      this.state.parentCustomWeapons[existingIdx] = weapon;
-    } else {
-      this.state.parentCustomWeapons.unshift(weapon);
-    }
+    this._upsertById(this.state.parentCustomWeapons, weapon);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const digIdx = this.state.digitalGear.findIndex(g => g.id === weapon.id);
-    if (digIdx >= 0) {
-      this.state.digitalGear[digIdx] = weapon;
-    } else {
-      this.state.digitalGear.unshift(weapon);
-    }
+    this._upsertById(this.state.digitalGear, weapon);
 
     const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
-    if (Array.isArray(digitalCatalog)) {
-      const catIdx = digitalCatalog.findIndex(w => w.id === weapon.id);
-      if (catIdx >= 0) {
-        digitalCatalog[catIdx] = weapon;
-      } else {
-        digitalCatalog.unshift(weapon);
-      }
-    }
+    if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, weapon);
 
     // Handle delivery channels
     if (deliveryMethod === 'instant_gift') {
@@ -6743,7 +6742,7 @@ class Store {
     const targetChildProfile = gearItem.targetChildProfile || 'all';
     const craftedBy = gearItem.craftedBy || 'Mom & Dad';
 
-    const gear = {
+    const gear = this._cleanItem({
       ...gearItem,
       id: gearItem.id || `ai_gear_${Date.now()}`,
       name,
@@ -6761,23 +6760,13 @@ class Store {
       statBonusLabel: gearItem.statBonusLabel || `+${gearItem.statBonusPercent || 25}% ${formatStatBonusName(gearItem.statBonusType)}`,
       costCoins: Number(gearItem.costCoins || gearItem.coinPrice) || 150,
       createdAt: gearItem.createdAt || new Date().toISOString()
-    };
+    }, 'gear');
 
     if (!this.state.parentCustomGear) this.state.parentCustomGear = [];
-    const existingIdx = this.state.parentCustomGear.findIndex(g => g.id === gear.id);
-    if (existingIdx >= 0) {
-      this.state.parentCustomGear[existingIdx] = gear;
-    } else {
-      this.state.parentCustomGear.unshift(gear);
-    }
+    this._upsertById(this.state.parentCustomGear, gear);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const digIdx = this.state.digitalGear.findIndex(g => g.id === gear.id);
-    if (digIdx >= 0) {
-      this.state.digitalGear[digIdx] = gear;
-    } else {
-      this.state.digitalGear.unshift(gear);
-    }
+    this._upsertById(this.state.digitalGear, gear);
 
     const _petGearCat = getPetGearCatalog();
     if (_petGearCat[socket]) {
@@ -6925,7 +6914,7 @@ class Store {
     const deliveryMethod = item.deliveryMethod || 'instant_gift';
     const targetChildProfile = item.targetChildProfile || 'all';
 
-    const furniture = {
+    const furniture = this._cleanItem({
       ...item,
       id: item.id || `ai_furn_${Date.now()}`,
       name,
@@ -6940,15 +6929,10 @@ class Store {
       comfortBuffPercent: Number(item.comfortBuffPercent) || 25,
       comfortBuffLabel: item.comfortBuffLabel || `+${item.comfortBuffPercent || 25}% HQ Room Comfort & Focus`,
       createdAt: item.createdAt || new Date().toISOString()
-    };
+    }, 'furniture');
 
     if (!this.state.parentCustomFurniture) this.state.parentCustomFurniture = [];
-    const idx = this.state.parentCustomFurniture.findIndex(f => f.id === furniture.id);
-    if (idx >= 0) {
-      this.state.parentCustomFurniture[idx] = furniture;
-    } else {
-      this.state.parentCustomFurniture.unshift(furniture);
-    }
+    this._upsertById(this.state.parentCustomFurniture, furniture);
 
     if (!this.state.heroHQ) {
       this.state.heroHQ = { ...defaultState.heroHQ };
@@ -7055,7 +7039,7 @@ class Store {
     const deliveryMethod = item.deliveryMethod || 'instant_gift';
     const targetChildProfile = item.targetChildProfile || 'all';
     const craftedBy = item.craftedBy || 'Mom & Dad';
-    const toy = {
+    const toy = this._cleanItem({
       ...item,
       id: item.id || `ai_toy_${Date.now()}`,
       name,
@@ -7073,15 +7057,10 @@ class Store {
       statRefillAmount: Number(item.statRefillAmount) || 25,
       statRefillLabel: item.statRefillLabel || `+${item.statRefillAmount || 25}% Pet ${item.statRefillType || 'Joy'} Refill`,
       createdAt: item.createdAt || new Date().toISOString()
-    };
+    }, 'toy');
 
     if (!this.state.parentCustomToys) this.state.parentCustomToys = [];
-    const idx = this.state.parentCustomToys.findIndex(t => t.id === toy.id);
-    if (idx >= 0) {
-      this.state.parentCustomToys[idx] = toy;
-    } else {
-      this.state.parentCustomToys.unshift(toy);
-    }
+    this._upsertById(this.state.parentCustomToys, toy);
 
     if (deliveryMethod === 'instant_gift') {
       const crate = {
@@ -7174,7 +7153,7 @@ class Store {
     const craftedBy = item.craftedBy || 'Mom & Dad';
     const deliveryMethod = item.deliveryMethod || 'hero_shop';
     const targetChildProfile = item.targetChildProfile || 'all';
-    const food = {
+    const food = this._cleanItem({
       ...item,
       id: item.id || `ai_food_${Date.now()}`,
       name,
@@ -7194,35 +7173,18 @@ class Store {
       quantity: Number(item.quantityPerPurchase || item.quantity) || 3,
       usageType: item.usageType || (item.quantityPerPurchase === 1 ? 'single_use' : 'multi_use'),
       maxServings: Number(item.maxServings || item.quantityPerPurchase || item.quantity) || 3,
-      voiceLine: item.voiceLine || item.cheerVoiceLine || `Munch munch! ${name} is delicious and full of pet power!`,
+      voiceLine: item.voiceLine || item.petVoiceLine || item.cheerVoiceLine || `Munch munch! ${name} is delicious and full of pet power!`,
       createdAt: item.createdAt || new Date().toISOString()
-    };
+    }, 'food');
 
     if (!this.state.parentCustomFood) this.state.parentCustomFood = [];
-    const idx = this.state.parentCustomFood.findIndex(f => f.id === food.id);
-    if (idx >= 0) {
-      this.state.parentCustomFood[idx] = food;
-    } else {
-      this.state.parentCustomFood.unshift(food);
-    }
+    this._upsertById(this.state.parentCustomFood, food);
 
     if (!this.state.digitalGear) this.state.digitalGear = [];
-    const shopIdx = this.state.digitalGear.findIndex(g => g.id === food.id);
-    if (shopIdx >= 0) {
-      this.state.digitalGear[shopIdx] = food;
-    } else {
-      this.state.digitalGear.unshift(food);
-    }
+    this._upsertById(this.state.digitalGear, food);
 
     const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
-    if (Array.isArray(digitalCatalog)) {
-      const catIdx = digitalCatalog.findIndex(w => w.id === food.id);
-      if (catIdx >= 0) {
-        digitalCatalog[catIdx] = food;
-      } else {
-        digitalCatalog.unshift(food);
-      }
-    }
+    if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, food);
 
     if (deliveryMethod === 'instant_gift') {
       const crate = {
@@ -7346,7 +7308,7 @@ class Store {
     if (!item || (!item.name && !item.title)) return null;
     const name = item.name || item.title || 'Custom AR Villain';
     const targetChildProfile = item.targetChildProfile || 'all';
-    const boss = {
+    const boss = this._cleanItem({
       ...item,
       id: item.id || `ai_boss_${Date.now()}`,
       name,
@@ -7364,15 +7326,10 @@ class Store {
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: item.createdAt || new Date().toISOString()
-    };
+    }, 'boss');
 
     if (!this.state.parentCustomBosses) this.state.parentCustomBosses = [];
-    const idx = this.state.parentCustomBosses.findIndex(b => b.id === boss.id);
-    if (idx >= 0) {
-      this.state.parentCustomBosses[idx] = boss;
-    } else {
-      this.state.parentCustomBosses.unshift(boss);
-    }
+    this._upsertById(this.state.parentCustomBosses, boss);
 
     // Inject into HYGIENE_BOSSES if loaded
     const _hygieneBosses = getHygieneBosses();
@@ -11723,7 +11680,7 @@ class Store {
 
   addCustomAIPet(petConfig, deliveryMode = 'egg') {
     const petId = petConfig.id || ('ai_pet_' + Date.now());
-    const newPet = {
+    const newPet = this._cleanItem({
       id: petId,
       name: petConfig.name || 'Starfire Companion',
       title: petConfig.title || 'The AI Guardian',
@@ -11741,7 +11698,7 @@ class Store {
       splineUrl: petConfig.splineUrl || null,
       isCustom: true,
       customVoiceLines: petConfig.customVoiceLines || []
-    };
+    }, 'pet');
 
     this.state.customPets = mergeCustomPets(this.state.customPets, this.state.pets, [newPet]);
     this.state.pets = buildPetList(this.state.customPets);

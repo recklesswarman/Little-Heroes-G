@@ -65,8 +65,9 @@ export function guardOutgoingMessage(message, { petName, childName, heroId } = {
 }
 
 /** Check a reply. Returns {text, blocked}; `text` is safe to show and speak. */
-export function guardReplyText(text, { petName, childName, heroId } = {}) {
-  const check = guardCompanionReply(text, { avoidTopics: householdAvoidTopics() });
+export function guardReplyText(text, { petName, childName, heroId, allowShort = false, maxLength, avoidTopics } = {}) {
+  const mergedTopics = cleanTopics(householdAvoidTopics(), avoidTopics);
+  const check = guardCompanionReply(text, { avoidTopics: mergedTopics, allowShort, maxLength });
   if (check.ok) return { text: check.text, blocked: false };
   if (!TECHNICAL_REASONS.includes(check.reason)) logEvent('chat-reply-blocked', check.reason, heroId);
   return { text: safeCompanionLine({ petName, childName, seed: Date.now() }), blocked: true };
