@@ -1725,6 +1725,22 @@ export function attachLedgerBridge(store) {
     return res;
   });
 
+  _wrap(store, 'setRealLifeRewardHeroIds', function (orig, rewardId, heroIds) {
+    const res = orig.call(this, rewardId, heroIds);
+    if (!res) return res;
+    const reward = (this.state.realLifeRewards || []).find((r) => r && r.id === rewardId);
+    if (!reward) return res;
+    this.__lastLedgerOp = ledgerClient.run('upsertCatalog', {
+      kind: 'reward',
+      itemId: String(reward.id),
+      title: reward.title,
+      costPoints: Math.max(1, Math.trunc(Number(reward.costPoints) || 50)),
+      active: true,
+      heroIds: Array.isArray(reward.heroIds) ? reward.heroIds : []
+    }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.setRealLifeRewardHeroIds' }));
+    return res;
+  });
+
   _wrap(store, 'deleteRealLifeReward', function (orig, rewardId) {
     const res = orig.call(this, rewardId);
     if (rewardId) {

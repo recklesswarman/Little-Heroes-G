@@ -765,6 +765,15 @@ async function dispatchLedgerActionInner(
     const itemId = String(args.itemId || "").trim();
     if (!kind || !itemId) throw new HttpsError("invalid-argument", "kind and itemId required");
     const docId = ids.catalogDocId(kind, itemId);
+    const normalizedHeroIds = args.heroIds !== undefined
+      ? (Array.isArray(args.heroIds)
+        ? [...new Set((args.heroIds as unknown[])
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter(Boolean))]
+          .slice(0, 20)
+        : [])
+      : undefined;
     const entry = {
       itemId,
       kind,
@@ -785,6 +794,7 @@ async function dispatchLedgerActionInner(
             .filter((r) => currenciesMod.MEMBER_GRANT_REASONS.has(r))
         }
         : {}),
+      ...(normalizedHeroIds !== undefined ? { heroIds: normalizedHeroIds } : {}),
       active: args.active !== false,
       updatedAt: nowIso
     };
@@ -794,8 +804,8 @@ async function dispatchLedgerActionInner(
       return { saved: true, docId, entry };
     }
     // A new shop item: tell the kids it is for, once.
-    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
-      ? args.heroIds.slice(0, 20).map((id) => String(id))
+    const forHeroIds: Array<string | null> = normalizedHeroIds && normalizedHeroIds.length > 0
+      ? normalizedHeroIds
       : [null];
     await db.runTransaction(async (tx) => {
       const isNew = !(await tx.get(catRef)).exists;

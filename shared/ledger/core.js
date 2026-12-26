@@ -727,6 +727,9 @@ function planRequestReward(inputs) {
   if (!requestId) return fail("requestId is required");
 
   const w = cloneWallet(wallet);
+  if (Array.isArray(catalogItem.heroIds) && catalogItem.heroIds.length > 0 && !catalogItem.heroIds.includes(w.heroId)) {
+    return fail("reward is not available for this hero");
+  }
   const cost = assertNonNegInt(catalogItem.costPoints ?? 0, "catalogItem.costPoints");
   if (cost <= 0) return fail("reward costPoints must be > 0");
 
