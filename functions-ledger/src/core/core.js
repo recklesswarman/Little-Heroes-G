@@ -106,7 +106,11 @@ function cloneWallet(wallet) {
   const activityCounts = {};
   for (const [k, v] of Object.entries(countsIn)) {
     if (v && typeof v === "object") {
-      activityCounts[k] = { day: String(v.day || ""), count: assertNonNegInt(v.count ?? 0, `activityCounts.${k}`) };
+      activityCounts[k] = {
+        day: String(v.day || ""),
+        count: assertNonNegInt(v.count ?? 0, `activityCounts.${k}`),
+        ...(v.tokens ? { tokens: assertNonNegInt(v.tokens, `activityCounts.${k}.tokens`) } : {})
+      };
     }
   }
   const needsRedoIn = w.needsRedo || {};
@@ -341,6 +345,7 @@ function planRecordActivity(inputs) {
     activityType,
     activityId,
     cycleId,
+    countKey = activityType,
     petId = null,
     buffPercentTokens = 0,
     buffPercentXp = 0,
@@ -365,7 +370,7 @@ function planRecordActivity(inputs) {
   const dailyCap = assertNonNegInt(rule.dailyCap ?? 20, "rule.dailyCap");
 
   // Check daily cap in household timezone
-  const prevCountEntry = w.activityCounts[activityType];
+  const prevCountEntry = w.activityCounts[countKey];
   // The wallet keeps one day's count. A chore sent late for an earlier day counts
   // toward the newer day, so it can't reset today's cap.
   const countDay = prevCountEntry && prevCountEntry.day > day ? prevCountEntry.day : day;
@@ -374,7 +379,11 @@ function planRecordActivity(inputs) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
 
-  const baseTokens = assertNonNegInt(rule.tokens ?? 0, "rule.tokens");
+  // Some activities also stop paying coins after so many in a day.
+  const dailyTokens = assertNonNegInt(rule.dailyTokens ?? 0, "rule.dailyTokens");
+  const prevTokens = prevCount > 0 ? (prevCountEntry.tokens ?? 0) : 0;
+  const ruleTokens = assertNonNegInt(rule.tokens ?? 0, "rule.tokens");
+  const baseTokens = dailyTokens > 0 ? Math.min(ruleTokens, Math.max(0, dailyTokens - prevTokens)) : ruleTokens;
   const baseXp = assertNonNegInt(rule.xp ?? 0, "rule.xp");
   const baseSparks = assertNonNegInt(rule.sparks ?? 0, "rule.sparks");
   const basePetXp = assertNonNegInt(rule.petXp ?? 0, "rule.petXp");
@@ -442,7 +451,11 @@ function planRecordActivity(inputs) {
     petLevelAfter = pet.level;
   }
 
-  w.activityCounts[activityType] = { day: countDay, count: prevCount + 1 };
+  w.activityCounts[countKey] = {
+    day: countDay,
+    count: prevCount + 1,
+    ...(dailyTokens > 0 ? { tokens: prevTokens + awardedTokens } : {})
+  };
   if (lockKey && w.needsRedo[lockKey]) {
     delete w.needsRedo[lockKey];
   }

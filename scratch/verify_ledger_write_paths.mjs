@@ -135,6 +135,20 @@ store.state.selectedHero = heroA;
   calls.length = 0;
 }
 
+// Gear the Shop also sells is bought as the Shop's item, so the server charges the Shop's price.
+{
+  const gearBefore = store.state.digitalGear;
+  store.state.digitalGear = [{ id: 'crown_golden_horn', name: 'Golden Horn Crown', category: 'Pet Gear', costCoins: 240 }];
+  const coinsBefore = heroA.coins;
+  heroA.coins = 1000;
+  await store.buyAndEquipGear('1', 'masks', { id: 'crown_golden_horn', name: 'Golden Horn Crown', level: 3 });
+  const buys = calls.filter((c) => c.action === 'purchase').map((c) => [c.args.kind, c.args.itemId]);
+  assert.deepEqual(buys, [['digital_gear', 'crown_golden_horn']]);
+  heroA.coins = coinsBefore;
+  store.state.digitalGear = gearBefore;
+  calls.length = 0;
+}
+
 const snapBefore = { coins: heroA.coins, points: heroA.points, xp: heroA.xp };
 
 await store.toggleHabitIsland('brush_teeth');
