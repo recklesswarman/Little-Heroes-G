@@ -12,6 +12,7 @@ import { KENNEY_CREDIT as KENNEY, SEED_FOAM_BLASTER_ASSETS, SEED_HEALTHY_SNACK_A
 // public/assets/rewards/seed/models/. Credits are listed in public/models/LICENSES.md and Settings > Credits.
 const model = (path) => resolvePublicAssetUrl(`models/${path}.glb`);
 const thumb = (path) => resolvePublicAssetUrl(`assets/rewards/seed/models/${path}.webp`);
+const LITTLE_HEROES = { author: 'Little Heroes', license: 'own work' };
 const QUATERNIUS = { author: 'Quaternius', license: 'CC0', sourceUrl: 'https://quaternius.com' };
 const ANIM = { idle: 'Idle', walk: 'Walk', cheer: 'Jump' };
 const FLY = { idle: 'Flying_Idle', cheer: 'Flying_Idle' };
@@ -495,14 +496,14 @@ export const THREE_D_ASSETS = [
   ...SEED_HEALTHY_SNACK_ASSETS,
   // Hero HQ furniture.
   ...[
-    ['furniture_rug_round', 'rugRound', 'Round Play Rug', 'rug', '🟠', 'A big round rug for building, playing and cuddling.', 20, 90],
-    ['furniture_reading_lamp', 'lampRoundFloor', 'Reading Lamp', 'decor', '💡', 'A warm lamp for bedtime stories.', 15, 80],
-    ['furniture_bookcase', 'bookcaseOpen', 'Story Bookcase', 'decor', '📚', 'Open shelves for every adventure book.', 20, 120],
-    ['furniture_teddy', 'bear', 'Cuddle Teddy', 'decor', '🧸', 'A soft teddy bear who loves a good hug.', 25, 70],
-    ['furniture_potted_plant', 'pottedPlant', 'Leafy Plant', 'decor', '🪴', 'A friendly plant that makes the room feel alive.', 15, 60]
+    ['furniture_rug_round', 'kenney/furniture/rugRound', 'Round Play Rug', 'rug', '🟠', 'A big round rug for building, playing and cuddling.', 20, 90],
+    ['furniture_reading_lamp', 'kenney/furniture/lampRoundFloor', 'Reading Lamp', 'decor', '💡', 'A warm lamp for bedtime stories.', 15, 80],
+    ['furniture_bookcase', 'kenney/furniture/bookcaseOpen', 'Story Bookcase', 'decor', '📚', 'Open shelves for every adventure book.', 20, 120],
+    ['furniture_teddy', 'littleheroes/teddy', 'Cuddle Teddy', 'decor', '🧸', 'A soft teddy bear who loves a good hug.', 25, 70],
+    ['furniture_potted_plant', 'kenney/furniture/pottedPlant', 'Leafy Plant', 'decor', '🪴', 'A friendly plant that makes the room feel alive.', 15, 60]
   ].map(([id, file, name, furnType, emoji, description, comfort, price]) => ({
     id, category: 'furniture', name, emoji, badge: 'Hero HQ', description, format: 'glb',
-    modelUrl: model(`kenney/furniture/${file}`), thumbnail: thumb(`kenney/furniture/${file}`), credit: KENNEY,
+    modelUrl: model(file), thumbnail: thumb(file), credit: file.startsWith('kenney/') ? KENNEY : LITTLE_HEROES,
     furnType, comfort, defaultPrice: price, tags: ['furniture', 'room', furnType],
     defaultVoiceLine: 'Aaah, so cozy! This room is just right.'
   })),
