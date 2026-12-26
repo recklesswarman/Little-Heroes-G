@@ -6,8 +6,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -194,6 +198,7 @@ class HouseholdRepositoriesTest {
         setup.putRewards(slim)
         assertTrue(setup.services.rewards.rewardsAreLive.first())
         setup.documents.offline.value = true
+        testScheduler.runCurrent()
         assertFalse(setup.services.rewards.rewardsAreLive.first())
     }
 
@@ -563,5 +568,307 @@ class HouseholdRepositoriesTest {
         setup.documents.put(HOME, "realLifeRewards" to listOf(mapOf("id" to "r1", "title" to "Movie", "costPoints" to 5L)))
         setup.services.rewards.setRewardHeroes("r1", setOf("hero_1", "hero_2"))
         assertEquals(emptySet<String>(), setup.services.rewards.rewards.first().single().heroIds)
+    }
+
+    // Shared flow regressions & benchmark
+
+    @Test
+    fun `concurrent family and inbox collectors share single listeners`() = runTest {
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+
+        val kids1 = mutableListOf<List<Kid>>()
+        val kids2 = mutableListOf<List<Kid>>()
+        val wallets = mutableListOf<Map<String, Wallet>>()
+        val requests1 = mutableListOf<List<ApprovalRequest>>()
+        val requests2 = mutableListOf<List<ApprovalRequest>>()
+
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids1 += it } },
+            backgroundScope.launch { setup.services.family.kids.collect { kids2 += it } },
+            backgroundScope.launch { setup.services.family.wallets.collect { wallets += it } },
+            backgroundScope.launch { setup.services.inbox.requests.collect { requests1 += it } },
+            backgroundScope.launch { setup.services.inbox.requests.collect { requests2 += it } },
+        )
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("hero_1", "hero_2"), kids1.last().map { it.id })
+        assertEquals(kids1.last(), kids2.last())
+        assertEquals(setOf("hero_1"), wallets.last().keys)
+        assertEquals(listOf("req_1"), requests1.last().map { it.id })
+        assertEquals(requests1.last(), requests2.last())
+
+        assertEquals(1, setup.documents.activeListeners("$HOME/wallets"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+        assertEquals(1, setup.documents.activeListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.activeListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `concurrent rewards collectors share one household and one catalog listener`() = runTest {
+        val setup = Setup(this)
+        setup.putRewards(slim)
+        setup.putInCatalog(CAPE)
+
+        val rewards1 = mutableListOf<List<FamilyReward>>()
+        val rewards2 = mutableListOf<List<FamilyReward>>()
+        val live = mutableListOf<Boolean>()
+        val shop1 = mutableListOf<List<ShopItem>>()
+        val shop2 = mutableListOf<List<ShopItem>>()
+
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards1 += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards2 += it } },
+            backgroundScope.launch { setup.services.rewards.rewardsAreLive.collect { live += it } },
+            backgroundScope.launch { setup.services.rewards.shopItems.collect { shop1 += it } },
+            backgroundScope.launch { setup.services.rewards.shopItems.collect { shop2 += it } },
+        )
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("park_trip"), rewards1.last().map { it.id })
+        assertEquals(rewards1.last(), rewards2.last())
+        assertEquals(listOf(true), live)
+        assertEquals(listOf(CAPE), shop1.last().map { it.id })
+        assertEquals(shop1.last(), shop2.last())
+
+        assertEquals(1, setup.documents.activeListeners(HOME))
+        assertEquals(1, setup.documents.totalListeners(HOME))
+        assertEquals(1, setup.documents.activeListeners("$HOME/catalog"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/catalog"))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `DecisionQueue forgetWhenGone and chosenKids reuse active shared streams without new listeners`() = runTest {
+        val setup = Setup(this).unlocked()
+        setup.putKids("hero_1", "hero_2")
+        setup.putRewards(slim)
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+
+        val inboxJob = backgroundScope.launch { setup.services.inbox.requests.collect { } }
+        val kidsJob = backgroundScope.launch { setup.services.family.kids.collect { } }
+        testScheduler.runCurrent()
+
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+
+        // Simulates DecisionQueue.forgetWhenGone calling inbox.requests.firstOrNull while InboxViewModel is active.
+        val snapshot = setup.services.inbox.requests.firstOrNull()
+        assertEquals(listOf("req_1"), snapshot?.map { it.id })
+
+        // Simulates HouseholdRewards.chosenKids while family.kids is already active.
+        setup.services.rewards.setRewardHeroes("park_trip", setOf("hero_1"))
+
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+
+        inboxJob.cancelAndJoin()
+        kidsJob.cancelAndJoin()
+    }
+
+    @Test
+    fun `signing out cancels household listeners and evicts cached replay`() = runTest {
+        val setup = Setup(this, stopTimeoutMillis = 5_000L)
+        setup.putKids("hero_1")
+        setup.putRewards(slim)
+
+        val kids = mutableListOf<List<Kid>>()
+        val rewards = mutableListOf<List<FamilyReward>>()
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards += it } },
+        )
+        testScheduler.runCurrent()
+        assertEquals(listOf("hero_1"), kids.last().map { it.id })
+        assertEquals(listOf("park_trip"), rewards.last().map { it.id })
+        assertTrue(setup.documents.allActiveListeners().isNotEmpty())
+
+        setup.services.account.signOut()
+        testScheduler.runCurrent()
+        assertEquals(emptyMap<String, Int>(), setup.documents.allActiveListeners())
+
+        // Even within the 5-second stopTimeoutMillis window, new collectors never see previous household data.
+        assertEquals(emptyList<Any?>(), seen(setup.services.family.kids))
+        assertEquals(emptyList<Any?>(), seen(setup.services.rewards.rewards))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `switching households cancels previous listeners and never leaks stale replay`() = runTest {
+        val setup = Setup(this, stopTimeoutMillis = 5_000L)
+        setup.putKids("hero_old")
+        setup.putRewards(slim)
+        setup.documents.put("households/NEWFAM/heroes/hero_new", "name" to "New Hero")
+        setup.documents.put("households/NEWFAM", "realLifeRewards" to listOf(custom))
+
+        val kids = mutableListOf<List<Kid>>()
+        val rewards = mutableListOf<List<FamilyReward>>()
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards += it } },
+        )
+        testScheduler.runCurrent()
+        assertEquals(listOf("hero_old"), kids.last().map { it.id })
+        assertEquals(listOf("park_trip"), rewards.last().map { it.id })
+
+        setup.services.account.joinHousehold("NEWFAM")
+        testScheduler.runCurrent()
+
+        assertEquals(0, setup.documents.activeListeners("$HOME/heroes"))
+        assertEquals(0, setup.documents.activeListeners("$HOME/wallets"))
+        assertEquals(0, setup.documents.activeListeners(HOME))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM/heroes"))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM/wallets"))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM"))
+
+        assertEquals(listOf("hero_new"), setup.services.family.kids.first().map { it.id })
+        assertEquals(listOf("reward_1"), setup.services.rewards.rewards.first().map { it.id })
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `upstream HeroException propagates to collectors and recovers on retry`() = runTest {
+        val setup = Setup(this)
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        setup.documents.watchError = { path ->
+            if (path == "$HOME/approval_requests") HeroException(Reason.Offline) else null
+        }
+
+        assertEquals(Reason.Offline, reasonOf { setup.services.inbox.requests.first() })
+
+        // Wait for WhileSubscribed(0) to stop, clear the error, and confirm the shared flow recovers.
+        testScheduler.runCurrent()
+        setup.documents.watchError = { null }
+        assertEquals(listOf("req_1"), setup.services.inbox.requests.first().map { it.id })
+    }
+
+    @Test
+    fun `benchmark shared vs unshared listeners and parse counts under Inbox and Rewards load`() = runTest {
+        // 1. Measure unshared baseline (pre-change cold pipelines) under concurrent Inbox + Rewards load:
+        //    InboxViewModel + RequestViewModel: 2x requests, 2x kids
+        //    RewardsViewModel + ItemViewModel: 2x rewards, 1x rewardsAreLive, 2x shopItems, 3x kids
+        //    Plus 1x wallets
+        val unsharedDocs = FakeDocuments()
+        unsharedDocs.put("$HOME/heroes/hero_1", "name" to "Hero 1")
+        unsharedDocs.put("$HOME/heroes/hero_2", "name" to "Hero 2")
+        unsharedDocs.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        unsharedDocs.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        unsharedDocs.put(HOME, "realLifeRewards" to listOf(slim), "digitalGear" to emptyList<Any>())
+        unsharedDocs.put("$HOME/catalog/digital_gear:$CAPE", "itemId" to CAPE, "kind" to "digital_gear", "title" to "Star cape", "costCoins" to 40L)
+
+        var unsharedKidParses = 0
+        var unsharedShopParses = 0
+        fun unsharedRemovedKids() = unsharedDocs.watchAll("$HOME/wallets")
+            .map { all -> Seen(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
+        fun unsharedKids() = combine(unsharedDocs.watchAll("$HOME/heroes"), unsharedRemovedKids()) { heroes, removed ->
+            heroes.value.filter { it.id !in removed.value }.map { unsharedKidParses++; it.toKid() }
+        }
+        fun unsharedRequests() = combine(unsharedDocs.watchAll("$HOME/approval_requests", "status" to "pending"), unsharedRemovedKids()) { docs, removed ->
+            docs.value.mapNotNull { it.toRequest() }.filter { it.heroId !in removed.value }
+        }
+        fun unsharedRewards() = unsharedDocs.watch(HOME, "realLifeRewards").mapNotNull { it.value?.let { doc -> rewardsIn(doc["realLifeRewards"]) } }
+        fun unsharedShop() = combine(unsharedDocs.watchAll("$HOME/catalog"), unsharedDocs.watch(HOME, "digitalGear", "profileThemes")) { catalog, doc ->
+            unsharedShopParses++
+            shopItemsIn(catalog.value, doc.value?.get("digitalGear"), doc.value?.get("profileThemes"))
+        }
+
+        val unsharedJobs = buildList {
+            repeat(5) { add(backgroundScope.launch { unsharedKids().collect { } }) }
+            repeat(2) { add(backgroundScope.launch { unsharedRequests().collect { } }) }
+            add(backgroundScope.launch { unsharedDocs.watchAll("$HOME/wallets").collect { } })
+            repeat(2) { add(backgroundScope.launch { unsharedRewards().collect { } }) }
+            add(backgroundScope.launch { unsharedDocs.watch(HOME, "realLifeRewards").collect { } })
+            repeat(2) { add(backgroundScope.launch { unsharedShop().collect { } }) }
+        }
+        testScheduler.runCurrent()
+
+        val unsharedWalletsListeners = unsharedDocs.activeListeners("$HOME/wallets")
+        val unsharedHeroesListeners = unsharedDocs.activeListeners("$HOME/heroes")
+        val unsharedRequestsListeners = unsharedDocs.activeListeners("$HOME/approval_requests")
+        val unsharedHouseholdListeners = unsharedDocs.activeListeners(HOME)
+        val unsharedCatalogListeners = unsharedDocs.activeListeners("$HOME/catalog")
+        unsharedJobs.forEach { it.cancelAndJoin() }
+
+        // 2. Measure shared HouseholdRepositories under the exact same concurrent multi-subscriber load.
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        setup.documents.put(HOME, "realLifeRewards" to listOf(slim), "digitalGear" to emptyList<Any>())
+        setup.putInCatalog(CAPE)
+
+        var sharedKidParses = 0
+        var sharedShopParses = 0
+        onKidParsed = { sharedKidParses++ }
+        onShopItemsParsed = { sharedShopParses++ }
+        try {
+            val sharedJobs = buildList {
+                repeat(5) { add(backgroundScope.launch { setup.services.family.kids.collect { } }) }
+                repeat(2) { add(backgroundScope.launch { setup.services.inbox.requests.collect { } }) }
+                add(backgroundScope.launch { setup.services.family.wallets.collect { } })
+                repeat(2) { add(backgroundScope.launch { setup.services.rewards.rewards.collect { } }) }
+                add(backgroundScope.launch { setup.services.rewards.rewardsAreLive.collect { } })
+                repeat(2) { add(backgroundScope.launch { setup.services.rewards.shopItems.collect { } }) }
+            }
+            testScheduler.runCurrent()
+
+            assertEquals(8, unsharedWalletsListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/wallets"))
+            assertEquals(5, unsharedHeroesListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/heroes"))
+            assertEquals(2, unsharedRequestsListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/approval_requests"))
+            assertEquals(5, unsharedHouseholdListeners)
+            assertEquals(1, setup.documents.activeListeners(HOME))
+            assertEquals(2, unsharedCatalogListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/catalog"))
+
+            // Initial snapshot: 2 kids parsed once (2) vs 5 collectors * 2 kids (10); shopItemsIn once (1) vs twice (2).
+            assertEquals(10, unsharedKidParses)
+            assertEquals(2, sharedKidParses)
+            assertEquals(2, unsharedShopParses)
+            assertEquals(1, sharedShopParses)
+
+            // Subsequent snapshot update parses once across all subscribers.
+            sharedKidParses = 0
+            sharedShopParses = 0
+            setup.documents.put("$HOME/heroes/hero_1", "name" to "Hero 1 Updated")
+            setup.putInCatalog("theme_solar_titan", "theme")
+            testScheduler.runCurrent()
+
+            assertEquals(2, sharedKidParses)
+            assertEquals(1, sharedShopParses)
+
+            sharedJobs.forEach { it.cancelAndJoin() }
+        } finally {
+            onKidParsed = null
+            onShopItemsParsed = null
+        }
     }
 }

@@ -1,30 +1,127 @@
 package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.LedgerIds
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.shareIn
+import kotlinx.coroutines.flow.transform
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 
-/** Follows the household this device is in. Emits nothing while there is none. */
+internal const val DEFAULT_STOP_TIMEOUT_MILLIS = 5_000L
+
+private const val REWARDS = "realLifeRewards"
+
+/** Only the gear a parent changed. See [withShopItem]. */
+private const val GEAR = "digitalGear"
+private const val THEMES = "profileThemes"
+
+/** Test hooks for verifying single-parse behavior per snapshot update. */
+internal var onKidParsed: (() -> Unit)? = null
+internal var onShopItemsParsed: (() -> Unit)? = null
+
+private sealed interface SharedValue<out T> {
+    data object Cleared : SharedValue<Nothing>
+    data class Value<T>(val value: T) : SharedValue<T>
+    data class Failed(val error: Throwable) : SharedValue<Nothing>
+}
+
+private data class HouseholdScoped<T>(val uid: String, val householdCode: String, val value: T)
+
+/**
+ * Follows the household this device is in and shares the active stream across collectors.
+ * Emits nothing while there is no household, clears replay on sign-out or household switch,
+ * and propagates upstream errors without permanently cancelling the shared coroutine.
+ */
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow<T> =
-    map { it as? Account.Ready }
+private fun <T> StateFlow<Account>.sharedLive(
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long,
+    watch: (Account.Ready) -> Flow<T>,
+): Flow<T> {
+    val shared: SharedFlow<SharedValue<T>> = map { it as? Account.Ready }
         .distinctUntilChanged { old, new -> old?.uid == new?.uid && old?.householdCode == new?.householdCode }
-        .flatMapLatest { if (it == null) emptyFlow() else watch(it) }
+        .flatMapLatest { ready ->
+            if (ready == null) {
+                flowOf(SharedValue.Cleared)
+            } else {
+                watch(ready)
+                    .distinctUntilChanged()
+                    .map<T, SharedValue<T>> { SharedValue.Value(it) }
+                    .catch { emit(SharedValue.Failed(it)) }
+                    .onStart { emit(SharedValue.Cleared) }
+            }
+        }
+        .shareIn(
+            scope = scope,
+            started = SharingStarted.WhileSubscribed(
+                stopTimeoutMillis = stopTimeoutMillis,
+                replayExpirationMillis = 0L,
+            ),
+            replay = 1,
+        )
+
+    return shared.transform { item ->
+        when (item) {
+            SharedValue.Cleared -> Unit
+            is SharedValue.Value -> emit(item.value)
+            is SharedValue.Failed -> throw item.error
+        }
+    }
+}
+
+/**
+ * Shared household-scoped base streams for paths read by multiple repositories or repository flows.
+ * Uses a 0ms stop timeout because downstream repository flows own the subscriber grace period.
+ */
+internal class HouseholdStreams(
+    documents: Documents,
+    account: StateFlow<Account>,
+    scope: CoroutineScope,
+) {
+    private val sharedWallets: Flow<HouseholdScoped<Seen<List<Doc>>>> =
+        account.sharedLive(scope, stopTimeoutMillis = 0L) { ready ->
+            documents.watchAll("households/${ready.householdCode}/wallets")
+                .map { HouseholdScoped(ready.uid, ready.householdCode, it) }
+        }
+
+    private val sharedHousehold: Flow<HouseholdScoped<Seen<Fields?>>> =
+        account.sharedLive(scope, stopTimeoutMillis = 0L) { ready ->
+            documents.watch("households/${ready.householdCode}", REWARDS, GEAR, THEMES)
+                .map { HouseholdScoped(ready.uid, ready.householdCode, it) }
+        }
+
+    fun wallets(ready: Account.Ready): Flow<Seen<List<Doc>>> = sharedWallets
+        .filter { it.uid == ready.uid && it.householdCode == ready.householdCode }
+        .map { it.value }
+
+    /** The server keeps a removed kid's profile, and marks only the wallet. */
+    fun removedKids(ready: Account.Ready): Flow<Seen<Set<String>>> = wallets(ready)
+        .map { all -> Seen<Set<String>>(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
         .distinctUntilChanged()
+
+    fun household(ready: Account.Ready): Flow<Seen<Fields?>> = sharedHousehold
+        .filter { it.uid == ready.uid && it.householdCode == ready.householdCode }
+        .map { it.value }
+}
 
 /**
  * Reads a list, but keeps back an empty one that only the cache knows of. That one means "not
@@ -36,21 +133,27 @@ private fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<L
 private fun <T> Flow<Seen<List<T>>>.known(): Flow<List<T>> =
     filterNot { it.value.isEmpty() && it.fromCache }.map { it.value }
 
-/** The server keeps a removed kid's profile, and marks only the wallet. */
-private fun Documents.removedKids(home: String): Flow<Seen<Set<String>>> = watchAll("$home/wallets")
-    .map { all -> Seen(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
-
-private fun Documents.kids(home: String): Flow<List<Kid>> =
-    combine(watchAll("$home/heroes"), removedKids(home)) { heroes, removed ->
-        Seen(heroes.value.filter { it.id !in removed.value }, heroes.fromCache || removed.fromCache)
-    }.list { docs -> docs.map { it.toKid() } }
-
-internal class HouseholdFamily(documents: Documents, account: StateFlow<Account>) : FamilyRepository {
+internal class HouseholdFamily(
+    documents: Documents,
+    account: StateFlow<Account>,
+    streams: HouseholdStreams,
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
+) : FamilyRepository {
     // The web app keeps the order of the documents too.
-    override val kids = account.live { home -> documents.kids("households/${home.householdCode}") }
+    override val kids = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        combine(documents.watchAll("households/${home.householdCode}/heroes"), streams.removedKids(home)) { heroes, removed ->
+            Seen(heroes.value.filter { it.id !in removed.value }, heroes.fromCache || removed.fromCache)
+        }.list { docs ->
+            docs.map { doc ->
+                onKidParsed?.invoke()
+                doc.toKid()
+            }
+        }
+    }
 
-    override val wallets = account.live { home ->
-        documents.watchAll("households/${home.householdCode}/wallets").list { docs ->
+    override val wallets = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        streams.wallets(home).list { docs ->
             docs.filter { it.fields["archived"] != true }.map { it.toWallet() }
         }.map { wallets -> wallets.associateBy { it.heroId } }
     }
@@ -59,19 +162,22 @@ internal class HouseholdFamily(documents: Documents, account: StateFlow<Account>
 internal class HouseholdInbox(
     documents: Documents,
     private val account: StateFlow<Account>,
+    streams: HouseholdStreams,
     private val ledger: Ledger,
     private val session: ParentSession,
     private val now: () -> Instant,
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
 ) : InboxRepository {
-    override val requests = account.live { home ->
+    override val requests = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
         // A removed kid's points are gone, so the server can't answer their requests any more.
-        combine(documents.watchAll("$path/approval_requests", "status" to "pending"), documents.removedKids(path)) { docs, removed ->
+        combine(documents.watchAll("$path/approval_requests", "status" to "pending"), streams.removedKids(home)) { docs, removed ->
             Seen(docs.value.mapNotNull { it.toRequest() }.filter { it.heroId !in removed.value }, docs.fromCache || removed.fromCache)
         }.known().map { all -> all.sortedBy { it.createdAt } }
     }
 
-    override val messages = account.live { home ->
+    override val messages = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watchAll("households/${home.householdCode}/kid_messages")
             .list { docs -> docs.mapNotNull { it.toMessage(now()) }.sortedByDescending { it.sentAt } }
     }
@@ -112,26 +218,34 @@ internal class HouseholdInbox(
 internal class HouseholdRewards(
     private val documents: Documents,
     private val account: StateFlow<Account>,
+    streams: HouseholdStreams,
+    private val kids: Flow<List<Kid>>,
     private val ledger: Ledger,
     private val session: ParentSession,
     private val background: CoroutineContext,
     private val now: () -> Instant,
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
 ) : RewardsRepository {
-    override val rewards = account.live { home ->
-        documents.watch("households/${home.householdCode}", REWARDS)
+    override val rewards = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        streams.household(home)
             .mapNotNull { seen -> seen.value?.let { Seen(rewardsIn(it[REWARDS]), seen.fromCache) } }.known()
     }
 
-    override val shopItems = account.live { home ->
+    override val shopItems = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
-        combine(documents.watchAll("$path/catalog"), documents.watch(path, GEAR, THEMES)) { catalog, household ->
-            val items = shopItemsIn(catalog.value, household.value?.get(GEAR), household.value?.get(THEMES))
+        val gearAndThemes = streams.household(home)
+            .map { Seen(it.value?.get(GEAR) to it.value?.get(THEMES), it.fromCache) }
+            .distinctUntilChanged()
+        combine(documents.watchAll("$path/catalog"), gearAndThemes) { catalog, household ->
+            onShopItemsParsed?.invoke()
+            val items = shopItemsIn(catalog.value, household.value.first, household.value.second)
             Seen(items, catalog.fromCache || household.fromCache)
         }.known().flowOn(background) // The web's built-in list is large to read.
     }
 
-    override val rewardsAreLive = account.live { home ->
-        documents.watch("households/${home.householdCode}", REWARDS).map { !it.fromCache }
+    override val rewardsAreLive = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        streams.household(home).map { !it.fromCache }
     }
 
     /** For callers without a client ID: IDs of rewards whose adding stopped halfway, so trying again doesn't make a second one. */
@@ -142,7 +256,7 @@ internal class HouseholdRewards(
         // The server keeps one catalog entry per item ID and tells the kids only about the first.
         val id = reward.clientId?.let { "reward_" + LedgerIds.sanitizeIdSegment(it) }
             ?: unfinished.getOrPut(reward) { "reward_${now().toEpochMilli()}" }
-        val saved = reward.copy(title = reward.title.trim(), costPoints = reward.costPoints.coerceAtLeast(1), heroIds = chosenKids(home, reward.heroIds))
+        val saved = reward.copy(title = reward.title.trim(), costPoints = reward.costPoints.coerceAtLeast(1), heroIds = chosenKids(reward.heroIds))
         saveInCatalog(
             WaitingTask(ParentTask.AddReward, saved.title), "reward", id,
             "title" to saved.title, "costPoints" to saved.costPoints, "active" to true,
@@ -163,7 +277,7 @@ internal class HouseholdRewards(
 
     override suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>) {
         val home = "households/${account.ready().householdCode}"
-        val chosen = chosenKids(home, heroIds)
+        val chosen = chosenKids(heroIds)
         var found = false
         session.withParent(WaitingTask(ParentTask.ChangeReward, savedReward(home, rewardId)?.title)) {
             heroErrors {
@@ -176,12 +290,12 @@ internal class HouseholdRewards(
     }
 
     /** As the web does: only kids who are still here, and all of them is the same as no choice. */
-    private suspend fun chosenKids(home: String, heroIds: Set<String>): Set<String> {
+    private suspend fun chosenKids(heroIds: Set<String>): Set<String> {
         if (heroIds.isEmpty()) return heroIds
-        val kids = withTimeoutOrNull(10_000) { documents.kids(home).first() }?.map { it.id }
+        val currentKids = withTimeoutOrNull(10_000) { kids.first() }?.map { it.id }
             ?: throw HeroException(Reason.Offline)
-        val chosen = heroIds intersect kids.toSet()
-        return if (chosen.size == kids.size) emptySet() else chosen
+        val chosen = heroIds intersect currentKids.toSet()
+        return if (chosen.size == currentKids.size) emptySet() else chosen
     }
 
     // Like the web app, this leaves waiting requests alone: their points stay set aside on the
@@ -242,14 +356,6 @@ internal class HouseholdRewards(
         val code = account.ready().householdCode
         session.withParent(task) { ledger.run(code, "upsertCatalog", "kind" to kind, "itemId" to itemId, *fields) }
     }
-
-    private companion object {
-        const val REWARDS = "realLifeRewards"
-
-        /** Only the gear a parent changed. See [withShopItem]. */
-        const val GEAR = "digitalGear"
-        const val THEMES = "profileThemes"
-    }
 }
 
 private fun approving(request: ApprovalRequest, more: Int) = WaitingTask(ParentTask.Approve, request.title, more)
@@ -260,15 +366,17 @@ internal class HouseholdSecurity(
     private val account: StateFlow<Account>,
     private val ledger: Ledger,
     private val session: ParentSession,
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
 ) : SecurityRepository {
-    override val devices = account.live { home ->
+    override val devices = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watchAll("households/${home.householdCode}/members").list { docs ->
             docs.map { it.toDevice(home.uid) }
                 .sortedWith(compareByDescending<FamilyDevice> { it.isThisDevice }.thenByDescending { it.lastSeenAt ?: Instant.MIN })
         }
     }
 
-    override val bedtime = account.live { home ->
+    override val bedtime = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}/ledger_config/household", "bedtime")
             .filterNot { it.value == null && it.fromCache }.map { it.value.toBedtime() }
     }

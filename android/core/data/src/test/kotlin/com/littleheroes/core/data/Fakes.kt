@@ -7,6 +7,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.onCompletion
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
@@ -35,22 +37,43 @@ internal class FakeDocuments : Documents {
     val merged = mutableListOf<String>()
     var getError: ((String) -> Exception?) = { null }
     var editError: Exception? = null
+    var watchError: ((String) -> Throwable?) = { null }
+
+    private val active = mutableMapOf<String, Int>()
+    private val total = mutableMapOf<String, Int>()
+
+    fun activeListeners(path: String): Int = synchronized(active) { active[path] ?: 0 }
+    fun totalListeners(path: String): Int = synchronized(total) { total[path] ?: 0 }
+    fun allActiveListeners(): Map<String, Int> = synchronized(active) { active.filterValues { it > 0 } }
+    fun resetListenerCounts() = synchronized(total) { total.clear() }
 
     fun put(path: String, vararg fields: Pair<String, Any?>) = saved.update { it + (path to mapOf(*fields)) }
 
     override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
+        watchError(path)?.let { throw it }
         Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
-    }
+    }.trackListener(path)
 
     /** True until the server answers, or without a connection. */
     val offline = MutableStateFlow(false)
 
     override fun watchAll(path: String, where: Pair<String, Any>?): Flow<Seen<List<Doc>>> = combine(saved, offline) { all, cached ->
+        watchError(path)?.let { throw it }
         val docs = all.filterKeys { it.substringBeforeLast('/') == path }
             .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
             .filter { where == null || it.fields[where.first] == where.second }
             .sortedBy { it.id }
         Seen(docs, cached)
+    }.trackListener(path)
+
+    private fun <T> Flow<T>.trackListener(path: String): Flow<T> = onStart {
+        synchronized(active) { active[path] = (active[path] ?: 0) + 1 }
+        synchronized(total) { total[path] = (total[path] ?: 0) + 1 }
+    }.onCompletion {
+        synchronized(active) {
+            val next = (active[path] ?: 1) - 1
+            if (next <= 0) active.remove(path) else active[path] = next
+        }
     }
 
     override val refusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -130,10 +153,11 @@ internal class Setup(
     val server: FakeServer = FakeServer(),
     val device: FakeDevice = FakeDevice(),
     val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
+    stopTimeoutMillis: Long = 0L,
 ) {
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now,
+        EmptyCoroutineContext, ::now, stopTimeoutMillis,
     )
 
     init {
