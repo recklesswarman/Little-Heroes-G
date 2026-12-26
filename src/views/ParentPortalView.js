@@ -5223,6 +5223,33 @@ export function attachParentPortalListeners() {
     });
   });
 
+  // Listening to a story voice doesn't pick it: only tapping the voice card saves.
+  const previewBtns = document.querySelectorAll('.bedtime-voice-preview-btn');
+  const markPreview = (playingBtn) => previewBtns.forEach((btn) => {
+    const playing = btn === playingBtn;
+    btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    const label = btn.querySelector('[data-voice-preview-label]');
+    if (label) label.textContent = playing ? 'Stop' : 'Hear it';
+  });
+  previewBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stopping = btn.getAttribute('aria-pressed') === 'true';
+      markPreview(stopping ? null : btn);
+      loadTabModule('storyAudio', { notify: false })
+        .then((audio) => {
+          if (stopping) return audio.stopStoryVoicePreview();
+          const name = btn.getAttribute('data-voice-name') || 'Rex';
+          return audio.previewStoryVoice(`Hi, I'm ${name}! Once upon a time, a little hero looked up at the stars.`, btn.getAttribute('data-bedtime-voice-preview'), {
+            onEnded: () => markPreview(null)
+          });
+        })
+        .catch((err) => {
+          markPreview(null);
+          reportError(err, { service: 'ParentPortalView', op: 'previewStoryVoice' });
+        });
+    });
+  });
+
   // Companion Phrases Manager Listeners
   const addPhraseBtn = document.getElementById('parent-add-phrase-btn');
   const newPhraseInput = document.getElementById('parent-new-phrase-input');
