@@ -138,7 +138,7 @@ async function run() {
     console.log('  ✅ family tablet can set the first PIN and unlock the Parent Portal with it');
 
     // Changing an existing PIN needs the current one (a parent session) or a real parent account.
-    await rejects(call(KID, 'setParentPin', { newPin: '1111' }), 'permission-denied', 'kid changes PIN');
+    await rejects(call(KID, 'setParentPin', { newPin: '3579' }), 'permission-denied', 'kid changes PIN');
     await call(TABLET, 'setParentPin', { newPin: '3690' });
     await call(GOOGLE_PARENT, 'setParentPin', { newPin: '2580' });
     console.log('  ✅ only an unlocked session or a signed-in parent can change the PIN');
