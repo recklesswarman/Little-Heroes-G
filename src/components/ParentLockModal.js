@@ -1,4 +1,5 @@
 import { store } from '../state/store.js';
+import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { Sound } from '../audio/sfx.js';
 import {
   isPlatformPasskeyAvailable,
@@ -248,7 +249,7 @@ export function renderParentLockModal() {
               <p class="text-xs text-on-surface-variant mt-1">${
                 needsFirstPin
                   ? "Your family doesn't have a parent PIN yet. Choose 4 to 8 digits to protect chores, rewards, and parent settings across all devices."
-                  : 'Choose a 4 to 8 digit PIN to secure parent settings, or continue with the default PIN below.'
+                  : 'Choose a 4 to 8 digit PIN to protect parent settings.'
               }</p>
             </div>
 
@@ -278,16 +279,6 @@ export function renderParentLockModal() {
                 ${renderIcon('lock_open', { className: 'text-lg' })}
                 <span>${isVerifying ? 'Saving…' : 'Save PIN & Unlock'}</span>
               </button>
-
-              ${
-                !needsFirstPin
-                  ? `
-              <button id="parent-pin-use-default-btn" type="button" ${isVerifying ? 'disabled' : ''} class="w-full min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-on-surface-variant hover:text-inverse-surface font-headline text-xs font-black py-2.5 px-3 rounded-xl border border-surface-container-highest active:scale-95 transition-all disabled:opacity-60">
-                Use default PIN 1234 for now
-              </button>
-              `
-                  : ''
-              }
             </div>
 
             ${
@@ -708,9 +699,10 @@ export function attachParentLockListeners() {
       if (isVerifying) return;
       const newPin = String(setupPinInput.value || '').trim();
       const confirmPin = String(setupConfirmInput.value || '').trim();
-      if (!/^\d{4,8}$/.test(newPin)) {
+      const problem = parentPinProblem(newPin);
+      if (problem) {
         Sound.hit();
-        pinErrorMsg = 'PIN must be 4 to 8 digits (numbers only).';
+        pinErrorMsg = problem;
         store.notify();
         return;
       }
@@ -816,68 +808,6 @@ export function attachParentLockListeners() {
     });
     setupConfirmInput.addEventListener('keyup', (e) => {
       if (e.key === 'Enter') handleSetupPin();
-    });
-  }
-
-  // FIRST-TIME FALLBACK: CONTINUE WITH DEFAULT PIN 1234
-  const useDefaultBtn = document.getElementById('parent-pin-use-default-btn');
-  if (useDefaultBtn) {
-    useDefaultBtn.addEventListener('click', async () => {
-      if (isVerifying) return;
-      if (isLegacyLedger()) {
-        if (store.verifyParentPin('1234')) {
-          Sound.fanfare();
-          isOpen = false;
-          pinErrorMsg = '';
-          store.unlockParentSession();
-        } else {
-          Sound.hit();
-          pinErrorMsg = 'Default PIN is no longer active. Please enter your custom PIN.';
-          store.notify();
-        }
-        return;
-      }
-
-      isVerifying = true;
-      pinErrorMsg = '';
-      store.notify();
-      const householdCode = String(
-        store.getState().household?.syncCode || ledgerClient.getActiveHouseholdCode() || ''
-      ).trim().toUpperCase();
-      try {
-        let res;
-        try {
-          res = await ledgerClient.run('verifyParentPin', { pin: '1234' }, { code: householdCode, queueOnNetworkError: false });
-        } catch (firstErr) {
-          const msg = String(firstErr?.message || '').toLowerCase();
-          if (householdCode && (msg.includes('not a household member') || msg.includes('household member'))) {
-            await ledgerClient.joinHouseholdOnStart(householdCode);
-            res = await ledgerClient.run('verifyParentPin', { pin: '1234' }, { code: householdCode, queueOnNetworkError: false });
-          } else {
-            throw firstErr;
-          }
-        }
-        if (res && res.unlocked) {
-          Sound.fanfare();
-          isOpen = false;
-          isVerifying = false;
-          store.unlockParentSession(res.expiresAtMs);
-        } else {
-          throw new Error('Could not unlock with default PIN.');
-        }
-      } catch (err) {
-        isVerifying = false;
-        if (isPinNotConfiguredError(err)) {
-          needsFirstPin = true;
-          pinErrorMsg = '';
-          lockNotice = '';
-          store.notify();
-          return;
-        }
-        Sound.hit();
-        pinErrorMsg = err?.message || 'Could not unlock with default PIN.';
-        store.notify();
-      }
     });
   }
 }

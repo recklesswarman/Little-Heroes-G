@@ -53,7 +53,7 @@ These came out of reading the current code. Each is backward compatible: the web
 |---|---|---|
 | S1 | Confirm the household's `domainSyncMode` is `subcollections` | Otherwise chores, habits and logs sit as whole lists inside one household document, and two apps editing them can overwrite each other. If it is not set, run `scripts/ledger/split_domains.mjs` (dry run, then apply) first. The wallet switch and this split are separate switches. |
 | S2 | Let `recordActivity` accept when the chore was actually done | The server stamps the day when the call *arrives* (`functions-ledger/src/handler.ts`). A chore done offline at 8 pm and sent at 7 am counts as the next day, and for once-a-day habits it uses up that day's claim. Add an optional `occurredAt`, accepted only within a short past window and never in the future; the day comes from it. |
-| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPushToken` and `unregisterPushToken` ledger actions and a Function triggered by `approval_requests` that notifies parents of new requests and the kid of approvals and rejections. New shop items and parent messages (S9) use the same sender. It checks the household's bedtime (S8) before sending. Tokens live in a server-only path and are deleted when a device is revoked. |
+| S3 | Push notifications: token storage and sender | There is no Firebase Cloud Messaging today; alerts go through the Pi's ntfy. Add `registerPush` and `unregisterPush` ledger actions, by Firebase installation ID (Google has deprecated the older tokens). The ledger queues an alert in the same step as the change it is about, and a Function sends it: new requests to parents, approvals and rejections to the kid. New shop items and parent messages (S9) use the same sender. It checks the household's bedtime (S8) before sending. Devices live in a server-only path. One that has left the household gets nothing and is deleted at the next alert. Alerts carry no names; the app writes the words. |
 | S4 | Passkeys: accept the Android app's origin | `getRpParams` in `functions-ledger/src/passkeys.ts` only accepts `https:` origins that match the site. Android sends `android:apk-key-hash:...`. Allow only our own signing keys, for the existing site ID, so a parent's web passkey also works in the app. |
 | S5 | Serve `/.well-known/assetlinks.json` | Needed for S4 and for links that open the app. It needs an explicit route in `server.js`, because Express static serving skips dot-folders by default and the fallback would return the web page instead. |
 | S6 | Register the Android app in the Firebase project | Creates its Google sign-in client. Signing key fingerprints are added for debug, release and Play. |
@@ -87,7 +87,7 @@ Rules for the Android app when it writes to Firestore:
 | Camera | CameraX | 1.7.0 |
 | 3D | SceneView on Filament | 4.82.1 |
 
-Dependency injection (Hilt), images (Coil), Lottie and chart library versions get pinned at project setup.
+Pictures use Coil. Lottie and chart library versions get pinned when a screen first needs them. There is no dependency injection library: the app has few shared objects, so `createHeroServices` makes them once in `HeroApplication`, and tests replace them with a made-up family (`core/testing`).
 
 The family needs only Android 16 and 17. The minimum stays at Android 12 so a later Play launch reaches more devices; it is also the first version with Android's on-device speech recognizer. Every release is tested on Android 16 and 17. Targeting 17 means tablet screens must work in any orientation and window size, so layouts adapt instead of locking rotation.
 
@@ -99,6 +99,24 @@ The family needs only Android 16 and 17. The minimum stays at Android 12 so a la
 | Background audio needs a foreground service that the user started | Bedtime stories play through a media service started from the Play button. |
 | Tablets ignore orientation locks, with no opt-out | Every screen, games included, adapts to its window. Screenshot tests cover several sizes. |
 | Widget pictures have a memory limit, and going over it throws an error | Widgets use icons and small, pre-sized hero pictures, with a text-only fallback. |
+
+**Permissions.** The app asks for each one the first time it is needed, never at start-up.
+
+| Permission | Asked when | If the answer is no |
+|---|---|---|
+| Notifications | Right after sign-in on a device, with a sentence on what the alerts are | The app works, without alerts |
+| Camera | The first photo proof, or the first Magic Mirror battle | Pick a photo instead; battles use Hero Shield |
+| Microphone | The first Magic Mirror battle | Battles run on the camera alone |
+
+- After a second no, Android stops showing the question. The app then offers a button to Android's settings and doesn't ask again. On kids' tablets, Family Link may leave that choice to the parent.
+- A permission can be taken away at any time, so the app checks before every use and remembers nothing.
+- Existing photos come through Android's photo picker, which needs no permission. The app never asks for location, contacts or file access.
+- Only the main screen can be opened by other apps. A test lists every permission and every screen or service open to other apps, so a library can't add one unnoticed.
+
+**Camera.** One shared CameraX module serves both uses:
+
+- *Photo proof:* back camera, photo only, no sound. The file stays in the app's private storage until it is uploaded, then it is deleted.
+- *Magic Mirror:* front camera, preview plus small frames to measure movement, as on the web (64 by 48 pixels). No frame is saved or sent, and no face recognition is used. If the tablet gets hot, it measures fewer frames before the picture slows down.
 
 **Modules**
 
@@ -217,7 +235,18 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 **Milestone 0 progress**
 
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
-- Next: server changes S2 to S9, then the trials on real devices.
+- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, `/api/android/config`).
+- Next: the web app reading the shared bedtime (rest of S8), then the trials on real devices.
+
+**Milestone 4 progress**
+
+The Parent Portal is being built before milestones 1 to 3, together with the parts of milestone 1 it needs (parent sign-in, joining, live data).
+
+- Done: sign-in, joining a household, unlocking by PIN or fingerprint, and the Inbox, Rewards and Security tabs. The More tab links to the web for every other section. Checked with automatic tests only.
+- How the lock works: lists stay visible, and only actions ask for the PIN. The app always starts locked, locks again after 10 minutes without a touch, and waits 1, 5 and then 15 minutes after the fifth, sixth and later wrong PINs. The server doesn't limit wrong PINs for a signed-in parent account, so that wait is only in the app.
+- Before the kids' screens ship: going from a kid's screen to the parent's must ask for the PIN, and reward assignment and gear bonuses need a server action that requires a parent session (today any member of the household may write them, as on the web).
+- Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
+- Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
@@ -250,7 +279,7 @@ Google is also requiring developers of apps installed *outside* Play to be verif
 | Unit and golden tests | Shared rules match the web exactly |
 | Firebase emulator tests | Ledger, security rules, offline replay, two devices at once |
 | Screenshot tests | Compose preview screenshots: phone and tablet sizes, both orientations, large text |
-| UI tests | Sign-in, finish chore, approve, reject, redeem. Run on Robolectric, which needs no Android emulator |
+| UI tests | Sign-in, finish chore, approve, reject, redeem, and saying no to each permission. Run on Robolectric, which needs no Android emulator |
 | Real devices | Camera, microphone, voice, push, frame rate |
 
 - **Android emulator:** Claude's cloud environment has no hardware virtualization, so it can build the app and run the tests above but not a usable Android emulator. Tests that need one run in CI if GitHub's runners support it (confirmed in milestone 0). Your own devices cover the last row.

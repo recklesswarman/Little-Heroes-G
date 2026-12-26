@@ -187,9 +187,11 @@ try {
   assert.ok(retryBtn, 'Inline Scene 2 retry button must render');
   assert.ok(retryBtn.className.includes('min-h-[44px]'), 'Retry button must have >=44px touch target');
 
-  const politeRegion = document.getElementById(LIVE_REGION_POLITE_ID);
+  // announceStatus writes on the next animation frame, which can be late on a busy machine.
+  const announced = () => document.getElementById(LIVE_REGION_POLITE_ID)?.textContent.includes("Scene 2 couldn't load");
+  for (const end = Date.now() + 2000; !announced() && Date.now() < end;) await new Promise(r => setTimeout(r, 5));
   assert.ok(
-    politeRegion && politeRegion.textContent.includes("Scene 2 couldn't load"),
+    announced(),
     'Scene 2 fallback must be announced via announceStatus'
   );
 

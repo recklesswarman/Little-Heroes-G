@@ -259,6 +259,17 @@ describe("onboarding parent session minting", () => {
     );
     assert.equal(catalogRes.saved, true);
 
+    // A later change to one price keeps the others.
+    const helm = { kind: "digital_gear", itemId: "helm" };
+    const save = (args) => dispatchLedgerAction(db, OWNER, { action: "upsertCatalog", code: CODE, args: { ...helm, ...args } }, { nowMs: t });
+    const { docId } = await save({ title: "Helm", costCoins: 40, costSparks: 15 });
+    await save({ costCoins: 45 });
+    const helmDoc = (await db.collection("households").doc(CODE).collection("catalog").doc(docId).get()).data();
+    assert.equal(helmDoc.costCoins, 45);
+    assert.equal(helmDoc.costSparks, 15);
+    await save({ costSparks: 0 });
+    assert.equal((await db.collection("households").doc(CODE).collection("catalog").doc(docId).get()).data().costSparks, 0);
+
     // 5. upsertRewardRules
     const ruleRes = await dispatchLedgerAction(
       db,
@@ -298,6 +309,14 @@ describe("onboarding parent session minting", () => {
       { action: "createHousehold", code: CODE, args: { name: "PIN Family" } },
       { nowMs: BASE_NOW }
     );
+
+    // Easy PINs are refused, whichever app sends them
+    for (const newPin of ["1111", "1234", "87654321"]) {
+      await assert.rejects(
+        dispatchLedgerAction(db, OWNER, { action: "setParentPin", code: CODE, args: { newPin } }, { nowMs: BASE_NOW }),
+        (err) => err.code === "invalid-argument" && /Too easy to guess/.test(err.message)
+      );
+    }
 
     // Save first PIN 5 minutes later -> refreshes session to BASE_NOW + 5m + 20m
     const firstPinTime = BASE_NOW + 5 * 60 * 1000;

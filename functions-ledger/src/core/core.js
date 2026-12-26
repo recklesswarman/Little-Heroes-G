@@ -349,6 +349,7 @@ function planRecordActivity(inputs) {
     existingLock = null,
     lockTaskId = null,
     photoProof = null,
+    occurredAt = null,
     curves = DEFAULT_HERO_CUM_XP_TABLE,
     now,
     actor
@@ -365,7 +366,10 @@ function planRecordActivity(inputs) {
 
   // Check daily cap in household timezone
   const prevCountEntry = w.activityCounts[activityType];
-  const prevCount = prevCountEntry && prevCountEntry.day === day ? prevCountEntry.count : 0;
+  // The wallet keeps one day's count. A chore sent late for an earlier day counts
+  // toward the newer day, so it can't reset today's cap.
+  const countDay = prevCountEntry && prevCountEntry.day > day ? prevCountEntry.day : day;
+  const prevCount = prevCountEntry && prevCountEntry.day === countDay ? prevCountEntry.count : 0;
   if (dailyCap > 0 && prevCount >= dailyCap) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
@@ -438,7 +442,7 @@ function planRecordActivity(inputs) {
     petLevelAfter = pet.level;
   }
 
-  w.activityCounts[activityType] = { day, count: prevCount + 1 };
+  w.activityCounts[activityType] = { day: countDay, count: prevCount + 1 };
   if (lockKey && w.needsRedo[lockKey]) {
     delete w.needsRedo[lockKey];
   }
@@ -472,6 +476,7 @@ function planRecordActivity(inputs) {
         status: "pending",
         createdBy: String(actor?.uid || "device"),
         createdAt: now,
+        ...(occurredAt ? { occurredAt } : {}),
         ...(validatedPhotoProof ? {
           hasPhotoProof: true,
           photoUrl: validatedPhotoProof.photoUrl,

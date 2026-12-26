@@ -11,7 +11,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
   ```bash
   python -m pip install --quiet -r scratch/requirements-test.txt
   ```
-- **Java 21 (Temurin / OpenJDK 21)** (required for the Firebase Firestore emulator suite)
+- **Java 25 (Temurin / OpenJDK 25)** (required for the Firebase Firestore emulator suite)
 
 ## Pre-Commit Hooks (Husky + lint-staged)
 
@@ -116,7 +116,7 @@ Pull requests editing `functions/` also run `root-lint-build` and `root-tests` i
 
 `npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
-### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 25)
 Pull requests editing `functions-ledger/`, `shared/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `scripts/ledger/`, Admin SDK readers (`server/householdReader.js`, `server/adminFirestore.js`), client ledger services (`src/services/walletService.js`, `src/services/ledgerClient.js`, `src/services/domainSyncService.js`, `src/state/store.js`), `src/data/worldMapData.js`, `scratch/setup_mock_env.js`, or any module transitively imported by the emulator test suite trigger `ledger-emulator` in `.github/workflows/ci.yml` (enforced by `scratch/verify_ci_path_filters.mjs`) and require running the local emulator suite below before pushing.
 
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger` (pull requests editing `functions-ledger/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally):

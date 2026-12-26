@@ -33,6 +33,14 @@
       ]
     },
     {
+      "collectionGroup": "kid_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "heroId", "order": "ASCENDING" },
+        { "fieldPath": "sentAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "chatHistory",
       "queryScope": "COLLECTION",
       "fields": [
@@ -42,6 +50,26 @@
     }
   ],
   "fieldOverrides": [
+    {
+      "collectionGroup": "push_queue",
+      "fieldPath": "dueAt",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
+      "collectionGroup": "push_queue",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "kid_messages",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
     {
       "collectionGroup": "security_audit",
       "fieldPath": "expireAt",

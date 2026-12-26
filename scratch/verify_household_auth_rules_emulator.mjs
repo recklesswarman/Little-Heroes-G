@@ -309,13 +309,13 @@ async function run() {
     await dispatchLedgerAction(
       adminDb,
       PARENT_AUTH,
-      { action: 'setParentPin', code: CODE, args: { newPin: '4321' } },
+      { action: 'setParentPin', code: CODE, args: { newPin: '4821' } },
       { nowMs: NOW }
     );
     await dispatchLedgerAction(
       adminDb,
       PARENT_AUTH,
-      { action: 'verifyParentPin', code: CODE, args: { pin: '4321' } },
+      { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } },
       { nowMs: NOW }
     );
     await dispatchLedgerAction(

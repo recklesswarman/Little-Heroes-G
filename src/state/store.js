@@ -59,6 +59,7 @@ import {
   getDigitalRewardsCatalog
 } from './petFallbacks.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
+import { formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
@@ -299,7 +300,6 @@ const updateMealSettings = (plan, patch) =>
 const getHQTheme = (id) => getCatalog('heroHQ')?.getHQTheme?.(id) || null;
 const getFurnitureItem = (id) => getCatalog('heroHQ')?.getFurnitureItem?.(id) || null;
 const calculateActiveGearBuffs = (equipped) => getCatalog('petGearStudio')?.calculateActiveGearBuffs?.(equipped) || { xpMultiplier: 1, coinMultiplier: 1, sparkMultiplier: 1, cleaningPower: 1, shieldPower: 1, buffs: [] };
-const formatStatBonusName = (type) => getCatalog('petGearStudio')?.formatStatBonusName?.(type) || String(type || 'Power');
 const normalizeGearSlot = (slot) => getCatalog('petGearStudio')?.normalizeGearSlot?.(slot) || String(slot || 'hat').toLowerCase();
 
 // Story engine lazy helpers with shape-preserving fallbacks before bedtime/cloud preload
@@ -2613,8 +2613,11 @@ class Store {
           subCategory: catItem.subCategory,
           subcategory: catItem.subcategory ?? catItem.subCategory,
           rarity: catItem.rarity,
-          statBonusType: catItem.statBonusType ?? existing.statBonusType,
-          statBonusLabel: catItem.statBonusLabel ?? existing.statBonusLabel,
+          // The parent can change the bonus, so the saved one wins.
+          statBonusType: existing.statBonusType ?? catItem.statBonusType,
+          statBonusLabel: hasBuiltInBonus(existing, catItem)
+            ? catItem.statBonusLabel ?? existing.statBonusLabel
+            : gearBonusLabel({ ...catItem, ...existing }),
           shieldDurationBonusSec: catItem.shieldDurationBonusSec ?? existing.shieldDurationBonusSec,
           costSparks: existing.costSparks ?? catItem.costSparks,
           costCoins: existing.costCoins ?? catItem.costCoins,
@@ -4404,6 +4407,9 @@ class Store {
     gear.costCoins = nextCostCoins;
     gear.statBonusPercent = nextBonusPercent;
     gear.statBonusType = nextBonusType;
+    if (nextBonusPercent !== previous.statBonusPercent || nextBonusType !== previous.statBonusType) {
+      gear.statBonusLabel = gearBonusLabel(gear);
+    }
     this.saveState(false, true);
     return {
       ok: true,
@@ -7872,10 +7878,14 @@ class Store {
     return this.state.inventory.includes(item.name || item.title || item.id);
   }
 
+  // The Shop's own entry for this pet gear: its price is the one parents set.
+  getShopPetGear(item) {
+    return this.state.digitalGear?.find((g) => g?.id === item?.id && g.category === 'Pet Gear');
+  }
+
   getGearPrice(item) {
     if (!item) return 0;
-    if (typeof item.costCoins === 'number') return item.costCoins;
-    return Math.max(50, (item.level || 1) * 50);
+    return (this.getShopPetGear(item) || item).costCoins ?? Math.max(50, (item.level || 1) * 50);
   }
 
   buyAndEquipGear(petId, slot, item) {

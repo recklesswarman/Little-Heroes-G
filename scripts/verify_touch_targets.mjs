@@ -602,19 +602,15 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
       const hqRes = await auditScreen(page, `${vp.name}: /hero-hq`, allFailures);
       summary.push({ label: `${vp.name}: /hero-hq`, ...hqRes });
 
-      // 6. Parent Portal (/parent-portal) — unlock via PIN setup or default PIN 1234
+      // 6. Parent Portal (/parent-portal) — unlock via PIN setup or the PIN 1234
       const lockBtn = page.locator('#header-lock-btn');
       if (await lockBtn.isVisible().catch(() => false)) {
         await lockBtn.click();
-        await page.waitForSelector('#parent-pin-input, #parent-pin-setup-input, #parent-pin-use-default-btn, #admin-tab-bar', { timeout: 10_000 }).catch(() => null);
-        const useDefaultBtn = page.locator('#parent-pin-use-default-btn');
+        await page.waitForSelector('#parent-pin-input, #parent-pin-setup-input, #admin-tab-bar', { timeout: 10_000 }).catch(() => null);
         const pinSetupInput = page.locator('#parent-pin-setup-input');
         const pinInput = page.locator('#parent-pin-input');
 
-        if (await useDefaultBtn.isVisible().catch(() => false)) {
-          await useDefaultBtn.click();
-          await page.waitForSelector('#admin-tab-bar', { timeout: 15_000 });
-        } else if (await pinSetupInput.isVisible().catch(() => false)) {
+        if (await pinSetupInput.isVisible().catch(() => false)) {
           await pinSetupInput.fill('2468');
           await page.fill('#parent-pin-confirm-input', '2468');
           await page.click('#parent-pin-setup-submit');
