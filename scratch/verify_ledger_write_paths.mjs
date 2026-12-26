@@ -117,6 +117,38 @@ heroA.xp = 50;
 heroA.activePetId = '1';
 store.state.selectedHero = heroA;
 
+// A reward a parent adds reaches the server's price list, or a kid could never ask for it.
+{
+  const rewardsBefore = store.state.realLifeRewards;
+  store.state.realLifeRewards = [...rewardsBefore];
+  store.addNewRealLifeReward({ title: 'Movie night', costPoints: 30, heroIds: ['hero_a'] });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  const { id } = store.state.realLifeRewards.at(-1);
+  await store.updateRealLifeRewardPrice(id, 45);
+  const [added, repriced] = calls.filter((c) => c.action === 'upsertCatalog').map((c) => c.args);
+  assert.deepEqual(
+    [added.kind, added.itemId, added.title, added.costPoints, added.active, added.announce],
+    ['reward', id, 'Movie night', 30, true, true]
+  );
+  assert.deepEqual([repriced.itemId, repriced.title, repriced.costPoints, repriced.announce], [id, 'Movie night', 45, undefined]);
+  store.state.realLifeRewards = rewardsBefore;
+  calls.length = 0;
+}
+
+// Gear the Shop also sells is bought as the Shop's item, so the server charges the Shop's price.
+{
+  const gearBefore = store.state.digitalGear;
+  store.state.digitalGear = [{ id: 'crown_golden_horn', name: 'Golden Horn Crown', category: 'Pet Gear', costCoins: 240 }];
+  const coinsBefore = heroA.coins;
+  heroA.coins = 1000;
+  await store.buyAndEquipGear('1', 'masks', { id: 'crown_golden_horn', name: 'Golden Horn Crown', level: 3 });
+  const buys = calls.filter((c) => c.action === 'purchase').map((c) => [c.args.kind, c.args.itemId]);
+  assert.deepEqual(buys, [['digital_gear', 'crown_golden_horn']]);
+  heroA.coins = coinsBefore;
+  store.state.digitalGear = gearBefore;
+  calls.length = 0;
+}
+
 const snapBefore = { coins: heroA.coins, points: heroA.points, xp: heroA.xp };
 
 await store.toggleHabitIsland('brush_teeth');

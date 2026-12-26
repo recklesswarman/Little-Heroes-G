@@ -16,6 +16,7 @@ import { handleRumTelemetryRequest, handleRumHealthRequest, MAX_RUM_BYTES } from
 import { createRexRelay } from './server/rexAgyRelay.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
+import { handleAndroidConfig, handleAssetLinks } from './server/androidApp.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
@@ -208,6 +209,11 @@ const sendLivenessOk = (req, res) => {
 };
 app.get('/healthz', sendLivenessOk);
 app.get('/api/health/live', sendLivenessOk);
+
+// The Android app: links and passkeys shared with this site, and the oldest version that works.
+// Static serving skips dot-folders, so the first one needs its own route.
+app.get('/.well-known/assetlinks.json', handleAssetLinks);
+app.get('/api/android/config', handleAndroidConfig);
 
 // Readiness probe verifying critical dependencies and non-critical integrations
 app.get('/readyz', createReadinessHandler({ netGuardService }));

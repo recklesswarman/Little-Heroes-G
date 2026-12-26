@@ -80,10 +80,14 @@ Requests without an allowed `Origin` header return `403`.
 ## 🔁 Models and fallbacks
 
 A picture request tries FLUX.1 schnell first, then FLUX.2 klein 4B and klein 9B drawing from the prompt alone.
+A request that names a model (`model`) tries that one first, then the rest of the chain.
 The response's `model` (or the `X-Image-Model` header) says which one drew it, and `fallbackFrom` lists any model
 that failed first. Unsupported model IDs return HTTP `400`. Phoenix is only used when asked for by name: it costs
 many times more of the daily free allowance per picture. All models share that allowance (10,000 neurons a day), so
 when it is used up (error 4006) every fallback fails too.
+
+Measured cost per picture: klein 4B about 108 neurons (about 92 pictures a day if nothing else is drawn), schnell
+about 250 (about 40), klein 9B about 1,364 (about 7). Use klein 4B or schnell for batches; keep klein 9B for one-offs.
 
 ## ✏️ Edit, cutout and Phoenix (3D Studio)
 

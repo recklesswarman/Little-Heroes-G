@@ -85,6 +85,24 @@ await check('unsupported model IDs return 400 without calling AI, and extra JSON
   assert.strictEqual(body.model, FLUX);
   assert.deepStrictEqual(log.map(l => l.model), [FLUX]);
 });
+await check('asking for klein 4B by name draws with klein 4B first', async () => {
+  const log = [];
+  const res = await call({ AI: fakeAI({ [KLEIN]: () => new Response(jpeg()).body, [FLUX]: () => ({ image: b64(jpeg()) }) }, log) }, { prompt: 'p', model: KLEIN, format: 'base64' });
+  assert.strictEqual(res.status, 200);
+  const body = await res.json();
+  assert.strictEqual(body.model, KLEIN);
+  assert.deepStrictEqual(log.map(l => l.model), [KLEIN]);
+});
+
+await check('klein 4B failing with references goes to FLUX next, not klein again', async () => {
+  const log = [];
+  const res = await call({ AI: fakeAI({ [FLUX]: () => ({ image: b64(jpeg()) }) }, log) }, { prompt: 'p', model: KLEIN, referenceImages: [`data:image/jpeg;base64,${b64(jpeg())}`], format: 'base64' });
+  assert.strictEqual(res.status, 200);
+  const body = await res.json();
+  assert.strictEqual(body.model, FLUX);
+  assert.deepStrictEqual(log.map(l => l.model), [KLEIN, FLUX]);
+});
+
 await check('FLUX failing falls back to klein 4B, and the response says what happened', async () => {
   const log = [];
   const res = await call({ AI: fakeAI({ [KLEIN]: () => new Response(jpeg()).body }, log) }, { prompt: 'p', model: FLUX, format: 'base64' });
