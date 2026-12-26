@@ -49,6 +49,11 @@ import {
   rankMathSims,
   LETTER_SOUNDS_STANDARDS
 } from '../services/adaptiveMasteryEngine.js';
+import {
+  formatCompanionHtml,
+  personalizeChallenge,
+  resolveOfflinePersonalizationFromStore
+} from '../services/offlinePersonalization.js';
 import { PHET_SIMS } from '../../shared/phetSims.js';
 import { defaultReadingLevelForHero } from '../../shared/storyweaver/library.js';
 import { voicePrompts } from '../utils/voicePrompts.js';
@@ -71,6 +76,16 @@ function clearQuizAdvanceTimeout() {
     clearTimeout(quizAdvanceTimeout);
     quizAdvanceTimeout = null;
   }
+}
+
+function buildOfflineGameSessionOptions(hero) {
+  const personalization = resolveOfflinePersonalizationFromStore(store, hero?.id);
+  return {
+    autoAdaptive: store.isHeroAutoAdaptive(hero?.id),
+    interests: personalization.interests,
+    avoidTopics: personalization.avoidTopics,
+    activePet: personalization.activePet
+  };
 }
 
 export function abandonSession() {
@@ -133,7 +148,7 @@ export function renderWorldAdventureMapView() {
         requestedGame,
         effectiveDiff,
         store.getHeroGameProgress(hero?.id),
-        { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+        buildOfflineGameSessionOptions(hero)
       );
       activeAdaptiveSession.heroId = hero?.id || null;
       activeChallengeSet = activeAdaptiveSession.queue;
@@ -144,12 +159,17 @@ export function renderWorldAdventureMapView() {
   if (activeMiniGame) {
     const challenges = activeAdaptiveSession ? activeAdaptiveSession.queue : (activeChallengeSet || getGameChallenges(activeMiniGame, kidDifficulty));
     const idx = activeAdaptiveSession ? activeAdaptiveSession.index : currentMiniGameIdx;
-    const challenge = activeAdaptiveSession ? activeAdaptiveSession.getCurrentChallenge() : (challenges[idx] || challenges[0]);
+    const rawChallenge = activeAdaptiveSession ? activeAdaptiveSession.getCurrentChallenge() : (challenges[idx] || challenges[0]);
+    const challenge = activeAdaptiveSession ? rawChallenge : personalizeChallenge(rawChallenge, activePet);
     const activeHint = activeAdaptiveSession?.activeHint || null;
     const tierShiftMsg = activeAdaptiveSession?.tierShiftMessage || '';
     const isStretch = Boolean(challenge?._isStretch);
     const isReview = Boolean(challenge?._isReview);
     const isSupport = Boolean(challenge?._isSupport);
+    const miniGameTitleHtml = formatCompanionHtml(activeMiniGame.title, activePet);
+    const miniGameSubtitleHtml = tierShiftMsg
+      ? escapeHtml(tierShiftMsg)
+      : formatCompanionHtml(activeMiniGame.desc, activePet);
 
     return `
       <div class="max-w-2xl mx-auto px-4 pt-4 pb-32 flex flex-col gap-5 animate-fade-in select-none">
@@ -175,12 +195,12 @@ export function renderWorldAdventureMapView() {
             </div>
             <div class="flex flex-col text-left">
               <div class="flex items-center gap-2 flex-wrap">
-                <h2 class="font-headline text-xl font-black text-white">${activeMiniGame.title}</h2>
+                <h2 class="font-headline text-xl font-black text-white">${miniGameTitleHtml}</h2>
                 ${isStretch ? `<span class="bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">⚡ Stretch</span>` : ''}
                 ${isReview ? `<span class="bg-amber-500/15 border border-amber-400/40 text-amber-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🔄 Review</span>` : ''}
                 ${isSupport ? `<span class="bg-emerald-500/15 border border-emerald-400/40 text-emerald-300 text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full">🌱 Guided</span>` : ''}
               </div>
-              <p class="text-xs text-slate-300 font-bold">${escapeHtml(tierShiftMsg || activeMiniGame.desc)}</p>
+              <p class="text-xs text-slate-300 font-bold">${miniGameSubtitleHtml}</p>
             </div>
           </div>
 
@@ -1376,7 +1396,7 @@ export function attachWorldAdventureMapListeners() {
           game,
           effectiveDiff,
           store.getHeroGameProgress(hero?.id),
-          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+          buildOfflineGameSessionOptions(hero)
         );
         activeAdaptiveSession.heroId = hero?.id || null;
         activeChallengeSet = activeAdaptiveSession.queue;
@@ -1475,7 +1495,7 @@ export function attachWorldAdventureMapListeners() {
           activeMiniGame,
           effectiveDiff,
           store.getHeroGameProgress(hero?.id),
-          { autoAdaptive: store.isHeroAutoAdaptive(hero?.id) }
+          buildOfflineGameSessionOptions(hero)
         );
         activeAdaptiveSession.heroId = hero?.id || null;
         activeChallengeSet = activeAdaptiveSession.queue;

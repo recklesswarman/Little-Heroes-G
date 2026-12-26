@@ -216,6 +216,7 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
                 "agents.parent_intelligence",
                 "agents.quest_guide",
                 "agents.rex_companion",
+                "agents.structured_runner",
                 "triggers.proactive",
                 "persistence",
                 "tools",
@@ -335,6 +336,7 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
             "agents.parent_intelligence",
             "agents.quest_guide",
             "agents.rex_companion",
+            "agents.structured_runner",
             "triggers.proactive",
         ):
             sys.modules.pop(mod_name, None)
@@ -495,9 +497,7 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
 
     def test_proactive_bedtime_and_morning_all_outcomes(self):
         proactive = importlib.import_module("triggers.proactive")
-        self._telemetry_logger.handlers = [self._handler]
-        self._telemetry_logger.setLevel(logging.INFO)
-        self._telemetry_logger.propagate = False
+        self._attach_logger(proactive)
 
         for trigger_type, expected_feature in (
             ("bedtime_checkin", "proactive_bedtime_checkin_agy"),
@@ -617,9 +617,7 @@ class TestAllFivePythonAgyAgentsTelemetry(unittest.TestCase):
 
     def test_proactive_skips_gemini_usage_when_no_ai_call(self):
         proactive = importlib.import_module("triggers.proactive")
-        self._telemetry_logger.handlers = [self._handler]
-        self._telemetry_logger.setLevel(logging.INFO)
-        self._telemetry_logger.propagate = False
+        self._attach_logger(proactive)
 
         brushed_res = asyncio.run(
             proactive.evaluate_proactive_trigger(

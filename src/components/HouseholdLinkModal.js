@@ -17,10 +17,12 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { attachTwoTapConfirm } from '../utils/twoTapConfirm.js';
 import {
   renderParentAuthPanel,
   attachParentAuthPanelListeners
 } from './parentAuthPanel.js';
+import { INVITE_COPY } from '../utils/userFacingCopy.js';
 
 const HOUSEHOLD_AUTH_PANEL_IDS = {
   tablistId: 'household-auth-tablist',
@@ -465,12 +467,12 @@ export function renderHouseholdLinkModal() {
 
             ${PARENT_INVITES_ENABLED ? `<!-- Parent Device Pairing Invite Code Generator -->
             <div class="w-full bg-surface-container-high p-3 rounded-2xl border border-surface-container-highest flex flex-col gap-2 text-left">
-              <div class="flex items-center justify-between gap-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
                 <span class="text-[10px] font-black uppercase text-secondary tracking-wider flex items-center gap-1">
                   ${renderIcon('key', { className: 'text-sm normal-case shrink-0' })}
                   Pair New Device (15m Invite)
                 </span>
-                <div class="flex items-center gap-2 shrink-0">
+                <div class="flex flex-wrap items-center gap-2">
                   <button id="household-generate-invite-btn" type="button" class="touch-target-min bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40 font-headline text-[10px] font-black px-2.5 py-1 rounded-lg active:scale-95 transition-all whitespace-nowrap">
                     Generate Invite
                   </button>
@@ -486,7 +488,7 @@ export function renderHouseholdLinkModal() {
                   <div class="flex items-center justify-between gap-2">
                     <code id="household-active-invite-code" class="font-mono text-xs font-black text-primary break-all select-all">${escapeHtml(activeInviteState.token)}</code>
                     <button id="household-copy-invite-btn" type="button" class="touch-target-min bg-surface-container-highest hover:bg-surface-bright text-inverse-surface font-headline text-[10px] font-black px-2.5 py-1 rounded-lg shrink-0 active:scale-95">
-                      Copy Code
+                      ${INVITE_COPY.COPY_CODE_LABEL}
                     </button>
                   </div>
                   <span class="text-[9px] text-on-surface-variant font-bold">
@@ -942,7 +944,7 @@ export function attachHouseholdLinkModalListeners() {
 
   const revokeInvitesBtn = document.getElementById('household-revoke-invites-btn');
   if (revokeInvitesBtn) {
-    revokeInvitesBtn.addEventListener('click', async () => {
+    attachTwoTapConfirm(revokeInvitesBtn, async () => {
       const code = store.getState().household.syncCode;
       if (!code) return;
       revokeInvitesBtn.disabled = true;
@@ -953,19 +955,24 @@ export function attachHouseholdLinkModalListeners() {
           token: null,
           expiresAtMs: null,
           error: null,
-          status: 'All active invite tokens have been revoked.'
+          status: INVITE_COPY.INVITES_REVOKED
         };
       } catch (err) {
         Sound.hit();
         activeInviteState = {
           token: null,
           expiresAtMs: null,
-          error: err?.message || 'Could not revoke invite tokens.',
+          error: err?.message || INVITE_COPY.INVITES_REVOKE_FAILED,
           status: null
         };
       } finally {
         store.notify();
       }
+    }, {
+      armedLabel: 'Confirm revoke all invites',
+      armedTitle: 'Tap again to revoke all active invite codes',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Revoke all active household invites armed. Activate again to confirm, or press Cancel or Escape.'
     });
   }
 
@@ -978,22 +985,22 @@ export function attachHouseholdLinkModalListeners() {
       if (!clipboard || typeof clipboard.writeText !== 'function') {
         reportError(new Error('Clipboard API unavailable'), { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
         Sound.hit();
-        announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+        announceStatus(INVITE_COPY.INVITE_CODE_COPY_FAILED, { politeness: 'polite' });
         return;
       }
       Promise.resolve(clipboard.writeText(token))
         .then(() => {
           Sound.fanfare();
-          copyInviteBtn.textContent = 'Copied!';
-          announceStatus('Invite token copied', { politeness: 'polite' });
+          copyInviteBtn.textContent = INVITE_COPY.COPIED_LABEL;
+          announceStatus(INVITE_COPY.INVITE_CODE_COPIED, { politeness: 'polite' });
           setTimeout(() => {
-            copyInviteBtn.textContent = 'Copy Token';
+            copyInviteBtn.textContent = INVITE_COPY.COPY_CODE_LABEL;
           }, 1500);
         })
         .catch((err) => {
           reportError(err, { service: 'HouseholdLinkModal', op: 'copyInviteToken' });
           Sound.hit();
-          announceStatus('Could not copy invite token automatically', { politeness: 'polite' });
+          announceStatus(INVITE_COPY.INVITE_CODE_COPY_FAILED, { politeness: 'polite' });
         });
     });
   }

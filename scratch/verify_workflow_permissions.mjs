@@ -92,8 +92,8 @@ for (const f of files) {
     /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy));
   check('firebase-hosting-deploy.yml: deploy uses the firebase-production environment',
     /(?:^|\n)    environment: firebase-production\n/.test(deploy));
-  check('firebase-hosting-deploy.yml: deploy sets up Node 22 before action-hosting-deploy runs firebase-tools',
-    nodeAt !== -1 && deployAt > nodeAt && /node-version: 22/.test(deploy.slice(nodeAt, deployAt)));
+  check('firebase-hosting-deploy.yml: deploy sets up Node 24 before action-hosting-deploy runs firebase-tools',
+    nodeAt !== -1 && deployAt > nodeAt && /node-version: 24/.test(deploy.slice(nodeAt, deployAt)));
   check('firebase-hosting-deploy.yml: deploy publishes to the live channel', /channelId: live/.test(deploy));
   check('firebase-hosting-deploy.yml: deploy has no write access (checks are only made for pull requests)',
     !Object.values(permsOf(deploy) || {}).includes('write'));
@@ -108,6 +108,8 @@ for (const f of files) {
   const deploy = jobBlock(wf, 'deploy');
   check('deploy-worker.yml: check never reads CLOUDFLARE_API_TOKEN',
     !checkJob.includes('CLOUDFLARE_API_TOKEN'));
+  check('deploy-worker.yml: check references no secrets',
+    !/\bsecrets\./.test(checkJob));
   check('deploy-worker.yml: deploy waits for check, is gated to refs/heads/main, and uses cloudflare-production environment',
     /(?:^|\n)    needs: check\n/.test(deploy)
     && /(?:^|\n)    if: github\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'workflow_dispatch'\)\n/.test(deploy)
@@ -116,17 +118,41 @@ for (const f of files) {
     deploy.includes('cloudflare-production environment'));
 }
 
-// Raspberry Pi: preflight (hosted, no pi-production gate) -> deploy (main-only, pi-production).
+// Raspberry Pi: preflight (hosted, no pi-production gate) -> queue-guard (hosted, scoped write) + deploy (main-only, pi-production).
 {
   const wf = read('deploy-pi.yml');
   const preflight = jobBlock(wf, 'preflight');
+  const queueGuard = jobBlock(wf, 'queue-guard');
   const deploy = jobBlock(wf, 'deploy');
+  const qp = permsOf(queueGuard) || {};
   check('deploy-pi.yml: preflight does not bind to pi-production',
     !/(?:^|\n)    environment:/.test(preflight));
+  check('deploy-pi.yml: queue-guard runs in parallel with deploy on ubuntu-latest with 25m timeout and no pi-production gate',
+    /(?:^|\n)    needs: preflight\n/.test(queueGuard)
+    && /(?:^|\n)    runs-on: ubuntu-latest\n/.test(queueGuard)
+    && timeoutOf(queueGuard) === 25
+    && !/(?:^|\n)    environment:/.test(queueGuard));
+  check('deploy-pi.yml: queue-guard gets strictly scoped actions: write, issues: write, contents: read',
+    JSON.stringify(qp) === JSON.stringify({ actions: 'write', issues: 'write', contents: 'read' }));
+  check('deploy-pi.yml: only queue-guard has write access',
+    jobNames(wf).filter((j) => j !== 'queue-guard').every((j) => !Object.values(permsOf(jobBlock(wf, j)) || {}).includes('write')));
   check('deploy-pi.yml: deploy waits for preflight, gates on refs/heads/main, and uses pi-production environment',
     /(?:^|\n)    needs: preflight\n/.test(deploy)
     && /(?:^|\n)    if: [^\n]*github\.ref == 'refs\/heads\/main'/.test(deploy)
     && /(?:^|\n)    environment: pi-production\n/.test(deploy));
+}
+
+// Raspberry Pi queue watchdog: event-driven workflow_run trigger + cron backstop, scoped write only on watchdog job.
+{
+  const wf = read('deploy-pi-watchdog.yml');
+  const head = wf.slice(0, wf.indexOf('\njobs:'));
+  const watchdog = jobBlock(wf, 'watchdog');
+  const wp = permsOf(watchdog) || {};
+  check('deploy-pi-watchdog.yml: triggers on Deploy to family Pi workflow_run (requested, completed) and keeps cron backstop',
+    /workflow_run:\n\s+workflows:\s*\["Deploy to family Pi"\]\n\s+types:\s*\[requested,\s*completed\]/.test(head)
+    && /schedule:\n\s+- cron: "\*\/15 \* \* \* \*"/.test(head));
+  check('deploy-pi-watchdog.yml: watchdog gets strictly scoped actions: write, issues: write, contents: read',
+    JSON.stringify(wp) === JSON.stringify({ actions: 'write', issues: 'write', contents: 'read' }));
 }
 
 // Firebase Functions, Firestore & Storage rules: verify (read-only, no GCP auth) -> deploy (main-only, firebase-production).

@@ -232,7 +232,7 @@ export function bootstrapCloudServices() {
       // If Firebase is unavailable in this environment, release the auth readiness gate immediately
       if (!firebaseCfg.isFirebaseAvailable && (!wasAuthReady || !state.isAuthReady)) {
         state.isAuthReady = true;
-        store.notify();
+        store.notify(['sync', 'header']);
       }
       if (!firebaseCfg.isFirebaseAvailable) releasePendingRedirectSignIn();
 
@@ -251,7 +251,7 @@ export function bootstrapCloudServices() {
       const state = store.getState();
       if (!state.isAuthReady) {
         state.isAuthReady = true;
-        store.notify();
+        store.notify(['sync', 'header']);
       }
       releasePendingRedirectSignIn();
       return { isFirebaseAvailable: false, firestoreSync: null, firebaseAuth: null };

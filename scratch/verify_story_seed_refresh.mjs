@@ -136,6 +136,20 @@ await check('the refresh workflow installs the pinned Python test dependencies i
   const req = readFileSync(new URL('./requirements-test.txt', import.meta.url), 'utf8');
   assert.ok(/^numpy==\d+\.\d+\.\d+\s*$/m.test(req), 'numpy is an exact == pin');
 });
+await check('the refresh workflow open-pr job mints a GitHub App token via the shared action with fallback and ops alerting', () => {
+  const src = readFileSync(new URL('../.github/workflows/refresh-story-seeds.yml', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
+  const openPr = src.slice(src.indexOf('\n  open-pr:'));
+  assert.ok(/uses:\s*\.\/\.github\/actions\/mint-bot-app-token/.test(openPr), 'open-pr uses shared mint-bot-app-token action');
+  assert.ok(/client_id:\s*\$\{\{\s*secrets\.BOT_APP_CLIENT_ID\s*\}\}/.test(openPr), 'passes BOT_APP_CLIENT_ID');
+  assert.ok(/private_key:\s*\$\{\{\s*secrets\.BOT_APP_PRIVATE_KEY\s*\}\}/.test(openPr), 'passes BOT_APP_PRIVATE_KEY');
+  assert.ok(/permission_contents:\s*write/.test(openPr) && /permission_pull_requests:\s*write/.test(openPr), 'requests least-privilege contents + pull-requests write');
+  assert.ok(/notify_on_missing:\s*'true'/.test(openPr), 'enables missing-token step summary and ops alerting');
+  assert.ok(/ntfy_topic:\s*\$\{\{\s*secrets\.NTFY_OPS_TOPIC\s*\}\}/.test(openPr) && /ntfy_token:\s*\$\{\{\s*secrets\.NTFY_OPS_TOKEN\s*\}\}/.test(openPr), 'passes ops ntfy secrets');
+  const mintPos = openPr.indexOf('./.github/actions/mint-bot-app-token');
+  const tokenCheckoutPos = openPr.indexOf('token: ${{ steps.app-token.outputs.token || github.token }}');
+  assert.ok(mintPos !== -1 && tokenCheckoutPos > mintPos, 'checkout uses minted App token with github.token fallback after minting');
+  assert.ok(/GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/.test(openPr), 'gh pr create uses minted App token with github.token fallback');
+});
 await check('the branch sync workflow keeps the Functions copy in step on seeds/** branches without looping', () => {
   const src = readFileSync(new URL('../.github/workflows/sync-seeds-branch.yml', import.meta.url), 'utf8');
   assert.ok(/branches:\s*\['seeds\/\*\*'\]/.test(src) && /paths:\s*\['shared\/storyEngine\/\*\*'\]/.test(src), 'only seed branches, only engine changes');

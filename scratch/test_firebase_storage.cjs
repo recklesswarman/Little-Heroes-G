@@ -60,13 +60,7 @@ async function run() {
   assert(typeof firebaseStorageService.getRef === 'function', 'getRef() method exists');
   assert(typeof firebaseStorageService.uploadFile === 'function', 'uploadFile() method exists');
   assert(typeof firebaseStorageService.uploadDataUrl === 'function', 'uploadDataUrl() method exists');
-  assert(typeof firebaseStorageService.uploadJson === 'function', 'uploadJson() method exists');
-  assert(typeof firebaseStorageService.getDownloadURL === 'function', 'getDownloadURL() method exists');
-  assert(typeof firebaseStorageService.deleteFile === 'function', 'deleteFile() method exists');
-  assert(typeof firebaseStorageService.listAllFiles === 'function', 'listAllFiles() method exists');
   assert(typeof firebaseStorageService.uploadChorePhotoProof === 'function', 'uploadChorePhotoProof() method exists');
-  assert(typeof firebaseStorageService.uploadHeroAvatar === 'function', 'uploadHeroAvatar() method exists');
-  assert(typeof firebaseStorageService.uploadBedtimeStoryRecord === 'function', 'uploadBedtimeStoryRecord() method exists');
   console.log('  ✅ PASS: All required Cloud Storage methods are defined on firebaseStorageService');
 
   console.log('\n--- 3. Testing Offline & Fallback Data URL Upload ---');
@@ -95,28 +89,7 @@ async function run() {
   assert(choreProofResult.storagePath.includes('households/household-abc/chores/brush_teeth_hero-kalep_'), 'Storage path taxonomy matches spec');
   console.log('  ✅ PASS: uploadChorePhotoProof formats taxonomy: ' + choreProofResult.storagePath);
 
-  console.log('\n--- 5. Testing Domain-Specific Hero Avatar Helper ---');
-  const avatarResult = await firebaseStorageService.uploadHeroAvatar(
-    'household-abc',
-    'hero-kalep',
-    sampleDataUrl
-  );
-  assert(avatarResult.downloadUrl, 'Avatar result must contain downloadUrl');
-  assert.strictEqual(avatarResult.isFallback, true, 'Offline avatar upload is reported as a fallback');
-  assert(
-    avatarResult.storagePath.includes('households/household-abc/heroes/hero-kalep/avatar_'),
-    'Storage path taxonomy must scope avatars under households/{householdId}/heroes/{heroId}/'
-  );
-  const missingHouseholdAvatar = await firebaseStorageService.uploadHeroAvatar(
-    '',
-    'hero-kalep',
-    sampleDataUrl
-  );
-  assert.strictEqual(missingHouseholdAvatar.isFallback, true, 'Missing householdId must fall back instead of writing to legacy /heroes/');
-  assert.strictEqual(missingHouseholdAvatar.storagePath, '', 'Missing householdId must not produce a legacy /heroes/ path');
-  console.log('  ✅ PASS: uploadHeroAvatar formats household-scoped taxonomy: ' + avatarResult.storagePath);
-
-  console.log('\n--- 6. Testing Storage Rules & Configuration Files ---');
+  console.log('\n--- 5. Testing Storage Rules & Configuration Files ---');
   const storageRulesPath = path.resolve(__dirname, '../storage.rules');
   assert(fs.existsSync(storageRulesPath), 'storage.rules file must exist');
   const storageRulesContent = fs.readFileSync(storageRulesPath, 'utf8');

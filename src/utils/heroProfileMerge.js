@@ -9,6 +9,7 @@
  */
 
 import { getCatalog } from '../state/storeCatalogs.js';
+import { normalizeStoryProfile as normalizeStoryProfileFallback } from '../state/storeFallbacks.js';
 import {
   mergePictureBookLibrary,
   normalizeStoredPictureBookLibrary,
@@ -16,6 +17,7 @@ import {
 } from '../../shared/storyweaver/library.js';
 
 export const EXPEDITION_HISTORY_CAP = 50;
+export const RECENTLY_UNLOCKED_CAP = 100;
 export const BEDTIME_HISTORY_CAP = 25;
 export const ARCADE_SESSION_HISTORY_CAP = 50;
 export const DENTAL_BATTLE_HISTORY_CAP = 100;
@@ -62,6 +64,7 @@ export const TRANSACTIONAL_HERO_PROFILE_FIELDS = Object.freeze([
   'expeditionHistory',
   'activeExpeditions',
   'unlockedArtifacts',
+  'recentlyUnlocked',
   'dentalBattleHistory',
   'cleanseAlbum',
   'brushStreakData',
@@ -80,7 +83,7 @@ export const TRANSACTIONAL_HERO_PROFILE_FIELDS = Object.freeze([
 ]);
 export const TRANSACTIONAL_HERO_PROFILE_FIELD_SET = new Set(TRANSACTIONAL_HERO_PROFILE_FIELDS);
 
-function cloneValue(val) {
+export function cloneValue(val) {
   if (val === undefined) return undefined;
   try {
     return JSON.parse(JSON.stringify(val));
@@ -238,18 +241,7 @@ export function mergeWorldMapProgress(localRaw, remoteRaw, { preferLocal = false
   };
 }
 
-export function normalizeStoryProfileFallback(raw) {
-  const fn = getCatalog('storyControls')?.normalizeStoryProfile;
-  if (fn) return fn(raw);
-  return (raw && typeof raw === 'object')
-    ? {
-        ageBand: raw.ageBand || '5-6',
-        tone: raw.tone || 'calm',
-        pronouns: raw.pronouns || 'they',
-        petPronouns: raw.petPronouns || 'they'
-      }
-    : { ageBand: '5-6', tone: 'calm', pronouns: 'they', petPronouns: 'they' };
-}
+export { normalizeStoryProfileFallback };
 
 export function mergeStoryMemoryProfile(a, b) {
   const fn = getCatalog('storyMemory')?.mergeStoryMemory;
@@ -391,6 +383,19 @@ export function mergeUnlockedArtifacts(localList, remoteList) {
     if (!byId.has(k)) byId.set(k, cloneValue(art));
   });
   return Array.from(byId.values());
+}
+
+export function mergeRecentlyUnlocked(localList, remoteList) {
+  const byId = new Map();
+  [
+    ...(Array.isArray(localList) ? localList : []),
+    ...(Array.isArray(remoteList) ? remoteList : [])
+  ].forEach((item, idx) => {
+    if (!item) return;
+    const k = typeof item === 'object' ? (item.id || `recent_${idx}`) : String(item);
+    if (!byId.has(k)) byId.set(k, cloneValue(item));
+  });
+  return Array.from(byId.values()).slice(0, RECENTLY_UNLOCKED_CAP);
 }
 
 export function mergeDentalBattleHistory(localList, remoteList) {
@@ -578,13 +583,13 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
   }
 
   const shouldMerge = (key) => {
-    if (patchOnly) return Object.prototype.hasOwnProperty.call(local, key);
+    if (patchOnly) return Object.hasOwn(local, key);
     return local[key] !== undefined || remote[key] !== undefined;
   };
 
   // 1. Learning/reading tier group resolved atomically by profileFieldStamps.
-  const tierTouched = !patchOnly || HERO_TIER_STAMPED_FIELDS.some((f) => Object.prototype.hasOwnProperty.call(local, f))
-    || Object.prototype.hasOwnProperty.call(local, 'storyProfile');
+  const tierTouched = !patchOnly || HERO_TIER_STAMPED_FIELDS.some((f) => Object.hasOwn(local, f))
+    || Object.hasOwn(local, 'storyProfile');
   let localTierWins = false;
   if (tierTouched) {
     const tierLocalStamp = Math.max(0, ...HERO_TIER_STAMPED_FIELDS.map((f) => Number(localStamps[f]) || 0));
@@ -606,7 +611,7 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
 
     const remoteStoryProfile = normalizeStoryProfileFallback(remote.storyProfile ?? local.storyProfile);
     const localStoryProfile = normalizeStoryProfileFallback(local.storyProfile ?? remote.storyProfile);
-    const hasStoryProfile = shouldMerge('storyProfile') || (patchOnly && Object.prototype.hasOwnProperty.call(localStamps, 'storyAgeBand'));
+    const hasStoryProfile = shouldMerge('storyProfile') || (patchOnly && Object.hasOwn(localStamps, 'storyAgeBand'));
 
     if (shouldMerge('gameDifficulty')) {
       out.gameDifficulty = localTierWins
@@ -730,6 +735,13 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
     out.unlockedArtifacts = mergedArtifacts;
   }
 
+  if (shouldMerge('recentlyUnlocked')) {
+    const mergedRecent = mergeRecentlyUnlocked(local.recentlyUnlocked, remote.recentlyUnlocked);
+    const remoteBaseline = mergeRecentlyUnlocked([], remote.recentlyUnlocked);
+    if (!sameValue(mergedRecent, remoteBaseline)) localRetainedNewer = true;
+    out.recentlyUnlocked = mergedRecent;
+  }
+
   if (shouldMerge('dentalBattleHistory')) {
     const mergedDental = mergeDentalBattleHistory(local.dentalBattleHistory, remote.dentalBattleHistory);
     const remoteBaseline = mergeDentalBattleHistory([], remote.dentalBattleHistory);
@@ -793,7 +805,7 @@ export function mergeHeroProfile(localHero, remoteHero, options = {}) {
   }
 
   // Attach merged profileFieldStamps if any stamps exist (or if local explicitly included profileFieldStamps).
-  if (Object.keys(mergedStamps).length > 0 && (!patchOnly || Object.prototype.hasOwnProperty.call(local, 'profileFieldStamps') || Object.keys(localStamps).length > 0)) {
+  if (Object.keys(mergedStamps).length > 0 && (!patchOnly || Object.hasOwn(local, 'profileFieldStamps') || Object.keys(localStamps).length > 0)) {
     out.profileFieldStamps = mergedStamps;
     if (!sameValue(mergedStamps, remoteStamps)) {
       localRetainedNewer = true;

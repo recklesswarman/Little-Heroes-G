@@ -68,7 +68,7 @@ for (let i = 0; i < 30; i++) {
     const res = await fetch('http://127.0.0.1:9333/json');
     targets = await res.json();
     if (targets && targets.length > 0) break;
-  } catch (e) {}
+  } catch { /* Chrome debugging port not ready yet; retry */ }
 }
 
 if (!targets || !targets[0]) {

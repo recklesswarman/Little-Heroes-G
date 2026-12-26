@@ -154,7 +154,9 @@ await test('deferred SDKs, AI services, five deferred subsystems, and closed mod
     ['src/services/walletService.js', /\[walletService\] Firestore lazy load notice/],
     ['src/services/ledgerShadow.js', /projectHeroFromServer/],
     ['src/services/streamLifecycleMonitor.js', /classifyWsCloseCode|WATCHED_CHURN_STREAMS/],
-    ['src/services/ledgerClient.js', /ledger_outbox_v1/]
+    ['src/services/ledgerClient.js', /ledger_outbox_v1/],
+    ['shared/petPersonas.js', /volcanic sprint ridge|sunlit meadow hollow|Enthusiastic cartoon dinosaur superhero companion/],
+    ['shared/heroContextPayload.js', /timezoneOffsetMinutes\s*:|sanitizeTimezoneOffsetMinutes/]
   ];
 
   for (const relPath of criticalJsRelPaths) {

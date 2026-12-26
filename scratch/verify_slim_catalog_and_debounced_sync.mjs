@@ -396,6 +396,7 @@ async function run() {
   const ALLOWED_IMMEDIATE_FILES = new Set([
     'src/state/store.js',
     'src/components/LandingAuthModal.js',
+    'src/components/welcomeAuthShell.js',
     'src/services/firebaseAuthService.js',
     'src/services/ledgerStoreBridge.js'
   ]);

@@ -29,6 +29,7 @@ import { buildStableSelector } from '../utils/modalDialogA11y.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
+export const SNAPSHOT_PROBE_COOLDOWN_MS = 15 * 60 * 1000;
 
 let refreshTimer = null;
 let clockTimer = null;
@@ -36,6 +37,9 @@ let wakeLock = null;
 let lastSnapshot = null;
 let lastSource = '';
 let loadStatus = 'loading'; // 'loading' | 'ready' | 'unconfigured' | 'error'
+// Cached deadline for deterministic /api/fridge/snapshot misses (HTTP 403/404) so 60s
+// background refreshes on non-Pi devices skip wasted probes during the cooldown window.
+let snapshotProbeBlockedUntil = 0;
 // Bumped by every load and by stopFridgeDisplay(): a load that finishes after a newer
 // one started, or after the display was left, changes nothing.
 let paintSeq = 0;
@@ -46,6 +50,7 @@ export function resetFridgeDisplayState() {
   lastSnapshot = null;
   lastSource = '';
   loadStatus = 'loading';
+  snapshotProbeBlockedUntil = 0;
   paintSeq++;
 }
 
@@ -533,42 +538,86 @@ export async function loadDeviceWeather({ fetchImpl = globalThis.fetch, now = Da
   return deviceWeather.body;
 }
 
-/** Snapshot from the Pi, else from this device's own household data, else null + load status. */
-async function loadFridgeSnapshotWithStatus({ fetchImpl = globalThis.fetch } = {}) {
-  let piError = false;
+function runIsolated(fn) {
   try {
-    const res = await tracedFetch(serverApiUrl('/api/fridge/snapshot'), { cache: 'no-store' }, fetchImpl);
-    if (res.ok) {
-      const body = await res.json();
-      if (body && Array.isArray(body.heroes)) {
-        lastSource = 'pi';
-        return { status: 'ready', snapshot: body };
+    return Promise.resolve(fn());
+  } catch (err) {
+    return Promise.reject(err);
+  }
+}
+
+/** Snapshot from the Pi, else from this device's own household data, else null + load status. */
+async function loadFridgeSnapshotWithStatus({
+  fetchImpl = globalThis.fetch,
+  forceSnapshotProbe = false,
+  now = Date.now(),
+  getLastCalendarPlanImpl = getLastCalendarPlan,
+  refreshFamilyCalendarImpl = refreshFamilyCalendar,
+  loadDeviceWeatherImpl = loadDeviceWeather,
+  loadDeviceMealsImpl = loadDeviceMeals
+} = {}) {
+  let piError = false;
+  if (forceSnapshotProbe) {
+    snapshotProbeBlockedUntil = 0;
+  }
+  const shouldProbeSnapshot = forceSnapshotProbe || now >= snapshotProbeBlockedUntil;
+  if (shouldProbeSnapshot) {
+    try {
+      const res = await tracedFetch(serverApiUrl('/api/fridge/snapshot'), { cache: 'no-store' }, fetchImpl);
+      if (res.ok) {
+        const body = await res.json();
+        if (body && Array.isArray(body.heroes)) {
+          snapshotProbeBlockedUntil = 0;
+          lastSource = 'pi';
+          return { status: 'ready', snapshot: body };
+        }
+      } else if (res.status === 403 || res.status === 404) {
+        snapshotProbeBlockedUntil = now + SNAPSHOT_PROBE_COOLDOWN_MS;
+      } else if (res.status >= 500) {
+        piError = true;
       }
-    } else if (res.status >= 500) {
+    } catch {
       piError = true;
     }
-  } catch {
-    piError = true;
   }
   const state = store.getState();
   if (!state.isHouseholdConfigured && !(state.heroes || []).length) {
     return { status: piError ? 'error' : 'unconfigured', snapshot: null };
   }
   try {
-    const plan = getLastCalendarPlan() || await refreshFamilyCalendar();
+    const cachedPlan = getLastCalendarPlanImpl();
     lastSource = 'device';
-    const weather = plan?.weather ? null : await loadDeviceWeather({ fetchImpl });
-    let extras = null;
-    try {
-      const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
-      if (res.ok) extras = await res.json();
-    } catch (err) {
-      reportError(err, { service: 'FridgeDisplayView', op: 'fetchFridgeExtras' });
-    }
+    const calendarPromise = cachedPlan
+      ? Promise.resolve(cachedPlan)
+      : runIsolated(() => refreshFamilyCalendarImpl({ fetchImpl }));
+    const weatherPromise = cachedPlan?.weather
+      ? Promise.resolve(null)
+      : runIsolated(() => loadDeviceWeatherImpl({ fetchImpl, now }));
+    const extrasPromise = (async () => {
+      try {
+        const res = await tracedFetch(serverApiUrl('/api/fridge/extras'), {}, fetchImpl);
+        if (res.ok) return await res.json();
+      } catch (err) {
+        reportError(err, { service: 'FridgeDisplayView', op: 'fetchFridgeExtras' });
+      }
+      return null;
+    })();
+    const mealsPromise = runIsolated(() => loadDeviceMealsImpl(state, { fetchImpl }));
+    const [planResult, weatherResult, extrasResult, mealsResult] = await Promise.allSettled([
+      calendarPromise,
+      weatherPromise,
+      extrasPromise,
+      mealsPromise
+    ]);
+    const plan = planResult.status === 'fulfilled' ? planResult.value : null;
+    const directWeather = weatherResult.status === 'fulfilled' ? weatherResult.value : null;
+    const weather = plan?.weather ? null : directWeather;
+    const extras = extrasResult.status === 'fulfilled' ? extrasResult.value : null;
+    const meals = mealsResult.status === 'fulfilled' ? mealsResult.value : null;
     const snapshot = buildFridgeSnapshot(state, {
       calendar: plan,
       challenge: getCurrentWeeklyChallenge(new Date())?.challenge || null,
-      meals: await loadDeviceMeals(state, { fetchImpl }),
+      meals,
       weather,
       extras
     });
@@ -579,8 +628,8 @@ async function loadFridgeSnapshotWithStatus({ fetchImpl = globalThis.fetch } = {
 }
 
 /** Snapshot from the Pi, else from this device's own household data, else null. */
-export async function loadFridgeSnapshot({ fetchImpl = globalThis.fetch } = {}) {
-  const result = await loadFridgeSnapshotWithStatus({ fetchImpl });
+export async function loadFridgeSnapshot(options = {}) {
+  const result = await loadFridgeSnapshotWithStatus(options);
   return result.snapshot;
 }
 
@@ -651,7 +700,7 @@ export function attachFridgeDisplayListeners() {
   };
   // showLoading: only the first load and a Retry show the skeleton; the background
   // refresh leaves a settled "not set up" or error screen in place until it has news.
-  const paint = async ({ showLoading = false } = {}) => {
+  const paint = async ({ showLoading = false, forceSnapshotProbe = false } = {}) => {
     const seq = ++paintSeq;
     if (!lastSnapshot && showLoading) {
       loadStatus = 'loading';
@@ -659,7 +708,7 @@ export function attachFridgeDisplayListeners() {
     }
     let result;
     try {
-      result = await loadFridgeSnapshotWithStatus();
+      result = await loadFridgeSnapshotWithStatus({ forceSnapshotProbe });
     } catch (err) {
       console.warn('[fridge] load failed:', err?.message || err);
       result = { status: 'error', snapshot: null };
@@ -683,7 +732,7 @@ export function attachFridgeDisplayListeners() {
     root.addEventListener('click', (ev) => {
       const retryBtn = ev.target?.closest?.('[data-fridge-retry]');
       if (retryBtn) {
-        paint({ showLoading: true });
+        paint({ showLoading: true, forceSnapshotProbe: true });
         return;
       }
       const say = ev.target?.closest?.('[data-fridge-say]');

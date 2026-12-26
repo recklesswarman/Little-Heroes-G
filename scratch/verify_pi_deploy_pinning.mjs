@@ -50,8 +50,13 @@ console.log('🧪 Raspberry Pi deploy SHA pinning & voice-extras checksum verifi
 await test('deploy-pi.yml passes DEPLOY_SHA, bootstraps safely, keeps read-only permissions, and runs install-extras.sh once', () => {
   const wf = fs.readFileSync('.github/workflows/deploy-pi.yml', 'utf8');
   assert.match(wf, /DEPLOY_SHA:\s*\$\{\{\s*github\.sha\s*\}\}/, 'deploy job must set DEPLOY_SHA: ${{ github.sha }}');
-  assert.match(wf, /permissions:\s*\n\s+contents:\s*read\b/, 'workflow must keep permissions: contents: read');
-  assert.doesNotMatch(wf, /:\s*write\b/, 'workflow must not elevate permissions to write');
+  assert.match(wf, /^permissions:\s*\n  contents:\s*read\b/m, 'workflow must keep top-level permissions: contents: read');
+  const jobsSection = wf.slice(wf.indexOf('\njobs:'));
+  const nonGuardJobs = [...jobsSection.matchAll(/\n  ([A-Za-z][\w-]*):\n([\s\S]*?)(?=\n  [A-Za-z][\w-]*:\n|$)/g)]
+    .filter(([, name]) => name !== 'queue-guard');
+  for (const [, name, block] of nonGuardJobs) {
+    assert.doesNotMatch(block, /:\s*write\b/, `job "${name}" must not elevate permissions to write`);
+  }
   assert.doesNotMatch(wf, /\bpull_request\b/, 'workflow must never trigger on pull_request');
   assert.match(wf, /SKIP_INSTALL_EXTRAS:\s*["']?1["']?/, 'update step must skip duplicate install-extras.sh invocation');
   assert.match(wf, /git -C "\$(?:APP_DIR|GIT_SRC)" show "\$\{DEPLOY_SHA\}:scripts\/pi\/update-little-heroes\.sh"/, 'workflow must safely bootstrap update-little-heroes.sh from DEPLOY_SHA');

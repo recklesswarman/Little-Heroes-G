@@ -150,7 +150,7 @@ export function loadBudgetConfig(configPath = path.join(DEFAULT_ROOT, 'bundle-bu
   try {
     parsed = JSON.parse(raw);
   } catch (err) {
-    throw new Error(`Invalid JSON in ${configPath}: ${err.message}`);
+    throw new Error(`Invalid JSON in ${configPath}: ${err.message}`, { cause: err });
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error(`Budget config in ${configPath} must be a JSON object`);

@@ -42,7 +42,7 @@ export function describeApiKeyProblems(raw) {
   }
   const dots = (cleaned.match(/\./g) || []).length;
   if (dots > 1) { found.push(`${dots} dots (a key may have at most one)`); accounted += dots; }
-  const nonAscii = (cleaned.match(/[^\x00-\x7f]/g) || []).length;
+  const nonAscii = (cleaned.match(/[\u0080-\uffff]/g) || []).length;
   if (nonAscii) { found.push(`${nonAscii} non-English or invisible character${nonAscii > 1 ? 's' : ''} (for example a smart quote or a zero-width space)`); accounted += nonAscii; }
   const allBad = (cleaned.match(/[^A-Za-z0-9_.-]/g) || []).length + dots;
   const other = allBad - accounted;
@@ -54,7 +54,7 @@ export function describeApiKeyProblems(raw) {
   const hints = [];
   if (/^[A-Za-z_][A-Za-z0-9_]*\s*=/.test(cleaned) || /GEMINI_API_KEY/i.test(cleaned)) hints.push('the variable name looks pasted along with the key: paste only the key');
   if (/^bearer\s/i.test(cleaned)) hints.push('it starts with "Bearer": paste only the key');
-  if (/^\s*[\[{]/.test(cleaned)) hints.push('it looks like JSON (a service-account file?): the API needs a plain API key from Google AI Studio');
+  if (/^\s*[[{]/.test(cleaned)) hints.push('it looks like JSON (a service-account file?): the API needs a plain API key from Google AI Studio');
   if (dots > 1) hints.push('it has the shape of a token with several dots, not an API key');
   if (/^AIza/.test(cleaned)) hints.push('it starts with the usual "AIza" prefix');
   else if (dots === 1 && cleaned.length) hints.push('it does not start with "AIza" but has one dot, like newer Google Cloud API keys; it is accepted');

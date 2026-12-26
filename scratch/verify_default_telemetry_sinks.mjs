@@ -7,7 +7,7 @@ import {
   setDefaultGeminiUsageLogFn,
   getDefaultGeminiUsageLogFn
 } from '../shared/storyEngine/geminiUsage.js';
-import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import { checkPictureWithGemini } from '../shared/storyEngine/pictureQualityCheck.js';
 
 let failures = 0;
 async function test(name, fn) {

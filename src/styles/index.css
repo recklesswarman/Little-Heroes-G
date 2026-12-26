@@ -12,8 +12,11 @@
 @source '../components/headerUtilityControls.js';
 @source '../components/BottomNav.js';
 @source '../components/liveRexShell.js';
+@source '../components/welcomeAuthShell.js';
+@source '../components/parentAuthPanel.js';
 @source '../components/PreviewOverlay.js';
 @source '../components/UpdateReadyPrompt.js';
+@source '../utils/formFieldCore.js';
 @source '../utils/icon.js';
 @source '../utils/liveAnnouncer.js';
 @source '../utils/ariaControls.js';

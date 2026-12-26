@@ -97,7 +97,8 @@ console.log('🧪 Running Slice Contract Enforcement & Store Tag Propagation Tes
 // ---------------------------------------------------------------------------
 await test('src/main.js honours slice contracts and keeps the stale-markup safety net', () => {
   const mainSrc = readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
-  assert.match(mainSrc, /viewSpec\.renderFn\(\) !== lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
+  assert.match(mainSrc, /nextMainHtml\s*=\s*viewSpec\.renderFn\(\)/, 'ignored slices cache rendered markup before comparing');
+  assert.match(mainSrc, /nextMainHtml\s*!==\s*lastMainHtml/, 'ignored slices compare markup so nothing goes stale');
   assert.match(mainSrc, /!isShellOnlyUpdate\(changedSlices\)/, 'shell-only updates are not subscribed updates');
 });
 

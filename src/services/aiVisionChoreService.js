@@ -1,3 +1,6 @@
+import { getCompanionCopy } from '../utils/userCopy.js';
+import { store } from '../state/store.js';
+
 /**
  * Service to handle client-side image compression, offline queuing,
  * and AI vision analysis for chore photo proof submissions.
@@ -83,12 +86,55 @@ class AIVisionChoreService {
    * @param {string} params.taskTitle
    * @param {string} [params.heroId]
    * @param {string} [params.heroName='Little Hero']
-   * @param {number} [params.childAge=5]
+   * @param {string} [params.childName]
+   * @param {number} [params.childAge]
+   * @param {string} [params.ageTier]
+   * @param {string} [params.readingLevel]
+   * @param {string} [params.gameDifficulty]
+   * @param {string[]} [params.interests]
+   * @param {string[]} [params.focusHabits]
+   * @param {string} [params.tone]
+   * @param {string[]} [params.avoidTopics]
+   * @param {string} [params.petId]
+   * @param {string} [params.petName]
+   * @param {Object} [params.customPet]
    * @param {string} params.photoDataUrl
    * @param {string} [params.householdId='']
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string, photoUrl: string}>}
    */
-  async analyzeChorePhoto({ taskId, taskTitle, heroId, heroName = 'Little Hero', childAge = 5, photoDataUrl, householdId = '' }) {
+  async analyzeChorePhoto({
+    taskId,
+    taskTitle,
+    heroId,
+    heroName = 'Little Hero',
+    childName,
+    childAge,
+    ageTier,
+    readingLevel,
+    gameDifficulty,
+    interests,
+    focusHabits,
+    tone,
+    avoidTopics,
+    petId,
+    petName,
+    customPet,
+    photoDataUrl,
+    householdId = ''
+  }) {
+    const resolvedHeroName = (typeof childName === 'string' && childName.trim())
+      || (typeof heroName === 'string' && heroName.trim())
+      || 'Little Hero';
+    const activePet = store.getActivePet?.() || null;
+    const resolvedPetForCopy = petName || customPet?.name
+      ? {
+          ...(activePet && (!petId || String(activePet.id) === String(petId)) ? activePet : {}),
+          ...(customPet && typeof customPet === 'object' ? customPet : {}),
+          ...(petName ? { name: petName } : {})
+        }
+      : activePet;
+    const companion = getCompanionCopy(resolvedPetForCopy);
+
     // Compress first to minimize memory & upload bandwidth
     let compressedUrl = photoDataUrl;
     try {
@@ -106,7 +152,7 @@ class AIVisionChoreService {
         if (firebaseStorageService.isReady()) {
           const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
             activeHouseholdId,
-            heroName,
+            resolvedHeroName,
             taskId,
             compressedUrl
           );
@@ -119,6 +165,23 @@ class AIVisionChoreService {
       }
     }
 
+    const sharedContext = {
+      heroId: heroId || resolvedHeroName,
+      heroName: resolvedHeroName,
+      childName: resolvedHeroName,
+      ...(childAge !== undefined ? { childAge } : {}),
+      ...(ageTier !== undefined ? { ageTier } : {}),
+      ...(readingLevel !== undefined ? { readingLevel } : {}),
+      ...(gameDifficulty !== undefined ? { gameDifficulty } : {}),
+      ...(Array.isArray(interests) ? { interests } : {}),
+      ...(Array.isArray(focusHabits) ? { focusHabits } : {}),
+      ...(tone !== undefined ? { tone } : {}),
+      ...(Array.isArray(avoidTopics) ? { avoidTopics } : {}),
+      ...(petId !== undefined ? { petId } : {}),
+      ...(petName !== undefined ? { petName } : {}),
+      ...(customPet ? { customPet } : {})
+    };
+
     // Try cloud function verification if online. Whatever it honestly reports
     // (verified or not) is returned as-is -- it must never be silently
     // overridden into a fabricated approval, since the Parent Portal shows
@@ -127,10 +190,9 @@ class AIVisionChoreService {
       try {
         const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
-          heroId: heroId || heroName,
+          ...sharedContext,
           taskId,
           taskTitle,
-          childAge,
           evidenceText: 'Submitted via Little Heroes Kid Camera',
           evidenceImageBase64: compressedUrl.split(',')[1] || compressedUrl
         });
@@ -146,7 +208,13 @@ class AIVisionChoreService {
       }
     } else {
       // Offline: queue for background sync
-      this.queueOfflineProof({ heroId: heroId || heroName, taskId, taskTitle, heroName, childAge, photoUrl: finalPhotoUrl, timestamp: Date.now() });
+      this.queueOfflineProof({
+        ...sharedContext,
+        taskId,
+        taskTitle,
+        photoUrl: finalPhotoUrl,
+        timestamp: Date.now()
+      });
     }
 
     // Verification could not be performed (offline, or the cloud call
@@ -155,7 +223,7 @@ class AIVisionChoreService {
     return {
       verified: false,
       confidenceScore: 0,
-      feedbackForKid: 'Nice job, ' + heroName + '! Rex will check your photo with a grown-up soon! 🦖',
+      feedbackForKid: `Nice job, ${resolvedHeroName}! ${companion.shortName} will check your photo with a grown-up soon! ${companion.emoji}`,
       parentRecommendation: 'AI verification unavailable -- please review this photo manually.',
       xpEarned: 0,
       coinsEarned: 0,
@@ -207,9 +275,22 @@ class AIVisionChoreService {
         try {
           await cloudFunctionsService.verifyChoreSubmission({
             heroId: item.heroId || item.heroName,
+            ...(item.heroName ? { heroName: item.heroName } : {}),
+            ...(item.childName ? { childName: item.childName } : {}),
             taskId: item.taskId,
             taskTitle: item.taskTitle,
-            childAge: item.childAge,
+            ...(item.childAge !== undefined ? { childAge: item.childAge } : {}),
+            ...(item.ageTier !== undefined ? { ageTier: item.ageTier } : {}),
+            ...(item.readingLevel !== undefined ? { readingLevel: item.readingLevel } : {}),
+            ...(item.gameDifficulty !== undefined ? { gameDifficulty: item.gameDifficulty } : {}),
+            ...(Array.isArray(item.interests) ? { interests: item.interests } : {}),
+            ...(Array.isArray(item.focusHabits) ? { focusHabits: item.focusHabits } : {}),
+            ...(item.tone !== undefined ? { tone: item.tone } : {}),
+            ...(Array.isArray(item.avoidTopics) ? { avoidTopics: item.avoidTopics } : {}),
+            ...(item.petId !== undefined ? { petId: item.petId } : {}),
+            ...(item.petName !== undefined ? { petName: item.petName } : {}),
+            ...(item.customPet ? { customPet: item.customPet } : {}),
+            evidenceText: 'Submitted via Little Heroes Kid Camera',
             evidenceImageBase64: item.photoUrl?.split(',')[1] || item.photoUrl
           });
         } catch (err) {

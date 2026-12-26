@@ -43,4 +43,41 @@ export default [
       },
     },
   },
+  {
+    files: ["redirect/**/*.js"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "script",
+      globals: {
+        ...globals.serviceworker,
+      },
+    },
+  },
+  {
+    files: ["scripts/**/*.{js,mjs}", ".github/scripts/**/*.{js,mjs}"],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        ...globals.node,
+      },
+    },
+  },
+  {
+    files: [
+      "scripts/capture_model_thumbnails.mjs",
+      "scripts/pi/screens/screens.spec.mjs",
+      "scripts/story-eval/run.mjs",
+      "scripts/verify_layout.mjs",
+      "scripts/verify_touch_targets.mjs",
+    ],
+    languageOptions: {
+      ecmaVersion: "latest",
+      sourceType: "module",
+      globals: {
+        ...globals.node,
+        ...globals.browser,
+      },
+    },
+  },
 ];

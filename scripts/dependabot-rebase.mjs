@@ -31,10 +31,14 @@ export const MARKER_SUFFIX = ' -->';
  * Job names defined in `.github/workflows/ci.yml`.
  */
 export const CI_CHECK_NAMES = new Set([
+  'android',
+  'changes',
+  'workflow-lint',
   'root-tests',
   'root-lint-build',
   'functions',
-  'functions-ledger',
+  'worker',
+  'terraform-monitoring',
   'test',
   'ledger-emulator',
   'agy-service',
@@ -323,7 +327,7 @@ export async function verifyRebaseTokenAccess({
   repo,
   isSameAsGithubToken = false,
 }) {
-  let actorLogin = null;
+  let actorLogin;
   const userResp = await client.requestRaw('/user');
   if (userResp.ok) {
     actorLogin = typeof userResp.data?.login === 'string' ? userResp.data.login : null;
@@ -380,7 +384,23 @@ export async function runDependabotRebase({
   rejectionCheckDelayMs = DEFAULT_REJECTION_CHECK_DELAY_MS,
   rejectionCheckAttempts = DEFAULT_REJECTION_CHECK_ATTEMPTS,
   stepSummaryPath = '',
+  githubOutputPath = '',
 }) {
+  const writeGithubOutput = (entries) => {
+    const trimmedOutputPath = typeof githubOutputPath === 'string' ? githubOutputPath.trim() : '';
+    if (!trimmedOutputPath) {
+      return;
+    }
+    try {
+      const payload = Object.entries(entries)
+        .map(([key, value]) => `${key}=${String(value ?? '').replace(/[\r\n]+/g, ' ')}`)
+        .join('\n');
+      fs.appendFileSync(trimmedOutputPath, `${payload}\n`, 'utf8');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      log(`Unable to write GitHub step output: ${message}`);
+    }
+  };
   const trimmedReadToken = typeof token === 'string' ? token.trim() : '';
   const trimmedCommentToken = typeof commentToken === 'string' ? commentToken.trim() : '';
   const effectiveReadToken = trimmedReadToken || trimmedCommentToken;
@@ -483,6 +503,11 @@ export async function runDependabotRebase({
 
   // Phase 2: Short-circuit cleanly when zero PRs qualify for rebasing.
   if (candidates.length === 0) {
+    writeGithubOutput({
+      missing_token_skipped: 'false',
+      skipped_count: 0,
+      skipped_prs: '',
+    });
     log(
       `Dependabot rebase sweep complete (main=${resolvedMainSha.slice(0, 12)}, dryRun=${dryRun}): inspected=${summary.inspected}, rebased=0, skipped=${summary.skipped.length}, errors=${summary.errors.length}.`
     );
@@ -490,6 +515,11 @@ export async function runDependabotRebase({
   }
 
   if (dryRun) {
+    writeGithubOutput({
+      missing_token_skipped: 'false',
+      skipped_count: 0,
+      skipped_prs: '',
+    });
     for (const candidate of candidates) {
       summary.rebased.push({
         number: candidate.prNumber,
@@ -538,11 +568,23 @@ export async function runDependabotRebase({
       }
     }
 
+    writeGithubOutput({
+      missing_token_skipped: 'true',
+      skipped_count: candidates.length,
+      skipped_prs: prList,
+    });
+
     log(
       `Dependabot rebase sweep complete (main=${resolvedMainSha.slice(0, 12)}, dryRun=${dryRun}): inspected=${summary.inspected}, rebased=0, skipped=${summary.skipped.length}, warnings=${summary.warnings.length}, errors=${summary.errors.length}.`
     );
     return summary;
   }
+
+  writeGithubOutput({
+    missing_token_skipped: 'false',
+    skipped_count: 0,
+    skipped_prs: '',
+  });
 
   // Phase 4: Validate the configured write token before posting any comments.
   const commentClient = createGitHubClient({ token: trimmedCommentToken, apiBase, fetchImpl });
@@ -645,6 +687,7 @@ if (isDirectExecution) {
     cooldownHours: Number.isFinite(cooldownRaw) ? cooldownRaw : DEFAULT_COOLDOWN_HOURS,
     dryRun: process.env.DRY_RUN === 'true',
     stepSummaryPath: process.env.GITHUB_STEP_SUMMARY || '',
+    githubOutputPath: process.env.GITHUB_OUTPUT || '',
   })
     .then((summary) => {
       if (summary.errors.length > 0) {

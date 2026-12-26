@@ -152,8 +152,14 @@ for (const match of passkeyMatches) {
 }
 assert.match(
   settingsPanelSrc,
+  /id="security-manage-devices-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  'SettingsTabPanel.js must apply .touch-target-min to #security-manage-devices-btn'
+);
+const parentPortalSrc = read('src/views/ParentPortalView.js');
+assert.match(
+  parentPortalSrc,
   /class="[^"]*\brevoke-ledger-member-btn\b[^"]*\btouch-target-min\b/,
-  'SettingsTabPanel.js must apply .touch-target-min to .revoke-ledger-member-btn'
+  'ParentPortalView.js must apply .touch-target-min to .revoke-ledger-member-btn'
 );
 assert.match(
   settingsPanelSrc,
@@ -187,7 +193,7 @@ assert.match(
 );
 assert.match(
   householdModalSrc,
-  /class="flex items-center gap-2 shrink-0">\s*<button id="household-generate-invite-btn"[^>]*class="[^"]*\btouch-target-min\b/,
+  /class="flex (?:flex-wrap )?items-center gap-2(?:\s+shrink-0)?">\s*<button id="household-generate-invite-btn"[^>]*class="[^"]*\btouch-target-min\b/,
   'HouseholdLinkModal.js must use gap-2 on the invite button container and apply .touch-target-min to #household-generate-invite-btn'
 );
 assert.match(

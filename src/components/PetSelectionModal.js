@@ -4,7 +4,7 @@ import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderPortraitFrame } from '../utils/portraitFrame.js';
 import { speakCompanion } from '../services/voiceService.js';
-import { getCompanionGreeting } from './companionDisplay.js';
+import { getCompanionGreeting } from '../utils/companionGreeting.js';
 import { preserveScrollPosition } from '../utils/scrollPreserve.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs } from '../utils/modalDialogA11y.js';

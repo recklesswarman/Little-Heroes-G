@@ -2,7 +2,7 @@ import { store } from '../state/store.js';
 import { Sound } from '../audio/soundFacade.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
-import { renderFormField, setFieldError } from '../utils/formFieldHelpers.js';
+import { renderFormField, setFieldError } from '../utils/formFieldCore.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 
 let cachedFirebaseAuth = null;

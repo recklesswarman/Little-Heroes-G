@@ -35,7 +35,7 @@ export function restoreFieldDrafts(drafts) {
     if (fieldSavedValue(el) !== d.saved) continue;
     if (el.type === 'checkbox' || el.type === 'radio') {
       el.checked = d.current;
-      // Let the view update what depends on it (e.g. "No curfew" disables the
+      // Let the view update what depends on it (e.g. "No bedtime" disables the
       // time box). Only toggles do this: a text field's change listener may save.
       el.dispatchEvent(new Event('change', { bubbles: true }));
     } else {

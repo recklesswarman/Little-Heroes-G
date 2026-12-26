@@ -32,7 +32,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
       - name: Prepare redirect bundle
         run: |
           rm -rf dist
@@ -67,7 +67,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
       # Check the live sites AFTER deploying (never before: a broken live site must not block the deploy that repairs it).
       # Strict: the step fails if the classic site, its /api/rex rewrite or the App Hosting site it redirects to is
       # still wrong after the script's retries (up to PARITY_LIVE_DEADLINE_SECONDS, kept inside this job's

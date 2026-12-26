@@ -12,6 +12,7 @@
 // client falls back to just saying the word.
 import { isRateLimited, ensureGeminiClient } from './geminiService.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
+import { createSingleFlight } from './singleFlight.js';
 import { tracedFetch } from './tracedFetch.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 
@@ -31,6 +32,7 @@ const BLOCKED_WORDS = new Set([
 ]);
 
 const cache = new Map();
+const inFlight = createSingleFlight();
 
 /** Returns a lowercase single word, or '' when the input isn't one. */
 export function cleanWord(raw) {
@@ -134,38 +136,44 @@ export async function geminiMeaning(word, { getClient = ensureGeminiClient, env 
 }
 
 export async function defineWord(word, { fetchImpl = globalThis.fetch, now = Date.now, generate = geminiMeaning } = {}) {
-  const cached = cache.get(word);
+  const normalizedWord = cleanWord(word) || String(word ?? '').trim().toLowerCase();
+  const cached = cache.get(normalizedWord);
   if (cached && now() - cached.at < CACHE_TTL_MS) return cached.value;
 
-  let value = null;
-  try {
-    let timer = null;
-    const meaning = await Promise.race([
-      generate(word),
-      new Promise((resolve) => { timer = setTimeout(() => resolve(''), TIMEOUT_MS * 2); })
-    ]).finally(() => clearTimeout(timer));
-    if (meaning) value = { status: 200, entry: { word, phonetic: '', source: '', meanings: [{ partOfSpeech: '', definition: meaning }] } };
-  } catch {
-    value = null; // fall through to the dictionary
-  }
+  return inFlight.run(normalizedWord, async () => {
+    const freshCached = cache.get(normalizedWord);
+    if (freshCached && now() - freshCached.at < CACHE_TTL_MS) return freshCached.value;
 
-  if (!value) {
+    let value = null;
     try {
-      const res = await tracedFetch(
-        `${API_BASE}?sp=${encodeURIComponent(word)}&md=d&max=1`,
-        {},
-        { fetchImpl, timeoutMs: TIMEOUT_MS, target: 'datamuse:/words' }
-      );
-      if (!res.ok) return { status: 502 };
-      const parsed = parseDictionaryEntry(word, await res.json());
-      value = parsed ? { status: 200, entry: parsed } : { status: 404 };
+      let timer = null;
+      const meaning = await Promise.race([
+        generate(normalizedWord),
+        new Promise((resolve) => { timer = setTimeout(() => resolve(''), TIMEOUT_MS * 2); })
+      ]).finally(() => clearTimeout(timer));
+      if (meaning) value = { status: 200, entry: { word: normalizedWord, phonetic: '', source: '', meanings: [{ partOfSpeech: '', definition: meaning }] } };
     } catch {
-      return { status: 502 };
+      value = null; // fall through to the dictionary
     }
-  }
-  if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
-  cache.set(word, { at: now(), value });
-  return value;
+
+    if (!value) {
+      try {
+        const res = await tracedFetch(
+          `${API_BASE}?sp=${encodeURIComponent(normalizedWord)}&md=d&max=1`,
+          {},
+          { fetchImpl, timeoutMs: TIMEOUT_MS, target: 'datamuse:/words' }
+        );
+        if (!res.ok) return { status: 502 };
+        const parsed = parseDictionaryEntry(normalizedWord, await res.json());
+        value = parsed ? { status: 200, entry: parsed } : { status: 404 };
+      } catch {
+        return { status: 502 };
+      }
+    }
+    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value);
+    cache.set(normalizedWord, { at: now(), value });
+    return value;
+  });
 }
 
 async function verifyDictionaryMember(req, options = {}) {
@@ -204,4 +212,5 @@ export async function handleDictionaryRequest(req, res, options = {}) {
 
 export function clearDictionaryCache() {
   cache.clear();
+  inFlight.clear();
 }

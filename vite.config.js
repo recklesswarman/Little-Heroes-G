@@ -485,11 +485,13 @@ export function createEntryPrecacheTransform({ distDir, base: rawBase = '/' }) {
 // self-hosted fonts, Lottie animations, and large public/ media (3D models, audio,
 // images, ~45 MB) are runtime-cached on first use so the first install stays small.
 // Old precaches are removed on activate (cleanupOutdatedCaches), and new builds
-// wait in the background until the family confirms via the prompted update card.
+// activate at once and reload open tabs. Don't switch back to a confirmation
+// prompt: each release removes the previous build's lazy chunks, so a tab left
+// waiting on the old build cannot open its screens.
 function pwaPlugin(basePath) {
   const distDir = path.resolve(fileURLToPath(new URL('./dist', import.meta.url)));
   return VitePWA({
-    registerType: 'prompt',
+    registerType: 'autoUpdate',
     injectRegister: false, // registered from src/pwa/registerServiceWorker.js
     filename: 'sw.js',
     manifest: false, // keep the hand-written public/manifest.json
@@ -513,6 +515,10 @@ function pwaPlugin(basePath) {
       navigateFallback: 'index.html',
       navigateFallbackDenylist: [/^\/api\//, /\/voice-lab\.html$/],
       cleanupOutdatedCaches: true,
+      // Set explicitly: with injectRegister false, registerType alone does not add these, and
+      // a new worker would wait behind tabs that can no longer load their screens.
+      skipWaiting: true,
+      clientsClaim: true,
       runtimeCaching: [
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
@@ -671,6 +677,15 @@ export default defineConfig({
   build: {
     chunkSizeWarningLimit: Math.ceil(bundleBudgets.maxChunkBytes / 1000),
     rolldownOptions: {
+      onwarn(warning, defaultHandler) {
+        const message = String(warning?.message || '');
+        if (warning?.code === 'INEFFECTIVE_CHUNK_OPTIMIZATION' || message.includes('[INEFFECTIVE_CHUNK_OPTIMIZATION]')) {
+          throw new Error(`Build failed due to cross-chunk import cycle (${warning?.code || 'INEFFECTIVE_CHUNK_OPTIMIZATION'}): ${message || String(warning)}`);
+        }
+        if (typeof defaultHandler === 'function') {
+          defaultHandler(warning);
+        }
+      },
       input: {
         index: fileURLToPath(new URL('./index.html', import.meta.url)),
         voiceLab: fileURLToPath(new URL('./voice-lab.html', import.meta.url))
@@ -717,9 +732,18 @@ export default defineConfig({
               name: 'app-shared',
               priority: 20,
               tags: ['$initial'],
-              minShareCount: 2,
+              // Keep non-entry initial modules in app-shared so avoidRedundantChunkLoads
+              // does not fold lazy-imported modules into the entry chunk (which with
+              // strictExecutionOrder would split index into a tiny facade + dir-named CSS/JS).
+              minShareCount: 1,
               test: (id) => {
-                if (/[\\/]src[\\/](?:voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                if (/[\\/]index\.html$/.test(id)) {
+                  return false;
+                }
+                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                  return false;
+                }
+                if (/[\\/]shared[\\/](?:petPersonas\.js|heroContextPayload\.js)$/.test(id)) {
                   return false;
                 }
                 return /[\\/](?:src|shared)[\\/]/.test(id) || /modulepreload-polyfill|preload-helper/.test(id);

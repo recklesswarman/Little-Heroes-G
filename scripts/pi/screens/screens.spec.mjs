@@ -56,8 +56,8 @@ async function openScreen(page, screen, errors, baseURL) {
   });
   await page.clock.setFixedTime(FIXED_TIME);
   await page.addInitScript(([key, state]) => {
-    try { localStorage.setItem(key, state); } catch {}
-    try { window.speechSynthesis && (window.speechSynthesis.speak = () => {}); } catch {}
+    try { localStorage.setItem(key, state); } catch { /* ignore storage errors in restricted contexts */ }
+    try { window.speechSynthesis && (window.speechSynthesis.speak = () => {}); } catch { /* ignore read-only speechSynthesis */ }
   }, [STORAGE_KEY, JSON.stringify(seededState(screen.view))]);
   await page.goto(screen.url || '/', { waitUntil: 'domcontentloaded' });
   await page.waitForSelector(screen.ready, { timeout: 20_000 });

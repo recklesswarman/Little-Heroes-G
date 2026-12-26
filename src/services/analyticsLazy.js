@@ -6,6 +6,28 @@ let analyticsDeferred = false;
 const MAX_PENDING_CALLS = 25;
 let pendingCalls = [];
 
+function getLoadedAnalyticsSyncInNode() {
+  if (analyticsMod) return analyticsMod;
+  // Vite statically defines import.meta.env in browser builds, so this
+  // Node-only fallback is dead-code eliminated during `vite build`.
+  if (typeof import.meta.env !== 'undefined') return null;
+  if (!globalThis.process?.versions?.node) return null;
+  if (typeof import.meta?.url !== 'string' || !import.meta.url.startsWith('file:')) return null;
+  try {
+    const modBuiltin = globalThis.process.getBuiltinModule?.('module');
+    if (!modBuiltin?.createRequire) return null;
+    const req = modBuiltin.createRequire(import.meta.url);
+    const loaded = req('./analyticsService.js');
+    if (loaded) {
+      analyticsMod = loaded;
+      return analyticsMod;
+    }
+  } catch (err) {
+    ignoreExpectedError('Node createRequire unavailable for analyticsService', err);
+  }
+  return null;
+}
+
 function enqueueOrRun(fn) {
   if (analyticsMod) {
     fn(analyticsMod);
@@ -15,6 +37,11 @@ function enqueueOrRun(fn) {
     if (pendingCalls.length < MAX_PENDING_CALLS) {
       pendingCalls.push(fn);
     }
+    return;
+  }
+  const syncMod = getLoadedAnalyticsSyncInNode();
+  if (syncMod) {
+    fn(syncMod);
     return;
   }
   loadAnalytics().then((mod) => {

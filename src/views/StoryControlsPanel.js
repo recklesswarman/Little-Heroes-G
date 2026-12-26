@@ -15,7 +15,12 @@ import {
 import { checkCharacterSheet, getSheetCheck, sheetRefreshAdvice, ensureCharacterSheet } from '../services/characterSheetService.js';
 import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
+import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import { renderBedtimeNarratorSection, scheduleRexRulesSync } from './SettingsTabPanel.js';
+import {
+  clearParentPortalFormDirty,
+  markParentPortalFormDirty
+} from '../utils/parentPortalDirtyState.js';
 export { getSelectedBedtimeNarratorHeroId, setSelectedBedtimeNarratorHeroId } from './SettingsTabPanel.js';
 
 const AGE_LABELS = { '3-4': 'Ages 3-4 (very simple)', '5-6': 'Ages 5-6 (simple)', '7-8': 'Ages 7-8 (richer)' };
@@ -66,17 +71,19 @@ function renderChild(hero) {
           <p class="text-[11px] text-on-surface-variant">Friends ${escapeHtml(hero.name || 'this child')} met in past bedtime stories.</p>
         </div>
         ${hasMemory ? `
-          <button type="button" data-story-clear-memory="${escapeHtml(hero.id)}" aria-label="Clear story memory for ${escapeHtml(hero.name || 'Hero')}"
-            class="text-xs font-black text-error border-2 border-error/40 hover:bg-error/10 rounded-xl px-3 min-h-[44px] active:scale-95 transition-all cursor-pointer">
-            Clear story memory
-          </button>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" data-story-clear-memory="${escapeHtml(hero.id)}" aria-label="Clear story memory for ${escapeHtml(hero.name || 'Hero')}"
+              class="text-xs font-black text-error border-2 border-error/40 hover:bg-error/10 rounded-xl px-3 min-h-[44px] active:scale-95 transition-all cursor-pointer">
+              Clear story memory
+            </button>
+          </div>
         ` : ''}
       </div>
       <div class="flex flex-wrap gap-2" data-story-memory-friends="${escapeHtml(hero.id)}">
         ${friends.length ? friends.map((friend) => {
           const detail = [friend.role, friend.trait].filter(Boolean).join(' · ');
           const label = detail ? `${friend.name} (${detail})` : friend.name;
-          return `<span class="inline-flex items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
+          return `<span class="inline-flex flex-wrap items-center gap-1 bg-secondary/15 text-secondary border border-secondary/30 rounded-full pl-3 pr-1 py-1 text-xs font-bold">
             <span>${escapeHtml(label)}</span>
             <button type="button" data-story-remove-friend="${escapeHtml(friend.name)}" data-story-friend-hero="${escapeHtml(hero.id)}"
               class="min-w-[44px] min-h-[44px] -my-1 -mr-1 rounded-full hover:bg-secondary/20 flex items-center justify-center cursor-pointer"
@@ -112,7 +119,7 @@ export function checkStoryLooks(heroes = store.getState().heroes || []) {
   // Only sheets without a saved result: re-rendering for a result that was already on screen is not needed.
   const jobs = heroes.filter((h) => h?.id && !getSheetCheck(heroSheetLook(h))).map((h) => checkCharacterSheet(heroSheetLook(h)).catch(() => null));
   return Promise.all(jobs).then((checks) => {
-    if (checks.some((c) => c && !c.ok)) store.notify();
+    if (checks.some((c) => c && !c.ok)) store.notify(['stories']);
     return checks;
   });
 }
@@ -200,9 +207,9 @@ export function renderStoryControlsTab() {
       </div>
 
       <div class="flex flex-col gap-2">
-        <div class="flex items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="font-headline font-black text-sm">Story safety log</div>
-          ${log.length ? '<button id="story-log-clear" type="button" class="text-xs font-black text-error border-2 border-error/40 rounded-xl px-3 min-h-[44px]">Clear log</button>' : ''}
+          ${log.length ? '<div class="flex flex-wrap items-center gap-2"><button id="story-log-clear" type="button" class="text-xs font-black text-error border-2 border-error/40 hover:bg-error/10 rounded-xl px-3 min-h-[44px] active:scale-95 transition-all cursor-pointer">Clear log</button></div>' : ''}
         </div>
         <p class="text-xs text-on-surface-variant">Shows when a safety filter changed a story. It never stores the words that were blocked. Last ${SAFETY_LOG_MAX} events.</p>
         <ul id="story-safety-log" class="flex flex-col gap-1 text-xs">
@@ -244,37 +251,56 @@ export function bindStoryControlsTab(root = document) {
   });
 
   root.querySelectorAll('[data-story-remove-friend]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const heroId = btn.getAttribute('data-story-friend-hero');
-      const friendName = btn.getAttribute('data-story-remove-friend');
-      if (!heroId || !friendName) return;
+    const heroId = btn.getAttribute('data-story-friend-hero');
+    const friendName = btn.getAttribute('data-story-remove-friend');
+    if (!heroId || !friendName) return;
+    attachTwoTapConfirm(btn, () => {
       store.removeRecurringCharacter(heroId, friendName);
       Sound.click();
       refresh();
+    }, {
+      armedHtml: '<span>Confirm remove</span>',
+      armedTitle: `Tap again to remove ${friendName}`,
+      armedAriaLabel: btn.getAttribute('aria-label') || `Remove ${friendName}`,
+      armedAnnouncement: `Remove ${friendName} armed. Activate again to confirm, or press Cancel or Escape.`,
+      armedClass: `${ARMED_DELETE_PILL_CLASS} bg-error-container! text-on-error-container! border-error!`
     });
   });
 
   root.querySelectorAll('[data-story-clear-memory]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const heroId = btn.getAttribute('data-story-clear-memory');
-      if (!heroId) return;
+    const heroId = btn.getAttribute('data-story-clear-memory');
+    if (!heroId) return;
+    attachTwoTapConfirm(btn, () => {
       store.clearStoryMemory(heroId);
       Sound.click();
       refresh();
+    }, {
+      armedLabel: 'Confirm clear memory',
+      armedTitle: 'Tap again to permanently clear story memory',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Clear story memory armed. Activate again to permanently clear remembered friends and story history, or press Cancel or Escape.'
     });
   });
+
+  const avoidInput = q('#story-avoid-input');
+  const syncAvoidDirty = () => {
+    markParentPortalFormDirty('story-avoid', Boolean(avoidInput?.value?.trim()));
+  };
+  avoidInput?.addEventListener('input', syncAvoidDirty);
+  avoidInput?.addEventListener('change', syncAvoidDirty);
 
   const addTopic = () => {
     const input = q('#story-avoid-input');
     const topic = cleanTopic(input?.value || '');
     if (!topic) return;
+    clearParentPortalFormDirty('story-avoid');
     store.addBlockedTopic(topic);
     Sound.click();
     scheduleRexRulesSync();
     refresh();
   };
   q('#story-avoid-add')?.addEventListener('click', addTopic);
-  q('#story-avoid-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTopic(); } });
+  avoidInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTopic(); } });
   root.querySelectorAll('[data-story-remove-topic]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-topic');
     store.removeBlockedTopic(t);
@@ -288,6 +314,13 @@ export function bindStoryControlsTab(root = document) {
     refresh();
   });
 
+  const ideaInput = q('#story-idea-input');
+  const syncIdeaDirty = () => {
+    markParentPortalFormDirty('story-idea', Boolean(ideaInput?.value?.trim()));
+  };
+  ideaInput?.addEventListener('input', syncIdeaDirty);
+  ideaInput?.addEventListener('change', syncIdeaDirty);
+
   const addIdea = () => {
     const input = q('#story-idea-input');
     const msg = q('#story-idea-msg');
@@ -295,17 +328,30 @@ export function bindStoryControlsTab(root = document) {
     if (!result.ok) { if (msg) msg.textContent = result.reason; return; }
     const c = store.getStoryControls();
     if (c.parentIdeas.length >= IDEAS_MAX) { if (msg) msg.textContent = `You can keep up to ${IDEAS_MAX} ideas. Remove one first.`; return; }
+    clearParentPortalFormDirty('story-idea');
     store.updateStoryControls({ parentIdeas: [...c.parentIdeas, result.text] });
     Sound.click();
     refresh();
   };
   q('#story-idea-add')?.addEventListener('click', addIdea);
-  q('#story-idea-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addIdea(); } });
+  ideaInput?.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addIdea(); } });
   root.querySelectorAll('[data-story-remove-idea]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-idea');
     store.updateStoryControls({ parentIdeas: store.getStoryControls().parentIdeas.filter(x => x !== t) });
     refresh();
   }));
 
-  q('#story-log-clear')?.addEventListener('click', () => { store.clearStorySafetyLog(); refresh(); });
+  const clearLogBtn = q('#story-log-clear');
+  if (clearLogBtn) {
+    attachTwoTapConfirm(clearLogBtn, () => {
+      store.clearStorySafetyLog();
+      Sound.click();
+      refresh();
+    }, {
+      armedLabel: 'Confirm clear log',
+      armedTitle: 'Tap again to clear the story safety log',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Clear story safety log armed. Activate again to confirm, or press Cancel or Escape.'
+    });
+  }
 }
