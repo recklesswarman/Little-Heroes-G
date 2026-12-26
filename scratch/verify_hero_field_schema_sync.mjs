@@ -12,6 +12,8 @@ import {
 } from '../src/state/store.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
 
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
+
 let failures = 0;
 async function test(name, fn) {
   try {
@@ -219,21 +221,21 @@ await test('3. Screen-time locks (paused, daily_cap, bank_empty, curfew) evaluat
   store.switchHero(heroB.id);
   assert.equal(store.getScreenTimeLockReason(null, noon), 'bank_empty');
 
-  // Case D: Maya (B) is under bedtime curfew at 21:00
-  store.switchHero(heroA.id);
-  Object.assign(store.state.heroes.find((h) => h.id === heroB.id), {
-    isScreenTimePaused: false,
-    screenTimeMinutes: 60,
-    screenTimeUsedToday: 0,
-    screenTimeUsageDate: todayDateStr,
-    dailyMaxScreenTime: 60,
-    bedtimeCurfew: '20:00'
-  });
-  store.switchHero(heroB.id);
-  assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), 'curfew');
-  // Switch back to Leo (no curfew) at 21:00 -> unlocked
-  store.switchHero(heroA.id);
-  assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), null);
+  // Case D: bedtime is the household's, so it follows both kids
+  store.bedtime.enabled = true;
+  for (const id of [heroA.id, heroB.id]) {
+    store.switchHero(id);
+    Object.assign(store.state.selectedHero, {
+      isScreenTimePaused: false,
+      screenTimeMinutes: 60,
+      screenTimeUsedToday: 0,
+      screenTimeUsageDate: todayDateStr,
+      dailyMaxScreenTime: 60
+    });
+    assert.equal(store.getScreenTimeLockReason(null, atTime(20, 59)), null);
+    assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), 'curfew');
+  }
+  store.bedtime.enabled = false;
 });
 
 await test('4. recordArcadeResult uses incoming sibling daily coin cap, high scores, and adaptive difficulty history', () => {
