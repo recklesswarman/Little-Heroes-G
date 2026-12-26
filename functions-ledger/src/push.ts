@@ -24,6 +24,9 @@ const SHOP_WAIT_MS = 5 * MINUTE_MS;
 const DEFAULT_TIME_ZONE = "America/New_York";
 const MAX_ALERTS_PER_RUN = 200;
 const MAX_DEVICES = 100;
+export const DEFAULT_SWEEP_HOUSEHOLD_CONCURRENCY = 8;
+export const DEFAULT_ALERT_GROUP_CONCURRENCY = 4;
+export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
@@ -42,6 +45,42 @@ export interface Alert {
 }
 
 export type SendPush = (message: FidMulticastMessage) => Promise<BatchResponse>;
+
+export interface DeliverAlertsOptions {
+  groupConcurrency?: number;
+}
+
+export interface SweepAlertsOptions {
+  householdConcurrency?: number;
+  groupConcurrency?: number;
+}
+
+function normalizeConcurrency(value: number | undefined, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) return fallback;
+  return Math.max(1, Math.trunc(value));
+}
+
+async function mapWithConcurrency<T, R>(
+  items: readonly T[],
+  concurrency: number,
+  worker: (item: T, index: number) => Promise<R>
+): Promise<R[]> {
+  if (items.length === 0) return [];
+  const limit = Number.isFinite(concurrency) ? Math.max(1, Math.trunc(concurrency)) : 1;
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIndex < items.length) {
+      const idx = nextIndex++;
+      results[idx] = await worker(items[idx], idx);
+    }
+  }
+
+  const workerCount = Math.min(limit, items.length);
+  await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
+  return results;
+}
 
 /** Adds an alert to the queue in the same transaction as the change it is about. */
 export function queueAlert(
@@ -178,7 +217,13 @@ async function currentDevices(db: Firestore, hRef: FirebaseFirestore.DocumentRef
 }
 
 /** Sends a household's due alerts. Alerts of one kind for one person go out as one. */
-export async function deliverAlerts(db: Firestore, code: string, nowMs: number, send: SendPush): Promise<number> {
+export async function deliverAlerts(
+  db: Firestore,
+  code: string,
+  nowMs: number,
+  send: SendPush,
+  options: DeliverAlertsOptions = {}
+): Promise<number> {
   const hRef = householdRef(db, code);
   const alerts = await takeDueAlerts(db, hRef, nowMs);
   if (alerts.length === 0) return 0;
@@ -192,62 +237,68 @@ export async function deliverAlerts(db: Firestore, code: string, nowMs: number, 
     groups.set(key, [...(groups.get(key) ?? []), alert]);
   }
 
-  let sent = 0;
-  for (const group of groups.values()) {
-    let latest = group[group.length - 1];
-    let count = group.length;
-    if (latest.kind === "request") {
-      // Some may have been answered while the alert waited, and older ones may still be open.
-      const requests = hRef.collection("approval_requests");
-      const [snaps, open] = await Promise.all([
-        db.getAll(...group.map((a) => requests.doc(String(a.refId)))),
-        requests.where("status", "==", "pending").count().get()
-      ]);
-      const waiting = group.filter((_, i) => snaps[i].data()?.status === "pending");
-      if (waiting.length === 0) continue;
-      latest = waiting[waiting.length - 1];
-      count = open.data().count;
-    }
-    const targets = devices.filter((d) => {
-      const device = d.data();
-      return device.role === latest.to &&
-        (latest.to === "parent" || latest.heroId === null || device.heroId === latest.heroId);
-    });
-    if (targets.length === 0) continue;
-
-    let retry = false;
-    try {
-      const result = await send({
-        fids: targets.map((d) => d.id),
-        data: {
-          kind: String(latest.kind),
-          count: String(count),
-          text: String(latest.text),
-          refId: String(latest.refId),
-          heroId: String(latest.heroId ?? "")
-        },
-        android: { priority: "high", ttl: DAY_MS }
-      });
-      sent += result.successCount;
-      const failed = result.responses.flatMap((r, i) => (r.success ? [] : [{ device: targets[i], error: r.error }]));
-      const gone = failed.filter((f) => GONE_CODES.has(String(f.error?.code)));
-      await Promise.all(gone.map((f) => f.device.ref.delete()));
-      if (failed.length > gone.length) {
-        // Sending again would alert the devices that did get it twice.
-        retry = result.successCount === 0;
-        logLedgerWarn("ledger_push_failed", "Some alerts were not delivered", {
-          householdCode: code,
-          errorCode: failed.find((f) => !gone.includes(f))?.error?.code ?? "unknown",
-          failedCount: failed.length - gone.length
-        });
+  const groupConcurrency = normalizeConcurrency(options.groupConcurrency, DEFAULT_ALERT_GROUP_CONCURRENCY);
+  const sentCounts = await mapWithConcurrency(
+    Array.from(groups.values()),
+    groupConcurrency,
+    async (group): Promise<number> => {
+      let latest = group[group.length - 1];
+      let count = group.length;
+      if (latest.kind === "request") {
+        // Some may have been answered while the alert waited, and older ones may still be open.
+        const requests = hRef.collection("approval_requests");
+        const [snaps, open] = await Promise.all([
+          db.getAll(...group.map((a) => requests.doc(String(a.refId)))),
+          requests.where("status", "==", "pending").count().get()
+        ]);
+        const waiting = group.filter((_, i) => snaps[i].data()?.status === "pending");
+        if (waiting.length === 0) return 0;
+        latest = waiting[waiting.length - 1];
+        count = open.data().count;
       }
-    } catch (err) {
-      retry = true;
-      logLedgerError("ledger_push_error", "Sending alerts failed", { householdCode: code, error: errorSummary(err) });
+      const targets = devices.filter((d) => {
+        const device = d.data();
+        return device.role === latest.to &&
+          (latest.to === "parent" || latest.heroId === null || device.heroId === latest.heroId);
+      });
+      if (targets.length === 0) return 0;
+
+      let groupSent = 0;
+      let retry = false;
+      try {
+        const result = await send({
+          fids: targets.map((d) => d.id),
+          data: {
+            kind: String(latest.kind),
+            count: String(count),
+            text: String(latest.text),
+            refId: String(latest.refId),
+            heroId: String(latest.heroId ?? "")
+          },
+          android: { priority: "high", ttl: DAY_MS }
+        });
+        groupSent = result.successCount;
+        const failed = result.responses.flatMap((r, i) => (r.success ? [] : [{ device: targets[i], error: r.error }]));
+        const gone = failed.filter((f) => GONE_CODES.has(String(f.error?.code)));
+        await Promise.all(gone.map((f) => f.device.ref.delete()));
+        if (failed.length > gone.length) {
+          // Sending again would alert the devices that did get it twice.
+          retry = result.successCount === 0;
+          logLedgerWarn("ledger_push_failed", "Some alerts were not delivered", {
+            householdCode: code,
+            errorCode: failed.find((f) => !gone.includes(f))?.error?.code ?? "unknown",
+            failedCount: failed.length - gone.length
+          });
+        }
+      } catch (err) {
+        retry = true;
+        logLedgerError("ledger_push_error", "Sending alerts failed", { householdCode: code, error: errorSummary(err) });
+      }
+      if (retry) await requeue(db, hRef, group, nowMs);
+      return groupSent;
     }
-    if (retry) await requeue(db, hRef, group, nowMs);
-  }
-  return sent;
+  );
+  return sentCounts.reduce((total, count) => total + count, 0);
 }
 
 /** Puts alerts back to try again in a few minutes, for up to a day. */
@@ -266,24 +317,31 @@ async function requeue(
 }
 
 /** Delivers what has come due in any household: after bedtime, after a shop wait, or a retry. */
-export async function sweepAlerts(db: Firestore, nowMs: number, send: SendPush): Promise<number> {
+export async function sweepAlerts(
+  db: Firestore,
+  nowMs: number,
+  send: SendPush,
+  options: SweepAlertsOptions = {}
+): Promise<number> {
   const due = await db.collectionGroup("push_queue")
     .where("dueAt", "<=", Timestamp.fromMillis(nowMs))
     .orderBy("dueAt")
     .limit(500)
     .select()
     .get();
-  const codes = new Set(due.docs.map((d) => d.ref.parent.parent!.id));
-  let sent = 0;
-  for (const code of codes) {
+  const codes = Array.from(new Set(due.docs.map((d) => d.ref.parent.parent!.id)));
+  const householdConcurrency = normalizeConcurrency(options.householdConcurrency, DEFAULT_SWEEP_HOUSEHOLD_CONCURRENCY);
+  const groupConcurrency = normalizeConcurrency(options.groupConcurrency, DEFAULT_ALERT_GROUP_CONCURRENCY);
+  const sentCounts = await mapWithConcurrency(codes, householdConcurrency, async (code): Promise<number> => {
     try {
-      sent += await deliverAlerts(db, code, nowMs, send);
+      return await deliverAlerts(db, code, nowMs, send, { groupConcurrency });
     } catch (err) {
       // One household's trouble must not hold up the others.
       logLedgerError("ledger_push_error", "Delivering alerts failed", { householdCode: code, error: errorSummary(err) });
+      return 0;
     }
-  }
-  return sent;
+  });
+  return sentCounts.reduce((total, count) => total + count, 0);
 }
 
 const sendWithFirebase: SendPush = (message) => getMessaging().sendEachForMulticast(message);
@@ -307,7 +365,14 @@ export function createAlertTrigger(getDb: () => Firestore, send: SendPush = send
 
 export function createAlertSweepJob(getDb: () => Firestore, send: SendPush = sendWithFirebase) {
   return onSchedule(
-    { schedule: "every 5 minutes", region: "us-central1", minInstances: 0, memory: "256MiB" },
+    {
+      schedule: "every 5 minutes",
+      region: "us-central1",
+      minInstances: 0,
+      maxInstances: 1,
+      memory: "256MiB",
+      timeoutSeconds: ALERT_SWEEP_TIMEOUT_SECONDS
+    },
     async () => {
       await runLedgerScheduledWithTrace("ledgerAlertSweep", () => sweepAlerts(getDb(), Date.now(), send), {
         errorEvent: "ledger_push_error",
