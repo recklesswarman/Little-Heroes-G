@@ -86,7 +86,12 @@ hero.isScreenTimePaused = false;
 
 store.isEasyMode = () => true;
 const easyHtml = renderDashboardView();
-assert(easyHtml.includes('id="dashboard-alerts-slot"') && easyHtml.includes('dash-voice-welcome-btn'), 'Easy Mode voice guide renders inside consolidated alert slot');
+const heroCardEndIdx = easyHtml.indexOf('</section>', easyHtml.indexOf('data-purpose="hero-profile-card"'));
+const voiceBtnIdx = easyHtml.indexOf('id="dash-voice-welcome-btn"');
+assert(
+  voiceBtnIdx !== -1 && voiceBtnIdx < heroCardEndIdx && !easyHtml.includes('id="dashboard-alerts-slot"'),
+  'Easy Mode renders compact Hear companion voice button inside hero summary strip without creating an alert banner'
+);
 store.isEasyMode = origIsEasyMode;
 
 console.log('\n--- 4. TopHeader keeps Hero HQ visible on mobile viewports ---');
