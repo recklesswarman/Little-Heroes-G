@@ -330,6 +330,92 @@ await runCheck('buildProactiveCacheKey includes heroId, active petId, and trigge
   }
 });
 
+// ── 6. Custom activePet forwarding on /api/rex/proactive ─────────────────────
+await runCheck('checkProactiveTriggerAGY sends compact custom activePet when isCustom is true and omits it for built-in pets', async () => {
+  const origFetch = globalThis.fetch;
+  const origLocation = window.location;
+  const origHousehold = store.state.household;
+  const origParentSettings = store.state.parentSettings;
+  const origSelectedHero = store.state.selectedHero;
+  const origHeroes = store.state.heroes;
+  const origGetActivePet = store.getActivePet;
+
+  const sentBodies = [];
+  try {
+    window.location = { ...origLocation, hostname: '127.0.0.1', port: '8000' };
+    const hero = {
+      id: 'h_custom_pet',
+      name: 'Maya',
+      streak: 5,
+      activePetId: 'custom_owl_1',
+      readingLevel: 'independent',
+      gameDifficulty: 'hard'
+    };
+    store.state.heroes = [hero];
+    store.state.selectedHero = hero;
+    store.state.household = { syncCode: 'FAM_5555', onboardingStage: 'completed' };
+    store.state.parentSettings = { ...(origParentSettings || {}), companionEnabled: true };
+
+    globalThis.fetch = async (url, init) => {
+      sentBodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          should_notify: true,
+          trigger_type: 'bedtime_checkin',
+          rex_message: {
+            reply: 'Time to brush, Maya!',
+            emotion: 'happy',
+            voice_tone: 'gentle'
+          }
+        })
+      };
+    };
+
+    // 6a. Built-in pet must omit activePet
+    store.getActivePet = () => ({ id: '2', name: 'Luna the Owl', shortName: 'Luna', isCustom: false });
+    await checkProactiveTriggerAGY({ triggerType: 'bedtime_checkin', heroName: 'Maya', petId: '2' });
+    assert.equal(sentBodies.length, 1);
+    assert.equal('activePet' in sentBodies[0], false, 'built-in pet must omit activePet from proactive payload');
+
+    // 6b. Custom pet must include compact sanitized activePet
+    store.getActivePet = () => ({
+      id: 'custom_owl_1',
+      name: '  Starlight Owl  ',
+      shortName: 'Star',
+      species: 'owl',
+      archetype: 'celestial owl',
+      backstory: 'Guards sleepy dreams across the galaxy ' + 'x'.repeat(140),
+      assignedHabit: 'Brushing Teeth',
+      customVoiceLines: ['  Hoot hooray!  ', 'Shine bright!', 'Third line ignored'],
+      secretInternalBlob: 'must-not-be-sent',
+      isCustom: true
+    });
+    await checkProactiveTriggerAGY({ triggerType: 'bedtime_checkin', heroName: 'Maya', petId: 'custom_owl_1' });
+    assert.equal(sentBodies.length, 2);
+    const customPetPayload = sentBodies[1].activePet;
+    assert.ok(customPetPayload, 'custom pet must include activePet in proactive payload');
+    assert.equal(customPetPayload.isCustom, true);
+    assert.equal(customPetPayload.id, 'custom_owl_1');
+    assert.equal(customPetPayload.name, 'Starlight Owl');
+    assert.equal(customPetPayload.shortName, 'Star');
+    assert.equal(customPetPayload.archetype, 'celestial owl');
+    assert.equal(customPetPayload.assignedHabit, 'Brushing Teeth');
+    assert.equal(customPetPayload.backstory.length, 120, 'backstory must be capped at 120 chars');
+    assert.deepEqual(customPetPayload.customVoiceLines, ['Hoot hooray!', 'Shine bright!']);
+    assert.equal('secretInternalBlob' in customPetPayload, false, 'unrecognized custom pet fields must not be forwarded');
+  } finally {
+    globalThis.fetch = origFetch;
+    window.location = origLocation;
+    store.state.household = origHousehold;
+    store.state.parentSettings = origParentSettings;
+    store.state.selectedHero = origSelectedHero;
+    store.state.heroes = origHeroes;
+    store.getActivePet = origGetActivePet;
+  }
+});
+
 console.log(`\nSummary: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);
 process.exit(0);
