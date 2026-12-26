@@ -200,9 +200,11 @@ class HouseholdRepositoriesTest {
     @Test
     fun `a refused reward isn't shown to kids`() = runTest {
         val setup = Setup(this).unlocked { throw refusal(Code.INVALID_ARGUMENT, "costPoints is too high") }
+        setup.putKids("hero_1", "hero_2")
         setup.putRewards(slim)
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.addReward(family) })
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardCost("park_trip", 1_000_000) })
+        assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardHeroes("park_trip", setOf("hero_1")) })
         assertEquals(listOf(slim), setup.savedRewards())
     }
 
@@ -393,12 +395,30 @@ class HouseholdRepositoriesTest {
         val rewards = setup.services.rewards
         rewards.setRewardHeroes("reward_1", setOf("hero_2", "left_the_family"))
         assertEquals(listOf(slim, custom + ("heroIds" to listOf("hero_2")), "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_2"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1", "hero_2"))
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1"))
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_1"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", emptySet())
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
+        val callsBeforeGone = setup.server.calls.size
         assertEquals(Reason.NoLongerThere, reasonOf { rewards.setRewardHeroes("gone", setOf("hero_1")) })
+        assertEquals(callsBeforeGone, setup.server.calls.size)
     }
 
     @Test

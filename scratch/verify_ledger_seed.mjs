@@ -29,7 +29,10 @@ const LEGACY_STATE = {
   parentSettings: { timeZone: 'America/Chicago' },
   habitIslands: [{ id: 'drink_water', title: 'Water', coins: 12, xp: 22, points: 4, sparks: 6 }],
   taskForest: [{ id: 'clean_room', title: 'Clean Room', coins: 40, xp: 30, points: 0 }, { id: 'homework', coins: 50, points: 30, xp: 20 }],
-  realLifeRewards: [{ id: 'screen_time_30', title: '30 Mins Screen Time', costPoints: 50 }],
+  realLifeRewards: [
+    { id: 'screen_time_30', title: '30 Mins Screen Time', costPoints: 50 },
+    { id: 'late_bedtime', title: 'Late Bedtime', costPoints: 60, heroIds: [' hero_a ', 'hero_a', ''] }
+  ],
   parentCustomFurniture: [{ id: 'custom_rocket_lamp', name: 'Rocket Lamp', costCoins: 70 }],
   worldAdventureMap: { parentHiddenChests: [{ id: 'chest_x', rewardCoins: 40, rewardSparks: 20 }] }
 };
@@ -59,6 +62,8 @@ async function run() {
   assert.equal(item('habitat_slot:habitat_slot').costCoins, 250);
   assert.equal(item('hq_furniture:custom_rocket_lamp').costCoins, 70);
   assert.equal(item('reward:screen_time_30').costPoints, 50);
+  assert.equal(item('reward:screen_time_30').heroIds, undefined, 'unrestricted seeded reward omits heroIds');
+  assert.deepEqual(item('reward:late_bedtime').heroIds, ['hero_a'], 'targeted seeded reward copies normalized heroIds');
   assert.equal(item('fee:expedition_snack').costCoins, 5, 'expeditions are free; a packed snack costs 5');
   console.log(`  ✅ plan: ${plan.rewardRules.length} rules, ${plan.catalog.length} catalog items`);
 

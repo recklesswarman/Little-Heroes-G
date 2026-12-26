@@ -263,6 +263,67 @@ async function run() {
     assert.equal((await wallet()).balances.GOLD_POINTS, pts0 - 50, 'approved reward spends the points');
     console.log('  ✅ reward request / approve / reject from the app reach the server');
 
+    // Reward heroIds targeting: web edits sync to catalog, server enforces eligibility,
+    // price-only updates preserve targeting, and clearing writes [] so all kids can redeem again.
+    {
+      await parent('openWallet', { heroId: 'hero_b', name: 'Hero B', starting: { points: 100, coins: 0, level: 1 } });
+      const prevHeroes = store.state.heroes;
+      store.state.heroes = [heroA, { ...heroA, id: 'hero_b', name: 'Hero B', points: 100 }];
+      store.state.realLifeRewards = [
+        ...(store.state.realLifeRewards || []).filter((r) => r.id !== 'screen_time_30'),
+        { id: 'screen_time_30', title: '30 Mins Screen Time', costPoints: 50, category: 'Privilege' }
+      ];
+
+      assert.equal(await op(() => store.setRealLifeRewardHeroIds('screen_time_30', ['hero_b'])), true);
+      const restrictedCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.deepEqual(restrictedCat.heroIds, ['hero_b'], 'setRealLifeRewardHeroIds persists heroIds to ledger catalog');
+
+      // Ineligible hero_a is refused server-side with no hold or approval request.
+      const heldBefore = (await wallet('hero_a')).held.GOLD_POINTS;
+      await assert.rejects(
+        dispatchLedgerAction(db, TABLET, {
+          action: 'requestReward',
+          code: CODE,
+          args: { heroId: 'hero_a', rewardId: 'screen_time_30', requestId: 'rw_ineligible_hero_a' }
+        }),
+        /not available for this hero/,
+        'server rejects requestReward for ineligible hero'
+      );
+      assert.equal((await wallet('hero_a')).held.GOLD_POINTS, heldBefore, 'rejected ineligible request holds no points');
+      assert.equal((await hRef.collection('approval_requests').doc('rw_ineligible_hero_a').get()).exists, false, 'rejected ineligible request creates no approval');
+
+      // Price-only update omits heroIds and preserves saved targeting.
+      await op(() => store.updateRealLifeRewardPrice('screen_time_30', 55));
+      const afterPriceCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.equal(afterPriceCat.costPoints, 55, 'price update updates costPoints');
+      assert.deepEqual(afterPriceCat.heroIds, ['hero_b'], 'price-only update preserves saved heroIds');
+
+      // Eligible hero_b can request the targeted reward.
+      await dispatchLedgerAction(db, TABLET, {
+        action: 'requestReward',
+        code: CODE,
+        args: { heroId: 'hero_b', rewardId: 'screen_time_30', requestId: 'rw_eligible_hero_b' }
+      });
+      assert.equal((await wallet('hero_b')).held.GOLD_POINTS, 55, 'eligible hero_b places hold on targeted reward');
+      await parent('rejectReward', { requestId: 'rw_eligible_hero_b' });
+
+      // Clearing targeting writes [] so { merge: true } removes old restrictions.
+      assert.equal(await op(() => store.setRealLifeRewardHeroIds('screen_time_30', [])), true);
+      const clearedCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.deepEqual(clearedCat.heroIds, [], 'clearing targeting persists empty heroIds array');
+
+      // Previously ineligible hero_a can now request the reward.
+      await dispatchLedgerAction(db, TABLET, {
+        action: 'requestReward',
+        code: CODE,
+        args: { heroId: 'hero_a', rewardId: 'screen_time_30', requestId: 'rw_cleared_hero_a' }
+      });
+      await parent('rejectReward', { requestId: 'rw_cleared_hero_a' });
+
+      store.state.heroes = prevHeroes;
+      console.log('  ✅ reward heroIds targeting syncs to catalog, enforces eligibility, survives price edits, and clears cleanly');
+    }
+
     // Parent edit: adjust to new balances and level.
     await syncSnapshot();
     if (typeof store.editHero === 'function') {
