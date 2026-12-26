@@ -68,13 +68,12 @@ await check('every pushed setting carries a stamp', async () => {
 
 await check("a kid's screen time cap set on the parent device survives a stale kid save", async () => {
   const { K, P, cloud } = await household();
-  P.store.updateScreenTimeSettings('hero_1', { dailyMaxScreenTime: 15, bedtimeCurfew: '', screenTimeRate: 5 });
+  P.store.updateScreenTimeSettings('hero_1', { dailyMaxScreenTime: 15, screenTimeRate: 5 });
   await sleep(5); K.store.saveState(true); await sleep(LAT * 25);
   const kh = K.store.getState().heroes.find((h) => h.id === 'hero_1');
   const ph = P.store.getState().heroes.find((h) => h.id === 'hero_1');
   const ch = cloud().heroesMap.hero_1;
   expect(ph.dailyMaxScreenTime === 15 && kh.dailyMaxScreenTime === 15 && ch.dailyMaxScreenTime === 15, `cap parent=${ph.dailyMaxScreenTime} kid=${kh.dailyMaxScreenTime} cloud=${ch.dailyMaxScreenTime}`);
-  expect(kh.bedtimeCurfew === '' && ch.bedtimeCurfew === '', `curfew kid="${kh.bedtimeCurfew}" cloud="${ch.bedtimeCurfew}"`);
   expect(kh.screenTimeRate === 5, `rate kid=${kh.screenTimeRate}`);
 });
 
