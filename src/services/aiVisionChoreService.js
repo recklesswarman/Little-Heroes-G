@@ -1,6 +1,18 @@
 import { getCompanionCopy } from '../utils/userCopy.js';
 import { store } from '../state/store.js';
 
+function createAbortError() {
+  const err = new Error('Chore photo analysis aborted');
+  err.name = 'AbortError';
+  return err;
+}
+
+function throwIfAborted(signal) {
+  if (signal?.aborted) {
+    throw createAbortError();
+  }
+}
+
 /**
  * Service to handle client-side image compression, offline queuing,
  * and AI vision analysis for chore photo proof submissions.
@@ -100,6 +112,7 @@ class AIVisionChoreService {
    * @param {Object} [params.customPet]
    * @param {string} params.photoDataUrl
    * @param {string} [params.householdId='']
+   * @param {AbortSignal} [params.signal]
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string, photoUrl: string}>}
    */
   async analyzeChorePhoto({
@@ -120,8 +133,11 @@ class AIVisionChoreService {
     petName,
     customPet,
     photoDataUrl,
-    householdId = ''
+    householdId = '',
+    signal = undefined
   }) {
+    throwIfAborted(signal);
+
     const resolvedHeroName = (typeof childName === 'string' && childName.trim())
       || (typeof heroName === 'string' && heroName.trim())
       || 'Little Hero';
@@ -136,12 +152,15 @@ class AIVisionChoreService {
     const companion = getCompanionCopy(resolvedPetForCopy);
 
     // Compress first to minimize memory & upload bandwidth
+    throwIfAborted(signal);
     let compressedUrl = photoDataUrl;
     try {
       compressedUrl = await this.compressImage(photoDataUrl);
     } catch (e) {
+      throwIfAborted(signal);
       console.warn('Image compression skipped, using original:', e);
     }
+    throwIfAborted(signal);
 
     // Persist photo to Cloud Storage if available and linked to a household (non-blocking)
     let finalPhotoUrl = compressedUrl;
@@ -149,6 +168,7 @@ class AIVisionChoreService {
     if (activeHouseholdId) {
       try {
         const { firebaseStorageService } = await import('./firebaseStorageService.js');
+        throwIfAborted(signal);
         if (firebaseStorageService.isReady()) {
           const uploadResult = await firebaseStorageService.uploadChorePhotoProof(
             activeHouseholdId,
@@ -156,14 +176,19 @@ class AIVisionChoreService {
             taskId,
             compressedUrl
           );
+          throwIfAborted(signal);
           if (uploadResult?.downloadUrl) {
             finalPhotoUrl = uploadResult.downloadUrl;
           }
         }
       } catch (storageErr) {
+        if (storageErr?.name === 'AbortError' || signal?.aborted) {
+          throw createAbortError();
+        }
         console.warn('[AIVisionChoreService] Cloud storage upload notice:', storageErr);
       }
     }
+    throwIfAborted(signal);
 
     const sharedContext = {
       heroId: heroId || resolvedHeroName,
@@ -189,6 +214,7 @@ class AIVisionChoreService {
     if (typeof navigator !== 'undefined' && navigator.onLine) {
       try {
         const { cloudFunctionsService } = await import('./cloudFunctionsService.js');
+        throwIfAborted(signal);
         const cloudResult = await cloudFunctionsService.verifyChoreSubmission({
           ...sharedContext,
           taskId,
@@ -196,6 +222,7 @@ class AIVisionChoreService {
           evidenceText: 'Submitted via Little Heroes Kid Camera',
           evidenceImageBase64: compressedUrl.split(',')[1] || compressedUrl
         });
+        throwIfAborted(signal);
 
         if (cloudResult) {
           return {
@@ -204,9 +231,13 @@ class AIVisionChoreService {
           };
         }
       } catch (err) {
+        if (err?.name === 'AbortError' || signal?.aborted) {
+          throw createAbortError();
+        }
         console.warn('Cloud chore verification failed:', err);
       }
     } else {
+      throwIfAborted(signal);
       // Offline: queue for background sync
       this.queueOfflineProof({
         ...sharedContext,
@@ -217,6 +248,7 @@ class AIVisionChoreService {
       });
     }
 
+    throwIfAborted(signal);
     // Verification could not be performed (offline, or the cloud call
     // failed above) -- report that honestly instead of guessing "Approve"
     // with a fabricated confidence score.

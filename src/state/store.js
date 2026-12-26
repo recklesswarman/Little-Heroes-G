@@ -1316,134 +1316,79 @@ class Store {
           parsed.deletedCustomItemIds = [];
         }
 
-        if (parsed.heroes && parsed.heroes.length > 0) {
-          parsed.heroes.forEach((h) => {
-            // Validate activePetId against parsed.pets (built-ins + custom pets)
-            // so Parent Studio pets survive reload instead of resetting to Rex.
-            const validActive = isKnownPetId(parsed.pets, h.activePetId) ? resolvePet(parsed.pets, h.activePetId) : null;
-            if (h.hasChosenStarterPet === false) {
-              h.activePetId = validActive ? String(validActive.id) : null;
-              h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
-            } else {
-              h.activePetId = validActive ? String(validActive.id) : '1';
-              // A hero with no ownership record at all starts owning just
-              // their active pet as their free first pick.
-              if (!Array.isArray(h.unlockedPetIds) || h.unlockedPetIds.length === 0) {
-                h.unlockedPetIds = [h.activePetId];
-              } else if (!h.unlockedPetIds.map(String).includes(h.activePetId)) {
-                h.unlockedPetIds.push(h.activePetId);
-              }
-              h.unlockedPetIds = h.unlockedPetIds.map(String);
-              if (h.hasChosenStarterPet === undefined) {
-                h.hasChosenStarterPet = h.unlockedPetIds.length > 0;
-              }
-            }
-            if (h.hasCompletedOnboarding === undefined) {
-              const hasUnlockedPets = Array.isArray(h.unlockedPetIds) && h.unlockedPetIds.length > 0;
-              const hasCustomHeroName = Boolean(h.name && h.name.trim() !== '' && h.name.trim() !== 'Little Hero');
-              h.hasCompletedOnboarding = Boolean(
-                parsed.hasCompletedOnboarding === true ||
-                h.hasChosenStarterPet === true ||
-                hasUnlockedPets ||
-                hasCustomHeroName
-              );
-            }
-            if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-            if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
-            ALL_24_PET_IDS.forEach((pId) => {
-              if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
-              if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
-            });
-            // Screen Time Bank, Arcade, and Wardrobe Migration
-            if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
-            if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
-            if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
-            if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
-            if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
-            if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
-            if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
-            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-            // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
-            h.storyMemory = normalizeStoryMemory(h.storyMemory);
-            // Per-child story profile (reading level, tone, pronouns). Always reconciled.
-            h.storyProfile = normalizeStoryProfile(h.storyProfile);
-            // Per-child Picture Book Library preferences, bookmarks, and recent reads.
-            if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
-              h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
-            }
-            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
-            if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
-            if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
-            if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
-            if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
-            if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
-            if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
-          });
-        }
-
-        if (parsed.selectedHero) {
-          const validActive = isKnownPetId(parsed.pets, parsed.selectedHero.activePetId) ? resolvePet(parsed.pets, parsed.selectedHero.activePetId) : null;
-          if (parsed.selectedHero.hasChosenStarterPet === false) {
-            parsed.selectedHero.activePetId = validActive ? String(validActive.id) : null;
-            parsed.selectedHero.unlockedPetIds = Array.isArray(parsed.selectedHero.unlockedPetIds)
-              ? parsed.selectedHero.unlockedPetIds.map(String)
-              : [];
+        const hydrateHeroRecord = (h, isSelected = false) => {
+          // Validate activePetId against parsed.pets (built-ins + custom pets)
+          // so Parent Studio pets survive reload instead of resetting to Rex.
+          const validActive = isKnownPetId(parsed.pets, h.activePetId) ? resolvePet(parsed.pets, h.activePetId) : null;
+          if (h.hasChosenStarterPet === false) {
+            h.activePetId = validActive ? String(validActive.id) : null;
+            h.unlockedPetIds = Array.isArray(h.unlockedPetIds) ? h.unlockedPetIds.map(String) : [];
           } else {
-            parsed.selectedHero.activePetId = validActive ? String(validActive.id) : '1';
-            if (!Array.isArray(parsed.selectedHero.unlockedPetIds) || parsed.selectedHero.unlockedPetIds.length === 0) {
-              parsed.selectedHero.unlockedPetIds = [parsed.selectedHero.activePetId];
-            } else if (!parsed.selectedHero.unlockedPetIds.map(String).includes(parsed.selectedHero.activePetId)) {
-              parsed.selectedHero.unlockedPetIds.push(parsed.selectedHero.activePetId);
+            h.activePetId = validActive ? String(validActive.id) : '1';
+            // A hero with no ownership record at all starts owning just
+            // their active pet as their free first pick.
+            if (!Array.isArray(h.unlockedPetIds) || h.unlockedPetIds.length === 0) {
+              h.unlockedPetIds = [h.activePetId];
+            } else if (!h.unlockedPetIds.map(String).includes(h.activePetId)) {
+              h.unlockedPetIds.push(h.activePetId);
             }
-            parsed.selectedHero.unlockedPetIds = parsed.selectedHero.unlockedPetIds.map(String);
-            if (parsed.selectedHero.hasChosenStarterPet === undefined) {
-              parsed.selectedHero.hasChosenStarterPet = parsed.selectedHero.unlockedPetIds.length > 0;
+            h.unlockedPetIds = h.unlockedPetIds.map(String);
+            if (h.hasChosenStarterPet === undefined) {
+              h.hasChosenStarterPet = h.unlockedPetIds.length > 0;
             }
           }
-          if (parsed.selectedHero.hasCompletedOnboarding === undefined) {
-            const hasUnlockedPets = Array.isArray(parsed.selectedHero.unlockedPetIds) && parsed.selectedHero.unlockedPetIds.length > 0;
-            const hasCustomHeroName = Boolean(
-              parsed.selectedHero.name &&
-              parsed.selectedHero.name.trim() !== '' &&
-              parsed.selectedHero.name.trim() !== 'Little Hero'
-            );
-            const matchingHero = Array.isArray(parsed.heroes)
-              ? parsed.heroes.find((h) => h && h.id === parsed.selectedHero.id)
+          if (h.hasCompletedOnboarding === undefined) {
+            const hasUnlockedPets = Array.isArray(h.unlockedPetIds) && h.unlockedPetIds.length > 0;
+            const hasCustomHeroName = Boolean(h.name && h.name.trim() !== '' && h.name.trim() !== 'Little Hero');
+            const matchingHero = isSelected && Array.isArray(parsed.heroes)
+              ? parsed.heroes.find((item) => item && item.id === h.id)
               : null;
-            parsed.selectedHero.hasCompletedOnboarding = Boolean(
+            h.hasCompletedOnboarding = Boolean(
               parsed.hasCompletedOnboarding === true ||
               matchingHero?.hasCompletedOnboarding === true ||
-              parsed.selectedHero.hasChosenStarterPet === true ||
+              h.hasChosenStarterPet === true ||
               hasUnlockedPets ||
               hasCustomHeroName
             );
           }
-          if (!parsed.selectedHero.petLevelMap) parsed.selectedHero.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-          if (!parsed.selectedHero.petXpMap) parsed.selectedHero.petXpMap = { ...DEFAULT_PET_XP_MAP };
+          if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
+          if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
           ALL_24_PET_IDS.forEach((pId) => {
-            if (!parsed.selectedHero.petLevelMap[pId]) parsed.selectedHero.petLevelMap[pId] = 1;
-            if (parsed.selectedHero.petXpMap[pId] === undefined) parsed.selectedHero.petXpMap[pId] = 0;
+            if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
+            if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
           });
-          if (parsed.selectedHero.screenTimeMinutes === undefined) parsed.selectedHero.screenTimeMinutes = 45;
-          if (parsed.selectedHero.screenTimeUsedToday === undefined) parsed.selectedHero.screenTimeUsedToday = 0;
-          if (parsed.selectedHero.screenTimeUsageDate === undefined) parsed.selectedHero.screenTimeUsageDate = '';
-          if (parsed.selectedHero.dailyMaxScreenTime === undefined) parsed.selectedHero.dailyMaxScreenTime = 60;
-          if (parsed.selectedHero.bedtimeCurfew === undefined) parsed.selectedHero.bedtimeCurfew = '20:00';
-          if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
-          if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
-          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-          parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
-          parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
-          if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
-            parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
+          // Screen Time Bank, Arcade, and Wardrobe Migration
+          if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
+          if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
+          if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
+          if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
+          if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
+          if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
+          if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
+          if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+          // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
+          h.storyMemory = normalizeStoryMemory(h.storyMemory);
+          // Per-child story profile (reading level, tone, pronouns). Always reconciled.
+          h.storyProfile = normalizeStoryProfile(h.storyProfile);
+          // Per-child Picture Book Library preferences, bookmarks, and recent reads.
+          if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
+            h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
           }
-          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object' || Array.isArray(parsed.selectedHero.arcadeHighScores)) parsed.selectedHero.arcadeHighScores = {};
-          if (!Array.isArray(parsed.selectedHero.arcadeSessionHistory)) parsed.selectedHero.arcadeSessionHistory = [];
-          if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
-          if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
-          if (!parsed.selectedHero.equippedPetGearMap || typeof parsed.selectedHero.equippedPetGearMap !== 'object' || Array.isArray(parsed.selectedHero.equippedPetGearMap)) parsed.selectedHero.equippedPetGearMap = {};
-          if (!parsed.selectedHero.customGearDyesMap || typeof parsed.selectedHero.customGearDyesMap !== 'object' || Array.isArray(parsed.selectedHero.customGearDyesMap)) parsed.selectedHero.customGearDyesMap = {};
-          if (!Array.isArray(parsed.selectedHero.savedHeroCards)) parsed.selectedHero.savedHeroCards = [];
+          if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
+          if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
+          if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
+          if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
+          if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
+          if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
+          if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
+        };
+
+        if (parsed.heroes && parsed.heroes.length > 0) {
+          parsed.heroes.forEach((h) => hydrateHeroRecord(h, false));
+        }
+
+        if (parsed.selectedHero) {
+          hydrateHeroRecord(parsed.selectedHero, true);
         }
 
         // Overlay lightweight view-navigation state persisted by navigate()
@@ -3744,16 +3689,7 @@ class Store {
   }
 
   getActivePet() {
-    const hero = this.state.selectedHero;
-    const petId = hero?.activePetId || '1';
-    const petData = resolvePet(this.getAllPets(), petId) || getPetsDatabase()[0];
-    const level = this.getPetLevel(petData.id);
-    const xp = this.getPetXp(petData.id);
-    const levelData = getPetLevelData(level);
-    const statBonus = calculatePetStatBonus(petData, level);
-    const stats = this.getPetStats(petData.id);
-    const avatar = petData.avatar || `assets/pets/${petData.key || 'rex'}.webp`;
-    return { ...petData, level, xp, levelData, statBonus, ...stats, image: avatar, avatar };
+    return this.getPet(this.state.selectedHero?.activePetId || '1');
   }
 
   // petStatsMap (hunger/hygiene/energy/joy) used to live ONLY in the single
@@ -5374,55 +5310,69 @@ class Store {
   }
 
   // SUBMIT CHORE WITH OPTIONAL PHOTO PROOF (+5 BONUS TOKENS & AI VISION CONFIRMATION)
-  submitChoreWithPhoto({ task, photoUrl, aiConfidence = 92, aiFeedback = '', kidFeedback = '', badgeEarned = 'Photo Master' }) {
+  submitChoreWithPhoto({ task, heroId: explicitHeroId, photoUrl, aiConfidence = 92, aiFeedback = '', kidFeedback = '', badgeEarned = 'Photo Master' }) {
     if (!task) return;
-    const currentHero = this.state.selectedHero;
-    const heroId = currentHero?.id || 'hero_1';
+    const selected = this.state.selectedHero;
+    const reqId = explicitHeroId ? String(explicitHeroId) : null;
+    const currentHero = reqId
+      ? (selected?.id === reqId ? selected : (this.state.heroes || []).find((h) => h && h.id === reqId))
+      : selected;
+    if (!currentHero) return { success: false };
+    const heroId = currentHero.id || 'hero_1';
+    const isSelectedHero = selected?.id === heroId;
 
     if (this.isChoreClosedForNow(task.id, heroId)) {
       const waiting = this.isTaskPendingApproval(task.id, heroId);
-      this.showNotice({
-        title: waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
-        message: waiting
-          ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
-          : `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
-        tone: 'info',
-        icon: waiting ? 'hourglass_top' : 'event_available'
-      });
+      if (isSelectedHero) {
+        this.showNotice({
+          title: waiting ? 'Waiting for Parent Sign-Off' : 'Already Done Today!',
+          message: waiting
+            ? `"${task.title}" is waiting for a parent to check it. Once it's approved you can do it again!`
+            : `"${task.title}" already earned its reward today. Come back tomorrow for more!`,
+          tone: 'info',
+          icon: waiting ? 'hourglass_top' : 'event_available'
+        });
+      }
       return { alreadyDone: true };
     }
 
     const logId = generateId('compl_photo_', 7);
     const approvalReqId = 'task_chore_photo_' + task.id + '_' + Date.now();
     const nowIso = new Date().toISOString();
+    const timeString = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
-    const bonusCoins = 5; // +5 Bonus for snapping photo proof!
-    const totalCoins = (task.coins || 15) + bonusCoins;
+    const totalCoins = (task.coins || 15) + 5;
     const xpAwarded = (task.xp || 20) + 15;
     const sparksAwarded = 15;
+    const zone = task.zone || 'Task Forest';
+    const points = task.points || 10;
+
+    const shared = {
+      taskId: task.id,
+      taskTitle: task.title,
+      zone,
+      xpAwarded,
+      sparksAwarded,
+      status: 'pending',
+      hasPhotoProof: true,
+      photoUrl,
+      aiConfidence,
+      aiFeedback,
+      badgeEarned
+    };
 
     const completionLog = {
       id: logId,
-      taskId: task.id,
-      taskTitle: task.title,
-      zone: task.zone || 'Task Forest',
-      heroId: heroId,
+      ...shared,
+      heroId,
       heroName: currentHero.name,
       completedAt: nowIso,
       timestamp: Date.now(),
       dateString: new Date().toLocaleDateString(),
-      timeString: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timeString,
       coinsAwarded: totalCoins,
-      pointsAwarded: task.points || 10,
-      xpAwarded,
-      sparksAwarded,
-      status: 'pending',
+      pointsAwarded: points,
       approvalRequestId: approvalReqId,
-      hasPhotoProof: true,
-      photoUrl: photoUrl,
-      aiConfidence: aiConfidence,
-      aiFeedback: aiFeedback,
-      badgeEarned: badgeEarned,
       approvedAt: null,
       rejectedAt: null
     };
@@ -5441,36 +5391,28 @@ class Store {
     this.markDomainDirty(task.zone === 'Habit Islands' ? 'habits' : 'tasks');
 
     // 🪙 Tokens, XP, and Sparks auto-issued
-    currentHero.coins += totalCoins;
-    this.addXP(xpAwarded);
+    currentHero.coins = (currentHero.coins || 0) + totalCoins;
+    this.addXP(xpAwarded, currentHero);
     this.addPetSparks(currentHero.activePetId, sparksAwarded);
-    this.awardTaskCareSynergy(task.id, 'photo_chore');
-    Sound.coin();
-    Sound.fanfare();
+    this.awardTaskCareSynergy(task.id, 'photo_chore', currentHero.activePetId);
+    if (isSelectedHero) {
+      Sound.coin();
+      Sound.fanfare();
+    }
 
     // Enqueue into pending approvals with photo evidence and AI badge
     this.enqueuePendingApproval({
       id: approvalReqId,
-      logId: logId,
-      kidId: currentHero.id,
+      logId,
+      kidId: heroId,
       kidName: currentHero.name,
       type: 'task_point_approval',
-      taskId: task.id,
-      taskTitle: task.title,
+      ...shared,
       title: task.title,
-      zone: task.zone || 'Task Forest',
-      pendingPoints: task.points || 10,
+      pendingPoints: points,
       tokensAwarded: totalCoins,
-      xpAwarded,
-      sparksAwarded,
-      date: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      timestamp: nowIso,
-      status: 'pending',
-      hasPhotoProof: true,
-      photoUrl: photoUrl,
-      aiConfidence: aiConfidence,
-      aiFeedback: aiFeedback,
-      badgeEarned: badgeEarned
+      date: timeString,
+      timestamp: nowIso
     });
 
     this.logAction(
@@ -5478,95 +5420,80 @@ class Store {
       `+${totalCoins} ${COINS} 🪙 auto-issued (incl. +5 bonus!). AI Verified: ${aiConfidence}% confidence.`
     );
 
-    const companion = getCompanionCopy(this.getActivePet?.());
-    const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
-    let safeKidFeedback = fallbackKidFeedback;
-    if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
-      if (typeof _companionReplyGuard === 'function') {
-        safeKidFeedback = _companionReplyGuard(kidFeedback, {
-          petName: companion.shortName,
-          childName: currentHero.name,
-          heroId: currentHero.id
-        }).text;
-      } else {
-        const storyAvoid = this.getStoryControls?.()?.avoidTopics || [];
-        const ruleAvoid = this.getCompanionRules?.(currentHero.id)?.restrictedTopics || [];
-        const avoidList = [...storyAvoid, ...ruleAvoid]
-          .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
-          .filter(Boolean);
-        const lowerFeedback = kidFeedback.toLowerCase();
-        const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
-        safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
+    if (isSelectedHero) {
+      const companion = getCompanionCopy(this.getPet?.(currentHero.activePetId));
+      const fallbackKidFeedback = `${companion.shortName} says: Incredible job, ${currentHero.name}!`;
+      let safeKidFeedback = fallbackKidFeedback;
+      if (typeof kidFeedback === 'string' && kidFeedback.trim()) {
+        if (typeof _companionReplyGuard === 'function') {
+          safeKidFeedback = _companionReplyGuard(kidFeedback, {
+            petName: companion.shortName,
+            childName: currentHero.name,
+            heroId
+          }).text;
+        } else {
+          const avoidList = [
+            ...(this.getStoryControls?.()?.avoidTopics || []),
+            ...(this.getCompanionRules?.(heroId)?.restrictedTopics || [])
+          ]
+            .map((t) => (typeof t === 'string' ? t.trim().toLowerCase() : ''))
+            .filter(Boolean);
+          const lowerFeedback = kidFeedback.toLowerCase();
+          safeKidFeedback = avoidList.some((topic) => lowerFeedback.includes(topic)) ? fallbackKidFeedback : kidFeedback.trim();
+        }
       }
-    }
 
-    this.showReward(
-      `📸 Proof Sent to ${companion.shortName} & Parents!`,
-      `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${task.points || 10} Gold Points sent to Parent Inbox!`,
-      totalCoins,
-      (task.xp || 20) + 15,
-      photoUrl,
-      'photo_camera'
-    );
+      this.showReward(
+        `📸 Proof Sent to ${companion.shortName} & Parents!`,
+        `${safeKidFeedback} \n\n🪙 +${totalCoins} ${COINS} (Includes +5 Photo Bonus!)\n⭐ +${points} Gold Points sent to Parent Inbox!`,
+        totalCoins,
+        xpAwarded,
+        photoUrl,
+        'photo_camera'
+      );
+    }
 
     this.completeOnboarding({ save: false });
     this.saveState();
   }
 
+  _resolveHeroById(heroId = null) {
+    const selected = this.state.selectedHero;
+    const targetId = heroId || selected?.id || this.getSelectedKidId();
+    return (selected?.id === targetId ? selected : null) ||
+      (this.state.heroes || []).find((h) => h && h.id === targetId) ||
+      this.getSelectedHero();
+  }
+
   getBrushStreakMultiplier(heroOrId = null) {
-    let hero;
-    if (heroOrId && typeof heroOrId === 'object') {
-      hero = heroOrId;
-    } else {
-      const targetId = heroOrId || this.state.selectedHero?.id || this.getSelectedKidId();
-      hero = (this.state.heroes || []).find((h) => h && h.id === targetId) ||
-             (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
-             this.getSelectedHero();
-    }
+    const hero = heroOrId && typeof heroOrId === 'object' ? heroOrId : this._resolveHeroById(heroOrId);
     const count = Math.max(1, Number(hero?.brushStreakData?.count ?? hero?.brushStreak ?? 1) || 1);
     return Number((1 + Math.min(0.5, Math.max(0, count - 1) * 0.1)).toFixed(2));
   }
 
   getCleanseAlbum(heroId = null) {
-    const targetId = heroId || this.state.selectedHero?.id || this.getSelectedKidId();
-    const hero = (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
-                 (this.state.heroes || []).find((h) => h && h.id === targetId) ||
-                 this.getSelectedHero();
+    const hero = this._resolveHeroById(heroId);
     if (!hero) return {};
     this._ensureHeroHygieneFields(hero);
     return { ...hero.cleanseAlbum };
   }
 
   getWeeklyChallengeState(heroId = null, now = new Date()) {
-    const targetId = heroId || this.state.selectedHero?.id || this.getSelectedKidId();
-    const hero = (this.state.selectedHero?.id === targetId ? this.state.selectedHero : null) ||
-                 (this.state.heroes || []).find((h) => h && h.id === targetId) ||
-                 this.getSelectedHero();
+    const hero = this._resolveHeroById(heroId);
     const { weekKey, isoYear, isoWeek, challenge } = getCurrentWeeklyChallenge(now);
     const existing = hero?.weeklyChallenges?.[weekKey];
-    const entry = existing && typeof existing === 'object'
-      ? {
-          challengeId: existing.challengeId || challenge.id,
-          progress: Math.max(0, Number(existing.progress) || 0),
-          target: Number(existing.target) || challenge.targetCount || 3,
-          completed: Boolean(existing.completed),
-          completedAt: existing.completedAt || null,
-          claimedAt: existing.claimedAt || null
-        }
-      : {
-          challengeId: challenge.id,
-          progress: 0,
-          target: challenge.targetCount || 3,
-          completed: false,
-          completedAt: null,
-          claimedAt: null
-        };
+    const ex = existing && typeof existing === 'object' ? existing : {};
     return {
       weekKey,
       isoYear,
       isoWeek,
       challenge,
-      ...entry
+      challengeId: ex.challengeId || challenge.id,
+      progress: Math.max(0, Number(ex.progress) || 0),
+      target: Number(ex.target) || challenge.targetCount || 3,
+      completed: Boolean(ex.completed),
+      completedAt: ex.completedAt || null,
+      claimedAt: ex.claimedAt || null
     };
   }
 
@@ -5898,21 +5825,22 @@ class Store {
     this.saveState();
   }
 
-  addXP(amount) {
-    const hero = this.state.selectedHero;
-    hero.xp += amount;
+  addXP(amount, targetHero) {
+    const hero = targetHero || this.state.selectedHero;
+    if (!hero) return { levelsGained: 0, bonusCoinsEarned: 0 };
+    hero.xp = (hero.xp || 0) + amount;
     let levelsGained = 0;
     let bonusCoinsEarned = 0;
     while (hero.xp >= hero.xpNext) {
-      hero.level += 1;
-      hero.xp = hero.xp - hero.xpNext;
+      hero.level = (hero.level || 1) + 1;
+      hero.xp -= hero.xpNext;
       hero.xpNext = Math.round(hero.xpNext * 1.35);
-      hero.coins += 50;
+      hero.coins = (hero.coins || 0) + 50;
       levelsGained += 1;
       bonusCoinsEarned += 50;
     }
 
-    if (levelsGained > 0) {
+    if (levelsGained > 0 && hero.id === this.state.selectedHero?.id) {
       Sound.levelUp();
       Sound.sparkle();
       Sound.coin();
@@ -7572,10 +7500,9 @@ class Store {
     return true;
   }
 
-  awardTaskCareSynergy(taskId, type = 'chore') {
-    const activePet = this.getActivePet();
-    if (!activePet || !activePet.id) return;
-    const petId = activePet.id;
+  awardTaskCareSynergy(taskId, type = 'chore', explicitPetId) {
+    const petId = explicitPetId != null ? String(explicitPetId) : this.getActivePet()?.id;
+    if (!petId) return;
     const sparkAmount = type === 'ar_battle' ? 10 : 15;
     this.addPetCareXp(petId, sparkAmount);
 
