@@ -1,7 +1,7 @@
 // Parent Portal > Screen Time: the kids' tablet internet, through the family Pi's Pi-hole
 // (server/netGuardService.js). Status and on/off buttons for each tablet, YouTube Restricted Mode
 // and SafeSearch settings, and adding a tablet from the devices Pi-hole has seen.
-// Bedtime off time = the kid's Bedtime Curfew (the setting below this card); morning time is per tablet.
+// Off time = the household's bedtime (the setting below this card); morning time is per tablet.
 import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderFormField } from '../utils/formFieldHelpers.js';
@@ -22,9 +22,9 @@ function heroes() {
   return store.getState?.().heroes || [];
 }
 
-function curfewFor(heroId) {
-  const hero = heroes().find((h) => h.id === heroId);
-  return hero && typeof hero.bedtimeCurfew === 'string' ? hero.bedtimeCurfew : '';
+// The household's bedtime is every tablet's internet-off time. '' = no fixed time.
+function offTime() {
+  return store.bedtime.enabled ? store.bedtime.start : '';
 }
 
 function clockText(ms) {
@@ -59,7 +59,7 @@ function tabletRow(t, nowMs) {
           <div class="font-headline font-black text-sm text-inverse-surface">${escapeHtml(t.name)}${hero ? ` <span class="text-on-surface-variant font-bold">· ${escapeHtml(hero.name || '')}</span>` : ''}</div>
           <div class="text-xs font-bold">${statusChip(t)}</div>
           <div class="text-[11px] text-on-surface-variant font-bold">
-            Off at ${t.offAt ? escapeHtml(formatTime(t.offAt)) : 'Bedtime Sanctuary only (no curfew set)'} · on at ${escapeHtml(formatTime(t.onAt))} · ${seenText(t.lastQuery, nowMs)}
+            Off at ${t.offAt ? escapeHtml(formatTime(t.offAt)) : 'Bedtime Sanctuary only (bedtime is off)'} · on at ${escapeHtml(formatTime(t.onAt))} · ${seenText(t.lastQuery, nowMs)}
           </div>
         </div>
         <div class="flex flex-wrap gap-1.5">
@@ -195,7 +195,7 @@ export function renderTabletInternetCard() {
     <div id="tablet-internet-card" class="bg-surface-container rounded-3xl p-5 border-2 border-sky-500/30 card-shadow flex flex-col gap-3">
       <div>
         <h3 class="font-headline font-black text-base text-inverse-surface flex items-center gap-2">${renderIcon('router', { className: 'text-sky-400' })}Kids' tablet internet</h3>
-        <p class="text-xs text-on-surface-variant font-bold">Managed by your Family Internet Filter. YouTube Restricted Mode and SafeSearch stay on all day. Internet turns off when the Bedtime Sanctuary opens in the evening, or at the Bedtime Curfew at the latest. The Little Heroes app keeps working.</p>
+        <p class="text-xs text-on-surface-variant font-bold">Managed by your Family Internet Filter. YouTube Restricted Mode and SafeSearch stay on all day. Internet turns off when the Bedtime Sanctuary opens in the evening, or at bedtime at the latest. The Little Heroes app keeps working.</p>
       </div>
       ${body}
       ${view.message ? `<p id="netguard-action-message" class="text-xs font-bold ${view.error ? 'text-red-400' : 'text-emerald-400'}" role="${view.error ? 'alert' : 'status'}">${escapeHtml(view.message)}</p>` : ''}
@@ -205,7 +205,7 @@ export function renderTabletInternetCard() {
 function currentTablets() {
   return (view.data?.tablets || []).map((t) => {
     const morning = document.querySelector(`[data-netguard-morning="${CSS.escape(t.id)}"]`);
-    return { id: t.id, name: t.name, heroId: t.heroId, client: t.client, offAt: curfewFor(t.heroId), onAt: morning?.value || t.onAt, bedtime: t.bedtime };
+    return { id: t.id, name: t.name, heroId: t.heroId, client: t.client, offAt: offTime(), onAt: morning?.value || t.onAt, bedtime: t.bedtime };
   });
 }
 
@@ -303,9 +303,9 @@ async function load(force = false) {
     announceStatus(formatted.message, { politeness: 'assertive' });
   }
   store.notify?.();
-  // Keep each tablet's bedtime in step with its kid's Bedtime Curfew.
-  if (data?.configured && (data.tablets || []).some((t) => t.offAt !== curfewFor(t.heroId))) {
-    const tablets = data.tablets.map((t) => ({ ...t, offAt: curfewFor(t.heroId) }));
+  // Keep each tablet's bedtime in step with the household's.
+  if (data?.configured && (data.tablets || []).some((t) => t.offAt !== offTime())) {
+    const tablets = data.tablets.map((t) => ({ ...t, offAt: offTime() }));
     await run('save', { settings: data.settings, tablets });
   }
 }
@@ -357,7 +357,7 @@ export function bindTabletInternetCard() {
       store.notify?.();
       return;
     }
-    const tablet = { id: newTabletId(heroId), name, heroId, client, offAt: curfewFor(heroId), onAt: DEFAULT_MORNING, bedtime: true };
+    const tablet = { id: newTabletId(heroId), name, heroId, client, offAt: offTime(), onAt: DEFAULT_MORNING, bedtime: true };
     run('save', { settings: currentSettings(), tablets: [...currentTablets(), tablet] }, { message: `${name} added. YouTube Restricted Mode and SafeSearch are on for it now.` });
   });
   document.getElementById('netguard-remove-all-btn')?.addEventListener('click', () => {
@@ -374,7 +374,7 @@ export function bindTabletInternetCard() {
   });
 }
 
-/** Re-read the Pi now (e.g. after a Bedtime Curfew change, which load() then syncs to the Pi). */
+/** Re-read the Pi now (e.g. after a bedtime change, which load() then syncs to the Pi). */
 export function refreshTabletInternetCard() {
   return load(true);
 }

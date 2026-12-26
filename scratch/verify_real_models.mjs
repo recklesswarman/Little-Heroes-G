@@ -72,6 +72,15 @@ await check('Shop weapons and snacks no longer use the astronaut placeholder whe
   }
 });
 
+await check('every Hero HQ furniture model exists and the teddy is a teddy, not a mounted bear head', async () => {
+  const { FURNITURE_ITEMS } = await import('../src/data/heroHQData.js');
+  for (const f of FURNITURE_ITEMS.filter((x) => x.modelUrl?.includes('models/'))) {
+    assert.ok(fs.existsSync(local(f.modelUrl)) && fs.existsSync(local(f.thumbnail)), `${f.id}: missing file`);
+  }
+  const teddies = [FURNITURE_ITEMS.find((f) => f.id === 'cuddle_teddy_corner'), THREE_D_ASSETS.find((a) => a.id === 'furniture_teddy')];
+  for (const t of teddies) assert.ok(/littleheroes\/teddy\.glb$/.test(t.modelUrl), `${t.id} uses ${t.modelUrl}`);
+});
+
 await check('HDRI lighting files exist and the presets use them', async () => {
   assert.ok(fs.existsSync('public/hdri/studio.hdr') && fs.existsSync('public/hdri/cozy.hdr'));
   const { LIGHTING_PRESETS } = await import('../src/utils/modelViewerTint.js');
