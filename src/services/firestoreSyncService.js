@@ -66,7 +66,9 @@ const LOCAL_ONLY_STATE_KEYS = new Set([
   'activeBedtimeStory',
   // Bedtime sanctuary draft state (step, moral, wish, realm, narration toggles) is
   // local per hero on each device; daily pajamas completion syncs via taskCompletionLogs.
-  'bedtimeSanctuaryState'
+  'bedtimeSanctuaryState',
+  // Dormant 3D forge state: hero_forge routes redirect to hero_hq with no active readers/writers.
+  'heroForge'
 ]);
 
 // Session-only keys that older builds wrote into stateSnapshot: every push deletes them
@@ -96,7 +98,7 @@ function attachRemovedMapKeySentinels(prevKeys, nextObj, skipKeys = null) {
   if (!prevKeys || !isPlainObject(nextObj)) return nextObj;
   let patched = null;
   for (const prevKey of prevKeys) {
-    if (Object.prototype.hasOwnProperty.call(nextObj, prevKey)) continue;
+    if (Object.hasOwn(nextObj, prevKey)) continue;
     if (skipKeys && skipKeys.has(prevKey)) continue;
     if (!patched) patched = { ...nextObj };
     patched[prevKey] = deleteField();
@@ -386,6 +388,7 @@ class FirestoreSyncService {
     this._getDoc = getDoc;
     this._doc = doc;
     this._updateDoc = updateDoc;
+    this._onSnapshot = onSnapshot;
     this._ensureAuthReady = ensureAuthReady;
     this._joinLookupTimeoutMs = 5000;
     this._firestoreOpCounts = { reads: 0, writes: 0 };
@@ -629,13 +632,13 @@ class FirestoreSyncService {
       this._ledgerBootedGen = bootGen;
       this._bootLedgerSync(code, bootGen);
     }
-    const docRef = doc(db, "households", code);
+    const docRef = this._doc(db, "households", code);
 
     let isFirstSnapshot = true;
 
     try {
       const handle = streamLifecycleMonitor.superviseSnapshot('household', {
-        attach: (onData, onErr) => onSnapshot(docRef, onData, onErr),
+        attach: (onData, onErr) => this._onSnapshot(docRef, onData, onErr),
         beforeReconnect: async () => {
           await this._ensureAuthReady();
         },
@@ -647,13 +650,21 @@ class FirestoreSyncService {
               isFirstSnapshot = false;
               const cbs = [...this.initialSyncCallbacks];
               this.initialSyncCallbacks = [];
-              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
+              cbs.forEach(cb => { try { cb(snapshot, null); } catch (e) { console.warn(e); } });
             }
             return;
           }
 
           const cloudData = snapshot.data();
-          if (!cloudData) return;
+          if (!cloudData) {
+            if (isFirstSnapshot) {
+              isFirstSnapshot = false;
+              const cbs = [...this.initialSyncCallbacks];
+              this.initialSyncCallbacks = [];
+              cbs.forEach(cb => { try { cb(snapshot, null); } catch (e) { console.warn(e); } });
+            }
+            return;
+          }
 
           // Keep walletService in sync with server-owned ledgerMode and cache it for fast returning boots
           const serverLedgerMode = cloudData.ledgerMode || 'legacy';
@@ -694,7 +705,7 @@ class FirestoreSyncService {
               isFirstSnapshot = false;
               const cbs = [...this.initialSyncCallbacks];
               this.initialSyncCallbacks = [];
-              cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
+              cbs.forEach(cb => { try { cb(snapshot, null); } catch (e) { console.warn(e); } });
             }
             return;
           }
@@ -713,7 +724,7 @@ class FirestoreSyncService {
             isFirstSnapshot = false;
             const cbs = [...this.initialSyncCallbacks];
             this.initialSyncCallbacks = [];
-            cbs.forEach(cb => { try { cb(snapshot); } catch (e) { console.warn(e); } });
+            cbs.forEach(cb => { try { cb(snapshot, null); } catch (e) { console.warn(e); } });
           }
         },
         onError: (error) => {
@@ -726,7 +737,7 @@ class FirestoreSyncService {
             isFirstSnapshot = false;
             const cbs = [...this.initialSyncCallbacks];
             this.initialSyncCallbacks = [];
-            cbs.forEach(cb => { try { cb(null); } catch (e) { console.warn(e); } });
+            cbs.forEach(cb => { try { cb(null, error); } catch (e) { console.warn(e); } });
           }
         }
       });
@@ -743,6 +754,12 @@ class FirestoreSyncService {
         this.markQuotaExhausted(e);
       } else {
         console.warn("Error starting Firestore sync:", e.message);
+      }
+      if (isFirstSnapshot) {
+        isFirstSnapshot = false;
+        const cbs = [...this.initialSyncCallbacks];
+        this.initialSyncCallbacks = [];
+        cbs.forEach(cb => { try { cb(null, e); } catch (cbErr) { console.warn(cbErr); } });
       }
     }
   }
@@ -790,7 +807,7 @@ class FirestoreSyncService {
 
     const enrollViaLedger = async () => {
       try {
-        await ledgerClient.joinHouseholdWithInvite(
+        return await ledgerClient.joinHouseholdWithInvite(
           cleanCode,
           inviteToken,
           this.deviceId,
@@ -810,54 +827,48 @@ class FirestoreSyncService {
         }
         // Non-fatal for not-found (fresh/missing household) or unavailable (offline/local mode)
         console.warn('[firestoreSync] joinHousehold ledger notice:', err?.code || err?.message || err);
+        return null;
       }
     };
 
-    let verifiedCloudData = null;
+    if (requireExisting && (!isFirebaseAvailable || !db)) {
+      return {
+        success: false,
+        code: 'OFFLINE',
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
+    }
+
+    const startedAt = Date.now();
+    let authUser;
 
     if (requireExisting) {
-      if (!isFirebaseAvailable || !db) {
-        return {
-          success: false,
-          code: 'OFFLINE',
-          error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
-        };
-      }
-
-      let lookupTimer = null;
-      const lookupTimeout = new Promise((_, reject) => {
-        lookupTimer = setTimeout(() => {
+      let prepTimer = null;
+      const prepTimeout = new Promise((_, reject) => {
+        prepTimer = setTimeout(() => {
           const timeoutErr = new Error('Timed out while verifying household sync code. Please check your connection and tap Retry.');
           timeoutErr.code = 'TIMEOUT';
           reject(timeoutErr);
         }, timeoutMs);
-        if (typeof lookupTimer?.unref === 'function') {
-          lookupTimer.unref();
+        if (typeof prepTimer?.unref === 'function') {
+          prepTimer.unref();
         }
       });
 
       try {
-        const snap = await Promise.race([
+        authUser = await Promise.race([
           (async () => {
-            await this._ensureAuthReady();
+            const user = await this._ensureAuthReady();
             if (!skipLedgerJoin) {
-              await enrollViaLedger();
+              const ledgerRes = await enrollViaLedger();
+              if (user?.uid && ledgerRes?.joined) {
+                this._markConfirmedMembership(cleanCode, user.uid);
+              }
             }
-            return this._fetchHouseholdDoc(cleanCode);
+            return user;
           })(),
-          lookupTimeout
+          prepTimeout
         ]);
-
-        if (!snap || typeof snap.exists !== 'function' || !snap.exists()) {
-          return {
-            success: false,
-            code: 'NOT_FOUND',
-            notFound: true,
-            error: `No household was found for sync code "${cleanCode}". Check the code in your Parent Portal and try again.`
-          };
-        }
-
-        verifiedCloudData = typeof snap.data === 'function' ? (snap.data() || null) : null;
       } catch (err) {
         if (err?.code === 'RATE_LIMITED') {
           return {
@@ -886,13 +897,16 @@ class FirestoreSyncService {
           error: `Could not verify household sync code "${cleanCode}". Please check your internet connection and tap Retry.`
         };
       } finally {
-        if (lookupTimer) clearTimeout(lookupTimer);
+        if (prepTimer) clearTimeout(prepTimer);
       }
     } else {
-      await this._ensureAuthReady();
+      authUser = await this._ensureAuthReady();
       if (!skipLedgerJoin) {
         try {
-          await enrollViaLedger();
+          const ledgerRes = await enrollViaLedger();
+          if (authUser?.uid && ledgerRes?.joined) {
+            this._markConfirmedMembership(cleanCode, authUser.uid);
+          }
         } catch (err) {
           if (err?.code === 'RATE_LIMITED') {
             return {
@@ -917,15 +931,13 @@ class FirestoreSyncService {
 
     const state = store.getState();
     const previousCode = usableHouseholdCode(state.household?.syncCode);
-    state.household.syncCode = cleanCode;
+    const rejoinNow = Date.now();
+    // Reset local revocation flags and grace window synchronously BEFORE subscribing
+    // so the initial onSnapshot callback never re-revokes this device.
     state.isDeviceRevoked = false;
-    if (previousCode !== cleanCode) {
-      state.pendingHouseholdHandoff = false;
-    }
-    this.lastRejoinedTimestamp = Date.now();
-    store.lastRejoinedTimestamp = Date.now();
+    this.lastRejoinedTimestamp = rejoinNow;
+    store.lastRejoinedTimestamp = rejoinNow;
 
-    // Reset revocation for this device if previously logged out
     if (this.lastKnownDevices && this.lastKnownDevices[this.deviceId]) {
       this.lastKnownDevices[this.deviceId].revoked = false;
     }
@@ -937,65 +949,148 @@ class FirestoreSyncService {
       state.revokedDeviceIds = state.revokedDeviceIds.filter(id => id !== this.deviceId);
     }
 
-    // Proactively clear revocation in Firestore so immediate snapshots don't re-revoke
-    try {
-      const timestamp = new Date().toISOString();
-      await this._updateDoc(docRef, {
-        [`devices.${this.deviceId}.revoked`]: false,
-        [`devices.${this.deviceId}.lastSeen`]: timestamp,
-        [`devices.${this.deviceId}.name`]: this.getDeviceName(),
-        [`devices.${this.deviceId}.deviceId`]: this.deviceId,
-        revokedDeviceIds: arrayRemove(this.deviceId)
-      }).then(() => {
-        this.recordFirestoreOps({ writes: 1 });
-      }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
-    } catch (err) {
-      ignoreExpectedError('initial_join_update_doc', err);
-    }
+    const clearRevocationInBackground = () => {
+      try {
+        const timestamp = new Date().toISOString();
+        Promise.resolve(
+          this._updateDoc(docRef, {
+            [`devices.${this.deviceId}.revoked`]: false,
+            [`devices.${this.deviceId}.lastSeen`]: timestamp,
+            [`devices.${this.deviceId}.name`]: this.getDeviceName(),
+            [`devices.${this.deviceId}.deviceId`]: this.deviceId,
+            revokedDeviceIds: arrayRemove(this.deviceId)
+          })
+        ).then(() => {
+          this.recordFirestoreOps({ writes: 1 });
+        }).catch((err) => ignoreExpectedError('initial_join_doc_not_found', err));
+      } catch (err) {
+        ignoreExpectedError('initial_join_update_doc', err);
+      }
+    };
 
     this.stopSync();
 
-    return new Promise((resolve) => {
-      let resolved = false;
-      const timeoutId = setTimeout(() => {
-        if (!resolved) {
-          resolved = true;
-          if (verifiedCloudData) {
-            store.hydrateFromCloud(verifiedCloudData);
-          }
-          resolve({
-            success: true,
-            isNew: false,
-            ledgerJoined: !skipLedgerJoin,
-            kidCount: store.getState().heroes?.length || 1,
-            householdName: verifiedCloudData?.householdName || verifiedCloudData?.household?.name || store.getState().household?.name || 'The Hero Family',
-            message: `Subscribed to ${cleanCode}`
-          });
-        }
-      }, 3500);
+    const remainingTimeoutMs = requireExisting
+      ? Math.max(1, timeoutMs - (Date.now() - startedAt))
+      : 3500;
+
+    const firstEvent = await new Promise((resolve) => {
+      let settled = false;
+      let timeoutId = null;
+
+      const onInitialSync = (snapshot, error = null) => {
+        finish({ snapshot, error, timedOut: false });
+      };
+
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        if (timeoutId) clearTimeout(timeoutId);
+        const idx = this.initialSyncCallbacks.indexOf(onInitialSync);
+        if (idx !== -1) this.initialSyncCallbacks.splice(idx, 1);
+        resolve(result);
+      };
+
+      timeoutId = setTimeout(() => {
+        finish({ snapshot: null, error: null, timedOut: true });
+      }, remainingTimeoutMs);
       if (typeof timeoutId?.unref === 'function') {
         timeoutId.unref();
       }
 
-      this.startSync(cleanCode, (snapshot) => {
-        if (!resolved) {
-          resolved = true;
-          clearTimeout(timeoutId);
-          const exists = snapshot && snapshot.exists && snapshot.exists();
-          const cloudData = exists ? snapshot.data() : verifiedCloudData;
-          if (!exists && verifiedCloudData) {
-            store.hydrateFromCloud(verifiedCloudData);
-          }
-          resolve({
-            success: true,
-            isNew: requireExisting ? false : !exists,
-            ledgerJoined: !skipLedgerJoin,
-            kidCount: store.getState().heroes?.length || 1,
-            householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
-          });
-        }
-      });
+      this.startSync(cleanCode, onInitialSync);
     });
+
+    if (firstEvent.error) {
+      this.stopSync();
+      const err = firstEvent.error;
+      const errCode = String(err?.code || '').toLowerCase();
+      if (errCode === 'permission-denied' || errCode === 'functions/permission-denied') {
+        return {
+          success: false,
+          code: 'permission-denied',
+          error: err?.message || 'Missing or insufficient permissions.'
+        };
+      }
+      if (errCode === 'timeout' || errCode === 'deadline-exceeded') {
+        return {
+          success: false,
+          code: 'TIMEOUT',
+          error: 'Timed out while verifying household sync code. Check your internet connection and tap Retry.'
+        };
+      }
+      return {
+        success: false,
+        code: err?.code || 'NETWORK_ERROR',
+        error: `Could not verify household sync code "${cleanCode}". Please check your internet connection and tap Retry.`
+      };
+    }
+
+    if (firstEvent.timedOut) {
+      if (requireExisting) {
+        this.stopSync();
+        return {
+          success: false,
+          code: 'TIMEOUT',
+          error: 'Timed out while verifying household sync code. Check your internet connection and tap Retry.'
+        };
+      }
+      state.household.syncCode = cleanCode;
+      if (previousCode !== cleanCode) {
+        state.pendingHouseholdHandoff = false;
+      }
+      clearRevocationInBackground();
+      return {
+        success: true,
+        isNew: false,
+        ledgerJoined: !skipLedgerJoin,
+        kidCount: store.getState().heroes?.length || 1,
+        householdName: store.getState().household?.name || 'The Hero Family',
+        message: `Subscribed to ${cleanCode}`
+      };
+    }
+
+    const snapshot = firstEvent.snapshot;
+    const exists = Boolean(snapshot && typeof snapshot.exists === 'function' && snapshot.exists());
+    // Offline, onSnapshot can answer "missing" from an empty cache. That says nothing
+    // about whether the code exists, so report it as a connection problem.
+    if (requireExisting && !exists && snapshot?.metadata?.fromCache) {
+      this.stopSync();
+      return {
+        success: false,
+        code: 'OFFLINE',
+        error: 'Cloud sync is unavailable right now. Please connect to the internet and try again.'
+      };
+    }
+
+    if (requireExisting && !exists) {
+      this.stopSync();
+      return {
+        success: false,
+        code: 'NOT_FOUND',
+        notFound: true,
+        error: `No household was found for sync code "${cleanCode}". Check the code in your Parent Portal and try again.`
+      };
+    }
+
+    const cloudData = exists && typeof snapshot.data === 'function' ? (snapshot.data() || null) : null;
+    state.household.syncCode = cleanCode;
+    if (previousCode !== cleanCode) {
+      state.pendingHouseholdHandoff = false;
+    }
+    if (exists && authUser?.uid) {
+      this._markConfirmedMembership(cleanCode, authUser.uid);
+    }
+
+    clearRevocationInBackground();
+
+    return {
+      success: true,
+      isNew: requireExisting ? false : !exists,
+      ledgerJoined: !skipLedgerJoin,
+      kidCount: store.getState().heroes?.length || 1,
+      householdName: cloudData?.householdName || cloudData?.household?.name || store.getState().household?.name || 'The Hero Family'
+    };
   }
 
   /**
@@ -1271,7 +1366,6 @@ class FirestoreSyncService {
 
       const candidateTopLevel = {
         householdName: state.household?.name || 'The Hero Family',
-        onboardingStage: state.household?.onboardingStage === 'completed' ? 'completed' : 'first_quest',
         syncCode: householdCode,
         deletedHeroIds: state.deletedHeroIds || [],
         deletedCustomItemIds: state.deletedCustomItemIds || [],
@@ -1284,7 +1378,6 @@ class FirestoreSyncService {
         customGearDyesMap: state.customGearDyesMap || {},
         savedHeroCards: state.savedHeroCards || [],
         petSanctuary: state.petSanctuary || {},
-        heroForge: state.heroForge || {},
         petStreakShield: state.petStreakShield || {},
         activeExpeditions: state.activeExpeditions || [],
         expeditionHistory: rawExpeditionHistory.length > 100 ? rawExpeditionHistory.slice(0, 100) : rawExpeditionHistory,
@@ -1292,7 +1385,7 @@ class FirestoreSyncService {
         gameMasteryMap: state.gameMasteryMap || {},
         aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
-        recentlyUnlocked: state.recentlyUnlocked || [],
+        recentlyUnlocked: Array.isArray(state.recentlyUnlocked) ? state.recentlyUnlocked.slice(0, 100) : [],
         realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
         digitalGear: buildSlimDigitalGear(state.digitalGear),
         // Only the setting other devices read back (store merges just this key);
@@ -1442,8 +1535,8 @@ class FirestoreSyncService {
       }
       if (baseline) {
         for (const prevSnapKey of baseline.presentSnapshotKeys) {
-          if (Object.prototype.hasOwnProperty.call(fullSnapshot, prevSnapKey)) continue;
-          if (Object.prototype.hasOwnProperty.call(snapshotPatch, prevSnapKey)) continue;
+          if (Object.hasOwn(fullSnapshot, prevSnapKey)) continue;
+          if (Object.hasOwn(snapshotPatch, prevSnapKey)) continue;
           if (isAuthoritative && AUTHORITATIVE_FORBIDDEN_KEYS.has(prevSnapKey)) continue;
           if (LOCAL_ONLY_STATE_KEYS.has(prevSnapKey)) continue;
           snapshotPatch[prevSnapKey] = deleteField();
@@ -1500,6 +1593,7 @@ class FirestoreSyncService {
               arcadeCoinsEarnedToday: h.arcadeCoinsEarnedToday !== undefined ? Number(h.arcadeCoinsEarnedToday) : 0,
               arcadeCoinsLastDate: h.arcadeCoinsLastDate || '',
               inventory: h.inventory || [],
+              recentlyUnlocked: Array.isArray(h.recentlyUnlocked) ? h.recentlyUnlocked.slice(0, 100) : [],
               dentalBadges: Array.isArray(h.dentalBadges) ? [...h.dentalBadges] : ['enamel_guardian'],
               dentalBattleHistory: Array.isArray(h.dentalBattleHistory) ? [...h.dentalBattleHistory] : [],
               cleanseAlbum: (h.cleanseAlbum && typeof h.cleanseAlbum === 'object') ? { ...h.cleanseAlbum } : {},
@@ -1623,8 +1717,8 @@ class FirestoreSyncService {
         }
         if (baseline) {
           for (const prevHeroId of baseline.presentHeroIds) {
-            if (Object.prototype.hasOwnProperty.call(heroesMap, prevHeroId)) continue;
-            if (Object.prototype.hasOwnProperty.call(heroesMapPatch, prevHeroId)) continue;
+            if (Object.hasOwn(heroesMap, prevHeroId)) continue;
+            if (Object.hasOwn(heroesMapPatch, prevHeroId)) continue;
             heroesMapPatch[prevHeroId] = deleteField();
             hasHeroesMapChanges = true;
           }
@@ -1635,7 +1729,9 @@ class FirestoreSyncService {
         }
       }
 
-      // 5. Only write parent household doc when at least one data field changed (or no baseline exists)
+      // 5. Only write parent household doc when at least one data field changed (or no baseline exists).
+      // Run parent doc write and split subcollection writes concurrently when both have pending work.
+      const writeBranches = [];
       if (hasParentChanges) {
         const timestamp = new Date().toISOString();
         this.lastCloudTimestamp = timestamp;
@@ -1731,17 +1827,19 @@ class FirestoreSyncService {
           }
         }
 
-        await this._setDoc(docRef, sanitized, { merge: true });
-        this.recordFirestoreOps({ writes: 1 });
-        if (!this.isQuotaExhausted()) {
-          this._applyCommittedPatchToBaseline(
-            householdCode,
-            isAuthoritative,
-            split,
-            sanitized,
-            trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
-          );
-        }
+        writeBranches.push((async () => {
+          await this._setDoc(docRef, sanitized, { merge: true });
+          this.recordFirestoreOps({ writes: 1 });
+          if (!this.isQuotaExhausted()) {
+            this._applyCommittedPatchToBaseline(
+              householdCode,
+              isAuthoritative,
+              split,
+              sanitized,
+              trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
+            );
+          }
+        })());
       }
 
       if (split) {
@@ -1751,16 +1849,29 @@ class FirestoreSyncService {
         // wait for a dirty mark.
         const dirtyDomains = Array.from(new Set([...ALWAYS_PUSHED_DOMAINS, ...dirtySnapshot.keys()]));
         if (dirtyDomains.length > 0) {
-          await domainSyncService.pushDomains(state, {
-            domains: dirtyDomains,
-            onCommitted: (committed) => {
-              const committedSnapshot = new Map();
-              for (const d of committed) {
-                if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+          writeBranches.push((async () => {
+            await domainSyncService.pushDomains(state, {
+              domains: dirtyDomains,
+              onCommitted: (committed) => {
+                const committedSnapshot = new Map();
+                for (const d of committed) {
+                  if (dirtySnapshot.has(d)) committedSnapshot.set(d, dirtySnapshot.get(d));
+                }
+                store.clearDirtyDomains(committedSnapshot);
               }
-              store.clearDirtyDomains(committedSnapshot);
-            }
-          });
+            });
+          })());
+        }
+      }
+
+      if (writeBranches.length > 0) {
+        const writeResults = await Promise.allSettled(writeBranches);
+        const writeFailures = writeResults
+          .filter((r) => r.status === 'rejected')
+          .map((r) => r.reason);
+        if (writeFailures.length > 0) {
+          const quotaErr = writeFailures.find((err) => isQuotaError(err));
+          throw quotaErr || writeFailures[0];
         }
       }
 
@@ -1882,7 +1993,6 @@ class FirestoreSyncService {
     if (!targetDeviceId) return { success: false, error: 'Target device ID is required' };
 
     const state = store.getState();
-    const householdCode = (state.household?.syncCode || this.currentCode || '').trim().toUpperCase();
     const timestamp = new Date().toISOString();
 
     if (!state.devices) state.devices = {};
@@ -1912,26 +2022,9 @@ class FirestoreSyncService {
       revokedDeviceIds: state.revokedDeviceIds
     });
 
-    // Push revocation to cloud
-    if (isFirebaseAvailable && db && householdCode && !this.isQuotaExhausted()) {
-      try {
-        const docRef = doc(db, "households", householdCode);
-        await updateDoc(docRef, {
-          [`devices.${targetDeviceId}.revoked`]: true,
-          [`devices.${targetDeviceId}.lastSeen`]: timestamp,
-          revokedDeviceIds: state.revokedDeviceIds,
-          updatedAt: timestamp,
-          lastWriterSessionId: this.sessionId,
-          lastWriterDeviceId: this.deviceId
-        });
-        this.recordFirestoreOps({ writes: 1 });
-      } catch (err) {
-        console.warn("Could not updateDoc for revoked device, doing full push:", err);
-        await this._doPush();
-      }
-    } else {
-      await this._doPush();
-    }
+    // Server-authoritative membership and revokedDeviceIds updates are performed exclusively
+    // by the Cloud Function ledger action `revokeDevice`. Clients must never write
+    // `revokedDeviceIds` directly to Firestore (blocked by firestore.rules).
 
     // If target device is this current device, logout locally immediately
     if (targetDeviceId === this.deviceId) {
@@ -2028,13 +2121,25 @@ class FirestoreSyncService {
 
         // 2. Update this device's presence (respecting 5-minute heartbeat on automatic resume), retry failed push, and slide token window
         let didPingPresence = false;
-        if (force || !this.isPresenceFresh(code)) {
-          didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+        const householdBranch = (async () => {
+          if (force || !this.isPresenceFresh(code)) {
+            didPingPresence = Boolean(await this.pingDevicePresence(code, { force }));
+          }
+          if (this.lastPushError && !this.isQuotaExhausted()) {
+            await this._doPush();
+          }
+        })();
+        const slideWindowBranch = (async () => {
+          await persistentLink.slideWindow();
+        })();
+        const syncResults = await Promise.allSettled([householdBranch, slideWindowBranch]);
+        const syncFailures = syncResults
+          .filter((r) => r.status === 'rejected')
+          .map((r) => r.reason);
+        if (syncFailures.length > 0) {
+          const quotaErr = syncFailures.find((err) => isQuotaError(err));
+          throw quotaErr || syncFailures[0];
         }
-        if (this.lastPushError && !this.isQuotaExhausted()) {
-          await this._doPush();
-        }
-        await persistentLink.slideWindow();
 
         const currentHeroes = state.heroes || [];
         const kidCount = currentHeroes.length;
@@ -2190,8 +2295,7 @@ class FirestoreSyncService {
         await this._ensureAuthReady();
         const docRef = doc(db, "households", householdCode);
         await updateDoc(docRef, {
-          [`devices.${targetDeviceId}`]: deleteField(),
-          revokedDeviceIds: state.revokedDeviceIds || []
+          [`devices.${targetDeviceId}`]: deleteField()
         });
         this.recordFirestoreOps({ writes: 1 });
       } catch (err) {
@@ -2239,6 +2343,18 @@ class FirestoreSyncService {
     if (map[normalized] === normalizedMode) return;
     map[normalized] = normalizedMode;
     this._writeSmallCacheMap(LEDGER_MODE_CACHE_KEY, map);
+  }
+
+  hasConfirmedMembership(code, uid) {
+    return this._hasConfirmedMembership(code, uid);
+  }
+
+  markConfirmedMembership(code, uid) {
+    this._markConfirmedMembership(code, uid);
+  }
+
+  clearConfirmedMembership(code, uid) {
+    this._clearConfirmedMembership(code, uid);
   }
 
   _hasConfirmedMembership(code, uid) {

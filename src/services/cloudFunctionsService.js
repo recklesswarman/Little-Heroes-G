@@ -2,6 +2,7 @@ import { guardReplyText, householdAvoidTopics, logServerSafetyEvents } from './c
 import { auth, ensureAuthReady, getFirebaseFunctions } from "../config/firebase.js";
 import { store } from "../state/store.js";
 import { buildFallbackMicroQuests } from "../../shared/fallbackMicroQuests.js";
+import { buildHeroContextPayload } from "../../shared/heroContextPayload.js";
 import { sanitizeCustomPetMetadata } from "../../shared/petPersonas.js";
 import { createCallableTracePayload } from "./serverApi.js";
 import { generateOfflineMicroQuests } from "./journeyCoordinator.js";
@@ -99,6 +100,140 @@ export function buildChatWithPetPayload(params = {}, deps = {}) {
   if (params.currentHabit) {
     payload.currentHabit = params.currentHabit;
   }
+  return payload;
+}
+
+/**
+ * Build the unified payload sent to the verifyChoreSubmission Cloud Function so every
+ * client caller (ChorePhotoProofModal, aiVisionChoreService, offline replay, DashboardView)
+ * sends the same sanitized hero, companion, and safety contract.
+ * @param {Object} [params]
+ * @param {Object} [deps]
+ */
+export function buildVerifyChorePayload(params = {}, deps = {}) {
+  const safeParams = params && typeof params === "object" ? params : {};
+  const storeRef = deps.store || store;
+  const now = deps.now instanceof Date ? deps.now : new Date();
+  const avoidTopicsFn = deps.householdAvoidTopics || householdAvoidTopics;
+
+  const state = storeRef?.getState?.() || {};
+  const currentHero = storeRef?.getSelectedHero?.() || state.selectedHero || {};
+  const activePet = storeRef?.getActivePet?.() || {};
+
+  const householdCode = String(
+    safeParams.householdCode || state?.household?.syncCode || ""
+  ).trim().toUpperCase();
+
+  const heroId = safeParams.heroId || currentHero.id || storeRef?.getSelectedKidId?.() || undefined;
+  const targetHero =
+    (heroId && Array.isArray(state.heroes) ? state.heroes.find((h) => h && h.id === heroId) : null)
+    || currentHero
+    || {};
+
+  const parentSettings = state?.parentSettings || {};
+  const companionRules = storeRef?.getCompanionRules?.(heroId) || {};
+
+  const mergedHero = {
+    ...targetHero,
+    ...(typeof safeParams.childName === "string" && safeParams.childName.trim()
+      ? { name: safeParams.childName.trim() }
+      : typeof safeParams.heroName === "string" && safeParams.heroName.trim()
+        ? { name: safeParams.heroName.trim() }
+        : {}),
+    ...(typeof safeParams.readingLevel === "string" && safeParams.readingLevel.trim()
+      ? { readingLevel: safeParams.readingLevel.trim() }
+      : {}),
+    ...(typeof safeParams.gameDifficulty === "string" && safeParams.gameDifficulty.trim()
+      ? { gameDifficulty: safeParams.gameDifficulty.trim() }
+      : {}),
+    ...(Array.isArray(safeParams.interests) ? { interests: safeParams.interests } : {}),
+    ...(Array.isArray(safeParams.focusHabits) ? { focusHabits: safeParams.focusHabits } : {})
+  };
+
+  const mergedRules = {
+    ...companionRules,
+    ...(typeof safeParams.tone === "string" && safeParams.tone.trim()
+      ? { tone: safeParams.tone.trim() }
+      : {})
+  };
+
+  const resolvedAvoidTopics = Array.isArray(safeParams.avoidTopics)
+    ? safeParams.avoidTopics
+    : avoidTopicsFn();
+
+  const heroContext = buildHeroContextPayload({
+    hero: mergedHero,
+    parentSettings,
+    companionRules: mergedRules,
+    avoidTopics: resolvedAvoidTopics,
+    now
+  });
+
+  const petId = safeParams.petId !== undefined && safeParams.petId !== null && String(safeParams.petId).trim() !== ""
+    ? String(safeParams.petId).trim()
+    : String(activePet?.id || "1");
+
+  const petMatchesActive = !safeParams.petId || String(safeParams.petId).trim() === String(activePet?.id || "").trim();
+  const customPetSource = safeParams.customPet
+    || (activePet?.isCustom === true && petMatchesActive ? activePet : null);
+  const sanitizedCustomPet = customPetSource ? sanitizeCustomPetMetadata(customPetSource) : null;
+
+  const petName = (typeof safeParams.petName === "string" && safeParams.petName.trim())
+    || (sanitizedCustomPet?.name)
+    || (petMatchesActive && typeof activePet?.name === "string" && activePet.name.trim())
+    || "Rex";
+
+  let ageTier;
+  if (typeof safeParams.ageTier === "string" && (safeParams.ageTier === "toddler" || safeParams.ageTier === "kid")) {
+    ageTier = safeParams.ageTier;
+  } else if (heroContext.readingLevel === "pre_reader") {
+    ageTier = "toddler";
+  } else if (heroContext.readingLevel === "early" || heroContext.readingLevel === "independent") {
+    ageTier = "kid";
+  } else {
+    const isEasy = typeof storeRef?.isEasyMode === "function" ? storeRef.isEasyMode() : true;
+    ageTier = isEasy ? "toddler" : "kid";
+  }
+
+  const rawChildAge = safeParams.childAge ?? targetHero.age;
+  const numericAge = rawChildAge !== undefined && rawChildAge !== null && rawChildAge !== ""
+    ? Number(rawChildAge)
+    : NaN;
+  const childAge = Number.isFinite(numericAge) && numericAge > 0
+    ? Math.round(numericAge)
+    : heroContext.readingLevel === "pre_reader"
+      ? 3
+      : heroContext.readingLevel === "independent"
+        ? 7
+        : 5;
+
+  const payload = {
+    ...(householdCode ? { householdCode } : {}),
+    ...(heroId ? { heroId } : {}),
+    heroName: heroContext.childName,
+    childName: heroContext.childName,
+    childAge,
+    ageTier,
+    readingLevel: heroContext.readingLevel,
+    gameDifficulty: heroContext.gameDifficulty,
+    interests: heroContext.interests,
+    focusHabits: heroContext.focusHabits,
+    tone: heroContext.tone,
+    avoidTopics: heroContext.avoidTopics,
+    petId,
+    petName,
+    ...(sanitizedCustomPet ? { customPet: sanitizedCustomPet } : {})
+  };
+
+  if (safeParams.taskId !== undefined) payload.taskId = safeParams.taskId;
+  if (safeParams.taskTitle !== undefined) payload.taskTitle = safeParams.taskTitle;
+  if (safeParams.evidenceText !== undefined) payload.evidenceText = safeParams.evidenceText;
+  if (safeParams.evidenceImageBase64 !== undefined) payload.evidenceImageBase64 = safeParams.evidenceImageBase64;
+  if (safeParams.questId !== undefined) payload.questId = safeParams.questId;
+  if (safeParams.questTitle !== undefined) payload.questTitle = safeParams.questTitle;
+  if (safeParams.childNotes !== undefined) payload.childNotes = safeParams.childNotes;
+  if (safeParams.photoBase64 !== undefined) payload.photoBase64 = safeParams.photoBase64;
+
   return payload;
 }
 
@@ -237,7 +372,7 @@ class CloudFunctionsService {
    * @param {string} [params.evidenceImageBase64]
    * @returns {Promise<{verified: boolean, confidenceScore: number, feedbackForKid: string, parentRecommendation: string, xpEarned: number, coinsEarned: number, badgeEarned?: string}>}
    */
-  async verifyChoreSubmission(params) {
+  async verifyChoreSubmission(params = {}) {
     const callable = await this._getCallable("verifyChoreSubmission");
     if (!callable) {
       throw new Error("Cloud function verifyChoreSubmission unavailable (offline mode)");
@@ -245,13 +380,38 @@ class CloudFunctionsService {
 
     try {
       await ensureAuthReady();
-      const resolvedHouseholdCode = params?.householdCode || getActiveHouseholdCode();
+      const payload = buildVerifyChorePayload(params);
+      const resolvedHouseholdCode = payload.householdCode || getActiveHouseholdCode();
       const result = await callable({
-        ...(params && typeof params === "object" ? params : {}),
+        ...payload,
         ...(resolvedHouseholdCode ? { householdCode: resolvedHouseholdCode } : {}),
         _trace: createCallableTracePayload()
       });
-      return result.data;
+      const rawData = result?.data;
+      if (!rawData || typeof rawData !== "object") {
+        return rawData;
+      }
+      const guardCtx = {
+        petName: payload.petName || store.getActivePet?.()?.name || "Rex",
+        childName: payload.childName,
+        heroId: payload.heroId
+      };
+      const nextData = { ...rawData };
+      const hasFeedback = typeof rawData.feedbackForKid === "string" && rawData.feedbackForKid.trim().length > 0;
+      const hasReaction = typeof rawData.petReaction === "string" && rawData.petReaction.trim().length > 0;
+      if (hasFeedback && hasReaction && rawData.feedbackForKid === rawData.petReaction) {
+        const safe = guardReplyText(rawData.feedbackForKid, guardCtx);
+        nextData.feedbackForKid = safe.text;
+        nextData.petReaction = safe.text;
+      } else {
+        if (hasFeedback) {
+          nextData.feedbackForKid = guardReplyText(rawData.feedbackForKid, guardCtx).text;
+        }
+        if (hasReaction) {
+          nextData.petReaction = guardReplyText(rawData.petReaction, guardCtx).text;
+        }
+      }
+      return nextData;
     } catch (err) {
       console.error("Cloud function verifyChoreSubmission error:", {
         code: err?.code,

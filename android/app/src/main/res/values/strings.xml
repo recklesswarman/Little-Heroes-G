@@ -1,0 +1,49 @@
+<resources>
+    <string name="app_name">Little Heroes</string>
+    <string name="role_question">Who uses this device?</string>
+    <string name="role_kid">A kid</string>
+    <string name="role_kid_detail">Quests, pets and games</string>
+    <string name="role_parent">A parent</string>
+    <string name="role_parent_detail">Approvals, rewards and settings</string>
+    <string name="kid_not_ready">Kids\' screens aren\'t in this app yet</string>
+    <string name="kid_not_ready_detail">For now, open Little Heroes in the browser on this device.</string>
+    <string name="go_back">Go back</string>
+    <string name="loading">Loading</string>
+
+    <string name="not_parent_title">This isn\'t a parent account</string>
+    <string name="not_parent_detail">Ask a parent in your household to add you on the web. Then sign in again with that account.</string>
+    <string name="cant_load">Can\'t reach your household yet</string>
+    <string name="cant_load_offline">Check your internet connection. This page goes away as soon as it works.</string>
+    <string name="cant_load_other">The server had a problem. Little Heroes keeps trying.</string>
+    <string name="signed_in_as">Signed in as %s</string>
+
+    <string name="tab_inbox">Inbox</string>
+    <string name="tab_rewards">Rewards</string>
+    <string name="tab_security">Security</string>
+    <string name="tab_more">More</string>
+
+    <string name="more_detail">These are still only on the web.</string>
+    <string name="more_open_web">Open on the web</string>
+    <string name="more_no_browser">No browser found on this device.</string>
+    <string name="more_family">Family and habits</string>
+    <string name="more_kids">Kids and household</string>
+    <string name="more_tasks">Tasks and routines</string>
+    <string name="more_meals">Meal planner</string>
+    <string name="more_safety">Safety and screen time</string>
+    <string name="more_screen_time">Screen time</string>
+    <string name="more_rex">Rex companion</string>
+    <string name="more_story">Story controls</string>
+    <string name="more_insights">Insights</string>
+    <string name="more_progress">Progress overview</string>
+    <string name="more_standards">Learning standards</string>
+    <string name="more_activity">Activity and ledger</string>
+    <string name="more_reports">Coaching and reports</string>
+    <string name="more_account">Account</string>
+
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_question">Sign out on this device?</string>
+    <string name="sign_out_detail">You\'ll need to sign in again.</string>
+    <string name="sign_out_cancel">Stay signed in</string>
+    <string name="sign_out_offline">You\'re still signed in. Check your internet, then try again.</string>
+    <string name="sign_out_failed">You\'re still signed in. Something went wrong. Try again.</string>
+</resources>

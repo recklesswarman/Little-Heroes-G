@@ -23,6 +23,7 @@
  */
 
 import { store } from '../state/store.js';
+import { getUnpaidWorkoutShare } from '../state/workflows/workoutWorkflow.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
@@ -113,6 +114,25 @@ export function getWorkoutRewards(mode = 'practice', tierKey = 'junior', isDaily
     xp: Math.round(tier.xp * xpMultiplier),
     coins: tier.coins,
     durationSeconds: tier.duration
+  };
+}
+
+function describeEarned(paid) {
+  return paid.paidToday
+    ? 'You already earned coins for this one today. It pays again tomorrow!'
+    : `Earned +${paid.sparks} Evolution Sparks ✨, +${paid.xp} Training XP ⚡, and +${paid.coins} Hero Coins 🪙!`;
+}
+
+// What this workout still pays today: each exercise pays once a day per kid.
+function getRewardsLeftToday(workoutId, mode, tierKey, isDailyFeatured) {
+  const rewards = getWorkoutRewards(mode, tierKey, isDailyFeatured);
+  const share = getUnpaidWorkoutShare(store, mode === 'circuit' ? 'circuit_full' : workoutId);
+  return {
+    ...rewards,
+    sparks: Math.round(rewards.sparks * share),
+    xp: Math.round(rewards.xp * share),
+    coins: Math.round(rewards.coins * share),
+    paidToday: share === 0
   };
 }
 
@@ -214,7 +234,7 @@ export function renderDinoWorkoutView() {
   const circuitMinutes = Math.round((DINO_WORKOUTS.length * currentTier.duration) / 60);
   const halfwaySec = Math.ceil((workoutPhase === 'active' ? totalDuration : currentTier.duration) / 2);
   const autoPaceLabel = getAutoPaceBadgeLabel(hero.gameDifficulty);
-  const rewards = getWorkoutRewards(sessionMode, selectedDurationTier, isDailyFeatured);
+  const rewards = getRewardsLeftToday(workout.id, sessionMode, selectedDurationTier, isDailyFeatured);
   const isSessionLocked = isWorkoutSessionLocked();
 
   return `
@@ -536,9 +556,13 @@ export function renderDinoWorkoutView() {
         <!-- Guaranteed Rewards Banner -->
         <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-surface-container-lowest px-5 py-2.5 rounded-2xl border border-surface-container-highest my-2 shadow-xs w-full max-w-md">
           <span class="text-xs font-bold text-on-surface-variant">${sessionMode === 'circuit' ? 'Circuit Rewards:' : 'Rewards:'}</span>
+          ${rewards.paidToday ? `
+          <span class="text-xs font-black text-amber-300">Earned today. More coins tomorrow!</span>
+          ` : `
           <span class="text-xs font-black text-emerald-400">+${rewards.sparks} Sparks ✨</span>
           <span class="text-xs font-black text-cyan-300">+${rewards.xp} XP ⚡</span>
           <span class="text-xs font-black text-amber-300">+${rewards.coins} Coins 🪙</span>
+          `}
           <span class="text-xs font-black text-amber-400">Joy 100% 💖</span>
         </div>
 
@@ -849,6 +873,7 @@ export function attachDinoWorkoutListeners() {
       Sound.fanfare();
       const { workout: currentWorkout, isDailyFeatured: dailyFeatured } = getCurrentWorkoutContext();
       const rewards = getWorkoutRewards('practice', selectedDurationTier, dailyFeatured);
+      const paid = getRewardsLeftToday(currentWorkout.id, 'practice', selectedDurationTier, dailyFeatured);
 
       const streak = store.recordWorkoutCompletion(currentWorkout.id, rewards.xp, rewards.coins, rewards.sparks, {
         durationSeconds: rewards.durationSeconds,
@@ -861,8 +886,8 @@ export function attachDinoWorkoutListeners() {
 
       store.showReward(
         'Coach Workout Complete! 🏅',
-        `Tremendous workout with Coach ${currentWorkout.coachName}! Earned +${rewards.sparks} Evolution Sparks ✨, +${rewards.xp} Training XP ⚡, and +${rewards.coins} Hero Coins 🪙! Streak: ${streak.currentStreak || 1} Days!`,
-        rewards.coins,
+        `Tremendous workout with Coach ${currentWorkout.coachName}! ${describeEarned(paid)} Streak: ${streak.currentStreak || 1} Days!`,
+        paid.coins,
         0,
         null,
         'fitness_center'
@@ -878,6 +903,7 @@ export function attachDinoWorkoutListeners() {
     btnFinishCircuit.addEventListener('click', () => {
       Sound.fanfare();
       const rewards = getWorkoutRewards('circuit', selectedDurationTier, false);
+      const paid = getRewardsLeftToday('circuit_full', 'circuit', selectedDurationTier, false);
       const circuitMinutes = Math.round(rewards.durationSeconds / 60);
 
       const streak = store.recordWorkoutCompletion('circuit_full', rewards.xp, rewards.coins, rewards.sparks, {
@@ -891,8 +917,8 @@ export function attachDinoWorkoutListeners() {
 
       store.showReward(
         `Grand ${circuitMinutes}-Minute Dino Circuit Master! 🏆`,
-        `Unbelievable dedication! You powered through all 8 Dinosaur Workouts! Earned +${rewards.sparks} Evolution Sparks ✨, +${rewards.xp} Training XP ⚡, and +${rewards.coins} Hero Coins 🪙! Streak: ${streak.currentStreak || 1} Days!`,
-        rewards.coins,
+        `Unbelievable dedication! You powered through all 8 Dinosaur Workouts! ${describeEarned(paid)} Streak: ${streak.currentStreak || 1} Days!`,
+        paid.coins,
         0,
         null,
         'trophy'

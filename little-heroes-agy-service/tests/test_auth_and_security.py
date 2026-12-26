@@ -312,7 +312,7 @@ class _FakeDocRef:
         self._path = path
         self._reads = reads
 
-    def collection(self, name: str) -> "_FakeCollectionRef":
+    def collection(self, name: str) -> _FakeCollectionRef:
         return _FakeCollectionRef(self._store, self._path + (name,), self._reads)
 
     def get(self) -> _FakeDocSnap:

@@ -16,7 +16,6 @@ import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
-import { getGoldPointsDisplay } from '../components/TopHeader.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { reportError } from '../services/telemetryService.js';
 
@@ -122,11 +121,6 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
-            <!-- Phone-only Gold Points chip: TopHeader hides its Points pill below sm to prevent overflow -->
-            <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden inline-flex items-center gap-1 mt-1.5 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-              ${renderIcon('star', { className: 'text-xs', filled: true })}
-              <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
-            </span>
           </div>
         </div>
 
@@ -253,7 +247,72 @@ function cancelPendingProactiveCheckin() {
   }
 }
 
+// Rex checks in until the household's bedtime or Rex's own, whichever comes first in the evening.
+function resolveProactiveCurfewMinutes(state = {}) {
+  const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
+  const hour = Number(state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20);
+  const rexMinutes = (Number.isFinite(hour) && hour >= 0 && hour <= 23 ? Math.trunc(hour) : 20) * 60;
+  const { enabled, start } = store.bedtime;
+  const [h, m] = start.split(':').map(Number);
+  return enabled && h >= 12 ? Math.min(rexMinutes, h * 60 + m) : rexMinutes;
+}
+
+export function selectProactiveTriggerType(state = store.getState(), now = new Date()) {
+  const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const heroObj = state?.selectedHero || {};
+  const todayStr = d.toDateString();
+  const lastBrushedEvening = heroObj.lastBrushedEvening !== undefined ? heroObj.lastBrushedEvening : state?.lastBrushedEvening;
+  const brushedEveningToday = lastBrushedEvening === todayStr;
+
+  const nowMinutes = d.getHours() * 60 + d.getMinutes();
+  const curfewMinutes = resolveProactiveCurfewMinutes(state);
+  const morningStart = 6 * 60;
+  const morningEnd = 11 * 60;
+  const bedtimeStart = Math.max(morningEnd, curfewMinutes - 120);
+
+  if (nowMinutes < morningStart || nowMinutes >= curfewMinutes) {
+    return null;
+  }
+  if (nowMinutes >= bedtimeStart && nowMinutes < curfewMinutes) {
+    if (!brushedEveningToday) return 'bedtime_checkin';
+    return d.getDay() === 0 ? 'weekly_recap' : null;
+  }
+  if (nowMinutes >= morningStart && nowMinutes < morningEnd) {
+    return 'morning_streak';
+  }
+  if (d.getDay() === 0) {
+    return 'weekly_recap';
+  }
+  return null;
+}
+
+export function buildProactiveCacheKey(state = store.getState(), now = new Date()) {
+  const d = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  const triggerType = selectProactiveTriggerType(state, d);
+  if (!triggerType) return null;
+  const heroObj = state?.selectedHero || {};
+  const heroId = heroObj.id || 'default';
+  const activePet = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const petId = String(heroObj.activePetId || activePet?.id || 'rex');
+  const dateKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `${heroId}:${petId}:${triggerType}:${dateKey}`;
+}
+
+function isCompanionEnabledForDashboard(state = store.getState?.() || {}) {
+  if (state?.parentSettings && typeof state.parentSettings.companionEnabled === 'boolean') {
+    return state.parentSettings.companionEnabled;
+  }
+  const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
+  if (rules && typeof rules.companionEnabled === 'boolean') {
+    return rules.companionEnabled;
+  }
+  return true;
+}
+
 function isEligibleForProactiveCheckin(state = store.getState?.() || {}) {
+  if (!isCompanionEnabledForDashboard(state)) {
+    return false;
+  }
   if (
     typeof window !== 'undefined' &&
     !AGY_REX_URL &&
@@ -320,6 +379,13 @@ function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.(
   }
 
   const companion = getCompanionCopy(activePet);
+  const hasAction = Boolean(cached.result?.rex_message?.suggested_action);
+  const actionBtnHtml = hasAction
+    ? `
+      <button id="rex-proactive-action-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer transition-all whitespace-nowrap">
+        Let's Go! ✨
+      </button>`
+    : '';
   return `
     <div class="px-3.5 py-2.5 bg-linear-to-r from-emerald-500/20 via-surface-container-high to-emerald-500/10 border-2 border-emerald-400/50 rounded-2xl flex items-center justify-between gap-3 shadow-md card-shadow">
       <div class="flex items-center gap-3 min-w-0">
@@ -333,10 +399,7 @@ function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.(
           </span>
           <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
         </div>
-      </div>
-      <button id="rex-proactive-action-btn" type="button" class="px-4 py-2 min-h-[44px] rounded-full bg-primary hover:brightness-110 text-on-primary font-headline font-black text-xs shrink-0 shadow-chunky-sm active:scale-95 cursor-pointer transition-all whitespace-nowrap">
-        Let's Go! ✨
-      </button>
+      </div>${actionBtnHtml}
     </div>
   `;
 }
@@ -488,7 +551,8 @@ export function renderDashboardView() {
   }
 
   const currentTab = DASHBOARD_QUEST_TABS.has(activeQuestTab) ? activeQuestTab : 'habits';
-  const cachedProactive = proactiveCheckinCache.get(hero?.id || 'default');
+  const proactiveCacheKey = isEligibleForProactiveCheckin(state) ? buildProactiveCacheKey(state) : null;
+  const cachedProactive = proactiveCacheKey ? proactiveCheckinCache.get(proactiveCacheKey) : null;
   const proactiveBannerHtml = renderProactiveCheckinContent(cachedProactive, activePet);
   const showProactiveBanner = Boolean(proactiveBannerHtml);
 
@@ -739,11 +803,6 @@ export function renderDashboardView() {
                 <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
                 ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
               </span>
-              <!-- Phone-only Gold Points chip: the header hides its Points pill below sm to fit -->
-              <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden flex items-center gap-1 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                ${renderIcon('star', { className: 'text-xs', filled: true })}
-                <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
-              </span>
               ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
             </div>
           </div>
@@ -985,8 +1044,12 @@ export function buildProactiveCheckinPayload(state = store.getState(), now = new
     }
   }
 
+  const activePet = typeof store.getActivePet === 'function' ? store.getActivePet() : null;
+  const triggerType = selectProactiveTriggerType(state, now);
+
   return {
-    triggerType: 'bedtime_checkin',
+    triggerType,
+    petId: String(heroObj.activePetId || activePet?.id || 'rex'),
     heroName: heroObj.name || 'Little Hero',
     streak: heroObj.streak || 1,
     brushedEveningToday: lastBrushedEvening === todayStr,
@@ -1092,19 +1155,24 @@ export function hasEquippedPetGear(state, hero) {
   return false;
 }
 
+export function ensureDashboardPetGearCatalog(state = store.getState()) {
+  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
+  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
+  if (state?.isAuthReady && hasEquippedPetGear(state, state.selectedHero)) {
+    return ensureCatalog('petGearStudio').catch((err) => {
+      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
+    });
+  }
+  return null;
+}
+
 export function attachDashboardListeners() {
   clearSpeakingCardHighlight();
   const dashState = store.getState();
   const isEasy = store.isEasyMode();
   const currentHeroId = dashState.selectedHero?.id;
 
-  // Load petGearStudio on demand after auth settles when the active hero has equipped pet gear
-  // so chore completion multipliers in getActivePetGearBuffs() stay accurate without delaying cold start.
-  if (dashState.isAuthReady && hasEquippedPetGear(dashState, dashState.selectedHero)) {
-    ensureCatalog('petGearStudio').catch((err) => {
-      reportError(err, { service: 'DashboardView', op: 'ensurePetGearStudioCatalog' });
-    });
-  }
+  ensureDashboardPetGearCatalog(dashState);
 
   if (isEasy && lastSpokenHeroId !== currentHeroId) {
     lastSpokenHeroId = currentHeroId;
@@ -1168,113 +1236,148 @@ export function attachDashboardListeners() {
     }
   });
 
-  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero, deferred post-paint) ─
+  // ── Proactive AGY Companion Check-In Nudge (session-cached per hero/pet/window, deferred post-paint) ─
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   if (isFirstQuest) {
     cancelPendingProactiveCheckin();
   } else {
     const liveState = store.getState();
-    const heroObj = liveState.selectedHero || {};
-    const proactiveHeroKey = heroObj.id || 'default';
-    if (proactiveCheckinScheduledHeroKey && proactiveCheckinScheduledHeroKey !== proactiveHeroKey) {
+    const proactiveEligible = isEligibleForProactiveCheckin(liveState);
+    const proactiveCacheKey = proactiveEligible ? buildProactiveCacheKey(liveState) : null;
+    if (!proactiveEligible || !proactiveCacheKey) {
       cancelPendingProactiveCheckin();
-    }
-    const bindProactiveAction = (proactiveResult) => {
-      document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
-        Sound.click();
-        const action = proactiveResult?.rex_message?.suggested_action;
-        if (action === 'launch:battle') {
-          launchToothbrushBattle();
-        } else if (action === 'navigate:quest_map') {
-          store.navigate('quest_map');
-        } else if (action === 'navigate:hero_hq') {
-          store.navigate('hero_hq');
-        } else {
-          store.navigate('bedtime_sanctuary');
-        }
-      });
-    };
-
-    const cachedProactive = proactiveCheckinCache.get(proactiveHeroKey);
-    if (cachedProactive) {
-      if (cachedProactive.status === 'ready' && cachedProactive.result) {
-        bindProactiveAction(cachedProactive.result);
+      const container = document.getElementById('rex-proactive-container');
+      if (container) {
+        container.innerHTML = '';
+        container.classList?.add('hidden');
+        container.classList?.remove('w-full');
       }
-    } else if (isEligibleForProactiveCheckin(liveState)) {
-      const requestSeq = proactiveCheckinRequestSeq;
-      proactiveCheckinCache.set(proactiveHeroKey, { status: 'pending', result: null });
-      proactiveCheckinScheduledHeroKey = proactiveHeroKey;
-
-      const executeProactiveCheckin = () => {
-        proactiveCheckinScheduledHeroKey = null;
-        if (requestSeq !== proactiveCheckinRequestSeq) return;
-        const latestState = store.getState();
-        const activeHeroKey = latestState.selectedHero?.id || 'default';
-        if (activeHeroKey !== proactiveHeroKey || !isEligibleForProactiveCheckin(latestState)) {
-          if (proactiveCheckinCache.get(proactiveHeroKey)?.status === 'pending') {
-            proactiveCheckinCache.delete(proactiveHeroKey);
+    } else {
+      if (proactiveCheckinScheduledHeroKey && proactiveCheckinScheduledHeroKey !== proactiveCacheKey) {
+        cancelPendingProactiveCheckin();
+      }
+      const bindProactiveAction = (proactiveResult) => {
+        const action = proactiveResult?.rex_message?.suggested_action;
+        if (!action) return;
+        document.getElementById('rex-proactive-action-btn')?.addEventListener('click', () => {
+          Sound.click();
+          if (action === 'launch:battle') {
+            launchToothbrushBattle();
+          } else if (action === 'navigate:quest_map') {
+            store.navigate('quest_map');
+          } else if (action === 'navigate:hero_hq') {
+            store.navigate('hero_hq');
+          } else {
+            store.navigate('bedtime_sanctuary');
           }
-          return;
+        });
+      };
+
+      const cachedProactive = proactiveCheckinCache.get(proactiveCacheKey);
+      if (cachedProactive) {
+        if (cachedProactive.status === 'ready' && cachedProactive.result) {
+          bindProactiveAction(cachedProactive.result);
         }
-        import('../services/proactiveCheckinService.js')
-          .then(({ checkProactiveTriggerAGY }) => checkProactiveTriggerAGY(buildProactiveCheckinPayload(store.getState())))
-          .then((proactiveResult) => {
-            if (requestSeq !== proactiveCheckinRequestSeq) return;
-            const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
-            const nextEntry = hasNotify
-              ? { status: 'ready', result: proactiveResult }
-              : { status: 'none', result: null };
-            proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-            const currentHeroKey = store.getState().selectedHero?.id || 'default';
-            if (currentHeroKey !== proactiveHeroKey) return;
-            const container = document.getElementById('rex-proactive-container');
-            if (container) {
-              const content = renderProactiveCheckinContent(nextEntry);
-              container.innerHTML = content;
-              if (hasNotify && content) {
-                container.classList?.remove('hidden');
-                container.classList?.add('w-full');
-                bindProactiveAction(proactiveResult);
-              } else {
+      } else {
+        const requestSeq = proactiveCheckinRequestSeq;
+        proactiveCheckinCache.set(proactiveCacheKey, { status: 'pending', result: null });
+        proactiveCheckinScheduledHeroKey = proactiveCacheKey;
+
+        const executeProactiveCheckin = () => {
+          proactiveCheckinScheduledHeroKey = null;
+          if (requestSeq !== proactiveCheckinRequestSeq) return;
+          const latestState = store.getState();
+          const activeCacheKey = isEligibleForProactiveCheckin(latestState)
+            ? buildProactiveCacheKey(latestState)
+            : null;
+          if (activeCacheKey !== proactiveCacheKey) {
+            if (proactiveCheckinCache.get(proactiveCacheKey)?.status === 'pending') {
+              proactiveCheckinCache.delete(proactiveCacheKey);
+            }
+            return;
+          }
+          const payload = buildProactiveCheckinPayload(latestState);
+          if (!payload.triggerType) {
+            if (proactiveCheckinCache.get(proactiveCacheKey)?.status === 'pending') {
+              proactiveCheckinCache.delete(proactiveCacheKey);
+            }
+            return;
+          }
+          import('../services/proactiveCheckinService.js')
+            .then(({ checkProactiveTriggerAGY }) => checkProactiveTriggerAGY(payload))
+            .then((proactiveResult) => {
+              if (requestSeq !== proactiveCheckinRequestSeq) return;
+              const currentState = store.getState();
+              const currentEligible = isEligibleForProactiveCheckin(currentState);
+              const currentCacheKey = currentEligible ? buildProactiveCacheKey(currentState) : null;
+              if (!currentEligible) {
+                proactiveCheckinCache.delete(proactiveCacheKey);
+                const container = document.getElementById('rex-proactive-container');
+                if (container) {
+                  container.innerHTML = '';
+                  container.classList?.add('hidden');
+                  container.classList?.remove('w-full');
+                }
+                return;
+              }
+              const hasNotify = Boolean(proactiveResult?.should_notify && proactiveResult.rex_message?.reply);
+              const nextEntry = hasNotify
+                ? { status: 'ready', result: proactiveResult }
+                : { status: 'none', result: null };
+              proactiveCheckinCache.set(proactiveCacheKey, nextEntry);
+              if (currentCacheKey !== proactiveCacheKey) return;
+              const container = document.getElementById('rex-proactive-container');
+              if (container) {
+                const content = renderProactiveCheckinContent(nextEntry);
+                container.innerHTML = content;
+                if (hasNotify && content) {
+                  container.classList?.remove('hidden');
+                  container.classList?.add('w-full');
+                  bindProactiveAction(proactiveResult);
+                } else {
+                  container.classList?.add('hidden');
+                  container.classList?.remove('w-full');
+                }
+              }
+            })
+            .catch((err) => {
+              if (requestSeq !== proactiveCheckinRequestSeq) return;
+              console.warn('Companion proactive check-in failed:', err?.message || err);
+              const nextEntry = { status: 'none', result: null };
+              proactiveCheckinCache.set(proactiveCacheKey, nextEntry);
+              const currentState = store.getState();
+              const currentCacheKey = isEligibleForProactiveCheckin(currentState)
+                ? buildProactiveCacheKey(currentState)
+                : null;
+              if (currentCacheKey !== proactiveCacheKey) return;
+              const container = document.getElementById('rex-proactive-container');
+              if (container) {
+                container.innerHTML = '';
                 container.classList?.add('hidden');
                 container.classList?.remove('w-full');
               }
-            }
-          })
-          .catch((err) => {
-            if (requestSeq !== proactiveCheckinRequestSeq) return;
-            console.warn('Companion proactive check-in failed:', err?.message || err);
-            const nextEntry = { status: 'none', result: null };
-            proactiveCheckinCache.set(proactiveHeroKey, nextEntry);
-            const currentHeroKey = store.getState().selectedHero?.id || 'default';
-            if (currentHeroKey !== proactiveHeroKey) return;
-            const container = document.getElementById('rex-proactive-container');
-            if (container) {
-              container.innerHTML = '';
-              container.classList?.add('hidden');
-              container.classList?.remove('w-full');
-            }
-          });
-      };
+            });
+        };
 
-      proactiveCheckinTimerId = setTimeout(() => {
-        proactiveCheckinTimerId = null;
-        if (requestSeq !== proactiveCheckinRequestSeq) return;
-        if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
-          proactiveCheckinIdleUsingRic = true;
-          proactiveCheckinIdleId = window.requestIdleCallback(() => {
-            proactiveCheckinIdleId = null;
+        proactiveCheckinTimerId = setTimeout(() => {
+          proactiveCheckinTimerId = null;
+          if (requestSeq !== proactiveCheckinRequestSeq) return;
+          if (typeof window !== 'undefined' && typeof window.requestIdleCallback === 'function') {
+            proactiveCheckinIdleUsingRic = true;
+            proactiveCheckinIdleId = window.requestIdleCallback(() => {
+              proactiveCheckinIdleId = null;
+              proactiveCheckinIdleUsingRic = false;
+              executeProactiveCheckin();
+            }, { timeout: PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS });
+          } else {
             proactiveCheckinIdleUsingRic = false;
-            executeProactiveCheckin();
-          }, { timeout: PROACTIVE_CHECKIN_IDLE_TIMEOUT_MS });
-        } else {
-          proactiveCheckinIdleUsingRic = false;
-          proactiveCheckinIdleId = setTimeout(() => {
-            proactiveCheckinIdleId = null;
-            executeProactiveCheckin();
-          }, 0);
-        }
-      }, PROACTIVE_CHECKIN_DELAY_MS);
+            proactiveCheckinIdleId = setTimeout(() => {
+              proactiveCheckinIdleId = null;
+              executeProactiveCheckin();
+            }, 0);
+          }
+        }, PROACTIVE_CHECKIN_DELAY_MS);
+      }
     }
   }
 
@@ -1419,25 +1522,56 @@ export function attachDashboardListeners() {
       btn.disabled = true;
       clearSpeakingCardHighlight();
 
-      const hero = store.getState().selectedHero;
+      const hero = store.getSelectedHero?.() || store.getState().selectedHero || {};
+      const activePet = store.getActivePet?.() || null;
+      const companion = getCompanionCopy(activePet);
+      const guardCtx = {
+        petName: companion.shortName,
+        childName: hero?.name || 'Little Hero',
+        heroId: hero?.id
+      };
       Sound.click();
 
       // Submit to Gemini subagent verification pipeline
+      let guardReplyFn = null;
       try {
-        const { cloudFunctionsService } = await import('../services/cloudFunctionsService.js');
+        const [{ cloudFunctionsService }, safetyMod] = await Promise.all([
+          import('../services/cloudFunctionsService.js'),
+          import('../services/companionSafety.js')
+        ]);
+        guardReplyFn = safetyMod?.guardReplyText || null;
         const result = await cloudFunctionsService.verifyChoreSubmission({
           heroId: hero?.id,
+          heroName: hero?.name,
+          ...(Number.isFinite(Number(hero?.age)) && Number(hero.age) > 0 ? { childAge: Number(hero.age) } : {}),
+          ...(hero?.readingLevel ? { readingLevel: hero.readingLevel } : {}),
+          ...(hero?.gameDifficulty ? { gameDifficulty: hero.gameDifficulty } : {}),
+          ...(Array.isArray(hero?.interests) ? { interests: hero.interests } : {}),
+          ...(Array.isArray(hero?.focusHabits) ? { focusHabits: hero.focusHabits } : {}),
           taskId: quest.id,
           taskTitle: quest.title,
           evidenceText: `Completed AI Spark Quest: ${quest.description}`,
-          petId: store.getActivePet()?.id || 'rex'
+          petId: activePet?.id || '1',
+          petName: activePet?.name || companion.fullName,
+          ...(activePet?.isCustom === true ? { customPet: activePet } : {})
         });
         store.completeAiQuest(questId, result);
-        speakRex(result.feedbackForKid || quest.petCheer || "Super job on your spark quest!");
+        const rawLine = result?.feedbackForKid || quest.petCheer || "Super job on your spark quest!";
+        const safeLine = guardReplyFn ? guardReplyFn(rawLine, guardCtx).text : rawLine;
+        speakRex(safeLine);
       } catch (subagentErr) {
         console.warn("Subagent verification fallback:", subagentErr);
         store.completeAiQuest(questId);
-        speakRex(quest.petCheer || "Awesome work completing your spark quest!");
+        const rawFallback = quest.petCheer || "Awesome work completing your spark quest!";
+        let safeFallback = rawFallback;
+        try {
+          const fn = guardReplyFn || (await import('../services/companionSafety.js'))?.guardReplyText;
+          if (fn) safeFallback = fn(rawFallback, guardCtx).text;
+        } catch (guardErr) {
+          reportError(guardErr, { service: 'DashboardView', op: 'guardAiQuestFallback', severity: 'warning' });
+          safeFallback = "Awesome work completing your spark quest!";
+        }
+        speakRex(safeFallback);
       } finally {
         aiQuestCompletionsInFlight.delete(questId);
         btn.disabled = false;

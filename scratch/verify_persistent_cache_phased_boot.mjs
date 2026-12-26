@@ -20,7 +20,10 @@ import { domainSyncService } from '../src/services/domainSyncService.js';
 import { firestoreSync } from '../src/services/firestoreSyncService.js';
 import { firebaseAuth } from '../src/services/firebaseAuthService.js';
 import { persistentLink } from '../src/services/persistentLinkService.js';
-import { renderTopHeader } from '../src/components/TopHeader.js';
+import {
+  renderTopHeader,
+  renderParentTopHeader
+} from '../src/components/TopHeader.js';
 import { CURRENCIES } from '../shared/ledger/currencies.js';
 
 console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verification...\n');
@@ -241,9 +244,10 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
   const htmlCached = renderTopHeader();
   assert.ok(htmlCached.includes('345'), 'TopHeader renders IndexedDB-cached coins during boot');
   assert.ok(htmlCached.includes('88'), 'TopHeader renders IndexedDB-cached points during boot');
+  const parentCached = renderParentTopHeader();
   assert.ok(
-    htmlCached.includes('id="header-sync-status-pill"') && htmlCached.includes('data-sync-status-kind="reconnecting"'),
-    'TopHeader keeps reconnecting status pill visible until server snapshot confirms'
+    parentCached.includes('id="header-sync-status-pill"') && parentCached.includes('data-sync-status-kind="reconnecting"'),
+    'Parent header keeps reconnecting status pill visible until server snapshot confirms'
   );
 
   // Server snapshot confirms freshness -> pill disappears
@@ -258,7 +262,7 @@ console.log('🧪 Running Persistent Firestore Cache & Phased Boot Sync Verifica
   });
   const htmlLive = renderTopHeader();
   assert.ok(htmlLive.includes('350'), 'TopHeader updates to confirmed server coins');
-  assert.equal(htmlLive.includes('id="header-sync-status-pill"'), false, 'TopHeader hides reconnecting status pill once live');
+  assert.equal(renderParentTopHeader().includes('id="header-sync-status-pill"'), false, 'Parent header hides reconnecting status pill once live');
   walletService._resetForTest();
   console.log('  ✅ 6. Cached balance display + reconnecting status pill lifecycle verified');
 }

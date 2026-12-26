@@ -2,6 +2,7 @@
 // Kid Learning Controls, Common Core Mastery, Dental Routines, and Bedtime
 // Narrator). Listeners live in ParentPortalView.js and bindSettingsTab().
 import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { bedtimeText } from '../services/householdBedtime.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup, renderProgressBar } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
@@ -22,6 +23,7 @@ import { Sound } from '../audio/sfx.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { renderAsyncErrorBanner } from '../utils/parentPortalAsyncHelpers.js';
 import { describeLastSeen } from '../utils/describeLastSeen.js';
+import { VOICE_COPY } from '../utils/userFacingCopy.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -92,22 +94,10 @@ export function renderSettingControl(key, settings, { hideLabel = false } = {}) 
       </div>`;
 }
 
-// Per-child Screen Time curfews override the household default bedtime hour for Rex chat.
-function renderCurfewNote(heroes = []) {
-  const kids = (heroes || []).filter(Boolean);
-  if (kids.length === 0) return '';
-  const fmt = (hhmm) => {
-    const [h, m] = String(hhmm).split(':').map(Number);
-    if (!Number.isFinite(h)) return 'no curfew';
-    return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-  };
-  const list = kids.map((k) => {
-    const status = k.bedtimeCurfew === ''
-      ? 'no curfew'
-      : (typeof k.bedtimeCurfew === 'string' && k.bedtimeCurfew.trim() ? fmt(k.bedtimeCurfew) : 'household default');
-    return `${escapeHtml(k.name || 'Kid')}: ${status}`;
-  }).join(' · ');
-  return `<span class="text-[10px] text-on-surface-variant">Per-child Screen Time curfews override this household default for Rex chat (set in the Screen Time tab): ${list}</span>`;
+// Rex's bedtime and the household's are separate settings; show both together.
+// Per-child Screen Time curfews, when set on a hero, override the household default bedtime hour for Rex chat.
+function renderBedtimeNote() {
+  return `<span class="text-[10px] text-on-surface-variant">Bedtime for games (set in the Screen Time tab): ${bedtimeText(store.bedtime)}. Per-child Screen Time curfews override this household default for Rex chat when set.</span>`;
 }
 
 function _formatPasskeyDate(iso) {
@@ -271,17 +261,19 @@ export function renderSecuritySection({
                                       const dateText = _formatPasskeyDate(pk.createdAt);
                                       const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
                                       return `
-                                        <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                          <div class="flex items-center gap-2.5 min-w-0">
+                                        <div class="passkey-row flex flex-wrap items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                          <div class="flex items-center gap-2.5 min-w-0 flex-1">
                                             ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
                                             <div class="min-w-0">
                                               <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
                                               <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                             </div>
                                           </div>
-                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                            Remove
-                                          </button>
+                                          <div class="flex flex-wrap items-center gap-2">
+                                            <button type="button" data-passkey-id="${escapeHtml(pk.id)}" aria-label="Remove passkey ${escapeHtml(pk.label || 'Parent Device')}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                              Remove
+                                            </button>
+                                          </div>
                                         </div>
                                       `;
                                     }).join('')
@@ -295,17 +287,19 @@ export function renderSecuritySection({
                                     const dateText = _formatPasskeyDate(pk.createdAt);
                                     const metaLine = [pk.rpId, dateText].filter(Boolean).join(' · ');
                                     return `
-                                      <div class="passkey-row flex items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
-                                        <div class="flex items-center gap-2.5 min-w-0">
+                                      <div class="passkey-row flex flex-wrap items-center justify-between gap-3 bg-surface-container rounded-xl border border-surface-container-highest px-3.5 py-2.5">
+                                        <div class="flex items-center gap-2.5 min-w-0 flex-1">
                                           ${renderIcon(_passkeyDeviceIcon(pk.label), { className: 'text-primary text-lg shrink-0' })}
                                           <div class="min-w-0">
                                             <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(pk.label || 'Parent Device')}</div>
                                             <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(metaLine)}</div>
                                           </div>
                                         </div>
-                                        <button type="button" data-passkey-id="${escapeHtml(pk.id)}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
-                                          Remove
-                                        </button>
+                                        <div class="flex flex-wrap items-center gap-2">
+                                          <button type="button" data-passkey-id="${escapeHtml(pk.id)}" aria-label="Remove passkey ${escapeHtml(pk.label || 'Parent Device')}" class="remove-passkey-btn touch-target-min shrink-0 px-3 py-1 rounded-full border border-error/40 text-error hover:bg-error/10 text-[10px] font-black transition-colors active:scale-95">
+                                            Remove
+                                          </button>
+                                        </div>
                                       </div>
                                     `;
                                   }).join('')
@@ -377,24 +371,26 @@ export function renderSecuritySection({
               if (typeof walletService.ensureMembers === 'function') {
                 walletService.ensureMembers();
               }
-              const members = walletService.getMembers();
-              if (!members || members.length === 0) return '';
+              const members = typeof walletService.getMembers === 'function' ? walletService.getMembers() : [];
+              const devicesMap = store.getState()?.devices || {};
+              const activeDeviceCount = members.length
+                || Object.values(devicesMap).filter((d) => d && !d.revoked).length
+                || 1;
               return `
-                <div class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col gap-2">
-                  <h4 class="font-headline text-xs font-black uppercase tracking-wider text-on-surface-variant">Joined Household Devices (${members.length})</h4>
-                  <div class="flex flex-col gap-2">
-                    ${members.map((m) => `
-                      <div class="flex items-center justify-between gap-2 bg-surface-container-high rounded-xl px-3 py-2 border border-surface-container-highest">
-                        <div class="min-w-0">
-                          <div class="text-xs font-black text-inverse-surface truncate">${escapeHtml(m.deviceLabel || 'Hero Device')} <span class="text-[10px] font-bold text-secondary">(${escapeHtml(m.role || 'device')})</span></div>
-                          <div class="text-[10px] text-on-surface-variant truncate">${escapeHtml(describeLastSeen(m.lastSeenAt))}</div>
-                          <details class="text-[10px] text-on-surface-variant"><summary class="cursor-pointer">Details</summary><span class="break-all">ID: ${escapeHtml(m.uid || '')}</span></details>
-                          <div data-revoke-error-for="${escapeHtml(m.uid || '')}" role="alert" class="text-[10px] font-bold text-error hidden"></div>
-                        </div>
-                        <button data-revoke-member-uid="${escapeHtml(m.uid || '')}" data-revoke-member-device="${escapeHtml(m.deviceId || '')}" class="revoke-ledger-member-btn touch-target-min px-2.5 py-1 rounded-lg bg-error/15 text-error border border-error/30 text-[10px] font-black hover:bg-error/25 active:scale-95"><span>Revoke</span></button>
-                      </div>
-                    `).join('')}
+                <div id="security-household-devices-summary" class="mt-2 pt-4 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-10 h-10 rounded-xl bg-primary/15 text-primary border border-primary/30 flex items-center justify-center shrink-0">
+                      ${renderIcon('devices', { className: 'text-lg', filled: true })}
+                    </div>
+                    <div class="min-w-0">
+                      <h4 class="font-headline text-xs font-black uppercase tracking-wider text-inverse-surface">Household Devices</h4>
+                      <p class="text-xs text-on-surface-variant font-bold">${activeDeviceCount} active ${activeDeviceCount === 1 ? 'device' : 'devices'} connected to this household</p>
+                    </div>
                   </div>
+                  <button id="security-manage-devices-btn" type="button" class="touch-target-min shrink-0 min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-surface-container-highest flex items-center justify-center gap-1.5 active:scale-95 transition-colors">
+                    ${renderIcon('devices', { className: 'text-sm text-primary' })}
+                    <span>Manage Household Devices</span>
+                  </button>
                 </div>
               `;
             })()}
@@ -736,7 +732,7 @@ export function renderCommonCoreMasterySection({ heroes = [], selectedKidId = 'a
   `;
 }
 
-export function renderRexSection({ heroes = [], settings = {}, editingCompanionPhraseId = null } = {}) {
+export function renderRexSection({ settings = {}, editingCompanionPhraseId = null } = {}) {
   const phrasesOpen = phrasesSectionOpen || Boolean(editingCompanionPhraseId);
   return `
         <section id="rex-companion-section" class="flex flex-col gap-6 animate-fade-in">
@@ -772,7 +768,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                 }).join('');
               })()}
             </div>
-            <p class="text-[10px] text-on-surface-variant">When offline or on a static mirror, Rex uses the closest voice built into this device. Rex's live companion voice plays on the app server and your home hub.</p>
+            <p class="text-[10px] text-on-surface-variant">${VOICE_COPY.OFFLINE_VOICE_HELP}</p>
           </div>
 
           <!-- Rex the Dino: chat rules, voice check (rules reach the server on their own) -->
@@ -794,7 +790,7 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
             <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary-container/60 flex flex-col gap-4">
               <div class="flex flex-col gap-1.5">
                 ${renderSettingControl('bedtimeHour', settings)}
-                ${renderCurfewNote(heroes)}
+                ${renderBedtimeNote()}
               </div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('tone', settings)}</div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>
@@ -850,9 +846,9 @@ export function renderRexSection({ heroes = [], settings = {}, editingCompanionP
                     <span class="px-3 py-1 rounded-full text-[11px] font-headline font-black bg-[#10b981]/15 text-[#10b981] border border-[#10b981]/30">
                       ${companionPhrases.length} Active Phrases
                     </span>
-                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
-                      ${renderIcon('bolt', { className: 'text-sm' })}
-                      <span>Pre-Cache Voices</span>
+                    <button id="parent-precache-phrases-btn" type="button" class="px-3 py-2 min-h-[44px] rounded-xl text-[11px] font-headline font-black bg-[#0f2334] hover:bg-[#16324a] text-[#00d2d3] border border-[#00d2d3]/40 flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer">
+                      ${renderIcon('download', { className: 'text-sm' })}
+                      <span>${VOICE_COPY.DOWNLOAD_OFFLINE_VOICES}</span>
                     </button>
                     <button id="parent-reset-phrases-btn" type="button" class="px-3 py-1.5 rounded-xl text-[11px] font-headline font-black bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest flex items-center gap-1 active:scale-95 transition-all cursor-pointer">
                       ${renderIcon('restart_alt', { className: 'text-sm' })}

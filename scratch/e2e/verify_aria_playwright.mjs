@@ -451,11 +451,16 @@ async function main() {
     console.log('  ℹ️ ParentLockModal single-tab mode (no passkey on HTTP)');
   }
 
-  // Unlock Parent Portal with default PIN 1234 (or first-time setup "Use Default" button)
-  const useDefaultBtn = page.locator('#parent-pin-use-default-btn');
+  // Unlock Parent Portal with PIN 1234, or create a PIN in first-time setup
+  const setupInput = page.locator('#parent-pin-setup-input');
+  const createPin = async () => {
+    await setupInput.fill('5921');
+    await page.fill('#parent-pin-confirm-input', '5921');
+    await page.click('#parent-pin-setup-submit');
+  };
   const pinInput = page.locator('#parent-pin-input');
-  if (await useDefaultBtn.isVisible().catch(() => false)) {
-    await useDefaultBtn.click();
+  if (await setupInput.isVisible().catch(() => false)) {
+    await createPin();
     await page.waitForSelector('#admin-tab-bar', { timeout: 15000 });
   } else if (await pinInput.isVisible().catch(() => false)) {
     await pinInput.fill('1234');
@@ -467,8 +472,8 @@ async function main() {
     if (await pinTab.isVisible().catch(() => false)) {
       await pinTab.click();
       await page.waitForTimeout(200);
-      if (await useDefaultBtn.isVisible().catch(() => false)) {
-        await useDefaultBtn.click();
+      if (await setupInput.isVisible().catch(() => false)) {
+        await createPin();
       } else {
         await page.waitForSelector('#parent-pin-input', { timeout: 5000 });
         await page.fill('#parent-pin-input', '1234');

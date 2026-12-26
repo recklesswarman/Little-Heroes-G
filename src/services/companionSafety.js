@@ -3,7 +3,7 @@
 // applied to whatever comes back, whichever service produced it, before a child sees or hears it.
 // A blocked reply becomes a kind fixed line and a reason-code-only entry in the parent safety log.
 
-import { store, UNLIMITED_COMPANION_TURNS } from '../state/store.js';
+import { store, UNLIMITED_COMPANION_TURNS, registerCompanionReplyGuard } from '../state/store.js';
 import { guardChildMessage, guardCompanionReply, safeCompanionLine, cleanTopics, TECHNICAL_REASONS } from '../../shared/storyEngine/companionGuard.js';
 import { reportError } from './telemetryService.js';
 
@@ -110,8 +110,14 @@ export function guardRexData(data, ctx = {}) {
   const checked = guardReplyText(data.reply, ctx);
   if (!checked.blocked) return { ...data, reply: checked.text };
   const rest = { ...data };
-  for (const key of ['habitAwarded', 'suggestedAction', 'audio', 'audioBase64', 'audio_base64', 'audioUrl']) delete rest[key];
-  return { ...rest, reply: checked.text, emotion: 'calm', voiceTone: 'gentle' };
+  for (const key of ['habitAwarded', 'habit_awarded', 'suggestedAction', 'suggested_action', 'audio', 'audioBase64', 'audio_base64', 'audioUrl']) delete rest[key];
+  return {
+    ...rest,
+    reply: checked.text,
+    emotion: 'calm',
+    voiceTone: 'gentle',
+    ...(Object.prototype.hasOwnProperty.call(rest, 'voice_tone') ? { voice_tone: 'gentle' } : {})
+  };
 }
 
 /** One text field of a coach/guide response (for example coach_text). Replaced when it fails. */
@@ -120,3 +126,5 @@ export function guardTextField(obj, field, ctx = {}) {
   const checked = guardReplyText(obj[field], ctx);
   return { ...obj, [field]: checked.text };
 }
+
+registerCompanionReplyGuard(guardReplyText);

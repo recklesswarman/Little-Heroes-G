@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import { parentPinProblem } from "./core/parentPin.js";
 import { hashIp, logSecurityEvent, markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
@@ -1265,10 +1266,15 @@ export async function handleRevokeDevice(
 
   const prevDevices: string[] = Array.isArray(hSnap.data()?.revokedDeviceIds) ? hSnap.data()?.revokedDeviceIds : [];
   const prevUids: string[] = Array.isArray(hSnap.data()?.revokedUids) ? hSnap.data()?.revokedUids : [];
-  batch.update(hRef, {
+  const householdUpdate: Record<string, unknown> = {
     revokedDeviceIds: targetDeviceId ? Array.from(new Set([...prevDevices, targetDeviceId])).slice(-150) : prevDevices,
     revokedUids: Array.from(new Set([...prevUids, ...uidsToRevoke])).slice(-150)
-  });
+  };
+  if (targetDeviceId && !/[.~*/[\]]/.test(targetDeviceId)) {
+    householdUpdate[`devices.${targetDeviceId}.revoked`] = true;
+    householdUpdate[`devices.${targetDeviceId}.revokedAt`] = new Date(nowMs).toISOString();
+  }
+  batch.update(hRef, householdUpdate);
 
   await batch.commit();
   await recordSecurityEvent(db, code, auth, {
@@ -1486,9 +1492,8 @@ export async function handleSetParentPin(
   nowMs: number = Date.now()
 ) {
   const newPin = String(args.newPin || "").trim();
-  if (!/^\d{4,8}$/.test(newPin)) {
-    throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
-  }
+  const problem = parentPinProblem(newPin);
+  if (problem) throw new HttpsError("invalid-argument", problem);
 
   const hRef = householdRef(db, code);
   const memRef = hRef.collection("members").doc(auth.uid);

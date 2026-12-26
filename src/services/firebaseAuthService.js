@@ -327,10 +327,80 @@ class FirebaseAuthService {
           if (!alreadySynced) {
             console.log('🏠 Multi-Device Sync: this account belongs to a household. Joining & hydrating all data...');
             const deviceLabel = firestoreSync.getDeviceName ? firestoreSync.getDeviceName() : 'Hero Device';
-            await ledgerClient.joinHouseholdOnStart(targetCode, myDeviceId || '', deviceLabel);
-            if (isStale()) return;
-            joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
-            if (isStale()) return;
+            const hasConfirmed = Boolean(
+              user.uid &&
+              (typeof firestoreSync.hasConfirmedMembership === 'function'
+                ? firestoreSync.hasConfirmedMembership(targetCode, user.uid)
+                : firestoreSync._hasConfirmedMembership?.(targetCode, user.uid))
+            );
+            const markConfirmed = () => {
+              if (!user.uid) return;
+              if (typeof firestoreSync.markConfirmedMembership === 'function') {
+                firestoreSync.markConfirmedMembership(targetCode, user.uid);
+              } else {
+                firestoreSync._markConfirmedMembership?.(targetCode, user.uid);
+              }
+            };
+            const clearConfirmed = () => {
+              if (!user.uid) return;
+              if (typeof firestoreSync.clearConfirmedMembership === 'function') {
+                firestoreSync.clearConfirmedMembership(targetCode, user.uid);
+              } else {
+                firestoreSync._clearConfirmedMembership?.(targetCode, user.uid);
+              }
+            };
+            const runLedgerJoin = () => ledgerClient
+              .joinHouseholdOnStart(targetCode, myDeviceId || '', deviceLabel);
+
+            if (hasConfirmed) {
+              // Returning confirmed member fast path: refresh membership in the background
+              // and attach the live onSnapshot subscription immediately.
+              const bgLedgerJoinPromise = runLedgerJoin()
+                .then((res) => {
+                  if (res && res.joined) {
+                    markConfirmed();
+                  }
+                  return res;
+                })
+                .catch((err) => {
+                  ignoreExpectedError('auth_background_ledger_join', err);
+                  return null;
+                });
+              joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
+              if (isStale()) return;
+
+              const firstFailCode = String(joinResult?.code || '').toLowerCase();
+              if (
+                joinResult?.success === false &&
+                (firstFailCode === 'permission-denied' || firstFailCode === 'permission_denied')
+              ) {
+                // Stale local membership flag: clear it, await joinHouseholdOnStart once, and retry snapshot.
+                clearConfirmed();
+                let ledgerRes = await bgLedgerJoinPromise;
+                if (isStale()) return;
+                if (!ledgerRes || !ledgerRes.joined) {
+                  ledgerRes = await runLedgerJoin();
+                  if (isStale()) return;
+                }
+                joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
+                if (isStale()) return;
+                if (joinResult?.success !== false && ledgerRes?.joined) {
+                  markConfirmed();
+                } else {
+                  clearConfirmed();
+                }
+              }
+            } else {
+              // Unconfirmed device: await joinHouseholdOnStart before reading households/{code}
+              // so Firestore members/{uid} rules pass on the first snapshot.
+              const ledgerRes = await runLedgerJoin();
+              if (isStale()) return;
+              joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
+              if (isStale()) return;
+              if (joinResult?.success !== false && ledgerRes?.joined) {
+                markConfirmed();
+              }
+            }
             joinSucceeded = joinResult?.success !== false;
           } else {
             console.log('🏠 Multi-Device Sync: already synced to this household; skipping redundant join.');
@@ -382,7 +452,7 @@ class FirebaseAuthService {
           );
           if (isStale()) return;
           if (!isTargetCurrent) {
-            await persistentLink.establishPersistentLink(linkParams);
+            await persistentLink.establishPersistentLink({ ...linkParams, background: true });
             if (isStale()) return;
           }
           skipRedundantBootSave =
@@ -407,7 +477,8 @@ class FirebaseAuthService {
             userId: user.uid,
             email: user.email,
             displayName: state.household.parentUser.displayName,
-            householdCode: targetCode
+            householdCode: targetCode,
+            background: true
           }).catch((linkErr) => {
             reportError(linkErr, { service: 'firebaseAuthService', op: 'establishPersistentLink.signedIn' });
             if (isPermissionDeniedError(linkErr)) {
@@ -415,6 +486,7 @@ class FirebaseAuthService {
               store.setAuthError('Signed in, but cloud household linking was rejected by security rules. Please try again.');
             }
           });
+          if (isStale()) return;
 
           firestoreSync.startSync(targetCode);
           firestoreSync.pushStateToCloud(true);
@@ -482,7 +554,7 @@ class FirebaseAuthService {
         (this._simulatedLocalAuthActive || (!user && !state.isHouseholdConfigured))
       ) {
         if (!wasAuthReady) {
-          store.notify();
+          store.notify(['sync', 'header']);
         }
         return;
       }
@@ -508,7 +580,7 @@ class FirebaseAuthService {
         state.pendingHouseholdHandoff = readiness.pendingHouseholdHandoff;
         state.householdSetupStep = readiness.householdSetupStep;
         state.household.lastSync = "This device only";
-        store.notify();
+        store.notify(['sync', 'header']);
       } else if (readiness.status === 'existing_household') {
         const resolvedCode = activeHouseholdCode;
         console.log('🛡️ Active household device retained');
@@ -527,7 +599,7 @@ class FirebaseAuthService {
           }).catch((err) => reportError(err, { service: 'firebaseAuthService', op: 'establishPersistentLink.retained' }));
         }
         firestoreSync.startSync(resolvedCode);
-        store.notify();
+        store.notify(['sync', 'header']);
       } else {
         const hadParentUser = Boolean(state.household?.parentUser);
         if (readiness.shouldClearParentUser && hadParentUser) {
@@ -554,7 +626,7 @@ class FirebaseAuthService {
         if (hadParentUser || stepChanged) {
           store.saveState(false);
         } else if (!preserveStep || stateChanged) {
-          store.notify();
+          store.notify(['sync', 'header']);
         }
       }
     }

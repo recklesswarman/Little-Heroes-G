@@ -1,8 +1,17 @@
+import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { store, KID_AVATARS } from '../state/store.js';
+import { bedtimeText, saveBedtime } from '../services/householdBedtime.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import {
+  VOICE_COPY,
+  formatSavedLabel,
+  formatSyncHealthBadge,
+  formatDeviceReference,
+  renderSupportDetailsDisclosure
+} from '../utils/userFacingCopy.js';
 import { getScrollBehavior } from '../utils/reducedMotion.js';
 import {
   renderTabList,
@@ -10,6 +19,7 @@ import {
   renderToggleGroup,
   attachTabListKeyboard,
   announceStatus,
+  alertLiveRegionAttrs,
   statusLiveRegionAttrs,
   logLiveRegionAttrs,
   buildLabelInName
@@ -30,6 +40,13 @@ import {
   renderAsyncErrorBanner,
   createRetryableCache
 } from '../utils/parentPortalAsyncHelpers.js';
+import {
+  bindDirtyFormFields,
+  clearAllParentPortalDirtyForms,
+  clearParentPortalFormDirty,
+  hasDirtyParentPortalForms,
+  markParentPortalFormDirty
+} from '../utils/parentPortalDirtyState.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import {
   renderAsyncControlAttrs,
@@ -39,7 +56,9 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
-import { firestoreSync, getDeviceFriendlyName, getDeviceIcon } from '../services/firestoreSyncService.js';
+import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
+import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
@@ -74,6 +93,7 @@ import {
   ensureTabModuleOrPlaceholder,
   bindTabModuleRetryButtons
 } from '../utils/parentPortalTabLoader.js';
+import { renderInsightsFilterBar } from '../components/parentInsightsFilterBar.js';
 
 function disposeLoadedAnalyticsCharts() {
   const mod = getLoadedTabModuleIfPresent('analyticsCharts');
@@ -192,7 +212,7 @@ function checkStoryLooksOnce() {
           .map((h) => sheetMod.checkCharacterSheet(lookMod.heroSheetLook(h)).catch(() => null));
         return Promise.all(jobs).then((checks) => {
           if (checks.some((c) => c && !c.ok) || storyLooksToRedraw(heroes).length > 0) {
-            store.notify();
+            store.notify(['stories']);
           }
         });
       })
@@ -238,6 +258,13 @@ let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, 
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
+let isHouseholdSwitchDisclosureOpen = false;
+let hubInviteState = { token: null, expiresAtMs: null, error: null, status: null };
+let isGeneratingHubInvite = false;
+let isRevokingHubInvites = false;
+let isJoiningHouseholdHub = false;
+let hubJoinFeedback = { error: '', status: '' };
+let householdModalRedirectWired = false;
 let newTaskHeroIds = [];
 let activeTaskFilterHeroId = 'all';
 let newRewardHeroIds = [];
@@ -573,6 +600,32 @@ export function setActiveAdminTab(tab) {
   }
 }
 
+export function focusHouseholdDevicesHub() {
+  setActiveAdminTab('kids');
+  isHouseholdDevicesExpanded = true;
+  if (typeof walletService.ensureMembers === 'function') {
+    walletService.ensureMembers();
+  }
+  store.notify();
+  setTimeout(() => {
+    const hubEl = document.getElementById('admin-household-devices-hub');
+    const toggleEl = document.getElementById('admin-household-devices-toggle');
+    (hubEl || toggleEl)?.scrollIntoView?.({ behavior: getScrollBehavior(), block: 'start' });
+    toggleEl?.focus?.();
+  }, 60);
+}
+
+function ensureHouseholdModalRedirect() {
+  if (householdModalRedirectWired || typeof window === 'undefined' || typeof window.addEventListener !== 'function') return;
+  householdModalRedirectWired = true;
+  window.addEventListener('open-household-modal', () => {
+    if (!store.isParentUnlocked()) return;
+    focusHouseholdDevicesHub();
+  });
+}
+
+ensureHouseholdModalRedirect();
+
 function formatTaskHeroLabel(hero) {
   const name = String(hero?.name || 'Hero').trim() || 'Hero';
   const ageNum = Number(hero?.age);
@@ -617,6 +670,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     editingKid = null;
     editKidPhotoError = '';
     editKidReturnView = null;
+    editKidInterestDraft = '';
+    clearAllPortalDraftsAndDeferral();
   });
 }
 
@@ -662,12 +717,7 @@ export function studioDeliveryFields() {
 
 export function savedLabel() {
   const health = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-  if (health.mode === 'ok' || health.mode === 'local') return 'Saved';
-  if (health.mode === 'paused') return 'Saved on this device only. Cloud sync is paused (quota).';
-  const code = health.lastErrorCode || health.error;
-  return code
-    ? `Saved on this device only. Cloud sync is failing (${code}).`
-    : 'Saved on this device only. Cloud sync is failing.';
+  return formatSavedLabel(health);
 }
 
 // Show a short confirmation in an element looked up after any re-render.
@@ -817,6 +867,116 @@ let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
 let editKidReturnView = null;
+let editKidInterestDraft = '';
+let deferredBackgroundRender = false;
+
+const TRANSIENT_TAB_DIRTY_FORM_IDS = [
+  'add-task',
+  'add-reward',
+  'meal-add',
+  'meal-school',
+  'story-avoid',
+  'story-idea',
+  'steering-interest'
+];
+
+function createEditingKidDraft(kid) {
+  if (!kid) return null;
+  return {
+    ...kid,
+    focusHabits: Array.isArray(kid.focusHabits) ? [...kid.focusHabits] : [],
+    interests: Array.isArray(kid.interests) ? [...kid.interests] : []
+  };
+}
+
+function syncEditKidDraftFromDom() {
+  if (!editingKid || typeof document === 'undefined') return;
+  const nameInput = document.getElementById('edit-kid-name');
+  if (nameInput && typeof nameInput.value === 'string') editingKid.name = nameInput.value;
+  const roleInput = document.getElementById('edit-kid-role');
+  if (roleInput && typeof roleInput.value === 'string') editingKid.role = roleInput.value;
+  const avatarInput = document.getElementById('edit-kid-avatar-val');
+  if (avatarInput && avatarInput.value) editingKid.avatar = avatarInput.value;
+  const diffInput = document.querySelector('input[name="edit-kid-diff"]:checked');
+  if (diffInput?.value) editingKid.gameDifficulty = diffInput.value;
+  const readingInput = document.querySelector('input[name="edit-kid-reading"]:checked');
+  if (readingInput?.value) editingKid.readingLevel = sanitizeReadingLevel(readingInput.value);
+  const levelInput = document.getElementById('edit-kid-level');
+  if (levelInput && levelInput.value !== undefined) editingKid.level = levelInput.value;
+  const coinsInput = document.getElementById('edit-kid-coins');
+  if (coinsInput && coinsInput.value !== undefined) editingKid.coins = coinsInput.value;
+  const pointsInput = document.getElementById('edit-kid-points');
+  if (pointsInput && pointsInput.value !== undefined) editingKid.points = pointsInput.value;
+  const interestInput = document.getElementById('edit-kid-add-interest-input');
+  if (interestInput && typeof interestInput.value === 'string') {
+    editKidInterestDraft = interestInput.value;
+  }
+}
+
+function hasActivePortalModal() {
+  return Boolean(
+    editingKid ||
+    isAddKidModalOpen ||
+    isAddParentModalOpen ||
+    deletingKid ||
+    isNewHouseholdModalOpen ||
+    zoomedProofPhotoUrl
+  );
+}
+
+function hasFocusedPortalFormControl(root) {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (!active || active === document.body || active === document.documentElement) return false;
+  const tag = String(active.tagName || '').toUpperCase();
+  const isEditable =
+    tag === 'INPUT' ||
+    tag === 'TEXTAREA' ||
+    tag === 'SELECT' ||
+    Boolean(active.isContentEditable);
+  if (!isEditable) return false;
+  if (root && typeof root.contains === 'function') {
+    return root.contains(active);
+  }
+  return true;
+}
+
+function hasPortalDirtyFormState(root) {
+  return (
+    hasActivePortalModal() ||
+    hasDirtyParentPortalForms() ||
+    hasFocusedPortalFormControl(root)
+  );
+}
+
+function syncDeferredBannerDom() {
+  if (typeof document === 'undefined') return;
+  const banner = document.getElementById('parent-portal-deferred-banner');
+  if (!banner?.classList) return;
+  banner.classList.toggle('hidden', !deferredBackgroundRender);
+}
+
+function clearTransientTabDirtyForms() {
+  for (const id of TRANSIENT_TAB_DIRTY_FORM_IDS) {
+    clearParentPortalFormDirty(id);
+  }
+}
+
+function clearAllPortalDraftsAndDeferral() {
+  deferredBackgroundRender = false;
+  clearAllParentPortalDirtyForms();
+  steeringDraftsByHeroId.clear();
+  steeringSaveFeedback = '';
+  editingKid = null;
+  editKidPhotoError = '';
+  editKidReturnView = null;
+  editKidInterestDraft = '';
+  isAddKidModalOpen = false;
+  isAddParentModalOpen = false;
+  deletingKid = null;
+  isNewHouseholdModalOpen = false;
+  zoomedProofPhotoUrl = null;
+}
 
 function applyPendingParentIntent(state) {
   const intent = typeof store.consumePendingParentIntent === 'function' ? store.consumePendingParentIntent() : null;
@@ -829,8 +989,9 @@ function applyPendingParentIntent(state) {
     null;
   if (!targetHero) return;
   setActiveAdminTab('kids');
-  editingKid = { ...targetHero };
+  editingKid = createEditingKidDraft(targetHero);
   editKidPhotoError = '';
+  editKidInterestDraft = '';
   editKidReturnView = intent.returnView === 'profile' ? 'profile' : null;
 }
 
@@ -839,6 +1000,8 @@ function closeEditKidModal({ returnToOrigin = true } = {}) {
   editingKid = null;
   editKidPhotoError = '';
   editKidReturnView = null;
+  editKidInterestDraft = '';
+  clearParentPortalFormDirty('edit-kid');
   if (returnView) {
     store.navigate(returnView);
   } else {
@@ -1018,8 +1181,7 @@ let currentDevelopmentalReport = null;
 let isLoadingReport = false;
 let reportRegenerationError = '';
 let zoomedProofPhotoUrl = null;
-let steeringDraftHeroId = null;
-let steeringDraft = null;
+const steeringDraftsByHeroId = new Map();
 let steeringSaveFeedback = '';
 
 export function setSelectedReportKidIdForTest(kidId) {
@@ -1028,8 +1190,7 @@ export function setSelectedReportKidIdForTest(kidId) {
   selectedAnalyticsKidId = normalized;
   currentDevelopmentalReport = null;
   reportRegenerationError = '';
-  steeringDraftHeroId = null;
-  steeringDraft = null;
+  steeringDraftsByHeroId.clear();
 }
 
 export function setSelectedReportWeekOffsetForTest(offset) {
@@ -1040,18 +1201,21 @@ export function setSelectedReportWeekOffsetForTest(offset) {
 
 function getOrInitSteeringDraft(hero, parentSettings) {
   if (!hero || !hero.id) return null;
-  if (steeringDraftHeroId !== hero.id || !steeringDraft) {
-    steeringDraftHeroId = hero.id;
-    const heroHabits = sanitizeFocusHabits(hero.focusHabits);
-    steeringDraft = {
-      focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
-      gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
-      readingLevel: sanitizeReadingLevel(hero.readingLevel),
-      interests: sanitizeInterests(hero.interests),
-      hasExplicitFocusHabits: heroHabits.length > 0
-    };
+  const existing = steeringDraftsByHeroId.get(hero.id);
+  if (existing && existing.dirty) {
+    return existing;
   }
-  return steeringDraft;
+  const heroHabits = sanitizeFocusHabits(hero.focusHabits);
+  const fresh = {
+    focusHabits: heroHabits.length > 0 ? heroHabits : resolveEffectiveFocusHabits(hero, parentSettings),
+    gameDifficulty: ['easy', 'medium', 'hard'].includes(hero.gameDifficulty) ? hero.gameDifficulty : 'medium',
+    readingLevel: sanitizeReadingLevel(hero.readingLevel),
+    interests: sanitizeInterests(hero.interests),
+    hasExplicitFocusHabits: heroHabits.length > 0,
+    dirty: false
+  };
+  steeringDraftsByHeroId.set(hero.id, fresh);
+  return fresh;
 }
 
 function isRewardInHeroShop(title, realLifeRewards = [], heroId = null) {
@@ -1112,51 +1276,6 @@ export function setSelectedAnalyticsKidIdForTest(kidId) {
 
 export function setSelectedLedgerEntryTypeForTest(entryType) {
   selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(entryType) ? entryType : 'all';
-}
-
-function renderInsightsFilterBar({ heroes = [], selectedKidId = 'all', timeframe = '7d', showTimeframe = false } = {}) {
-  const kidPillsHtml = `
-    <button type="button" data-analytics-kid="all" aria-pressed="${selectedKidId === 'all' ? 'true' : 'false'}" class="analytics-kid-pill shrink-0 px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
-      selectedKidId === 'all'
-        ? 'bg-secondary text-on-secondary shadow-xs'
-        : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-    }">
-      All Children (${heroes.length})
-    </button>
-    ${heroes.map((h) => `
-      <button type="button" data-analytics-kid="${escapeHtml(h.id)}" aria-pressed="${selectedKidId === h.id ? 'true' : 'false'}" class="analytics-kid-pill shrink-0 px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all flex items-center gap-2 ${
-        selectedKidId === h.id
-          ? 'bg-secondary text-on-secondary shadow-xs'
-          : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
-      }">
-        ${renderAccessibleImage({
-          src: h.avatar,
-          fallbackSrc: KID_AVATARS[0].url,
-          decorative: true,
-          className: 'w-4 h-4 rounded-full object-cover border border-white/40'
-        })}
-        <span>${escapeHtml(h.name)}</span>
-      </button>
-    `).join('')}
-  `;
-
-  return `
-    <div id="insights-shared-filter-bar" class="bg-surface-container rounded-3xl p-3.5 sm:p-4 border border-surface-container-highest card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-      <div class="flex items-center gap-2 overflow-x-auto pb-0.5 hide-scrollbar w-full sm:w-auto" id="analytics-kid-pill-bar" role="group" aria-label="Filter insights by child">
-        ${kidPillsHtml}
-      </div>
-      ${
-        showTimeframe
-          ? `
-        <div class="flex items-center gap-1.5 bg-surface-container-low p-1 rounded-2xl border border-surface-container-highest self-end sm:self-auto shrink-0" id="analytics-timeframe-bar" role="group" aria-label="Filter insights by timeframe">
-          <button type="button" data-analytics-timeframe="7d" aria-pressed="${timeframe === '7d' ? 'true' : 'false'}" class="analytics-timeframe-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '7d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">Last 7 Days</button>
-          <button type="button" data-analytics-timeframe="30d" aria-pressed="${timeframe === '30d' ? 'true' : 'false'}" class="analytics-timeframe-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${timeframe === '30d' ? 'bg-primary text-on-primary shadow-xs' : 'text-on-surface-variant hover:text-on-surface'}">Last 30 Days</button>
-        </div>
-      `
-          : ''
-      }
-    </div>
-  `;
 }
 
 function buildUnifiedActivityLedgerRows({ heroes = [], logs = [], completionLogs = [], selectedKidId = 'all', entryType = 'all' } = {}) {
@@ -1334,6 +1453,16 @@ export function renderParentPortalView() {
             })
           : ''
       }
+
+      <div id="parent-portal-deferred-banner" role="status" aria-live="polite" class="${deferredBackgroundRender ? '' : 'hidden '}rounded-2xl bg-secondary/15 border-2 border-secondary/40 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex items-center gap-2 min-w-0">
+          ${renderIcon('sync', { className: 'text-secondary text-lg shrink-0' })}
+          <span class="text-xs font-bold text-inverse-surface">New family updates are ready. Finish your edits or refresh now.</span>
+        </div>
+        <button id="parent-portal-deferred-refresh-btn" type="button" class="px-3.5 py-1.5 min-h-[44px] rounded-xl bg-secondary text-on-secondary font-headline text-xs font-black active:scale-95 shrink-0">
+          Refresh Now
+        </button>
+      </div>
 
       <div id="admin-tabpanel-${escapeHtml(activeAdminTab)}" role="tabpanel" aria-labelledby="${currentSubTabs.length > 0 && activeAdminTab !== 'studio' ? `admin-tab-${escapeHtml(activeAdminTab)}` : `admin-domain-${escapeHtml(activeAdminDomain)}`}">
 
@@ -1533,8 +1662,8 @@ export function renderParentPortalView() {
                     </div>
 
                     <!-- Action Buttons -->
-                    <div class="flex items-center gap-2 w-full sm:w-auto">
-                      <button data-reject-id="${escapeHtml(req.id)}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
+                    <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+                      <button type="button" data-reject-id="${escapeHtml(req.id)}" class="admin-reject-btn flex-1 sm:flex-none bg-surface-container-high hover:bg-error/20 text-error font-headline text-xs font-black px-4 py-3 rounded-xl border border-error/30 chunky-btn-sm active:scale-95 min-h-[44px]">
                         ✕ Reject (0 Points)
                       </button>
                       
@@ -1572,7 +1701,7 @@ export function renderParentPortalView() {
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
-                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and automated bedtime curfews</p>
+                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and one bedtime for every kid</p>
               </div>
             </div>
 
@@ -1627,7 +1756,6 @@ export function renderParentPortalView() {
                 const usedToday = h.screenTimeUsageDate === new Date().toDateString() ? (Number(h.screenTimeUsedToday) || 0) : 0;
                 const dailyCap = Number.isFinite(Number(h.dailyMaxScreenTime)) && h.dailyMaxScreenTime !== null && h.dailyMaxScreenTime !== undefined ? Number(h.dailyMaxScreenTime) : 60;
                 const rate = h.screenTimeRate ?? 2;
-                const curfew = h.bedtimeCurfew ? h.bedtimeCurfew : 'None';
                 const usagePercent = dailyCap <= 0 ? 100 : Math.min(100, Math.round((usedToday / dailyCap) * 100));
 
                 return `
@@ -1688,11 +1816,11 @@ export function renderParentPortalView() {
                     </div>
                   </div>
 
-                  <!-- Curfew & Conversion Rate Details -->
+                  <!-- Bedtime & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
                       ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                      Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
+                      Bedtime: <strong class="text-inverse-surface">${bedtimeText(store.bedtime)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
                       ${renderIcon('star', { className: 'text-sm text-tertiary' })}
@@ -1730,9 +1858,9 @@ export function renderParentPortalView() {
             const policyKid = (selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId)) || {};
             const pRate = policyKid.screenTimeRate ?? 2;
             const pCap = policyKid.dailyMaxScreenTime ?? 60;
-            const pCurfew = policyKid.bedtimeCurfew ?? '20:00';
+            const bedtime = store.bedtime;
             const pMsg = policyKid.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
-            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.bedtimeCurfew ?? '20:00', h.screenTimeLockMessage || '']);
+            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.screenTimeLockMessage || '']);
             const kidsDiffer = selectedScreenTimeKidId === 'all' && heroes.length > 1 && new Set(heroes.map(policyKey)).size > 1;
             const rateOptions = [
               { v: 1, label: '1 Point ⭐ = 1 Minute' },
@@ -1778,28 +1906,33 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Co-Located Bedtime Schedule Card (Bedtime Curfew Lock + Rex Bedtime Hour) -->
+            <!-- Co-Located Bedtime Schedule Card (household bedtime + Rex Bedtime Hour) -->
             <div id="bedtime-schedule-card" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-amber-500/30 flex flex-col gap-4">
               <div class="flex items-center gap-2 border-b border-surface-container-highest pb-2.5">
                 ${renderIcon('bedtime', { className: 'text-amber-400 text-xl' })}
                 <div>
                   <h4 class="font-headline text-sm font-black text-inverse-surface">Bedtime Schedule</h4>
-                  <p class="text-[11px] text-on-surface-variant font-medium">Configure screen curfew lock and Rex companion bedtime together in one place.</p>
+                  <p class="text-[11px] text-on-surface-variant font-medium">When the games sleep, and when Rex rests.</p>
                 </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <!-- Bedtime Curfew Lock -->
+                <!-- One bedtime for the household, kept on the server and shared with the Android app -->
                 <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
-                  <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
+                  <span class="text-xs font-black text-inverse-surface flex items-center gap-1">
                     ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                    Bedtime Curfew Lock
-                  </label>
-                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
+                    Bedtime for every kid
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <input type="time" required aria-label="Bedtime starts" data-keep-draft="household-bedtime" id="household-bedtime-start" value="${escapeHtml(bedtime.start)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                    <span class="text-xs font-bold text-on-surface-variant">to</span>
+                    <input type="time" required aria-label="Bedtime ends" data-keep-draft="household-bedtime" id="household-bedtime-end" value="${escapeHtml(bedtime.end)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                  </div>
                   <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
-                    <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
-                    No curfew
+                    <input type="checkbox" data-keep-draft="household-bedtime" id="household-bedtime-off" ${bedtime.enabled ? '' : 'checked'} class="accent-amber-400" />
+                    No bedtime
                   </label>
+                  <span class="text-[10px] text-on-surface-variant">All games lock during bedtime. Kids' tablet internet turns off when it starts.</span>
                 </div>
 
                 <!-- Rex Bedtime Hour -->
@@ -1828,11 +1961,11 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Gentle Rex Bedtime/Curfew Message -->
+            <!-- Gentle Rex bedtime message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
                 ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
-                Rex Gentle Curfew & Pause Message (Shown to Child)
+                Rex's Bedtime & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
             </div>
@@ -2766,17 +2899,73 @@ export function renderParentPortalView() {
             }).join('')}
           </div>
 
-          <!-- Collapsed Household & Devices Accordion -->
-          <div class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
+          <!-- Consolidated Household & Devices Hub -->
+          ${(() => {
+            if (typeof walletService.ensureMembers === 'function') {
+              walletService.ensureMembers();
+            }
+            const serverMembers = typeof walletService.getMembers === 'function' ? walletService.getMembers() : [];
+            const activeDeviceCount = serverMembers.length
+              || Object.values(state.devices || {}).filter(d => d && !d.revoked).length
+              || 1;
+            const activeSyncCode = usableHouseholdCode(state.household.syncCode);
+            const quotaPaused = isQuotaExhaustedGlobal();
+            const rawSyncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
+            const syncBadge = formatSyncHealthBadge(
+              quotaPaused && rawSyncHealth.mode !== 'error' ? { ...rawSyncHealth, mode: 'paused' } : rawSyncHealth,
+              state.household?.lastSync || ''
+            ) || { tone: 'ok', label: state.household?.lastSync || 'Active', diagnostic: '' };
+            const myDeviceId = firestoreSync.getDeviceId
+              ? firestoreSync.getDeviceId()
+              : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
+            const myUid = String(state.household?.parentUser?.uid || '').trim();
+
+            const rosterDevices = serverMembers.length > 0
+              ? serverMembers.map((m) => {
+                  const memberUid = String(m.uid || '').trim();
+                  const memberDeviceId = String(m.deviceId || '').trim();
+                  const isThisDevice = Boolean((myUid && memberUid === myUid) || (myDeviceId && memberDeviceId && memberDeviceId === myDeviceId));
+                  const clientDev = memberDeviceId ? state.devices?.[memberDeviceId] : null;
+                  const friendlyFallback = isThisDevice ? getDeviceFriendlyName() : 'Hero Device';
+                  const devName = clientDev?.name || m.deviceLabel || friendlyFallback;
+                  const devIcon = clientDev?.icon || getDeviceIcon(devName);
+                  const roleLabel = m.role === 'parent' ? 'Parent Admin' : 'Family Device';
+                  const lastSeenStr = describeLastSeen(m.lastSeenAt || clientDev?.lastSeen);
+                  return {
+                    uid: memberUid,
+                    deviceId: memberDeviceId,
+                    name: devName,
+                    icon: devIcon,
+                    roleLabel,
+                    lastSeenStr,
+                    isThisDevice
+                  };
+                }).sort((a, b) => Number(b.isThisDevice) - Number(a.isThisDevice))
+              : (() => {
+                  const clientSelf = myDeviceId ? state.devices?.[myDeviceId] : null;
+                  const selfName = clientSelf?.name || getDeviceFriendlyName();
+                  return [{
+                    uid: myUid || 'this_device',
+                    deviceId: myDeviceId || 'this_device',
+                    name: selfName,
+                    icon: clientSelf?.icon || getDeviceIcon(selfName),
+                    roleLabel: 'Parent Admin',
+                    lastSeenStr: describeLastSeen(clientSelf?.lastSeen),
+                    isThisDevice: true
+                  }];
+                })();
+
+            return `
+          <div id="admin-household-devices-hub" class="bg-surface-container/80 rounded-3xl border-2 border-surface-container-highest overflow-hidden">
             <div class="px-4 sm:px-5 py-3 flex items-center justify-between gap-2">
-              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
+              <button id="admin-household-devices-toggle" type="button" aria-expanded="${isHouseholdDevicesExpanded ? 'true' : 'false'}" aria-controls="admin-household-devices-panel" class="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left hover:bg-surface-bright/40 rounded-2xl px-1.5 py-1 transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
                   <div class="w-9 h-9 rounded-xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center shrink-0">
                     ${renderIcon('home', { className: 'text-lg', filled: true })}
                   </div>
                   <div class="min-w-0">
                     <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface truncate">Household &amp; Devices</h3>
-                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(state.household.syncCode)} • ${(state.household.parents || []).length} Admin(s) • ${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1} Device(s)</p>
+                    <p class="text-[11px] text-on-surface-variant font-bold truncate">${escapeHtml(state.household.name)} • Code ${escapeHtml(activeSyncCode || state.household.syncCode || 'Not linked')} • ${(state.household.parents || []).length} Admin(s) • ${activeDeviceCount} Device(s)</p>
                   </div>
                 </div>
                 ${renderIcon('expand_more', { className: `text-xl text-on-surface-variant transition-transform duration-200 shrink-0 ${isHouseholdDevicesExpanded ? 'rotate-180' : ''}` })}
@@ -2835,63 +3024,110 @@ export function renderParentPortalView() {
             ${
               isHouseholdDevicesExpanded
                 ? `
-            <div class="px-4 pb-5 pt-2 flex flex-col gap-5 border-t border-surface-container-highest/60">
-              <!-- Household Management Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div class="flex items-center gap-3.5">
-                  <div class="w-12 h-12 rounded-2xl bg-secondary text-on-secondary flex items-center justify-center text-2xl shadow-sm shrink-0">
-                    ${renderIcon('home', { filled: true })}
-                  </div>
-                  <div>
-                    <div class="flex items-center gap-2 flex-wrap">
-                      <h2 class="font-headline text-lg font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
-                      <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Active</span>
-                      ${(() => {
-                        const syncHealth = store.getSyncHealth ? store.getSyncHealth() : { mode: 'local' };
-                        if (syncHealth.mode === 'error') {
-                          const code = escapeHtml(syncHealth.lastErrorCode || syncHealth.error || 'unknown');
-                          return `<span id="admin-sync-health-badge" class="bg-error/20 text-error text-[10px] font-black px-2 py-0.5 rounded-md border border-error/30" title="Last cloud push error">Sync error: ${code}${syncHealth.retrying ? ' (retrying)' : ''}</span>`;
-                        }
-                        if (syncHealth.mode === 'paused') {
-                          return `<span id="admin-sync-health-badge" class="bg-tertiary/20 text-tertiary text-[10px] font-black px-2 py-0.5 rounded-md border border-tertiary/30">Sync paused: quota</span>`;
-                        }
-                        if (syncHealth.mode === 'ok') {
-                          return `<span id="admin-sync-health-badge" class="bg-primary/15 text-primary text-[10px] font-bold px-2 py-0.5 rounded-md border border-primary/25">${escapeHtml(state.household?.lastSync || 'Synced just now')}</span>`;
-                        }
-                        return '';
-                      })()}
+            <div id="admin-household-devices-panel" class="px-4 sm:px-6 pb-6 pt-3 flex flex-col gap-5 border-t border-surface-container-highest/60">
+              <!-- 1. Top Household Sync Bar -->
+              <div class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest flex flex-col gap-4">
+                <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                  <div class="flex items-start sm:items-center gap-3.5 min-w-0">
+                    <div class="w-12 h-12 rounded-2xl bg-secondary/15 border border-secondary/30 text-secondary flex items-center justify-center text-2xl shrink-0">
+                      ${renderIcon('home', { filled: true })}
                     </div>
-                    <p class="text-xs text-on-surface-variant font-bold mt-0.5">
-                      Sync Code: <span class="text-secondary font-black tracking-wider">${escapeHtml(state.household.syncCode)}</span> • ${escapeHtml(state.household.linkedDevices || 1)} Device(s) Linked
-                    </p>
+                    <div class="min-w-0">
+                      <div class="flex items-center gap-2 flex-wrap">
+                        <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">${escapeHtml(state.household.name)}</h2>
+                        ${(() => {
+                          if (!syncBadge) return '';
+                          const tone = syncBadge.tone === 'error'
+                            ? 'bg-error/20 text-error font-black border-error/30'
+                            : syncBadge.tone === 'paused'
+                              ? 'bg-tertiary/20 text-tertiary font-black border-tertiary/30'
+                              : 'bg-primary/15 text-primary font-bold border-primary/25';
+                          return `<span id="admin-sync-health-badge" class="inline-flex items-center gap-1.5 text-[11px] px-2.5 py-0.5 rounded-full border ${tone}">${escapeHtml(syncBadge.label)}</span>`;
+                        })()}
+                      </div>
+                      <p class="text-xs text-on-surface-variant font-bold mt-1.5 flex flex-wrap items-center gap-2">
+                        <span>Sync Code:</span>
+                        <span id="admin-household-sync-code" class="font-mono text-sm font-black text-inverse-surface bg-surface-container-lowest px-2.5 py-0.5 rounded-lg border border-surface-container-highest tracking-wider">${escapeHtml(activeSyncCode || 'Not linked yet')}</span>
+                        <span class="text-on-surface-variant/60">·</span>
+                        <span>${activeDeviceCount} Active ${activeDeviceCount === 1 ? 'Device' : 'Devices'}</span>
+                      </p>
+                    </div>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-2">
+                    <button id="admin-copy-sync-code-btn" type="button" class="touch-target-min min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all">
+                      ${renderIcon('content_copy', { className: 'text-sm text-primary' })}
+                      <span data-copy-label="true">Copy Code</span>
+                    </button>
+                    <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="min-h-[44px] ${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary text-on-primary hover:brightness-110'} font-headline text-xs font-black px-4 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
+                      ${syncNowStatus === 'verifying'
+                        ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
+                        : syncNowStatus === 'verified'
+                          ? `${renderIcon('check_circle', { className: 'text-sm' })}<span>Verified In Sync!</span>`
+                          : syncNowStatus === 'error'
+                            ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
+                            : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
+                    </button>
+                    <button id="admin-household-switch-toggle" type="button" aria-expanded="${isHouseholdSwitchDisclosureOpen ? 'true' : 'false'}" aria-controls="admin-household-switch-panel" class="min-h-[44px] text-secondary hover:bg-secondary/10 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1 transition-colors">
+                      <span>Switch or Create Household</span>
+                      ${renderIcon('expand_more', { className: `text-base transition-transform duration-200 ${isHouseholdSwitchDisclosureOpen ? 'rotate-180' : ''}` })}
+                    </button>
+                    <div class="inline-flex flex-wrap items-center gap-1.5">
+                      <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
+                        ${renderIcon('mop', { className: 'text-sm' })}
+                        <span>Remove Test Kids</span>
+                      </button>
+                    </div>
+                    <div class="inline-flex items-center gap-1.5">
+                      <button id="admin-signout-household-btn" type="button" class="min-h-[44px] bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all" title="Disconnect device from household and return to sign-in">
+                        ${renderIcon('logout', { className: 'text-sm' })}
+                        <span>Sign Out / Switch Family</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
-                <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
-                  <button id="admin-create-household-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
-                    ${renderIcon('add_home', { className: 'text-sm' })}
-                    Create New Household
-                  </button>
-                  <button id="admin-sync-now-btn" type="button" ${renderAsyncControlAttrs({ busy: syncNowStatus === 'verifying', focusKey: 'admin-sync-now-btn' })} class="${syncNowStatus === 'error' ? 'bg-error/20 hover:bg-error/30 text-error border border-error/40' : 'bg-primary/20 hover:bg-primary/30 text-primary border border-primary/40'} font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs ${ASYNC_CONTROL_BUSY_CLASSES}" title="Perform a real-time data pull to verify device data is synced across all family devices">
-                    ${syncNowStatus === 'verifying'
-                      ? `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Verifying...</span>`
-                      : syncNowStatus === 'verified'
-                        ? `${renderIcon('check_circle', { className: 'text-sm text-primary' })}<span>Verified In Sync!</span>`
-                        : syncNowStatus === 'error'
-                          ? `${renderIcon('error', { className: 'text-sm text-error' })}<span>Sync Error</span>`
-                          : `${renderIcon('sync', { className: 'text-sm' })}<span>Sync Now</span>`}
-                  </button>
-                  <div class="inline-flex flex-wrap items-center gap-1.5">
-                    <button id="admin-remove-test-data-btn" type="button" class="bg-surface-container-high hover:bg-error/20 hover:text-error text-on-surface-variant font-headline text-xs font-black px-3.5 py-2.5 min-h-[44px] rounded-xl border border-surface-container-highest flex items-center gap-1.5 active:scale-95 transition-colors" title="Remove all default test kids and start with fresh family">
-                      ${renderIcon('mop', { className: 'text-sm' })}
-                      <span>Remove Test Kids</span>
-                    </button>
+                ${quotaPaused ? `
+                  <div class="bg-amber-500/15 border border-amber-500/40 rounded-xl p-3 text-xs text-amber-200 flex items-start gap-2">
+                    ${renderIcon('warning', { className: 'text-base text-amber-300 shrink-0 mt-0.5' })}
+                    <span><strong>Saved on Device:</strong> Cloud sync is paused for today. All hero progress, coins, chores, and pets are safely preserved on this device.</span>
                   </div>
-                  <div class="inline-flex items-center gap-1.5">
-                    <button id="admin-signout-household-btn" type="button" class="bg-error/20 hover:bg-error/30 text-error border border-error/40 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl flex items-center gap-1.5 active:scale-95 transition-all shadow-xs" title="Disconnect device from household and return to Google sign-in">
-                      ${renderIcon('logout', { className: 'text-sm' })}
-                      <span>Sign Out / Switch Family</span>
-                    </button>
+                ` : ''}
+
+                <!-- Switch or Create Household Disclosure Panel -->
+                ${renderSupportDetailsDisclosure({
+                  id: 'admin-sync-support-details',
+                  details: syncBadge?.diagnostic || '',
+                  className: 'w-full pt-2 border-t border-surface-container-highest/60'
+                })}
+
+                <div id="admin-household-switch-panel" class="${isHouseholdSwitchDisclosureOpen ? '' : 'hidden'} bg-surface-container-low border border-surface-container-highest rounded-2xl p-4 flex flex-col gap-3">
+                  <div class="flex flex-col lg:flex-row lg:items-end justify-between gap-3">
+                    <div class="flex flex-col gap-2 flex-1 min-w-0">
+                      <div>
+                        <p class="font-headline text-xs font-black text-inverse-surface">Join Another Household</p>
+                        <p class="text-[11px] text-on-surface-variant font-bold">Enter a family sync code to switch this device to another household.</p>
+                      </div>
+                      <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                        <input id="admin-join-household-input" type="text" aria-label="Household Sync Code" placeholder="Enter sync code (e.g. HERO-4821)" class="flex-1 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                        ${PARENT_INVITES_ENABLED ? `
+                          <input id="admin-join-invite-input" type="text" aria-label="Parent Invite Code" placeholder="Invite code (optional)" class="sm:w-44 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                        ` : ''}
+                        <div class="inline-flex items-center gap-1.5">
+                          <button id="admin-join-household-btn" type="button" ${isJoiningHouseholdHub ? 'disabled' : ''} class="min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl active:scale-95 transition-all whitespace-nowrap ${isJoiningHouseholdHub ? 'opacity-60 pointer-events-none' : ''}">
+                            ${isJoiningHouseholdHub ? 'Joining...' : 'Join Another Household'}
+                          </button>
+                        </div>
+                      </div>
+                      ${hubJoinFeedback.error ? `<p id="admin-join-household-error" ${alertLiveRegionAttrs()} class="text-xs font-bold text-error">${escapeHtml(hubJoinFeedback.error)}</p>` : ''}
+                      ${hubJoinFeedback.status ? `<p id="admin-join-household-status" ${statusLiveRegionAttrs()} class="text-xs font-bold text-primary">${escapeHtml(hubJoinFeedback.status)}</p>` : ''}
+                    </div>
+                    <div class="shrink-0 pt-2 lg:pt-0 lg:pl-3 lg:border-l border-surface-container-highest flex items-center">
+                      <button id="admin-create-household-btn" type="button" class="w-full sm:w-auto min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-secondary/40 flex items-center justify-center gap-1.5 active:scale-95 transition-colors">
+                        ${renderIcon('add_home', { className: 'text-sm' })}
+                        <span>Create New Household</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2916,8 +3152,53 @@ export function renderParentPortalView() {
                     : ''
               }
 
+              ${PARENT_INVITES_ENABLED ? `<!-- 2. Inline Pair New Device (15m Invite) Panel -->
+              <div id="admin-pair-device-panel" class="bg-surface-container-low border border-surface-container-highest rounded-2xl p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                <div class="flex flex-col sm:flex-row sm:items-center gap-4 min-w-0">
+                  <div class="flex items-center gap-3 min-w-0">
+                    <div class="w-11 h-11 rounded-xl bg-secondary/15 border border-secondary/30 text-secondary flex items-center justify-center shrink-0">
+                      ${renderIcon('key', { className: 'text-xl', filled: true })}
+                    </div>
+                    <div class="min-w-0">
+                      <h3 class="font-headline text-sm sm:text-base font-black text-inverse-surface">Pair New Device (15m Invite)</h3>
+                      ${hubInviteState.token && hubInviteState.expiresAtMs
+                        ? `<p id="admin-invite-expiry-text" class="text-xs text-on-surface-variant font-bold mt-0.5">Single-use invite expires at ${escapeHtml(new Date(hubInviteState.expiresAtMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }))}</p>`
+                        : `<p class="text-xs text-on-surface-variant font-bold mt-0.5">Generate a single-use 15-minute invite code to pair a new family phone or tablet.</p>`}
+                    </div>
+                  </div>
+
+                  ${hubInviteState.token ? `
+                    <div class="flex items-center gap-2.5 bg-surface-container-lowest border border-primary/40 rounded-xl px-3.5 py-2 shrink-0">
+                      <code id="admin-active-invite-code" class="font-mono text-sm font-black text-primary tracking-wider select-all">${escapeHtml(hubInviteState.token)}</code>
+                      <button id="admin-copy-invite-btn" type="button" class="touch-target-min min-h-[44px] bg-surface-container-high hover:bg-surface-bright text-inverse-surface font-headline text-xs font-black px-3 py-1.5 rounded-lg inline-flex items-center gap-1 active:scale-95 transition-colors">
+                        ${renderIcon('content_copy', { className: 'text-sm text-primary' })}
+                        <span data-copy-label="true">Copy Code</span>
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+
+                <div class="flex flex-wrap items-center gap-2 shrink-0">
+                  <button id="admin-generate-invite-btn" type="button" ${isGeneratingHubInvite ? 'disabled' : ''} class="touch-target-min min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap ${isGeneratingHubInvite ? 'opacity-60 pointer-events-none' : ''}">
+                    ${renderIcon('key', { className: 'text-sm' })}
+                    <span>${isGeneratingHubInvite ? 'Generating...' : 'Generate Invite'}</span>
+                  </button>
+                  <div class="inline-flex items-center gap-1.5">
+                    <button id="admin-revoke-invites-btn" type="button" ${isRevokingHubInvites ? 'disabled' : ''} class="touch-target-min min-h-[44px] bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black px-3.5 py-2.5 rounded-xl inline-flex items-center gap-1.5 active:scale-95 transition-all whitespace-nowrap ${isRevokingHubInvites ? 'opacity-60 pointer-events-none' : ''}" title="Invalidate all active invite codes">
+                      ${renderIcon('delete', { className: 'text-sm' })}
+                      <span>${isRevokingHubInvites ? 'Revoking...' : 'Revoke Invites'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              ${hubInviteState.error
+                ? `<p id="admin-invite-error" ${alertLiveRegionAttrs()} class="text-xs font-bold text-error px-1">${escapeHtml(hubInviteState.error)}</p>`
+                : hubInviteState.status
+                  ? `<p id="admin-invite-status" ${statusLiveRegionAttrs()} class="text-xs font-bold text-primary px-1">${escapeHtml(hubInviteState.status)}</p>`
+                  : ''}` : ''}
+
               <!-- Parent Administrators & Access Control Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
+              <div class="bg-surface-container rounded-2xl p-5 border border-surface-container-highest flex flex-col gap-4">
                 <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
                   <div class="flex items-center gap-3">
                     <div class="w-10 h-10 rounded-2xl bg-secondary/20 text-secondary border border-secondary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
@@ -2932,7 +3213,7 @@ export function renderParentPortalView() {
                     </div>
                   </div>
 
-                  <button id="admin-add-parent-btn" class="bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
+                  <button id="admin-add-parent-btn" class="min-h-[44px] bg-secondary text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl chunky-btn-sm border-secondary-container flex items-center gap-1.5 active:scale-95 hover:brightness-110 shadow-xs">
                     ${renderIcon('person_add', { className: 'text-sm' })}
                     Add Parent User
                   </button>
@@ -2994,118 +3275,81 @@ export function renderParentPortalView() {
                 </div>
               </div>
 
-              <!-- Connected Household Devices & Session Management Card -->
-              <div class="bg-surface-container rounded-3xl p-5 sm:p-6 border-2 border-secondary-container card-shadow flex flex-col gap-4">
-                <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 border-b border-surface-container-highest pb-3">
-                  <div class="flex items-center gap-3">
-                    <div class="w-10 h-10 rounded-2xl bg-primary/20 text-primary border border-primary/40 flex items-center justify-center text-xl shadow-xs shrink-0">
-                      ${renderIcon('devices', { filled: true })}
-                    </div>
-                    <div>
-                      <div class="flex items-center gap-2">
-                        <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
-                          Connected Household Devices (${Object.values(state.devices || {}).filter(d => d && !d.revoked).length || 1})
-                        </h3>
-                        <span class="bg-primary/20 text-primary text-[10px] font-black uppercase px-2 py-0.5 rounded-md border border-primary/30">Live Sync</span>
-                      </div>
-                      <p class="text-xs text-on-surface-variant font-bold">Review phones and tablets currently logged into this household. Log out any device to require re-entering the household sync code.</p>
-                    </div>
-                  </div>
+              <!-- 3. Connected Household Devices (Server-Backed Roster) -->
+              <div id="admin-connected-devices-section" class="flex flex-col gap-3">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <h3 class="font-headline text-base sm:text-lg font-black text-inverse-surface">
+                    Connected Household Devices (${rosterDevices.length})
+                  </h3>
+                  <span class="text-xs text-on-surface-variant font-bold">Verified household sessions</span>
                 </div>
 
-                <!-- Devices Grid -->
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                  ${(() => {
-                    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : 'this_device');
-                    const allDevs = { ...(state.devices || {}) };
-                    if (!allDevs[myDeviceId]) {
-                      allDevs[myDeviceId] = {
-                        deviceId: myDeviceId,
-                        name: 'Hero Device (This Device)',
-                        lastSeen: new Date().toISOString(),
-                        revoked: false
-                      };
-                    }
-                    const devEntries = Object.entries(allDevs);
-                    return devEntries.map(([devId, dev]) => {
-                      const isThisDevice = devId === myDeviceId;
-                      const isRevoked = dev?.revoked === true;
-                      const friendlyFallback = isThisDevice ? `${getDeviceFriendlyName()} (This Device)` : getDeviceFriendlyName();
-                      const devName = dev?.name || friendlyFallback;
-                      const devIcon = dev?.icon || getDeviceIcon(devName);
-                      let lastSeenStr = 'Just now';
-                      if (dev?.lastSeen) {
-                        const diffMs = Date.now() - new Date(dev.lastSeen).getTime();
-                        if (!isNaN(diffMs) && diffMs > 0) {
-                          const diffSec = Math.floor(diffMs / 1000);
-                          if (diffSec < 60) lastSeenStr = 'Just now';
-                          else if (diffSec < 3600) lastSeenStr = `${Math.floor(diffSec / 60)}m ago`;
-                          else if (diffSec < 86400) lastSeenStr = `${Math.floor(diffSec / 3600)}h ago`;
-                          else lastSeenStr = `${Math.floor(diffSec / 86400)}d ago`;
-                        }
-                      }
-
-                      return `
-                        <div class="bg-surface-container-high rounded-2xl p-4 border-2 ${isThisDevice ? 'border-primary/60 shadow-xs ring-1 ring-primary/30' : 'border-surface-container-highest'} flex flex-col justify-between gap-3 shadow-inner">
-                          <div class="flex items-start justify-between gap-2 min-w-0">
-                            <div class="flex items-center gap-3 min-w-0">
-                              <div class="w-10 h-10 rounded-xl ${isThisDevice ? 'bg-primary text-slate-950' : 'bg-surface-container-highest text-on-surface'} flex items-center justify-center text-xl shrink-0 shadow-xs">
-                                ${renderIcon(devIcon)}
-                              </div>
-                              <div class="flex flex-col min-w-0">
-                                <div class="flex items-center gap-1.5 flex-wrap">
-                                  <span class="font-headline text-xs font-black text-inverse-surface truncate">${escapeHtml(devName)}</span>
-                                  ${isThisDevice ? `<span class="bg-primary/20 text-primary text-[9px] font-black px-1.5 py-0.5 rounded border border-primary/40">This Device</span>` : ''}
-                                </div>
-                                <span class="text-[10px] text-on-surface-variant font-mono truncate" title="${escapeHtml(devId)}">ID: ${escapeHtml(devId.length > 18 ? devId.substring(0, 16) + '…' : devId)}</span>
-                                <span class="text-[9px] text-on-surface-variant font-bold">Last active: ${lastSeenStr}</span>
-                              </div>
-                            </div>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  ${rosterDevices.map((dev) => `
+                    <article class="${dev.isThisDevice ? 'bg-surface-container-high border-primary/50' : 'bg-surface-container-low border-surface-container-highest'} border rounded-2xl p-5 flex flex-col justify-between gap-4" data-device-card-uid="${escapeHtml(dev.uid)}">
+                      <div class="flex flex-col gap-3">
+                        <div class="flex items-start justify-between gap-2">
+                          <div class="w-11 h-11 rounded-xl ${dev.isThisDevice ? 'bg-primary/15 border border-primary/30 text-primary' : 'bg-surface-container-high border border-surface-container-highest text-inverse-surface'} flex items-center justify-center text-xl shrink-0">
+                            ${renderIcon(dev.icon)}
                           </div>
-
-                          <div class="flex flex-wrap items-center justify-between pt-2 border-t border-surface-container-highest/60 gap-2">
-                            <span class="text-[10px] font-bold ${isRevoked ? 'text-error flex items-center gap-1' : 'text-primary flex items-center gap-1'}">
-                              <span class="w-1.5 h-1.5 rounded-full ${isRevoked ? 'bg-error' : 'bg-primary animate-pulse'}"></span>
-                              ${isRevoked ? 'Logged Out' : 'Active Session'}
+                          ${dev.isThisDevice ? `
+                            <span class="px-2.5 py-1 rounded-full bg-primary/15 text-primary text-[11px] font-black border border-primary/30">
+                              This Device
                             </span>
-
-                            <div class="flex flex-wrap items-center justify-end gap-1.5">
-                              ${!isRevoked ? `
-                                <button 
-                                  type="button"
-                                  data-revoke-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="revoke-device-btn bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-[11px] font-black px-2.5 py-1.5 min-h-[36px] rounded-lg active:scale-95 transition-all flex items-center gap-1"
-                                  title="Log this device out of the household"
-                                >
-                                  ${renderIcon('logout', { className: 'text-xs' })}
-                                  <span>${isThisDevice ? 'Log Out This Device' : 'Log Out'}</span>
-                                </button>
-                              ` : `
-                                <button 
-                                  type="button"
-                                  data-remove-device="${escapeHtml(devId)}" 
-                                  data-device-name="${escapeHtml(devName)}"
-                                  class="remove-device-btn text-[11px] text-on-surface-variant hover:text-error font-bold flex items-center gap-1 border border-surface-container-highest px-2.5 py-1.5 min-h-[36px] rounded-lg hover:bg-surface-container-highest transition-all"
-                                  title="Remove this device from the list"
-                                >
-                                  ${renderIcon('delete', { className: 'text-xs' })}
-                                  <span>Remove</span>
-                                </button>
-                              `}
-                            </div>
-                          </div>
+                          ` : ''}
                         </div>
-                      `;
-                    }).join('');
-                  })()}
+                        <div class="min-w-0">
+                          <h4 class="font-headline text-base font-black text-inverse-surface truncate">${escapeHtml(dev.name)}</h4>
+                          <p class="text-xs text-on-surface-variant font-bold mt-0.5">${escapeHtml(dev.roleLabel)}</p>
+                        </div>
+                        <div class="pt-3 border-t border-surface-container-highest/70 flex items-center justify-between gap-2 text-[11px]">
+                          <span class="text-on-surface-variant font-bold truncate">${escapeHtml(dev.lastSeenStr)}</span>
+                          <span class="inline-flex items-center gap-1.5 font-bold text-primary shrink-0">
+                            <span class="w-1.5 h-1.5 rounded-full bg-primary"></span>
+                            Active Session
+                          </span>
+                        </div>
+                        ${!dev.isThisDevice ? `
+                          <div data-revoke-error-for="${escapeHtml(dev.uid)}" role="alert" class="text-xs font-bold text-error hidden"></div>
+                        ` : ''}
+                      </div>
+
+                      <div class="flex flex-col gap-1.5">
+                        ${dev.isThisDevice ? `
+                          <button
+                            type="button"
+                            class="signout-this-device-btn touch-target-min w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-surface-container hover:bg-surface-bright text-inverse-surface border border-surface-container-highest font-headline text-xs font-black active:scale-95 transition-all"
+                          >
+                            Log Out This Device
+                          </button>
+                        ` : `
+                          <button
+                            type="button"
+                            data-revoke-member-uid="${escapeHtml(dev.uid)}"
+                            data-revoke-member-device="${escapeHtml(dev.deviceId)}"
+                            data-device-name="${escapeHtml(dev.name)}"
+                            class="revoke-ledger-member-btn touch-target-min w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-error/15 hover:bg-error/25 text-error border border-error/30 font-headline text-xs font-black active:scale-95 transition-all"
+                          >
+                            <span>Revoke</span>
+                          </button>
+                        `}
+                      </div>
+                    </article>
+                  `).join('')}
                 </div>
+                ${renderSupportDetailsDisclosure({
+                  id: 'connected-devices-support-details',
+                  items: rosterDevices.map((dev) => ({ label: dev.name, value: formatDeviceReference(dev.uid) })),
+                  className: 'pt-2 border-t border-surface-container-highest/60'
+                })}
               </div>
             </div>
             `
                 : ''
             }
           </div>
+            `;
+          })()}
 
         </section>
       `
@@ -3918,7 +4162,7 @@ export function renderParentPortalView() {
           : ''
       }
 
-      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Joined Household Devices) -->
+      <!-- TAB: Security & Access (Passkeys, Parent PIN Gate, Household Devices Summary) -->
       ${
         activeAdminTab === 'security'
           ? (() => {
@@ -4384,19 +4628,19 @@ function renderEditKidModal() {
               id: 'edit-kid-level',
               label: 'Level ★',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-level" value="${escapeHtml(editingKid.level)}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-level" value="${escapeHtml(editingKid.level ?? 1)}" min="1" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-inverse-surface focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-coins',
               label: `${COINS} 🪙`,
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
+              controlHtml: `<input type="number" id="edit-kid-coins" value="${escapeHtml(editingKid.coins ?? 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-secondary focus:border-secondary" />`
             })}
             ${renderFormField({
               id: 'edit-kid-points',
               label: 'Points ⭐',
               labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-              controlHtml: `<input type="number" id="edit-kid-points" value="${escapeHtml(editingKid.points || 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
+              controlHtml: `<input type="number" id="edit-kid-points" value="${escapeHtml(editingKid.points ?? 0)}" min="0" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-sm font-bold text-tertiary focus:border-tertiary" />`
             })}
           </div>
 
@@ -4466,6 +4710,7 @@ function renderEditKidModal() {
                 type="text"
                 id="edit-kid-add-interest-input"
                 maxlength="${MAX_HERO_INTEREST_LENGTH}"
+                value="${escapeHtml(editKidInterestDraft)}"
                 placeholder="e.g. Dinosaurs, Space, Soccer"
                 class="flex-1 bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-secondary"
               />
@@ -4673,7 +4918,8 @@ export function attachParentPortalListeners() {
     const submitPin = async () => {
       const val = String(settingPinInput.value || '').trim();
       // Same result shape on the legacy system and the ledger: { success, error }.
-      const res = await store.setParentPin(val);
+      const problem = parentPinProblem(val);
+      const res = problem ? { success: false, error: problem } : await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
@@ -4762,7 +5008,7 @@ export function attachParentPortalListeners() {
   }
 
   document.querySelectorAll('.remove-passkey-btn').forEach((btn) => {
-    btn.addEventListener('click', async () => {
+    attachTwoTapConfirm(btn, async () => {
       const credentialId = btn.getAttribute('data-passkey-id') || '';
       if (!credentialId || btn.disabled) return;
       Sound.click();
@@ -4806,26 +5052,69 @@ export function attachParentPortalListeners() {
         announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
         store.notify();
       }
+    }, {
+      armedLabel: 'Confirm remove passkey',
+      armedTitle: 'Tap again to permanently remove this passkey',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Remove passkey armed. Activate again to permanently remove this passkey, or press Cancel or Escape.'
     });
   });
+
+  const manageDevicesFromSecurityBtn = document.getElementById('security-manage-devices-btn');
+  if (manageDevicesFromSecurityBtn) {
+    manageDevicesFromSecurityBtn.addEventListener('click', () => {
+      Sound.click();
+      focusHouseholdDevicesHub();
+    });
+  }
 
   document.querySelectorAll('.revoke-ledger-member-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
       const targetUid = btn.getAttribute('data-revoke-member-uid') || '';
       const deviceId = btn.getAttribute('data-revoke-member-device') || '';
-      const errorEl = document.querySelector(`[data-revoke-error-for="${CSS.escape(targetUid)}"]`);
+      const escapedUid = typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(targetUid)
+        : targetUid.replace(/["\\]/g, '\\$&');
+      const errorEl = document.querySelector(`[data-revoke-error-for="${escapedUid}"]`);
+      if (errorEl) {
+        errorEl.textContent = '';
+        errorEl.classList.add('hidden');
+      }
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        Sound.hit();
+        const offlineMsg = 'You are offline. Connect to the internet to revoke a remote device.';
+        if (errorEl) {
+          errorEl.textContent = offlineMsg;
+          errorEl.classList.remove('hidden');
+        }
+        announceStatus(offlineMsg, { politeness: 'assertive' });
+        return;
+      }
       Sound.click();
       try {
         await ledgerClient.run('revokeDevice', { targetUid, deviceId }, { queueOnNetworkError: false });
+        if (deviceId) {
+          const st = store.getState();
+          if (st.devices && st.devices[deviceId]) {
+            st.devices[deviceId].revoked = true;
+          }
+        }
+        if (typeof walletService.removeMemberLocal === 'function') {
+          walletService.removeMemberLocal(targetUid);
+        }
         Sound.fanfare();
+        announceStatus('Device revoked from household.', { politeness: 'polite' });
+        store.notify();
       } catch (err) {
         Sound.hit();
+        const errMsg = err?.message || 'Could not remove this device. Try again.';
         if (errorEl) {
-          errorEl.textContent = err?.message || 'Could not remove this device. Try again.';
+          errorEl.textContent = errMsg;
           errorEl.classList.remove('hidden');
         }
+        announceStatus(errMsg, { politeness: 'assertive' });
       }
-    }, { armedLabel: 'Tap again' });
+    }, { armedLabel: 'Tap again to revoke', armedClass: 'bg-error/30 border-error text-error' });
   });
 
   // Rex the Dino Live AI Settings Listeners (Server-Side Managed)
@@ -4900,7 +5189,7 @@ export function attachParentPortalListeners() {
     const btn = e.currentTarget;
     const phrases = (store.getCompanionPhrases?.() || []).map((p) => p.text).filter(Boolean);
     if (btn) {
-      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>Caching...</span>`;
+      btn.innerHTML = `${renderIcon('sync', { className: 'text-sm animate-spin' })}<span>${escapeHtml(VOICE_COPY.DOWNLOADING_VOICES)}</span>`;
     }
     const show = (icon, label) => {
       if (btn && btn.isConnected) btn.innerHTML = `${renderIcon(icon, { className: 'text-sm' })}<span>${escapeHtml(label)}</span>`;
@@ -4910,9 +5199,9 @@ export function attachParentPortalListeners() {
       .then((voiceMod) => voiceMod.prewarmPhrasesAudio(phrases, store.getActivePet?.()?.id || 'rex'))
       .then((count) => {
         if (count > 0) show('check_circle', `${count} voice line${count === 1 ? '' : 's'} ready`);
-        else show('error', 'Nothing to cache');
+        else show('error', VOICE_COPY.NO_VOICES_TO_DOWNLOAD);
       })
-      .catch(() => show('error', "Couldn't cache voices"));
+      .catch(() => show('error', VOICE_COPY.DOWNLOAD_VOICES_FAILED));
   });
 
   attachTwoTapConfirm(document.getElementById('parent-reset-phrases-btn'), () => {
@@ -5028,10 +5317,22 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const deferredRefreshBtn = document.getElementById('parent-portal-deferred-refresh-btn');
+  if (deferredRefreshBtn) {
+    deferredRefreshBtn.addEventListener('click', () => {
+      Sound.click();
+      deferredBackgroundRender = false;
+      clearAllParentPortalDirtyForms();
+      syncDeferredBannerDom();
+      store.notify(['parent_portal']);
+    });
+  }
+
   document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const domain = btn.getAttribute('data-admin-domain');
       const tab = btn.getAttribute('data-admin-tab');
+      clearTransientTabDirtyForms();
       if (domain) {
         activeAdminDomain = domain;
         activeAdminTab = tab || (LEGACY_TAB_MAP[domain]?.subTab || 'approvals');
@@ -5054,6 +5355,7 @@ export function attachParentPortalListeners() {
 
   const selectSubTab = (subTab) => {
     if (!subTab) return;
+    clearTransientTabDirtyForms();
     setActiveAdminTab(subTab);
     Sound.click();
     store.notify();
@@ -5142,9 +5444,14 @@ export function attachParentPortalListeners() {
   });
 
   document.querySelectorAll('.admin-reject-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const id = btn.getAttribute('data-reject-id');
+    const id = btn.getAttribute('data-reject-id');
+    attachTwoTapConfirm(btn, () => {
       store.rejectParentRequest(id);
+    }, {
+      armedLabel: 'Confirm reject & claw back',
+      armedTitle: 'Tap again to reject this request and claw back rewards',
+      armedClass: 'bg-error-container! text-on-error-container! border-error!',
+      armedAnnouncement: 'Reject and claw back rewards armed. Activate again to confirm, or press Cancel or Escape.'
     });
   });
 
@@ -5220,34 +5527,47 @@ export function attachParentPortalListeners() {
   });
 
   // SCREEN TIME BANK: Save Settings
-  const curfewOffToggle = document.getElementById('screentime-curfew-off');
-  if (curfewOffToggle) {
-    curfewOffToggle.addEventListener('change', () => {
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      if (curfewInput) {
-        curfewInput.disabled = curfewOffToggle.checked;
-        curfewInput.classList.toggle('opacity-50', curfewOffToggle.checked);
-      }
-    });
-  }
+  const bedtimeStart = document.getElementById('household-bedtime-start');
+  const bedtimeEnd = document.getElementById('household-bedtime-end');
+  const bedtimeOff = document.getElementById('household-bedtime-off');
+  bedtimeOff?.addEventListener('change', () => {
+    for (const input of [bedtimeStart, bedtimeEnd]) {
+      if (!input) continue;
+      input.disabled = bedtimeOff.checked;
+      input.classList.toggle('opacity-50', bedtimeOff.checked);
+    }
+  });
 
   const saveScreenTimeSettingsBtn = document.getElementById('screentime-save-settings-btn');
   if (saveScreenTimeSettingsBtn) {
-    saveScreenTimeSettingsBtn.addEventListener('click', () => {
+    saveScreenTimeSettingsBtn.addEventListener('click', async () => {
       const rateSelect = document.getElementById('screentime-rate-select');
       const capSelect = document.getElementById('screentime-cap-select');
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      const curfewOff = document.getElementById('screentime-curfew-off');
       const lockoutMsgInput = document.getElementById('screentime-lockout-msg');
+      const bedtime = bedtimeStart && bedtimeEnd && bedtimeOff
+        ? { enabled: !bedtimeOff.checked, start: bedtimeStart.value, end: bedtimeEnd.value }
+        : store.bedtime;
+      if (!bedtime.start || !bedtime.end || bedtime.start === bedtime.end) {
+        flashFeedback('screentime-save-feedback', 'Pick two different times for bedtime.', { error: true });
+        return;
+      }
 
-      // The store validates every value (rate 1/2/3/5, cap 0-240, HH:MM or no curfew, 1-160 char message).
+      // The store validates every value (rate 1/2/3/5, cap 0-240, 1-160 char message).
       store.updateScreenTimeSettings(selectedScreenTimeKidId, {
         screenTimeRate: rateSelect ? rateSelect.value : 2,
         dailyMaxScreenTime: capSelect ? capSelect.value : 60,
-        bedtimeCurfew: curfewOff?.checked ? '' : (curfewInput ? curfewInput.value : '20:00'),
         screenTimeLockMessage: lockoutMsgInput ? lockoutMsgInput.value : ''
       });
-      // A new curfew is also the kid's tablet internet-off time (Pi-hole): push it to the Pi.
+      if (bedtimeText(bedtime) !== bedtimeText(store.bedtime)) {
+        try {
+          await saveBedtime(store, ledgerClient, bedtime);
+        } catch (err) {
+          reportError(err, { service: 'ParentPortalView', op: 'saveBedtime' });
+          flashFeedback('screentime-save-feedback', "Bedtime wasn't saved. Check your internet, or unlock the panel again, then retry.", { error: true });
+          return;
+        }
+      }
+      // Bedtime is also when the kids' tablet internet turns off (Pi-hole): push it to the Pi.
       getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
       // Companion bedtime inherits each child's Screen Time curfew: sync updated Rex rules to Firestore.
       loadTabModule('settings', { notify: false })
@@ -5269,8 +5589,6 @@ export function attachParentPortalListeners() {
       selectedAnalyticsKidId = nextKidId;
       currentDevelopmentalReport = null;
       reportRegenerationError = '';
-      steeringDraftHeroId = null;
-      steeringDraft = null;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5391,6 +5709,7 @@ export function attachParentPortalListeners() {
         draft.focusHabits = sanitizeFocusHabits([...draft.focusHabits, slug]);
       }
       draft.hasExplicitFocusHabits = true;
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5405,6 +5724,7 @@ export function attachParentPortalListeners() {
       if (!diff || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.gameDifficulty = diff;
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5419,6 +5739,7 @@ export function attachParentPortalListeners() {
       if (!lvl || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.readingLevel = sanitizeReadingLevel(lvl);
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5433,6 +5754,7 @@ export function attachParentPortalListeners() {
       if (!targetTag || !reportHero) return;
       const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
       draft.interests = draft.interests.filter((t) => t !== targetTag);
+      draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
       store.notify();
@@ -5448,7 +5770,9 @@ export function attachParentPortalListeners() {
     if (!clean) return;
     const draft = getOrInitSteeringDraft(reportHero, state.parentSettings);
     draft.interests = sanitizeInterests([...draft.interests, clean]);
+    draft.dirty = true;
     input.value = '';
+    clearParentPortalFormDirty('steering-interest');
     steeringSaveFeedback = '';
     Sound.click();
     store.notify();
@@ -5456,6 +5780,9 @@ export function attachParentPortalListeners() {
 
   const steeringAddInterestInput = document.getElementById('steering-add-interest-input');
   if (steeringAddInterestInput) {
+    steeringAddInterestInput.addEventListener('input', () => {
+      markParentPortalFormDirty('steering-interest', Boolean(steeringAddInterestInput.value.trim()));
+    });
     steeringAddInterestInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -5482,6 +5809,8 @@ export function attachParentPortalListeners() {
         readingLevel: sanitizeReadingLevel(draft.readingLevel),
         interests: sanitizeInterests(draft.interests)
       };
+      steeringDraftsByHeroId.delete(reportHero.id);
+      clearParentPortalFormDirty('steering-interest');
       store.editHero(reportHero.id, patch);
       store.updateHeroProfile(reportHero.id, patch);
       const devReportMod = getLoadedTabModuleIfPresent('developmentalReport');
@@ -5595,6 +5924,7 @@ export function attachParentPortalListeners() {
       const clickedId = chip.getAttribute('data-new-task-hero-id');
       const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
       newTaskHeroIds = computeNextTaskHeroSelection(newTaskHeroIds, clickedId, allHeroIds);
+      markParentPortalFormDirty('add-task', true);
       syncNewTaskHeroChipUI();
     });
   });
@@ -5603,6 +5933,16 @@ export function attachParentPortalListeners() {
   const createTaskBtn = document.getElementById('admin-create-task-btn');
   const newTaskTitleInput = document.getElementById('new-task-title');
   const newTaskTitleError = document.getElementById('new-task-title-error');
+  bindDirtyFormFields('add-task', [
+    newTaskTitleInput,
+    document.getElementById('new-task-zone'),
+    document.getElementById('new-task-time'),
+    document.getElementById('new-task-school-days'),
+    document.getElementById('new-task-tokens'),
+    document.getElementById('new-task-points'),
+    document.getElementById('new-task-desc'),
+    document.getElementById('new-task-icon')
+  ]);
   if (newTaskTitleInput && newTaskTitleError) {
     newTaskTitleInput.addEventListener('input', () => {
       setFieldError(newTaskTitleInput, newTaskTitleError, '');
@@ -5630,6 +5970,7 @@ export function attachParentPortalListeners() {
       setFieldError(titleInput, titleError, '');
       const selectedHeroIds = newTaskHeroIds.length > 0 ? [...newTaskHeroIds] : undefined;
       newTaskHeroIds = [];
+      clearParentPortalFormDirty('add-task');
       store.addNewTask({
         title: title.trim(),
         zone: zone || 'Task Forest',
@@ -5902,6 +6243,7 @@ export function attachParentPortalListeners() {
       const clickedId = chip.getAttribute('data-new-reward-hero-id');
       const allHeroIds = (store.getState().heroes || []).map((h) => h.id).filter(Boolean);
       newRewardHeroIds = computeNextTaskHeroSelection(newRewardHeroIds, clickedId, allHeroIds);
+      markParentPortalFormDirty('add-reward', true);
       syncNewRewardHeroChipUI();
     });
   });
@@ -5910,6 +6252,13 @@ export function attachParentPortalListeners() {
   const createRewardBtn = document.getElementById('admin-create-reward-btn');
   const newRewardTitleInput = document.getElementById('new-reward-title');
   const newRewardTitleError = document.getElementById('new-reward-title-error');
+  bindDirtyFormFields('add-reward', [
+    newRewardTitleInput,
+    document.getElementById('new-reward-cost'),
+    document.getElementById('new-reward-category'),
+    document.getElementById('new-reward-desc'),
+    document.getElementById('new-reward-icon')
+  ]);
   if (newRewardTitleInput && newRewardTitleError) {
     newRewardTitleInput.addEventListener('input', () => {
       setFieldError(newRewardTitleInput, newRewardTitleError, '');
@@ -5934,6 +6283,7 @@ export function attachParentPortalListeners() {
       setFieldError(titleInput, titleError, '');
       const selectedHeroIds = newRewardHeroIds.length > 0 ? [...newRewardHeroIds] : undefined;
       newRewardHeroIds = [];
+      clearParentPortalFormDirty('add-reward');
       store.addNewRealLifeReward({
         title: title.trim(),
         costPoints: cost || 50,
@@ -6575,9 +6925,10 @@ export function attachParentPortalListeners() {
       const kidId = btn.getAttribute('data-kid-id');
       const kid = store.getState().heroes.find((h) => h.id === kidId);
       if (kid) {
-        editingKid = { ...kid };
+        editingKid = createEditingKidDraft(kid);
         editKidPhotoError = '';
         editKidReturnView = null;
+        editKidInterestDraft = '';
         Sound.click();
         store.notify();
       }
@@ -6661,10 +7012,7 @@ export function attachParentPortalListeners() {
         Sound.fanfare();
         if (hadError) store.notify();
       } catch (err) {
-        const nameInput = document.getElementById('edit-kid-name');
-        const roleInput = document.getElementById('edit-kid-role');
-        if (nameInput) editingKid.name = nameInput.value;
-        if (roleInput) editingKid.role = roleInput.value;
+        syncEditKidDraftFromDom();
         editKidPhotoError = err?.message || 'Unable to upload photo.';
         if (e.target) e.target.value = '';
         Sound.hit();
@@ -6674,9 +7022,30 @@ export function attachParentPortalListeners() {
     });
   }
 
+  const bindEditKidField = (id, key) => {
+    const el = document.getElementById(id);
+    if (!el || !editingKid) return;
+    const syncField = () => {
+      if (!editingKid) return;
+      editingKid[key] = el.value;
+      markParentPortalFormDirty('edit-kid', true);
+    };
+    el.addEventListener('input', syncField);
+    el.addEventListener('change', syncField);
+  };
+  bindEditKidField('edit-kid-name', 'name');
+  bindEditKidField('edit-kid-role', 'role');
+  bindEditKidField('edit-kid-level', 'level');
+  bindEditKidField('edit-kid-coins', 'coins');
+  bindEditKidField('edit-kid-points', 'points');
+
   document.querySelectorAll('input[name="edit-kid-diff"]').forEach((input) => {
     input.addEventListener('change', () => {
       if (!input.checked) return;
+      if (editingKid) {
+        editingKid.gameDifficulty = input.value;
+        markParentPortalFormDirty('edit-kid', true);
+      }
       document.querySelectorAll('.edit-diff-choice-label').forEach((l) => {
         l.classList.remove('border-primary', 'bg-primary/20', 'text-primary', 'border-secondary', 'bg-secondary/20', 'text-secondary', 'border-error', 'bg-error/20', 'text-error');
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
@@ -6700,7 +7069,10 @@ export function attachParentPortalListeners() {
         l.classList.add('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
       });
       const label = input.closest?.('.edit-reading-choice-label') || input.parentElement;
-      if (editingKid) editingKid.readingLevel = sanitizeReadingLevel(input.value);
+      if (editingKid) {
+        editingKid.readingLevel = sanitizeReadingLevel(input.value);
+        markParentPortalFormDirty('edit-kid', true);
+      }
       if (label?.classList) {
         label.classList.add('border-primary', 'bg-primary/20', 'text-primary');
         label.classList.remove('border-surface-container-highest', 'bg-surface-container-high', 'text-on-surface-variant');
@@ -6712,6 +7084,7 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.edit-kid-habit-chip').forEach((chip) => {
     chip.addEventListener('click', () => {
       if (!editingKid) return;
+      syncEditKidDraftFromDom();
       const slug = chip.getAttribute('data-edit-habit');
       if (!slug) return;
       const cur = sanitizeFocusHabits(editingKid.focusHabits);
@@ -6720,6 +7093,7 @@ export function attachParentPortalListeners() {
       } else if (cur.length < MAX_HERO_FOCUS_HABITS) {
         editingKid.focusHabits = sanitizeFocusHabits([...cur, slug]);
       }
+      markParentPortalFormDirty('edit-kid', true);
       Sound.click();
       store.notify();
     });
@@ -6728,8 +7102,10 @@ export function attachParentPortalListeners() {
   document.querySelectorAll('.edit-kid-remove-interest-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (!editingKid) return;
+      syncEditKidDraftFromDom();
       const tag = btn.getAttribute('data-interest');
       editingKid.interests = sanitizeInterests(editingKid.interests).filter((t) => t !== tag);
+      markParentPortalFormDirty('edit-kid', true);
       Sound.click();
       store.notify();
     });
@@ -6737,18 +7113,27 @@ export function attachParentPortalListeners() {
 
   const addEditKidInterestFromInput = () => {
     if (!editingKid) return;
+    syncEditKidDraftFromDom();
     const input = document.getElementById('edit-kid-add-interest-input');
     if (!input) return;
     const clean = sanitizeInterestTag(input.value);
     if (!clean) return;
     editingKid.interests = sanitizeInterests([...sanitizeInterests(editingKid.interests), clean]);
     input.value = '';
+    editKidInterestDraft = '';
+    markParentPortalFormDirty('edit-kid', true);
     Sound.click();
     store.notify();
   };
 
   const editKidAddInterestInput = document.getElementById('edit-kid-add-interest-input');
   if (editKidAddInterestInput) {
+    const syncInterestDraft = () => {
+      editKidInterestDraft = editKidAddInterestInput.value;
+      markParentPortalFormDirty('edit-kid', true);
+    };
+    editKidAddInterestInput.addEventListener('input', syncInterestDraft);
+    editKidAddInterestInput.addEventListener('change', syncInterestDraft);
     editKidAddInterestInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -6764,6 +7149,7 @@ export function attachParentPortalListeners() {
   const submitEditKidBtn = document.getElementById('edit-kid-submit-btn');
   if (submitEditKidBtn && editingKid) {
     submitEditKidBtn.addEventListener('click', () => {
+      syncEditKidDraftFromDom();
       const name = document.getElementById('edit-kid-name')?.value;
       const role = document.getElementById('edit-kid-role')?.value;
       const avatar = safeImageUrl(document.getElementById('edit-kid-avatar-val')?.value || editingKid.avatar, KID_AVATARS[0].url);
@@ -6792,10 +7178,7 @@ export function attachParentPortalListeners() {
       });
       store.updateHeroProfile(targetHeroId, { readingLevel, focusHabits, interests });
       syncHeroCompanionRules(targetHeroId);
-      if (steeringDraftHeroId === targetHeroId) {
-        steeringDraftHeroId = null;
-        steeringDraft = null;
-      }
+      steeringDraftsByHeroId.delete(targetHeroId);
 
       closeEditKidModal();
     });
@@ -7049,11 +7432,214 @@ export function attachParentPortalListeners() {
     syncNowRetryBtn.addEventListener('click', runCloudSyncNow);
   }
 
-  // LINK / DEVICE SYNC
+  // LINK / DEVICE SYNC — focus & expand unified Household & Devices hub
   const linkHouseholdBtn = document.getElementById('admin-link-household-btn');
   if (linkHouseholdBtn) {
     linkHouseholdBtn.addEventListener('click', () => {
-      window.dispatchEvent(new CustomEvent('open-household-modal'));
+      Sound.click();
+      focusHouseholdDevicesHub();
+    });
+  }
+
+  // COPY SYNC CODE
+  const copySyncCodeBtn = document.getElementById('admin-copy-sync-code-btn');
+  if (copySyncCodeBtn) {
+    copySyncCodeBtn.addEventListener('click', () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code) {
+        Sound.hit();
+        announceStatus('This device has no household code yet. Create or join a household first.', { politeness: 'polite' });
+        return;
+      }
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'ParentPortalView', op: 'copyHouseholdCode' });
+        Sound.hit();
+        announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(code))
+        .then(() => {
+          Sound.fanfare();
+          const label = copySyncCodeBtn.querySelector?.('[data-copy-label]') || copySyncCodeBtn;
+          label.textContent = 'Copied!';
+          announceStatus('Household code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            label.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'copyHouseholdCode' });
+          Sound.hit();
+          announceStatus('Could not copy household code automatically', { politeness: 'polite' });
+        });
+    });
+  }
+
+  // SWITCH OR CREATE HOUSEHOLD DISCLOSURE TOGGLE
+  const switchToggleBtn = document.getElementById('admin-household-switch-toggle');
+  if (switchToggleBtn) {
+    switchToggleBtn.addEventListener('click', () => {
+      isHouseholdSwitchDisclosureOpen = !isHouseholdSwitchDisclosureOpen;
+      Sound.click();
+      store.notify();
+    });
+  }
+
+  // JOIN ANOTHER HOUSEHOLD (two-tap confirm for destructive household switch)
+  const joinHouseholdHubBtn = document.getElementById('admin-join-household-btn');
+  if (joinHouseholdHubBtn) {
+    attachTwoTapConfirm(joinHouseholdHubBtn, async () => {
+      if (isJoiningHouseholdHub) return;
+      const codeInput = document.getElementById('admin-join-household-input');
+      const inviteInput = document.getElementById('admin-join-invite-input');
+      const code = String(codeInput?.value || '').trim().toUpperCase();
+      const inviteToken = String(inviteInput?.value || '').trim();
+      if (!code) {
+        Sound.hit();
+        hubJoinFeedback = { error: 'Please enter a household sync code.', status: '' };
+        announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+        store.notify();
+        return;
+      }
+      isJoiningHouseholdHub = true;
+      hubJoinFeedback = { error: '', status: '' };
+      Sound.click();
+      store.notify();
+      try {
+        const res = await firestoreSync.joinHousehold(code, inviteToken);
+        if (res?.success && !res.isNew) {
+          Sound.fanfare();
+          isHouseholdSwitchDisclosureOpen = false;
+          hubJoinFeedback = { error: '', status: `Linked to household ${code}.` };
+          store.showNotice({
+            title: 'Household Linked!',
+            message: `Successfully linked to Household ${code}! Synced all kids and family data.`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
+        } else {
+          Sound.hit();
+          hubJoinFeedback = {
+            error: res?.error || (PARENT_INVITES_ENABLED
+              ? 'Please check the household code and invite code and try again.'
+              : 'Please check the household code and try again.'),
+            status: ''
+          };
+          announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+        }
+      } catch (err) {
+        Sound.hit();
+        hubJoinFeedback = {
+          error: err?.message || 'Could not link household right now. Please try again.',
+          status: ''
+        };
+        announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
+      } finally {
+        isJoiningHouseholdHub = false;
+        store.notify();
+      }
+    }, {
+      armedLabel: 'Tap again to join',
+      armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
+    });
+  }
+
+  // INLINE 15m INVITE GENERATOR
+  const generateInviteHubBtn = document.getElementById('admin-generate-invite-btn');
+  if (generateInviteHubBtn) {
+    generateInviteHubBtn.addEventListener('click', async () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code || isGeneratingHubInvite) return;
+      isGeneratingHubInvite = true;
+      hubInviteState = { ...hubInviteState, error: null, status: null };
+      Sound.click();
+      store.notify();
+      try {
+        const res = await ledgerClient.createInviteToken(code);
+        Sound.fanfare();
+        hubInviteState = {
+          token: res.inviteToken,
+          expiresAtMs: res.expiresAtMs,
+          error: null,
+          status: null
+        };
+      } catch (err) {
+        Sound.hit();
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Sign in with your parent account or try again to generate an invite code.',
+          status: null
+        };
+      } finally {
+        isGeneratingHubInvite = false;
+        store.notify();
+      }
+    });
+  }
+
+  const revokeInvitesHubBtn = document.getElementById('admin-revoke-invites-btn');
+  if (revokeInvitesHubBtn) {
+    attachTwoTapConfirm(revokeInvitesHubBtn, async () => {
+      const code = usableHouseholdCode(store.getState().household?.syncCode);
+      if (!code || isRevokingHubInvites) return;
+      isRevokingHubInvites = true;
+      Sound.click();
+      store.notify();
+      try {
+        await ledgerClient.revokeInviteTokens(code);
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: null,
+          status: 'All active invite codes have been revoked.'
+        };
+      } catch (err) {
+        Sound.hit();
+        hubInviteState = {
+          token: null,
+          expiresAtMs: null,
+          error: err?.message || 'Could not revoke invite codes.',
+          status: null
+        };
+      } finally {
+        isRevokingHubInvites = false;
+        store.notify();
+      }
+    }, {
+      armedLabel: 'Tap again to revoke',
+      armedClass: 'bg-error/30 border-error text-error'
+    });
+  }
+
+  const copyInviteHubBtn = document.getElementById('admin-copy-invite-btn');
+  if (copyInviteHubBtn) {
+    copyInviteHubBtn.addEventListener('click', () => {
+      const token = hubInviteState?.token || '';
+      if (!token) return;
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : null;
+      if (!clipboard || typeof clipboard.writeText !== 'function') {
+        reportError(new Error('Clipboard API unavailable'), { service: 'ParentPortalView', op: 'copyInviteCode' });
+        Sound.hit();
+        announceStatus('Could not copy invite code automatically', { politeness: 'polite' });
+        return;
+      }
+      Promise.resolve(clipboard.writeText(token))
+        .then(() => {
+          Sound.fanfare();
+          const label = copyInviteHubBtn.querySelector?.('[data-copy-label]') || copyInviteHubBtn;
+          label.textContent = 'Copied!';
+          announceStatus('Invite code copied', { politeness: 'polite' });
+          setTimeout(() => {
+            label.textContent = 'Copy Code';
+          }, 1500);
+        })
+        .catch((err) => {
+          reportError(err, { service: 'ParentPortalView', op: 'copyInviteCode' });
+          Sound.hit();
+          announceStatus('Could not copy invite code automatically', { politeness: 'polite' });
+        });
     });
   }
 
@@ -7081,32 +7667,14 @@ export function attachParentPortalListeners() {
     });
   }
 
-  // LOG OUT / REVOKE DEVICE FROM HOUSEHOLD
-  document.querySelectorAll('.revoke-device-btn').forEach((btn) => {
-    const devId = btn.getAttribute('data-revoke-device');
-    const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : '');
-    const isSelf = devId === myDeviceId;
+  // LOG OUT THIS DEVICE (self-device logout routes through store.signOutHousehold())
+  document.querySelectorAll('.signout-this-device-btn').forEach((btn) => {
     attachTwoTapConfirm(btn, async () => {
       Sound.click();
-      await store.revokeDevice(devId);
-      if (!isSelf) {
-        store.notify();
-      }
+      await store.signOutHousehold();
     }, {
-      armedLabel: 'Tap again to confirm',
+      armedLabel: 'Tap again to log out',
       armedClass: 'bg-error/30 border-error text-error'
-    });
-  });
-
-  // REMOVE / DISMISS OLD OR REVOKED DEVICE FROM HOUSEHOLD LIST
-  document.querySelectorAll('.remove-device-btn').forEach((btn) => {
-    const devId = btn.getAttribute('data-remove-device');
-    attachTwoTapConfirm(btn, async () => {
-      Sound.click();
-      await store.removeDevice(devId);
-    }, {
-      armedLabel: 'Tap again to remove',
-      armedClass: 'bg-error/25 border-error/60 text-error'
     });
   });
 
@@ -7587,10 +8155,7 @@ export function attachParentPortalListeners() {
       store.editHero(targetHero.id, { focusHabits: next });
       store.updateHeroProfile(targetHero.id, { focusHabits: next });
       await syncHeroCompanionRules(targetHero.id);
-      if (steeringDraftHeroId === targetHero.id) {
-        steeringDraftHeroId = null;
-        steeringDraft = null;
-      }
+      steeringDraftsByHeroId.delete(targetHero.id);
       store.notify();
     });
   });
@@ -7619,8 +8184,6 @@ export function attachParentPortalListeners() {
           selectedReportKidId = nextKidId;
           currentDevelopmentalReport = null;
           reportRegenerationError = '';
-          steeringDraftHeroId = null;
-          steeringDraft = null;
           steeringSaveFeedback = '';
         }
         Sound.click();
@@ -7925,11 +8488,16 @@ export function parseRestrictedTopics(raw) {
 }
 
 export function abandonSession() {
+  clearAllPortalDraftsAndDeferral();
   disposeLoadedAnalyticsCharts();
 }
 
 export function resetSession() {
   abandonSession();
+}
+
+export function isBackgroundRenderDeferredForTest() {
+  return deferredBackgroundRender;
 }
 
 // Kept importable from here for older tests.
@@ -7968,6 +8536,7 @@ const ANALYTICS_IN_PLACE_SLICES = new Set([
 ]);
 
 export function mount(root, { setMainContent } = {}) {
+  deferredBackgroundRender = false;
   if (typeof setMainContent === 'function') {
     setMainContent(renderParentPortalView());
   } else if (root) {
@@ -8000,7 +8569,17 @@ export function update(_state, changedSlices, root, ctx) {
       });
       return;
     }
+
+    // Defer background sync renders while a modal is open or a parent form is
+    // focused/dirty so in-progress input and cursor position are never wiped.
+    const isBackgroundUpdate = !changedSlices.has('parent_portal');
+    if (isBackgroundUpdate && hasPortalDirtyFormState(root)) {
+      deferredBackgroundRender = true;
+      syncDeferredBannerDom();
+      return;
+    }
   }
+  deferredBackgroundRender = false;
   mount(root, ctx);
 }
 
@@ -8009,5 +8588,6 @@ export function unmount() {
     clearTimeout(storyLooksCheckTimer);
     storyLooksCheckTimer = null;
   }
+  clearAllPortalDraftsAndDeferral();
   disposeLoadedAnalyticsCharts();
 }

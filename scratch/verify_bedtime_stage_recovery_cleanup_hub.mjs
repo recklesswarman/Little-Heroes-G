@@ -187,9 +187,11 @@ try {
   assert.ok(retryBtn, 'Inline Scene 2 retry button must render');
   assert.ok(retryBtn.className.includes('min-h-[44px]'), 'Retry button must have >=44px touch target');
 
-  const politeRegion = document.getElementById(LIVE_REGION_POLITE_ID);
+  // announceStatus writes on the next animation frame, which can be late on a busy machine.
+  const announced = () => document.getElementById(LIVE_REGION_POLITE_ID)?.textContent.includes("Scene 2 couldn't load");
+  for (const end = Date.now() + 2000; !announced() && Date.now() < end;) await new Promise(r => setTimeout(r, 5));
   assert.ok(
-    politeRegion && politeRegion.textContent.includes("Scene 2 couldn't load"),
+    announced(),
     'Scene 2 fallback must be announced via announceStatus'
   );
 
@@ -270,7 +272,7 @@ try {
   assert.ok(!step3Btn.disabled, '#step-goto-customizer-btn must remain clickable to start another story');
   assert.ok(step3Btn.className.includes('min-h-[44px]'), '#step-goto-customizer-btn must maintain >=44px touch target');
 
-  // Also verify sleep_on_time alias completion in habitIslands alone triggers completed state
+  // Shared habitIslands/taskForest .completed flags alone must NOT mark Step 3 done (prevents sibling leakage)
   store.state.taskCompletionLogs = [];
   (store.state.habitIslands || []).forEach(h => {
     h.completed = h.id === 'sleep_on_time' || h.id === 'night_bedtime' || h.id === 'wp_bedtime';
@@ -284,10 +286,27 @@ try {
   if (!(store.state.habitIslands || []).some(h => h.completed)) {
     store.state.habitIslands = [{ id: 'sleep_on_time', completed: true }];
   }
+  const sharedFlagOnlyHtml = mountView();
+  assert.ok(
+    !sharedFlagOnlyHtml.includes('Story Read'),
+    'Step 3 must not leak completed state from shared habitIslands flags without a per-hero log'
+  );
+
+  // Per-hero sleep_on_time alias completion in taskCompletionLogs must trigger completed state
+  store.state.taskCompletionLogs = [
+    {
+      id: 'sleep-alias-log-1',
+      taskId: 'sleep_on_time',
+      taskTitle: 'Bedtime Routine',
+      heroId: hero.id,
+      completedAt: new Date().toISOString(),
+      status: 'pending'
+    }
+  ];
   const aliasHubHtml = mountView();
-  assert.ok(aliasHubHtml.includes('Story Read'), 'Step 3 must reflect completed sleep_on_time alias in habitIslands');
+  assert.ok(aliasHubHtml.includes('Story Read'), 'Step 3 must reflect completed sleep_on_time alias in per-hero taskCompletionLogs');
   assert.ok(!/\b(pink|purple|magenta|violet|lavender|fuchsia)\b/i.test(aliasHubHtml), 'Zero pink or purple in hub view');
-  console.log('  ✅ PASS: Step 3 hub card reflects story completion via logs and aliases');
+  console.log('  ✅ PASS: Step 3 hub card reflects story completion via per-hero logs and aliases');
 } finally {
   bedtimeIllustrationService.generateChapterIllustration = origGenerateIllustration;
   bedtimeStoryService.startStory = origStartStory;

@@ -455,8 +455,8 @@ check('Messages sent to the shared announcer are not also live regions on screen
   // Unrelated live regions stay as they were
   const indexHtml = readRepoFile('index.html');
   assert.ok(indexHtml.includes("toast.setAttribute('role', 'status');"));
-  const landingSrc = readRepoFile('src/components/LandingAuthModal.js');
-  assert.ok(landingSrc.includes('id="auth-error-banner" role="alert"'));
+  const welcomeAuthSrc = readRepoFile('src/components/welcomeAuthShell.js');
+  assert.ok(welcomeAuthSrc.includes('id="auth-error-banner" role="alert"'));
 
   // DinoWorkoutView visible overlays must not duplicate the shared live region
   const workoutSrc = readRepoFile('src/views/DinoWorkoutView.js');
@@ -691,8 +691,10 @@ await checkAsync('ParentPortalView exposes log/status live regions and announces
     polite.textContent = '';
     assertive.textContent = '';
     chatInput.value = 'Check daily screen time';
-    store.getState = () => {
-      throw new Error('Simulated chat failure');
+    // Only the chat's own read fails. The Portal's timers also read the state, and one may run meanwhile.
+    store.getState = (...args) => {
+      if (new Error().stack.includes('buildGroundedHouseholdContext')) throw new Error('Simulated chat failure');
+      return origGetState.apply(store, args);
     };
     chatForm.dispatchEvent({ type: 'submit', preventDefault: () => {} });
     await new Promise((r) => setTimeout(r, 10));

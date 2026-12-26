@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=24.12.0 <25"
+  },
   "overrides": {
     "uuid": "^11.1.1",
     "@grpc/grpc-js": "^1.14.5",
@@ -18,9 +21,10 @@
     "check:budgets": "node scripts/check-bundle-budgets.mjs",
     "verify:bundle-budget": "node scripts/verify_entry_bundle_budget.mjs",
     "start": "node server.js",
-    "lint": "eslint src server shared server.js && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs && node scripts/check_aria_controls.mjs && node scratch/verify_user_copy_hygiene.mjs",
+    "lint": "eslint src server shared server.js redirect scripts .github/scripts && node scripts/check_silent_catches.mjs && node scripts/check_reduced_motion.mjs && node scripts/check_tailwind_sources.mjs && node scripts/check_file_inputs.mjs && node scripts/check_aria_controls.mjs && node scratch/verify_user_copy_hygiene.mjs",
     "lint:worker": "eslint cloudflare-worker/worker.js",
     "lint:workflows": "node scripts/verify-workflow-action-pins.mjs && actionlint -pyflakes=",
+    "lint:shell": "bash -euo pipefail -c 'files=(); while IFS= read -r -d \"\" f; do files+=(\"$f\"); done < <(git ls-files -z -- \"*.sh\" \":(exclude).agents/\"); [ \"${#files[@]}\" -eq 0 ] && exit 0; for f in \"${files[@]}\"; do bash -n \"$f\"; done; shellcheck --severity=style \"${files[@]}\"'",
     "preview": "vite preview --host 0.0.0.0 --port 3000",
     "test": "node scratch/run_all_tests.js",
     "verify:touch-targets": "node scripts/verify_touch_targets.mjs",
@@ -56,12 +60,12 @@
     "esbuild": "^0.28.2",
     "eslint": "^10.16.0",
     "firebase-tools": "16.0.1",
-    "globals": "^17.15.0",
+    "globals": "^17.15.1",
     "husky": "^9.1.7",
     "lint-staged": "^17.7.1",
     "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "vite": "^8.4.4",
+    "vite": "^8.4.5",
     "vite-plugin-pwa": "^2.0.0",
     "ws": "^8.23.4"
   }

@@ -9,6 +9,7 @@ import { Sound } from '../../audio/soundFacade.js';
 import { safeConfetti } from '../../utils/safeConfetti.js';
 import { generateId } from '../../utils/idGenerator.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { formatCompanionText } from '../../services/offlinePersonalization.js';
 
 const confetti = safeConfetti;
 const _getAdventureGames = () => getCatalog('learningGames')?.ADVENTURE_GAMES || [];
@@ -20,6 +21,7 @@ export function completeAdventureGame(store, gameId, score = 3, maxScore = 3, de
   const currentHero = store.state.selectedHero;
   const activePet = store.getActivePet();
   const petId = activePet.id || 1;
+  const resolvedGameTitle = formatCompanionText(game.title, activePet);
 
   // Calculate stars earned (1 to 3) from actual accuracy
   const safeMax = Math.max(1, Math.trunc(Number(maxScore) || 1));
@@ -64,7 +66,7 @@ export function completeAdventureGame(store, gameId, score = 3, maxScore = 3, de
     logId,
     approvalReqId,
     taskId: gameId,
-    taskTitle: game.title,
+    taskTitle: resolvedGameTitle,
     zone: 'Adventure Learning Games',
     heroId: currentHero.id,
     heroName: currentHero.name,
@@ -72,14 +74,14 @@ export function completeAdventureGame(store, gameId, score = 3, maxScore = 3, de
     pendingPoints,
     logExtra: {
       subject: game.subject,
-      realm: game.realm || game.title,
+      realm: game.realm || resolvedGameTitle,
       starsEarned,
       score,
       maxScore,
       xpAwarded: totalXP
     },
     approvalExtra: {
-      taskTitle: game.title,
+      taskTitle: resolvedGameTitle,
       xpAwarded: totalXP,
       sparksAwarded: sparksEarned
     }
@@ -90,14 +92,14 @@ export function completeAdventureGame(store, gameId, score = 3, maxScore = 3, de
       heroId: currentHero.id,
       kind: 'learning',
       taskId: gameId,
-      title: game.title,
+      title: resolvedGameTitle,
       zone: 'Adventure Learning Games',
       boostExpedition: true
     });
   }
 
   store.logAction(
-    `${currentHero.name} mastered ${game.realm || game.title} (${starsEarned}⭐)`,
+    `${currentHero.name} mastered ${game.realm || resolvedGameTitle} (${starsEarned}⭐)`,
     `+${totalCoins} Tokens 🪙 auto-issued, +${totalXP} XP, +${sparksEarned * 2} Training XP ⚡ for ${activePet.name} (${pendingPoints} Points ⭐ pending Parent Approval)`
   );
 

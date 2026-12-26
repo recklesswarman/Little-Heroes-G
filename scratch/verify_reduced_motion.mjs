@@ -16,7 +16,12 @@ import {
   toggleCalmMotion,
   watchOsReducedMotion
 } from '../src/utils/reducedMotion.js';
-import { renderTopHeader, attachTopHeaderListeners } from '../src/components/TopHeader.js';
+import {
+  renderTopHeader,
+  attachTopHeaderListeners,
+  renderParentTopHeader,
+  attachParentTopHeaderListeners
+} from '../src/components/TopHeader.js';
 import { playRewardAnimation } from '../src/services/rewardAnimationService.js';
 import { burstForItem } from '../src/utils/itemConfetti.js';
 import { safeConfetti, _setConfettiFnForTest } from '../src/utils/safeConfetti.js';
@@ -117,13 +122,13 @@ assert(notified === 1, 'Unsubscribe stops notifications');
 console.log('\n--- 5. Header toggle: accessible name, aria-pressed state, focus kept ---');
 reset();
 const headerContainer = document.createElement('div');
-headerContainer.setMockHtml(renderTopHeader());
+headerContainer.setMockHtml(renderParentTopHeader());
 let btn = document.getElementById('header-motion-btn');
 assert(Boolean(btn), 'TopHeader renders #header-motion-btn');
 assert(btn?.getAttribute('type') === 'button', 'type="button"');
 assert(btn?.getAttribute('aria-label') === 'Calm Motion', 'Static accessible name "Calm Motion" (state is not in the name)');
 assert(btn?.getAttribute('aria-pressed') === 'false', 'aria-pressed="false" when off');
-const html = renderTopHeader();
+const html = renderParentTopHeader();
 assert(/id="header-motion-btn"[^>]*aria-pressed=/.test(html), 'Rendered through renderToggleButton (aria-pressed on the button)');
 
 let notifyCount = 0;
@@ -132,11 +137,11 @@ store.notify = () => { notifyCount++; };
 const rafQueue = [];
 const prevRaf = globalThis.requestAnimationFrame;
 globalThis.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
-attachTopHeaderListeners();
+attachParentTopHeaderListeners();
 btn.click();
 assert(prefersReducedMotion() === true && localStorage.getItem(CALM_MOTION_STORAGE_KEY) === 'on', 'Click turns Calm Motion on for this device');
 assert(notifyCount === 1, 'Click re-renders via store.notify() (no cloud save)');
-headerContainer.setMockHtml(renderTopHeader());
+headerContainer.setMockHtml(renderParentTopHeader());
 let focused = false;
 const newBtn = document.getElementById('header-motion-btn');
 if (newBtn) newBtn.focus = () => { focused = true; };
@@ -148,7 +153,7 @@ globalThis.requestAnimationFrame = prevRaf;
 
 reset();
 osReduce = true;
-headerContainer.setMockHtml(renderTopHeader());
+headerContainer.setMockHtml(renderParentTopHeader());
 btn = document.getElementById('header-motion-btn');
 assert(btn?.getAttribute('aria-pressed') === 'true', 'OS reduce shows the toggle as pressed by default');
 assert(/reduce-motion setting/.test(btn?.getAttribute('title') || ''), 'Tooltip explains the OS default');

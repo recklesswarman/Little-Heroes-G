@@ -43,38 +43,42 @@ await check('companion bedtime falls back to household bedtimeHour when hero has
 
 await check('per-child bedtimeCurfew enforces minute precision, staggered siblings, opt-out, and midnight wraparound', async () => {
   reset({ bedtimeHour: 20 });
-  const younger = store.getState().heroes[0];
-  const older = store.addHero({ name: 'Maya' });
-  const noCurfew = store.addHero({ name: 'Alex' });
+  const youngerId = store.getState().heroes[0].id;
+  const olderId = store.addHero({ name: 'Maya' }).id;
+  const noCurfewId = store.addHero({ name: 'Alex' }).id;
+  const setCurfew = (id, val) => {
+    const h = store.getState().heroes.find((hero) => hero.id === id);
+    h.bedtimeCurfew = val;
+  };
 
-  store.updateScreenTimeSettings(younger.id, { bedtimeCurfew: '19:30' });
-  store.updateScreenTimeSettings(older.id, { bedtimeCurfew: '21:00' });
-  store.updateScreenTimeSettings(noCurfew.id, { bedtimeCurfew: '' });
+  setCurfew(youngerId, '19:30');
+  setCurfew(olderId, '21:00');
+  setCurfew(noCurfewId, '');
 
   // Younger child (19:30): allowed at 19:29, blocked at 19:30, blocked at 05:59, allowed at 06:00
-  expect(safety.checkCompanionRules({ heroId: younger.id, now: at(19, 29) }).ok, 'younger blocked at 19:29');
-  const yBlock = safety.checkCompanionRules({ heroId: younger.id, now: at(19, 30) });
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(19, 29) }).ok, 'younger blocked at 19:29');
+  const yBlock = safety.checkCompanionRules({ heroId: youngerId, now: at(19, 30) });
   expect(!yBlock.ok && yBlock.reason === 'bedtime', `younger not blocked at 19:30: ${JSON.stringify(yBlock)}`);
-  expect(!safety.checkCompanionRules({ heroId: younger.id, now: at(5, 59) }).ok, 'younger not blocked at 05:59');
-  expect(safety.checkCompanionRules({ heroId: younger.id, now: at(6, 0) }).ok, 'younger blocked at 06:00');
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(5, 59) }).ok, 'younger not blocked at 05:59');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(6, 0) }).ok, 'younger blocked at 06:00');
 
   // Older sibling (21:00) can chat at 20:15 even when household bedtimeHour is 20
-  expect(safety.checkCompanionRules({ heroId: older.id, now: at(20, 15) }).ok, 'older sibling blocked at 20:15');
-  expect(!safety.checkCompanionRules({ heroId: older.id, now: at(21, 0) }).ok, 'older sibling not blocked at 21:00');
+  expect(safety.checkCompanionRules({ heroId: olderId, now: at(20, 15) }).ok, 'older sibling blocked at 20:15');
+  expect(!safety.checkCompanionRules({ heroId: olderId, now: at(21, 0) }).ok, 'older sibling not blocked at 21:00');
 
   // Child with curfew disabled ("") is never blocked by bedtime
-  expect(store.getCompanionRules(noCurfew.id).bedtimeCurfew === '', 'noCurfew rule should be ""');
+  expect(store.getCompanionRules(noCurfewId).bedtimeCurfew === '', 'noCurfew rule should be ""');
   for (const [h, m] of [[22, 0], [0, 30], [3, 0]]) {
-    expect(safety.checkCompanionRules({ heroId: noCurfew.id, now: at(h, m) }).ok, `noCurfew blocked at ${h}:${m}`);
+    expect(safety.checkCompanionRules({ heroId: noCurfewId, now: at(h, m) }).ok, `noCurfew blocked at ${h}:${m}`);
   }
 
   // After-midnight curfew (00:30) locks 00:30..05:59 only
-  store.updateScreenTimeSettings(younger.id, { bedtimeCurfew: '00:30' });
-  expect(safety.checkCompanionRules({ heroId: younger.id, now: at(23, 0) }).ok, '00:30 curfew blocked at 23:00');
-  expect(safety.checkCompanionRules({ heroId: younger.id, now: at(0, 29) }).ok, '00:30 curfew blocked at 00:29');
-  expect(!safety.checkCompanionRules({ heroId: younger.id, now: at(0, 30) }).ok, '00:30 curfew not blocked at 00:30');
-  expect(!safety.checkCompanionRules({ heroId: younger.id, now: at(5, 59) }).ok, '00:30 curfew not blocked at 05:59');
-  expect(safety.checkCompanionRules({ heroId: younger.id, now: at(6, 0) }).ok, '00:30 curfew blocked at 06:00');
+  setCurfew(youngerId, '00:30');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(23, 0) }).ok, '00:30 curfew blocked at 23:00');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(0, 29) }).ok, '00:30 curfew blocked at 00:29');
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(0, 30) }).ok, '00:30 curfew not blocked at 00:30');
+  expect(!safety.checkCompanionRules({ heroId: youngerId, now: at(5, 59) }).ok, '00:30 curfew not blocked at 05:59');
+  expect(safety.checkCompanionRules({ heroId: youngerId, now: at(6, 0) }).ok, '00:30 curfew blocked at 06:00');
 });
 
 await check('the daily chat turn limit counts per kid and blocks after the limit', async () => {
@@ -135,8 +139,8 @@ await check('Screen Time curfew save triggers scheduleRexRulesSync and SettingsT
   const view = fs.readFileSync(path.join(ROOT, 'src/views/ParentPortalView.js'), 'utf8');
   const saveIdx = view.indexOf("getElementById('screentime-save-settings-btn')");
   expect(saveIdx > 0, 'screentime-save-settings-btn listener not found');
-  const feedbackIdx = view.indexOf("screentime-save-feedback", saveIdx);
-  const saveBlock = view.slice(saveIdx, feedbackIdx > saveIdx ? feedbackIdx : saveIdx + 2000);
+  const feedbackIdx = view.indexOf("✓ Screen Time Policy", saveIdx);
+  const saveBlock = view.slice(saveIdx, feedbackIdx > saveIdx ? feedbackIdx : saveIdx + 2500);
   expect(/scheduleRexRulesSync\(/.test(saveBlock), 'saving Screen Time settings does not trigger scheduleRexRulesSync');
 
   const panel = fs.readFileSync(path.join(ROOT, 'src/views/SettingsTabPanel.js'), 'utf8');
