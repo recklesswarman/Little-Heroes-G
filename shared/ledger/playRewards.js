@@ -8,9 +8,8 @@
  *
  * The app says what the kid won and each amount here is the most one play can pay.
  *   dailyCap      paid plays a day (0: no limit). Later plays pay nothing.
- *   dailyTokens   the most coins a day from this activity.
+ *   dailyTokens   the most coins a day, counted in the wallet under dailyTokensKey.
  *   oncePerDay    each item pays once per kid per household day.
- *   countPerItem  the daily limits count each item on its own.
  */
 
 // Kept in step with DINO_WORKOUTS in src/data/petsData.js by a test.
@@ -25,7 +24,14 @@ const DINO_EXERCISE_IDS = [
   "spinosaurus_stretch"
 ];
 
-const quickGame = (tokens) => ({ tokens, dailyCap: 20, countPerItem: true });
+// Quick games and big arcade games share one daily pot of coins. When it is empty a kid
+// can play on, for fun. Map quizzes and exercises are not part of it.
+export const GAME_COINS_A_DAY = 50;
+export const GAME_COINS_KEY = "game_coins";
+const gamePot = { dailyTokens: GAME_COINS_A_DAY, dailyTokensKey: GAME_COINS_KEY };
+
+// The coins a day are the limit here, so rounds don't need one of their own.
+const quickGame = (tokens) => ({ tokens, dailyCap: 0, ...gamePot });
 
 const QUICK_GAMES = {
   treat_catcher: quickGame(200),
@@ -36,7 +42,7 @@ const QUICK_GAMES = {
   disco_confetti: quickGame(5)
 };
 
-const ARCADE = { tokens: 15, sparks: 10, dailyCap: 20, dailyTokens: 50 };
+const ARCADE = { tokens: 15, sparks: 10, dailyCap: 20, ...gamePot };
 const WORLD_MAP = { tokens: 25, xp: 20, dailyCap: 20 };
 const DINO_EXERCISE = { tokens: 70, sparks: 20, petXp: 100, dailyCap: 0, oncePerDay: true };
 // Hero XP the app gives outside any other activity, such as resting on HQ furniture.
@@ -54,9 +60,11 @@ export function playRewardFor(activityType, activityId) {
   }
 }
 
-/** The wallet's activityCounts key that this activity's daily limits use. */
-export function playCountKey(play, activityType, activityId) {
-  return play?.countPerItem ? `${activityType}:${activityId}` : activityType;
+/** True when a play can pay nothing more today. `count` reads the wallet's count for a key and the day. */
+export function playIsSpent(play, activityType, count) {
+  if (play.dailyCap > 0 && count(activityType).count >= play.dailyCap) return true;
+  const onlyCoins = !play.xp && !play.sparks && !play.petXp;
+  return Boolean(play.dailyTokens) && onlyCoins && count(play.dailyTokensKey).tokens >= play.dailyTokens;
 }
 
 function upTo(most, requested) {
@@ -76,7 +84,7 @@ export function playRewardRule(play, args = {}) {
     petXp: hasPet ? upTo(play.petXp ?? 0, args.requestedPetXp) : 0,
     points: 0,
     dailyCap: play.dailyCap,
-    ...(play.dailyTokens ? { dailyTokens: play.dailyTokens } : {}),
+    ...(play.dailyTokens ? { dailyTokens: play.dailyTokens, dailyTokensKey: play.dailyTokensKey } : {}),
     maxBuffPercent: 0
   };
 }
