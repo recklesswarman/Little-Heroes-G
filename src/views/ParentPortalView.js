@@ -1188,6 +1188,7 @@ export function setSelectedReportKidIdForTest(kidId) {
   const normalized = kidId || 'all';
   selectedReportKidId = normalized;
   selectedAnalyticsKidId = normalized;
+  selectedLedgerPage = 1;
   currentDevelopmentalReport = null;
   reportRegenerationError = '';
   steeringDraftsByHeroId.clear();
@@ -1262,9 +1263,16 @@ async function syncHeroCompanionRules(heroId) {
 }
 
 // Parent & Developmental Analytics State
+const LEDGER_PAGE_SIZE = 25;
+const LEDGER_DATE_TIME_FORMATTER = new Intl.DateTimeFormat(undefined, {
+  dateStyle: 'short',
+  timeStyle: 'short'
+});
+
 let selectedAnalyticsKidId = 'all';
 let selectedAnalyticsTimeframe = '7d';
 let selectedLedgerEntryType = 'all'; // 'all' | 'completions' | 'transactions'
+let selectedLedgerPage = 1;
 let analyticsChatMessages = [];
 let isAssistantStreaming = false;
 
@@ -1272,78 +1280,344 @@ export function setSelectedAnalyticsKidIdForTest(kidId) {
   const normalized = kidId || 'all';
   selectedAnalyticsKidId = normalized;
   selectedReportKidId = normalized;
+  selectedLedgerPage = 1;
 }
 
 export function setSelectedLedgerEntryTypeForTest(entryType) {
   selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(entryType) ? entryType : 'all';
+  selectedLedgerPage = 1;
 }
 
-function buildUnifiedActivityLedgerRows({ heroes = [], logs = [], completionLogs = [], selectedKidId = 'all', entryType = 'all' } = {}) {
+export function setSelectedLedgerPageForTest(page) {
+  const parsed = Math.floor(Number(page) || 1);
+  selectedLedgerPage = parsed >= 1 ? parsed : 1;
+}
+
+export function getSelectedLedgerPageForTest() {
+  return selectedLedgerPage;
+}
+
+function parseLedgerTimestampOnce(raw) {
+  const parsedTs = raw ? Date.parse(raw) : NaN;
+  const sortTs = Number.isFinite(parsedTs) ? parsedTs : 0;
+  return { parsedTs, sortTs };
+}
+
+function buildUnifiedActivityLedgerEntries({ heroes = [], logs = [], completionLogs = [], selectedKidId = 'all', entryType = 'all' } = {}) {
   const targetHero = selectedKidId === 'all' ? null : heroes.find((h) => h.id === selectedKidId);
-  const rows = [];
+  const entries = [];
 
   if (entryType === 'all' || entryType === 'completions') {
-    const filteredCompletions = (Array.isArray(completionLogs) ? completionLogs : []).filter(
-      (l) => selectedKidId === 'all' || !l.heroId || l.heroId === selectedKidId
-    );
-    filteredCompletions.forEach((log, idx) => {
-      const isApproved = log.status === 'approved';
-      const isPending = log.status === 'pending';
-      const statusBadge = isApproved
-        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${escapeHtml(log.pointsAwarded)} ⭐ Approved</span>`
-        : isPending
-        ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${escapeHtml(log.pointsAwarded)} ⭐ Pending</span>`
-        : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-error/20 text-error border border-error/30">✕ Declined</span>`;
-      const timeDisplay = log.timeString && log.dateString
-        ? `${log.dateString} ${log.timeString}`
-        : log.completedAt
-        ? new Date(log.completedAt).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })
-        : 'Just now';
-      const sortTs = Number.isFinite(Date.parse(log.completedAt)) ? Date.parse(log.completedAt) : 0;
-      rows.push({
+    const completionList = Array.isArray(completionLogs) ? completionLogs : [];
+    let orderIdx = 0;
+    for (let i = 0; i < completionList.length; i++) {
+      const log = completionList[i];
+      if (!(selectedKidId === 'all' || !log.heroId || log.heroId === selectedKidId)) continue;
+      const { parsedTs, sortTs } = parseLedgerTimestampOnce(log.completedAt);
+      entries.push({
         kind: 'completions',
+        kindRank: 0,
         sortTs,
-        order: idx,
+        parsedTs,
+        order: orderIdx++,
         id: log.id || '',
-        taskId: log.taskId || '',
-        timeDisplay,
-        heroName: log.heroName || 'Hero',
-        title: log.taskTitle || 'Routine completion',
-        subtitle: log.zone || '',
-        valueHtml: `<div class="flex items-center justify-end gap-2 flex-wrap"><span class="text-secondary font-black">+${escapeHtml(log.coinsAwarded)} ${COINS}</span>${statusBadge}</div>`
+        log
       });
-    });
+    }
   }
 
   if (entryType === 'all' || entryType === 'transactions') {
-    const filteredTransactions = (Array.isArray(logs) ? logs : []).filter((log) => {
-      if (selectedKidId === 'all') return true;
-      return Boolean(targetHero && log.kid && log.kid.includes(targetHero.name));
-    });
-    filteredTransactions.forEach((log, idx) => {
-      const sortTs = Number.isFinite(Date.parse(log.timestamp || log.createdAt)) ? Date.parse(log.timestamp || log.createdAt) : 0;
-      const payoutText = log.payout || log.status || '';
-      rows.push({
+    const txList = Array.isArray(logs) ? logs : [];
+    let orderIdx = 0;
+    for (let i = 0; i < txList.length; i++) {
+      const log = txList[i];
+      if (selectedKidId !== 'all' && !(targetHero && log.kid && log.kid.includes(targetHero.name))) continue;
+      const { parsedTs, sortTs } = parseLedgerTimestampOnce(log.timestamp || log.createdAt);
+      entries.push({
         kind: 'transactions',
+        kindRank: 1,
         sortTs,
-        order: 10000 + idx,
+        parsedTs,
+        order: orderIdx++,
         id: '',
-        taskId: '',
-        timeDisplay: log.time || 'Recent',
-        heroName: log.kid || 'Hero',
-        title: log.action || 'Ledger entry',
-        subtitle: '',
-        valueHtml: `<span class="font-black ${String(log.payout || '').includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${escapeHtml(payoutText)}</span>`
+        log
       });
-    });
+    }
   }
 
-  rows.sort((a, b) => {
+  entries.sort((a, b) => {
     if (b.sortTs !== a.sortTs) return b.sortTs - a.sortTs;
+    if (a.kindRank !== b.kindRank) return a.kindRank - b.kindRank;
     return a.order - b.order;
   });
 
-  return rows;
+  return entries;
+}
+
+function formatUnifiedActivityLedgerRow(entry) {
+  const { kind, log, parsedTs } = entry;
+  if (kind === 'completions') {
+    const isApproved = log.status === 'approved';
+    const isPending = log.status === 'pending';
+    const statusBadge = isApproved
+      ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-primary/20 text-primary border border-primary/30">✓ +${escapeHtml(log.pointsAwarded)} ⭐ Approved</span>`
+      : isPending
+      ? `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-amber-500/20 text-amber-400 border border-amber-500/30">⏳ +${escapeHtml(log.pointsAwarded)} ⭐ Pending</span>`
+      : `<span class="px-2 py-0.5 rounded-md text-[10px] font-black bg-error/20 text-error border border-error/30">✕ Declined</span>`;
+    const timeDisplay = log.timeString && log.dateString
+      ? `${log.dateString} ${log.timeString}`
+      : log.completedAt
+      ? (Number.isFinite(parsedTs) ? LEDGER_DATE_TIME_FORMATTER.format(parsedTs) : 'Invalid Date')
+      : 'Just now';
+    return {
+      kind: 'completions',
+      sortTs: entry.sortTs,
+      order: entry.order,
+      id: entry.id,
+      taskId: log.taskId || '',
+      timeDisplay,
+      heroName: log.heroName || 'Hero',
+      title: log.taskTitle || 'Routine completion',
+      subtitle: log.zone || '',
+      valueHtml: `<div class="flex items-center justify-end gap-2 flex-wrap"><span class="text-secondary font-black">+${escapeHtml(log.coinsAwarded)} ${COINS}</span>${statusBadge}</div>`
+    };
+  }
+
+  const payoutText = log.payout || log.status || '';
+  return {
+    kind: 'transactions',
+    sortTs: entry.sortTs,
+    order: 10000 + entry.order,
+    id: '',
+    taskId: '',
+    timeDisplay: log.time || 'Recent',
+    heroName: log.kid || 'Hero',
+    title: log.action || 'Ledger entry',
+    subtitle: '',
+    valueHtml: `<span class="font-black ${String(log.payout || '').includes('Points ⭐') ? 'text-tertiary' : 'text-secondary'}">${escapeHtml(payoutText)}</span>`
+  };
+}
+
+function buildUnifiedActivityLedgerPage({
+  heroes = [],
+  logs = [],
+  completionLogs = [],
+  selectedKidId = 'all',
+  entryType = 'all',
+  page = 1,
+  pageSize = LEDGER_PAGE_SIZE
+} = {}) {
+  const entries = buildUnifiedActivityLedgerEntries({
+    heroes,
+    logs,
+    completionLogs,
+    selectedKidId,
+    entryType
+  });
+  const totalRows = entries.length;
+  const safePageSize = Math.max(1, Math.floor(Number(pageSize) || LEDGER_PAGE_SIZE));
+  const totalPages = Math.max(1, Math.ceil(totalRows / safePageSize));
+  const currentPage = Math.min(Math.max(1, Math.floor(Number(page) || 1)), totalPages);
+  const startIndex = (currentPage - 1) * safePageSize;
+  const endIndex = Math.min(startIndex + safePageSize, totalRows);
+  const pageEntries = entries.slice(startIndex, endIndex);
+  const rows = pageEntries.map(formatUnifiedActivityLedgerRow);
+
+  return {
+    rows,
+    totalRows,
+    totalPages,
+    currentPage,
+    pageSize: safePageSize,
+    startItem: totalRows === 0 ? 0 : startIndex + 1,
+    endItem: endIndex
+  };
+}
+
+function renderActivityLedgerContent({
+  heroes = [],
+  logs = [],
+  completionLogs = [],
+  selectedKidId = 'all',
+  entryType = 'all',
+  page = selectedLedgerPage
+} = {}) {
+  const pageData = buildUnifiedActivityLedgerPage({
+    heroes,
+    logs,
+    completionLogs,
+    selectedKidId,
+    entryType,
+    page,
+    pageSize: LEDGER_PAGE_SIZE
+  });
+  selectedLedgerPage = pageData.currentPage;
+
+  if (pageData.totalRows === 0) {
+    const selectedChildName = selectedKidId === 'all'
+      ? 'this household'
+      : (heroes.find((h) => h.id === selectedKidId)?.name || 'this child');
+    const typeNoun = entryType === 'completions'
+      ? 'routine completions'
+      : entryType === 'transactions'
+      ? 'transactions'
+      : 'activity or ledger entries';
+    return {
+      pageData,
+      html: `
+        <div id="activity-ledger-empty-state" class="p-8 rounded-2xl bg-surface-container-low border border-dashed border-surface-container-highest text-center flex flex-col items-center gap-2">
+          ${renderIcon('inbox', { className: 'text-3xl text-on-surface-variant/70' })}
+          <h3 class="font-headline text-sm font-black text-inverse-surface">No ${escapeHtml(typeNoun)} yet for ${escapeHtml(selectedChildName)}</h3>
+          <p class="text-xs text-on-surface-variant font-semibold max-w-md">When chores, habits, or reward redemptions are recorded, they will appear here with timestamps and approval status.</p>
+        </div>
+      `
+    };
+  }
+
+  const isFirstPage = pageData.currentPage <= 1;
+  const isLastPage = pageData.currentPage >= pageData.totalPages;
+  const rowsHtml = pageData.rows.map((row) => {
+    const rowAttrs = row.kind === 'completions' && row.id
+      ? `id="log-row-${escapeHtml(row.id)}" data-log-id="${escapeHtml(row.id)}" data-log-task-id="${escapeHtml(row.taskId)}"`
+      : '';
+    const typeBadge = row.kind === 'completions'
+      ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-primary/15 text-primary border border-primary/30">Completion</span>`
+      : `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-secondary/15 text-secondary border border-secondary/30">Transaction</span>`;
+    return `
+      <tr ${rowAttrs} data-entry-kind="${row.kind}" class="hover:bg-surface-container-high/40 transition-colors">
+        <td class="py-2.5 pr-3 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${escapeHtml(row.timeDisplay)}</td>
+        <td class="py-2.5 px-3 text-primary font-black whitespace-nowrap">${escapeHtml(row.heroName)}</td>
+        <td class="py-2.5 px-3 whitespace-nowrap">${typeBadge}</td>
+        <td class="py-2.5 px-3 text-inverse-surface font-semibold">
+          <span>${escapeHtml(row.title)}</span>
+          ${row.subtitle ? `<span class="block text-[10px] text-on-surface-variant font-medium">${escapeHtml(row.subtitle)}</span>` : ''}
+        </td>
+        <td class="py-2.5 pl-3 text-right whitespace-nowrap">${row.valueHtml}</td>
+      </tr>
+    `;
+  }).join('');
+
+  return {
+    pageData,
+    html: `
+      <div class="overflow-x-auto">
+        <table id="unified-activity-ledger-table" class="w-full text-left text-xs font-bold">
+          <thead>
+            <tr class="border-b border-surface-container-highest text-on-surface-variant text-[10px] uppercase">
+              <th scope="col" class="py-2.5 pr-3">Date &amp; Time</th>
+              <th scope="col" class="py-2.5 px-3">Hero</th>
+              <th scope="col" class="py-2.5 px-3">Type</th>
+              <th scope="col" class="py-2.5 px-3">Activity / Routine</th>
+              <th scope="col" class="py-2.5 pl-3 text-right">Value / Status</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-surface-container-highest/40">
+            ${rowsHtml}
+          </tbody>
+        </table>
+      </div>
+      <div id="activity-ledger-pagination" class="mt-4 pt-3 border-t border-surface-container-highest flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <p id="activity-ledger-range-text" class="text-xs font-bold text-on-surface-variant">Showing ${pageData.startItem} to ${pageData.endItem} of ${pageData.totalRows}</p>
+        <div class="flex items-center gap-2 self-end sm:self-auto">
+          <button type="button" id="ledger-page-prev-btn" data-ledger-page-action="prev" aria-label="Previous ledger page" ${isFirstPage ? 'disabled' : ''} class="ledger-page-btn inline-flex items-center gap-1 px-3.5 py-2 min-h-[44px] min-w-[44px] rounded-xl text-xs font-headline font-black border border-surface-container-highest transition-all ${
+            isFirstPage
+              ? 'bg-surface-container-low text-on-surface-variant/50 opacity-60 cursor-not-allowed'
+              : 'bg-surface-container-high hover:bg-surface-bright text-on-surface'
+          }">
+            ${renderIcon('chevron_left', { className: 'text-base' })}
+            <span>Previous</span>
+          </button>
+          <span id="activity-ledger-page-indicator" class="px-2.5 text-xs font-headline font-black text-inverse-surface whitespace-nowrap">Page ${pageData.currentPage} of ${pageData.totalPages}</span>
+          <button type="button" id="ledger-page-next-btn" data-ledger-page-action="next" aria-label="Next ledger page" ${isLastPage ? 'disabled' : ''} class="ledger-page-btn inline-flex items-center gap-1 px-3.5 py-2 min-h-[44px] min-w-[44px] rounded-xl text-xs font-headline font-black border border-surface-container-highest transition-all ${
+            isLastPage
+              ? 'bg-surface-container-low text-on-surface-variant/50 opacity-60 cursor-not-allowed'
+              : 'bg-surface-container-high hover:bg-surface-bright text-on-surface'
+          }">
+            <span>Next</span>
+            ${renderIcon('chevron_right', { className: 'text-base' })}
+          </button>
+        </div>
+      </div>
+    `
+  };
+}
+
+function syncLedgerFilterBarButtons() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.ledger-type-filter-btn').forEach((btn) => {
+    const type = btn.getAttribute('data-ledger-type') || 'all';
+    const isActive = type === selectedLedgerEntryType;
+    btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    btn.className = `ledger-type-filter-btn px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${
+      isActive
+        ? 'bg-primary text-on-primary shadow-xs'
+        : 'text-on-surface-variant hover:text-on-surface'
+    }`;
+  });
+}
+
+function syncAnalyticsKidPillButtons() {
+  if (typeof document === 'undefined') return;
+  document.querySelectorAll('.analytics-kid-pill').forEach((pill) => {
+    const kidId = pill.getAttribute('data-analytics-kid') || 'all';
+    const isActive = kidId === selectedAnalyticsKidId;
+    const isAll = kidId === 'all';
+    pill.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+    pill.className = `analytics-kid-pill shrink-0 px-3.5 py-2 min-h-[44px] rounded-xl text-xs font-headline font-black transition-all ${isAll ? '' : 'flex items-center gap-2 '}${
+      isActive
+        ? 'bg-secondary text-on-secondary shadow-xs'
+        : 'bg-surface-container-high hover:bg-surface-bright text-on-surface-variant border border-surface-container-highest'
+    }`;
+  });
+}
+
+function attachLedgerPaginationListeners() {
+  if (typeof document === 'undefined') return;
+  const prevBtn = document.getElementById('ledger-page-prev-btn');
+  const nextBtn = document.getElementById('ledger-page-next-btn');
+  if (prevBtn) {
+    prevBtn.addEventListener('click', () => {
+      if (selectedLedgerPage <= 1) return;
+      selectedLedgerPage -= 1;
+      Sound.click();
+      patchActivityLedgerInPlace({ announce: true });
+    });
+  }
+  if (nextBtn) {
+    nextBtn.addEventListener('click', () => {
+      selectedLedgerPage += 1;
+      Sound.click();
+      patchActivityLedgerInPlace({ announce: true });
+    });
+  }
+}
+
+function patchActivityLedgerInPlace({ announce = false } = {}) {
+  if (typeof document === 'undefined') return false;
+  const container = document.getElementById('activity-ledger-container');
+  if (!container) return false;
+  const state = store.getState();
+  const { html, pageData } = renderActivityLedgerContent({
+    heroes: state.heroes || [],
+    logs: state.taskLedgerLogs || [],
+    completionLogs: state.taskCompletionLogs || [],
+    selectedKidId: selectedAnalyticsKidId,
+    entryType: selectedLedgerEntryType,
+    page: selectedLedgerPage
+  });
+  container.innerHTML = html;
+  attachLedgerPaginationListeners();
+  if (announce) {
+    if (pageData.totalRows === 0) {
+      announceStatus('No matching activity or ledger entries.', { politeness: 'polite' });
+    } else {
+      announceStatus(
+        `Showing ${pageData.startItem} to ${pageData.endItem} of ${pageData.totalRows} entries, page ${pageData.currentPage} of ${pageData.totalPages}.`,
+        { politeness: 'polite' }
+      );
+    }
+  }
+  return true;
 }
 
 const SAFE_HEX_COLOR_RE = /^#[0-9a-fA-F]{3,8}$/;
@@ -4069,71 +4343,16 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            ${(() => {
-              const unifiedRows = buildUnifiedActivityLedgerRows({
+            <div id="activity-ledger-container">
+              ${renderActivityLedgerContent({
                 heroes,
                 logs,
                 completionLogs,
                 selectedKidId: selectedAnalyticsKidId,
-                entryType: selectedLedgerEntryType
-              });
-
-              if (unifiedRows.length === 0) {
-                const selectedChildName = selectedAnalyticsKidId === 'all'
-                  ? 'this household'
-                  : (heroes.find((h) => h.id === selectedAnalyticsKidId)?.name || 'this child');
-                const typeNoun = selectedLedgerEntryType === 'completions'
-                  ? 'routine completions'
-                  : selectedLedgerEntryType === 'transactions'
-                  ? 'transactions'
-                  : 'activity or ledger entries';
-                return `
-                  <div id="activity-ledger-empty-state" class="p-8 rounded-2xl bg-surface-container-low border border-dashed border-surface-container-highest text-center flex flex-col items-center gap-2">
-                    ${renderIcon('inbox', { className: 'text-3xl text-on-surface-variant/70' })}
-                    <h3 class="font-headline text-sm font-black text-inverse-surface">No ${escapeHtml(typeNoun)} yet for ${escapeHtml(selectedChildName)}</h3>
-                    <p class="text-xs text-on-surface-variant font-semibold max-w-md">When chores, habits, or reward redemptions are recorded, they will appear here with timestamps and approval status.</p>
-                  </div>
-                `;
-              }
-
-              return `
-                <div class="overflow-x-auto">
-                  <table id="unified-activity-ledger-table" class="w-full text-left text-xs font-bold">
-                    <thead>
-                      <tr class="border-b border-surface-container-highest text-on-surface-variant text-[10px] uppercase">
-                        <th scope="col" class="py-2.5 pr-3">Date &amp; Time</th>
-                        <th scope="col" class="py-2.5 px-3">Hero</th>
-                        <th scope="col" class="py-2.5 px-3">Type</th>
-                        <th scope="col" class="py-2.5 px-3">Activity / Routine</th>
-                        <th scope="col" class="py-2.5 pl-3 text-right">Value / Status</th>
-                      </tr>
-                    </thead>
-                    <tbody class="divide-y divide-surface-container-highest/40">
-                      ${unifiedRows.map((row) => {
-                        const rowAttrs = row.kind === 'completions' && row.id
-                          ? `id="log-row-${escapeHtml(row.id)}" data-log-id="${escapeHtml(row.id)}" data-log-task-id="${escapeHtml(row.taskId)}"`
-                          : '';
-                        const typeBadge = row.kind === 'completions'
-                          ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-primary/15 text-primary border border-primary/30">Completion</span>`
-                          : `<span class="px-2 py-0.5 rounded-full text-[10px] font-black bg-secondary/15 text-secondary border border-secondary/30">Transaction</span>`;
-                        return `
-                          <tr ${rowAttrs} data-entry-kind="${row.kind}" class="hover:bg-surface-container-high/40 transition-colors">
-                            <td class="py-2.5 pr-3 text-on-surface-variant font-medium text-[11px] whitespace-nowrap">${escapeHtml(row.timeDisplay)}</td>
-                            <td class="py-2.5 px-3 text-primary font-black whitespace-nowrap">${escapeHtml(row.heroName)}</td>
-                            <td class="py-2.5 px-3 whitespace-nowrap">${typeBadge}</td>
-                            <td class="py-2.5 px-3 text-inverse-surface font-semibold">
-                              <span>${escapeHtml(row.title)}</span>
-                              ${row.subtitle ? `<span class="block text-[10px] text-on-surface-variant font-medium">${escapeHtml(row.subtitle)}</span>` : ''}
-                            </td>
-                            <td class="py-2.5 pl-3 text-right whitespace-nowrap">${row.valueHtml}</td>
-                          </tr>
-                        `;
-                      }).join('')}
-                    </tbody>
-                  </table>
-                </div>
-              `;
-            })()}
+                entryType: selectedLedgerEntryType,
+                page: selectedLedgerPage
+              }).html}
+            </div>
           </div>
         </section>
       `
@@ -5581,6 +5800,7 @@ export function attachParentPortalListeners() {
       const nextKidId = pill.getAttribute('data-report-kid') || 'all';
       selectedReportKidId = nextKidId;
       selectedAnalyticsKidId = nextKidId;
+      selectedLedgerPage = 1;
       currentDevelopmentalReport = null;
       reportRegenerationError = '';
       steeringSaveFeedback = '';
@@ -8172,6 +8392,7 @@ export function attachParentPortalListeners() {
       pill.addEventListener('click', () => {
         const nextKidId = pill.getAttribute('data-analytics-kid') || 'all';
         selectedAnalyticsKidId = nextKidId;
+        selectedLedgerPage = 1;
         insightsFocusLimitNoticeHeroId = null;
         insightsFocusLimitNoticeText = '';
         if (selectedReportKidId !== nextKidId) {
@@ -8181,6 +8402,10 @@ export function attachParentPortalListeners() {
           steeringSaveFeedback = '';
         }
         Sound.click();
+        if (activeAdminTab === 'ledger' && patchActivityLedgerInPlace({ announce: true })) {
+          syncAnalyticsKidPillButtons();
+          return;
+        }
         store.notify();
       });
     });
@@ -8212,10 +8437,19 @@ export function attachParentPortalListeners() {
       btn.addEventListener('click', () => {
         const nextType = btn.getAttribute('data-ledger-type') || 'all';
         selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(nextType) ? nextType : 'all';
+        selectedLedgerPage = 1;
         Sound.click();
+        if (activeAdminTab === 'ledger' && patchActivityLedgerInPlace({ announce: true })) {
+          syncLedgerFilterBarButtons();
+          return;
+        }
         store.notify();
       });
     });
+
+    if (activeAdminTab === 'ledger') {
+      attachLedgerPaginationListeners();
+    }
   }
 
   // ECharts lifecycle: initialize ONLY on Progress Overview, dispose cleanly on every other view
@@ -8439,6 +8673,31 @@ export function attachParentPortalListeners() {
         if (selectedLedgerEntryType === 'transactions') {
           selectedLedgerEntryType = 'all';
         }
+        const currentState = store.getState();
+        const entries = buildUnifiedActivityLedgerEntries({
+          heroes: currentState.heroes || [],
+          logs: currentState.taskLedgerLogs || [],
+          completionLogs: currentState.taskCompletionLogs || [],
+          selectedKidId: selectedAnalyticsKidId,
+          entryType: selectedLedgerEntryType
+        });
+        let targetIndex = id ? entries.findIndex((entry) => entry.kind === 'completions' && entry.id === id) : -1;
+        if (targetIndex === -1 && id && selectedAnalyticsKidId !== 'all') {
+          const householdEntries = buildUnifiedActivityLedgerEntries({
+            heroes: currentState.heroes || [],
+            logs: currentState.taskLedgerLogs || [],
+            completionLogs: currentState.taskCompletionLogs || [],
+            selectedKidId: 'all',
+            entryType: selectedLedgerEntryType
+          });
+          const householdIndex = householdEntries.findIndex((entry) => entry.kind === 'completions' && entry.id === id);
+          if (householdIndex !== -1) {
+            selectedAnalyticsKidId = 'all';
+            selectedReportKidId = 'all';
+            targetIndex = householdIndex;
+          }
+        }
+        selectedLedgerPage = targetIndex >= 0 ? Math.floor(targetIndex / LEDGER_PAGE_SIZE) + 1 : 1;
         setActiveAdminTab('ledger');
         store.notify();
         setTimeout(() => {
@@ -8529,6 +8788,18 @@ const ANALYTICS_IN_PLACE_SLICES = new Set([
   'approvals'
 ]);
 
+const LEDGER_IN_PLACE_SLICES = new Set([
+  'taskCompletionLogs',
+  'analytics',
+  'cloud',
+  'domains',
+  'wallet',
+  'heroes',
+  'sync',
+  'header',
+  'approvals'
+]);
+
 export function mount(root, { setMainContent } = {}) {
   deferredBackgroundRender = false;
   if (typeof setMainContent === 'function') {
@@ -8561,6 +8832,23 @@ export function update(_state, changedSlices, root, ctx) {
         selectedKidId: selectedAnalyticsKidId,
         timeframe: selectedAnalyticsTimeframe
       });
+      return;
+    }
+
+    // When viewing the Activity & Ledger tab and ledger-relevant background data
+    // arrives, patch only #activity-ledger-container in place instead of
+    // remounting the entire Parent Portal view.
+    const hasLedgerMounted =
+      activeAdminTab === 'ledger' &&
+      typeof document !== 'undefined' &&
+      Boolean(document.getElementById('activity-ledger-container'));
+    const isLedgerSafeUpdate =
+      hasLedgerMounted &&
+      !changedSlices.has('parent_portal') &&
+      Array.from(changedSlices).every((s) => LEDGER_IN_PLACE_SLICES.has(s));
+
+    if (isLedgerSafeUpdate) {
+      patchActivityLedgerInPlace({ announce: false });
       return;
     }
 
