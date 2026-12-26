@@ -44,6 +44,15 @@ function mountView() {
   return mainEl.innerHTML;
 }
 
+async function waitForAsyncAndRaf() {
+  // Let async click-handler microtasks settle before scheduling rAF so
+  // announceStatus()'s requestAnimationFrame commit runs first.
+  await new Promise(r => setTimeout(r, 20));
+  if (typeof requestAnimationFrame === 'function') {
+    await new Promise(r => requestAnimationFrame(() => setTimeout(r, 0)));
+  }
+}
+
 const origGenerateIllustration = bedtimeIllustrationService.generateChapterIllustration.bind(bedtimeIllustrationService);
 const origStartStory = bedtimeStoryService.startStory.bind(bedtimeStoryService);
 const origCancelAutoAdvance = bedtimeStoryService.cancelAutoAdvance.bind(bedtimeStoryService);
@@ -167,7 +176,7 @@ try {
   const btnB = document.getElementById('toggle-scene-b-btn');
   assert.ok(btnB, '#toggle-scene-b-btn must exist');
   btnB.click();
-  await new Promise(r => setTimeout(r, 20));
+  await waitForAsyncAndRaf();
 
   const currentAct = bedtimeStoryService.getActiveSession().acts[1];
   assert.strictEqual(genCalls, 1, 'Should request Scene 2 illustration');
@@ -201,7 +210,7 @@ try {
     throw new Error('Worker offline');
   };
   retryBtn.click();
-  await new Promise(r => setTimeout(r, 20));
+  await waitForAsyncAndRaf();
   assert.strictEqual(genCalls, 2, 'Retry button should re-request Scene 2');
   assert.strictEqual(currentAct.activeScene, 'scene_a', 'activeScene must stay scene_a when generation throws');
   assert.ok(document.getElementById('scene-b-error-banner'), 'Recovery banner stays visible after thrown error');
@@ -212,7 +221,7 @@ try {
     return { imageUrl: sceneBUrl, success: true, cacheKey: 'k2', sceneType: 'scene_b' };
   };
   document.getElementById('scene-b-retry-btn').click();
-  await new Promise(r => setTimeout(r, 20));
+  await waitForAsyncAndRaf();
 
   assert.strictEqual(genCalls, 3, 'Retry button should invoke generateChapterIllustration again');
   assert.strictEqual(currentAct.activeScene, 'scene_b', 'activeScene must switch to scene_b on valid imageUrl');
