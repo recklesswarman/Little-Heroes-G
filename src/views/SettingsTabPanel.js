@@ -2,6 +2,7 @@
 // Kid Learning Controls, Common Core Mastery, Dental Routines, and Bedtime
 // Narrator). Listeners live in ParentPortalView.js and bindSettingsTab().
 import { store, KID_AVATARS, MAX_COMPANION_PHRASES } from '../state/store.js';
+import { bedtimeText } from '../services/householdBedtime.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderToggleButton, renderToggleGroup, renderProgressBar } from '../utils/ariaControls.js';
 import { getBuildLabel } from '../components/TopHeader.js';
@@ -93,17 +94,9 @@ export function renderSettingControl(key, settings, { hideLabel = false } = {}) 
       </div>`;
 }
 
-// Rex's bedtime and each kid's Screen Time curfew are separate settings; show both together.
-function renderCurfewNote(heroes = []) {
-  const kids = (heroes || []).filter(Boolean);
-  if (kids.length === 0) return '';
-  const fmt = (hhmm) => {
-    const [h, m] = String(hhmm).split(':').map(Number);
-    if (!Number.isFinite(h)) return 'no curfew';
-    return `${((h + 11) % 12) + 1}:${String(m || 0).padStart(2, '0')} ${h >= 12 ? 'PM' : 'AM'}`;
-  };
-  const list = kids.map((k) => `${escapeHtml(k.name || 'Kid')}: ${k.bedtimeCurfew ? fmt(k.bedtimeCurfew) : 'no curfew'}`).join(' · ');
-  return `<span class="text-[10px] text-on-surface-variant">Screen Time curfews (set in the Screen Time tab): ${list}</span>`;
+// Rex's bedtime and the household's are separate settings; show both together.
+function renderBedtimeNote() {
+  return `<span class="text-[10px] text-on-surface-variant">Bedtime for games (set in the Screen Time tab): ${bedtimeText(store.bedtime)}</span>`;
 }
 
 function _formatPasskeyDate(iso) {
@@ -740,7 +733,6 @@ export function renderCommonCoreMasterySection({ heroes = [], selectedKidId = 'a
 }
 
 export function renderRexSection({
-  heroes = [],
   settings = {},
   editingCompanionPhraseId = null,
   newPhraseDraftVersion = 0,
@@ -803,7 +795,7 @@ export function renderRexSection({
             <div class="bg-surface-container-high rounded-2xl p-5 border-2 border-secondary-container/60 flex flex-col gap-4">
               <div class="flex flex-col gap-1.5">
                 ${renderSettingControl('bedtimeHour', settings)}
-                ${renderCurfewNote(heroes)}
+                ${renderBedtimeNote()}
               </div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('tone', settings)}</div>
               <div class="pt-2 border-t border-surface-container-highest">${renderSettingControl('maxDailyTurns', settings)}</div>

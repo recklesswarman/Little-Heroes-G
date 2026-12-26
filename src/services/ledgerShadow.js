@@ -23,6 +23,7 @@
 import { walletService } from './walletService.js';
 import { legacyHeroFromLedger, ledgerTotalsFromLegacyHero } from '../../shared/ledgerProjection.js';
 import { HERO_LEVEL_UP_BONUS_TOKENS } from '../../shared/ledger/curves.js';
+import { GAME_COINS_KEY } from '../../shared/ledger/playRewards.js';
 import { DEFAULT_HQ_THEME_ID } from '../data/heroHQDefaults.js';
 import {
   LEDGER_HERO_KEYS as SHARED_LEDGER_HERO_KEYS,
@@ -118,6 +119,13 @@ export function projectHeroFromServer(hero) {
     if (missing.length || !Array.isArray(hero.inventory)) hero.inventory = [...list, ...missing];
   }
   hero.tokens = hero.coins;
+  // Game coins earned on another tablet count toward today's 50 here too.
+  const pot = wallet.activityCounts?.[GAME_COINS_KEY];
+  const lastDay = hero.arcadeCoinsLastDate || '';
+  if (pot?.day > lastDay || (pot?.day === lastDay && pot.tokens > (hero.arcadeCoinsEarnedToday || 0))) {
+    hero.arcadeCoinsLastDate = pot.day;
+    hero.arcadeCoinsEarnedToday = pot.tokens || 0;
+  }
   return hero;
 }
 
