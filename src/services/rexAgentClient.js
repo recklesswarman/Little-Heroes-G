@@ -13,6 +13,8 @@ import {
   sanitizeInterests,
   sanitizeReadingLevel
 } from '../../shared/heroPersonalization.js';
+import { sanitizeAvoidTopics } from '../../shared/heroContextPayload.js';
+import { householdAvoidTopics } from './companionSafety.js';
 
 const ALLOWED_VIEWS = new Set(['dashboard', 'shop', 'pet_sanctuary', 'quest_map', 'bedtime_story', 'story_library', 'battle', 'dino_workout']);
 const HISTORY_LIMIT = 8;
@@ -57,12 +59,18 @@ export async function askRexAgent({ message, hero, petId = 'rex', childName, app
     const effectiveFocus = resolveEffectiveFocusHabits(targetHero, state.parentSettings || rules);
     const heroInterests = sanitizeInterests(targetHero?.interests);
     const heroReadingLevel = sanitizeReadingLevel(targetHero?.readingLevel);
+    const tone = rules?.tone || appState?.parentRules?.tone;
+    const rawAvoidTopics = Array.isArray(appState?.parentRules?.avoidTopics)
+      ? appState.parentRules.avoidTopics
+      : householdAvoidTopics();
+    const avoidTopics = sanitizeAvoidTopics(rawAvoidTopics);
     parentRules = {
-      ...(rules?.tone ? { tone: rules.tone } : {}),
+      ...(tone ? { tone } : {}),
       focusAreas: effectiveFocus,
       focusHabits: effectiveFocus,
       interests: heroInterests,
-      readingLevel: heroReadingLevel
+      readingLevel: heroReadingLevel,
+      avoidTopics
     };
   } catch {
     parentRules = null;
