@@ -15,6 +15,8 @@
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
 import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
+import { registerLedgerServices } from './ledgerFacade.js';
+import * as parentMessagesCard from '../components/parentMessagesCard.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
@@ -397,6 +399,14 @@ function takeUneditedFromServer(local, remote, lastSeen) {
 }
 
 export function attachLedgerBridge(store) {
+  registerLedgerServices({
+    parentMessagesCard: {
+      render: parentMessagesCard.renderParentMessagesForHero,
+      attach: parentMessagesCard.attachParentMessageListeners,
+      reset: parentMessagesCard.resetParentMessagesState
+    }
+  });
+  walletService.ensureKidMessages();
   if (!store || store.__ledgerBridgeAttached) return store;
   store.__ledgerBridgeAttached = true;
 
@@ -474,10 +484,37 @@ export function attachLedgerBridge(store) {
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
   loadCachedBedtime(store);
+  let _lastKidMessagesSig = '[]';
+  const _kidMessagesSignature = () => {
+    if (typeof walletService.getAllKidMessages !== 'function') return '[]';
+    const all = walletService.getAllKidMessages();
+    if (!Array.isArray(all) || all.length === 0) return '[]';
+    return JSON.stringify(
+      all
+        .map((m) => [m?.messageId || '', m?.heroId || '', m?.text || '', m?.reply || '', m?.repliedAt || '', m?.pendingReply ? 1 : 0])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    );
+  };
   walletService.subscribe(() => {
     const config = walletService.getHouseholdConfig?.();
     if (config) applyBedtime(store, config.bedtime);
-    if (_notifyingFromWallet || isLegacyLedger()) return;
+    if (_notifyingFromWallet) return;
+    if (isLegacyLedger()) {
+      const nextMsgSig = _kidMessagesSignature();
+      if (nextMsgSig !== _lastKidMessagesSig) {
+        _lastKidMessagesSig = nextMsgSig;
+        _notifyingFromWallet = true;
+        try {
+          if (typeof store.notify === 'function') {
+            store.notify(['messages']);
+          }
+        } finally {
+          _notifyingFromWallet = false;
+        }
+      }
+      return;
+    }
+    _lastKidMessagesSig = _kidMessagesSignature();
     _notifyingFromWallet = true;
     try {
       // Sync live hero profiles (non-currency fields + per-kid HQ) into store.state.heroes

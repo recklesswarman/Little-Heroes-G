@@ -5,6 +5,7 @@ import { COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { speakRex } from '../services/voiceFacade.js';
+import { walletFacade } from '../services/ledgerFacade.js';
 import { Sound } from '../audio/soundFacade.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
@@ -106,7 +107,7 @@ function selectStarterQuests(habitIslands = [], taskForest = [], focusHabits = [
   return picked;
 }
 
-function renderStarterDashboardView({ hero, starterQuests }) {
+function renderStarterDashboardView({ hero, starterQuests, parentMessagesHtml = '' }) {
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
 
   return `
@@ -134,6 +135,8 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           Complete a quest to earn <span class="text-secondary font-black">${COINS}</span> for fun gear and <span class="text-tertiary font-black">Points</span> for family rewards
         </p>
       </section>
+
+      ${parentMessagesHtml}
 
       <!-- TODAY'S STARTER QUESTS (ABOVE THE FOLD) -->
       <section data-purpose="starter-quests-section" class="flex flex-col gap-3 sm:gap-4 w-full min-w-0">
@@ -361,6 +364,7 @@ export function resetDashboardAsyncState() {
   proactiveCheckinRequestSeq += 1;
   aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 };
   proactiveCheckinCache.clear();
+  walletFacade.messages?.reset();
   activeQuestTab = 'habits';
 }
 
@@ -407,6 +411,7 @@ function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.(
 export function renderDashboardView() {
   const state = store.getState();
   const hero = state.selectedHero;
+  const parentMessagesHtml = walletFacade.messages?.render(hero?.id) || '';
   // Calendar "get ready" chores only show for their kids, on their evening, and
   // "school days only" chores rest on no-school days (the Pi's newest school calendar).
   const todayKey = dayKey(Date.now());
@@ -417,7 +422,7 @@ export function renderDashboardView() {
 
   if (typeof store.isOnboardingFirstQuest === 'function' && store.isOnboardingFirstQuest()) {
     const starterQuests = selectStarterQuests(habitIslands, taskForest, effectiveFocusHabits);
-    return renderStarterDashboardView({ hero, starterQuests });
+    return renderStarterDashboardView({ hero, starterQuests, parentMessagesHtml });
   }
   const orderedHabitIslands = sortQuestsByFocusHabits(habitIslands, effectiveFocusHabits);
   const orderedTaskForest = sortQuestsByFocusHabits(taskForest, effectiveFocusHabits);
@@ -819,6 +824,8 @@ export function renderDashboardView() {
         </div>
       </section>
 
+      ${parentMessagesHtml}
+
       <!-- CONSOLIDATED CONTEXTUAL ALERT SLOT (only renders when an alert is active) -->
       ${activeAlerts.length > 0 ? `
       <section id="dashboard-alerts-slot" class="flex flex-col gap-2.5 w-full max-w-full min-w-0" aria-label="Active Notices">
@@ -917,6 +924,13 @@ let activeSpeakingCard = null;
 const aiQuestCompletionsInFlight = new Set();
 let activeSpeakingTimer = null;
 let activeSpeakingMinEnd = 0;
+
+function findQuestCard(btn, cardClass, attr, id) {
+  const escapedId = id
+    ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&'))
+    : '';
+  return btn.closest?.(`.${cardClass}`) || (escapedId ? document.querySelector(`.${cardClass}[${attr}="${escapedId}"]`) : null);
+}
 
 function clearSpeakingCardHighlight() {
   if (activeSpeakingTimer) {
@@ -1198,6 +1212,9 @@ export function attachDashboardListeners() {
     });
   }
 
+  // ── Parent Messages: Tap-to-Hear & Emoji Replies ───────────────────────────
+  walletFacade.messages?.attach({ store, highlightSpeakingCard });
+
   // ── Segmented Quest Category Tabs (Habits / Chores / Spark) ────────────────
   bindTabList('dashboard-quest-tabs', {
     tabSelector: '.dashboard-quest-tab',
@@ -1396,21 +1413,25 @@ export function attachDashboardListeners() {
     });
   });
 
-  document.querySelectorAll('.habit-card-primary-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const habitId = btn.getAttribute('data-habit-card-id');
-      const habit = (store.getState().habitIslands || []).find((h) => h.id === habitId);
-      const escapedId = habitId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(habitId) : habitId.replace(/["\\]/g, '\\$&')) : '';
-      const card = btn.closest?.('.habit-card-item') || (escapedId ? document.querySelector(`.habit-card-item[data-habit-card-id="${escapedId}"]`) : null);
-      const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(habit?.title || '', habitId || '', habit?.desc || habit?.subtitle || '', onSpeechEnd);
+  const bindCardVoiceButtons = (btnSel, cardClass, attr, listKey) => {
+    document.querySelectorAll(btnSel).forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = btn.getAttribute(attr);
+        const item = (store.getState()[listKey] || []).find((x) => x.id === id);
+        const onSpeechEnd = highlightSpeakingCard(findQuestCard(btn, cardClass, attr, id));
+        triggerQuestVoice(item?.title || '', id || '', item?.desc || item?.subtitle || '', onSpeechEnd);
+      });
     });
-  });
+  };
+  bindCardVoiceButtons('.habit-card-primary-btn', 'habit-card-item', 'data-habit-card-id', 'habitIslands');
+  bindCardVoiceButtons('.task-card-primary-btn', 'task-card-item', 'data-task-card-id', 'taskForest');
 
-  document.querySelectorAll('.habit-ar-launch-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      launchToothbrushBattle();
+  ['.habit-ar-launch-btn', '.task-ar-launch-btn'].forEach((sel) => {
+    document.querySelectorAll(sel).forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        launchToothbrushBattle();
+      });
     });
   });
 
@@ -1419,24 +1440,6 @@ export function attachDashboardListeners() {
       e.stopPropagation();
       clearSpeakingCardHighlight();
       store.toggleTaskForest(btn.getAttribute('data-task-id'));
-    });
-  });
-
-  document.querySelectorAll('.task-card-primary-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const taskId = btn.getAttribute('data-task-card-id');
-      const task = (store.getState().taskForest || []).find((t) => t.id === taskId);
-      const escapedId = taskId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(taskId) : taskId.replace(/["\\]/g, '\\$&')) : '';
-      const card = btn.closest?.('.task-card-item') || (escapedId ? document.querySelector(`.task-card-item[data-task-card-id="${escapedId}"]`) : null);
-      const onSpeechEnd = highlightSpeakingCard(card);
-      triggerQuestVoice(task?.title || '', taskId || '', task?.desc || task?.subtitle || '', onSpeechEnd);
-    });
-  });
-
-  document.querySelectorAll('.task-ar-launch-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      launchToothbrushBattle();
     });
   });
 
@@ -1488,25 +1491,15 @@ export function attachDashboardListeners() {
     });
   }
 
-  const petNeedsNudgeBtn = document.getElementById('dash-pet-needs-nudge-btn');
-  if (petNeedsNudgeBtn) {
-    petNeedsNudgeBtn.addEventListener('click', () => {
-      Sound.tap();
-      store.navigate('pet_sanctuary');
-    });
-  }
+  document.getElementById('dash-pet-needs-nudge-btn')?.addEventListener('click', () => {
+    Sound.tap();
+    store.navigate('pet_sanctuary');
+  });
 
   // AI Spark Quests Generation & Retry Listener
   const triggerAiQuestGeneration = () => requestAiSparkQuests();
-  const generateQuestsBtn = document.getElementById('dash-generate-ai-quests-btn');
-  if (generateQuestsBtn) {
-    generateQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
-  }
-
-  const retryQuestsBtn = document.getElementById('dash-retry-ai-quests-btn');
-  if (retryQuestsBtn) {
-    retryQuestsBtn.addEventListener('click', triggerAiQuestGeneration);
-  }
+  document.getElementById('dash-generate-ai-quests-btn')?.addEventListener('click', triggerAiQuestGeneration);
+  document.getElementById('dash-retry-ai-quests-btn')?.addEventListener('click', triggerAiQuestGeneration);
 
   // AI Spark Quest Completion Listener
   document.querySelectorAll('.ai-quest-check-btn').forEach((btn) => {
@@ -1585,9 +1578,7 @@ export function attachDashboardListeners() {
       const questId = btn.getAttribute('data-ai-quest-card-id');
       const quest = (store.getAiQuests() || []).find((q) => q.id === questId);
       if (quest) {
-        const escapedId = questId ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(questId) : questId.replace(/["\\]/g, '\\$&')) : '';
-        const card = btn.closest?.('.ai-quest-card-item') || (escapedId ? document.querySelector(`.ai-quest-card-item[data-ai-quest-card-id="${escapedId}"]`) : null);
-        const onSpeechEnd = highlightSpeakingCard(card);
+        const onSpeechEnd = highlightSpeakingCard(findQuestCard(btn, 'ai-quest-card-item', 'data-ai-quest-card-id', questId));
         triggerQuestVoice(quest.title, quest.id, quest.description, onSpeechEnd);
       }
     });
@@ -1605,33 +1596,22 @@ export function attachDashboardListeners() {
     }
   };
 
-  document.querySelectorAll('.task-proof-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
-      const taskId = btn.getAttribute('data-task-proof-id');
-      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
-      if (taskId && store.isTaskPendingApproval?.(taskId, heroId)) return;
-      const task = store.getState().taskForest.find((t) => t.id === taskId);
-      if (task) {
-        Sound.click();
-        openChorePhotoProof(task);
-      }
+  const bindProofButtons = (selector, attr, listKey) => {
+    document.querySelectorAll(selector).forEach((btn) => {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
+        const itemId = btn.getAttribute(attr);
+        const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
+        if (itemId && store.isTaskPendingApproval?.(itemId, heroId)) return;
+        const item = store.getState()[listKey].find((x) => x.id === itemId);
+        if (item) {
+          Sound.click();
+          openChorePhotoProof(item);
+        }
+      });
     });
-  });
-
-  document.querySelectorAll('.habit-proof-btn').forEach((btn) => {
-    btn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') return;
-      const habitId = btn.getAttribute('data-habit-proof-id');
-      const heroId = store.getSelectedHero?.()?.id || store.getState().selectedHero?.id;
-      if (habitId && store.isTaskPendingApproval?.(habitId, heroId)) return;
-      const habit = store.getState().habitIslands.find((h) => h.id === habitId);
-      if (habit) {
-        Sound.click();
-        openChorePhotoProof(habit);
-      }
-    });
-  });
+  };
+  bindProofButtons('.task-proof-btn', 'data-task-proof-id', 'taskForest');
+  bindProofButtons('.habit-proof-btn', 'data-habit-proof-id', 'habitIslands');
 }
