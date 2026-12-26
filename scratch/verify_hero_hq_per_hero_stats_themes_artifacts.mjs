@@ -184,6 +184,12 @@ check('In a two-hero household, Hero A chores & brushing streak update Hero A on
   const trophiesB = getTrophiesForDisplay(store.state, statsB).map((t) => t.id);
   assert.deepEqual(trophiesB, ['rookie_hero_crest'], 'Hero B only has rookie_hero_crest');
 
+  // Switching heroes closes Hero A's hologram HUD; reopen for Hero B to verify isolated stats
+  const switchedHtmlB = mountHQ();
+  assert.equal(switchedHtmlB.includes('id="hq-close-hologram-btn"'), false, 'Hologram HUD closes on hero switch');
+  const deskBtnB = document.getElementById('hq-slot-desk');
+  assert.ok(deskBtnB, 'Mission desk button exists for Hero B');
+  deskBtnB.click();
   const hudHtmlB = mountHQ();
   assert.ok(hudHtmlB.includes('0 Days'), 'Hero B HUD shows 0 Days brushing streak');
   assert.ok(hudHtmlB.includes('0 Done'), 'Hero B HUD shows 0 Done chores');
@@ -316,8 +322,13 @@ check('Claimed Pet Expedition artifact displays in Expedition Relics shelf for e
   assert.ok(modalHtml.includes(droppedRelic.desc), 'Artifact inspection panel displays relic description');
   assert.ok(modalHtml.includes('Starlight Coral Reef'), 'Artifact inspection panel displays biome name');
 
-  // Switch to StayHome sibling -> 0/4 Discovered, no star_coral leaked
+  // Switch to StayHome sibling -> modal closes on hero switch; reopen to verify 0/4 Discovered, no star_coral leaked
   store.switchHero(stayHome.id);
+  const switchedSiblingHtml = mountHQ();
+  assert.equal(switchedSiblingHtml.includes('id="hq-expedition-relics-shelf"'), false, 'All Trophies modal closes on hero switch');
+  const siblingViewAllBtn = document.getElementById('hq-view-all-trophies-btn');
+  assert.ok(siblingViewAllBtn, 'All Trophies button exists for sibling');
+  siblingViewAllBtn.click();
   const siblingModalHtml = mountHQ();
   assert.ok(siblingModalHtml.includes('0/4 Discovered'), 'Sibling sees 0/4 Discovered relics');
   assert.equal(siblingModalHtml.includes(droppedRelic.name), false, 'Sibling does not see Explorer earned relic');
