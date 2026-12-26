@@ -196,17 +196,17 @@ let petHearts = false;
 // MAIN VIEW ENTRYPOINT
 // -------------------------------------------------------------
 const QUICK_GAME_MODES = ['treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'];
-const BEDTIME_CHECK_MS = 30000;
-let bedtimeTimer = null;
+const LOCK_CHECK_MS = 30000;
+let lockTimer = null;
 
-// At bedtime the quick games sleep like the big ones, and show the same lock screen.
-function stopForBedtime() {
-  if (!store.isBedtime()) return false;
+// The quick games lock when the big ones do (paused, used up or bedtime), and show the same lock screen.
+function stopIfLocked() {
+  if (!store.isScreenTimeLocked()) return false;
   cleanupMovementSession();
   cleanupTimers();
   arcadeMode = 'hub';
   store.notify();
-  launchArcadeGame('starlight_runner'); // opens the lock screen while it is bedtime
+  launchArcadeGame('starlight_runner'); // opens the lock screen while games are locked
   return true;
 }
 
@@ -1617,15 +1617,15 @@ export function attachDancePartyEvents() {
     });
   });
 
-  if (QUICK_GAME_MODES.includes(arcadeMode) && !bedtimeTimer) {
-    bedtimeTimer = setInterval(stopForBedtime, BEDTIME_CHECK_MS);
+  if (QUICK_GAME_MODES.includes(arcadeMode) && !lockTimer) {
+    lockTimer = setInterval(stopIfLocked, LOCK_CHECK_MS);
   }
 
   // --- LAUNCH CLASSIC ARCADE CABINETS ---
   const launchTreatBtn = document.getElementById('launch-treat-catch-btn');
   if (launchTreatBtn) {
     launchTreatBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'treat_catch';
       startTreatCatchGame(hero);
@@ -1637,7 +1637,7 @@ export function attachDancePartyEvents() {
   const launchMemoryBtn = document.getElementById('launch-memory-match-btn');
   if (launchMemoryBtn) {
     launchMemoryBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'memory_match';
       initMemoryGame(hero);
@@ -1649,7 +1649,7 @@ export function attachDancePartyEvents() {
   const launchDiscoBtn = document.getElementById('launch-disco-party-btn');
   if (launchDiscoBtn) {
     launchDiscoBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'disco_party';
@@ -1661,7 +1661,7 @@ export function attachDancePartyEvents() {
   const launchColorDashBtn = document.getElementById('launch-color-dash-btn');
   if (launchColorDashBtn) {
     launchColorDashBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'color_dash';
@@ -1677,7 +1677,7 @@ export function attachDancePartyEvents() {
   const launchEchoMatchBtn = document.getElementById('launch-echo-match-btn');
   if (launchEchoMatchBtn) {
     launchEchoMatchBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'echo_match';
@@ -1694,7 +1694,7 @@ export function attachDancePartyEvents() {
   const startTreatBtn = document.getElementById('start-treat-game-btn');
   if (startTreatBtn) {
     startTreatBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       startTreatCatchGame(hero);
       Sound.fanfare();
       store.notify();
@@ -1725,7 +1725,7 @@ export function attachDancePartyEvents() {
   const resetMemoryBtn = document.getElementById('reset-memory-game-btn');
   if (resetMemoryBtn) {
     resetMemoryBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       initMemoryGame(hero);
       Sound.click();
       store.notify();
@@ -1736,7 +1736,7 @@ export function attachDancePartyEvents() {
   const startColorDashBtn = document.getElementById('start-color-dash-btn');
   if (startColorDashBtn) {
     startColorDashBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       startColorDashGame(hero);
       Sound.click();
       store.notify();
@@ -1755,7 +1755,7 @@ export function attachDancePartyEvents() {
   const startEchoMatchBtn = document.getElementById('start-echo-match-btn');
   if (startEchoMatchBtn) {
     startEchoMatchBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       startEchoMatchGame(hero);
       Sound.click();
     });
@@ -1772,7 +1772,7 @@ export function attachDancePartyEvents() {
   const discoStartChallengeBtn = document.getElementById('disco-start-challenge-btn');
   if (discoStartChallengeBtn) {
     discoStartChallengeBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       startDiscoChallenge(hero);
       Sound.click();
     });
@@ -1782,7 +1782,7 @@ export function attachDancePartyEvents() {
   const discoMusicBtn = document.getElementById('disco-toggle-music-btn');
   if (discoMusicBtn) {
     discoMusicBtn.addEventListener('click', () => {
-      if (stopForBedtime()) return;
+      if (stopIfLocked()) return;
       if (isDancing) {
         Sound.stopDisco();
         isDancing = false;
@@ -2225,8 +2225,8 @@ function cleanupMovementSession() {
 // TREAT CATCH & MEMORY MATCH HELPERS
 // -------------------------------------------------------------
 function cleanupTimers() {
-  clearInterval(bedtimeTimer);
-  bedtimeTimer = null;
+  clearInterval(lockTimer);
+  lockTimer = null;
   echoSessionToken++;
   echoActivePad = null;
   echoIsPlaying = false;
