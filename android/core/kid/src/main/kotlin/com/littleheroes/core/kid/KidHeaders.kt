@@ -51,6 +51,7 @@ fun KidPage(
     title: String,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = scope.nav::back,
+    subtitle: String? = null,
     actions: @Composable () -> Unit = {},
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -63,7 +64,10 @@ fun KidPage(
                         color = MaterialTheme.colorScheme.onSurface, background = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
                 }
-                Text(title, Modifier.semantics { heading() }, style = KidType.title)
+                Column {
+                    Text(title, Modifier.semantics { heading() }, style = KidType.title)
+                    if (subtitle != null) Text(subtitle, style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             },
             end = {
                 actions()
