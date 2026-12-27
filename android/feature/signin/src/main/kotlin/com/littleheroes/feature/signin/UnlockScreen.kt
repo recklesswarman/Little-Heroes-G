@@ -248,6 +248,7 @@ private fun UnlockModel.onKey(event: KeyEvent): Boolean {
 private fun WaitingTask.words(): String = when (task) {
     ParentTask.SendMessage -> stringResource(R.string.unlock_for_message)
     ParentTask.SetBedtime -> stringResource(R.string.unlock_for_bedtime)
+    ParentTask.ChangeSongs -> stringResource(R.string.unlock_for_songs)
     ParentTask.ChangePin -> stringResource(R.string.unlock_for_pin)
     ParentTask.Pair -> stringResource(R.string.unlock_for_pair)
     ParentTask.AddPasskey -> stringResource(R.string.unlock_for_passkey)
@@ -256,6 +257,7 @@ private fun WaitingTask.words(): String = when (task) {
     ParentTask.Reject -> named(R.string.unlock_for_reject)
     ParentTask.AddReward -> named(R.string.unlock_for_new_reward)
     ParentTask.RemoveReward -> named(R.string.unlock_for_removal)
+    ParentTask.ChangeLevel -> named(R.string.unlock_for_level)
     ParentTask.LogOutDevice -> named(R.string.unlock_for_device)
     ParentTask.ChangeReward, ParentTask.ChangeShopItem, ParentTask.ChangeGearBonus -> named(R.string.unlock_for_change)
 }

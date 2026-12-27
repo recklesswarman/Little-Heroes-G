@@ -52,7 +52,7 @@ private data class HouseholdScoped<T>(val uid: String, val householdCode: String
  * and propagates upstream errors without permanently cancelling the shared coroutine.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun <T> StateFlow<Account>.sharedLive(
+internal fun <T> StateFlow<Account>.sharedLive(
     scope: CoroutineScope,
     stopTimeoutMillis: Long,
     watch: (Account.Ready) -> Flow<T>,
@@ -127,7 +127,7 @@ internal class HouseholdStreams(
  * Reads a list, but keeps back an empty one that only the cache knows of. That one means "not
  * loaded yet", and a screen would say there is nothing to do.
  */
-private fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<List<T>> =
+internal fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<List<T>> =
     map { Seen(read(it.value), it.fromCache) }.known()
 
 private fun <T> Flow<Seen<List<T>>>.known(): Flow<List<T>> =

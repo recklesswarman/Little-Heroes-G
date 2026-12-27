@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
+import java.io.IOException
 import java.time.Instant
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -195,10 +196,11 @@ internal class Setup(
     val device: FakeDevice = FakeDevice(),
     val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
     stopTimeoutMillis: Long = 0L,
+    web: PublicWeb = PublicWeb { throw IOException("No web in tests") },
 ) {
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now, stopTimeoutMillis,
+        EmptyCoroutineContext, ::now, stopTimeoutMillis, web,
     )
 
     init {

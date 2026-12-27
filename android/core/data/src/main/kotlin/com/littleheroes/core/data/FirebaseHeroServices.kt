@@ -43,6 +43,7 @@ class FirebaseHeroServices internal constructor(
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
+    web: PublicWeb = PlainWeb(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -56,6 +57,7 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, householdFamily.kids, ledger, session, now, scope, stopTimeoutMillis)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

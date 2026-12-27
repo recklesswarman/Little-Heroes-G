@@ -30,7 +30,8 @@ export const DATASETS = Object.freeze({
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
-  phet_sims: ['shared/phetSims.js', 'PHET_SIMS']
+  phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
+  starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
@@ -115,6 +116,38 @@ const CURVE_CASES = {
   buffPercentFromObserved: [[10, 10, 50], [10, 9, 50], [10, 11, 50], [30, 40, 50], [10, 90, 50], [0, 5, 50]]
 };
 
+const SONG_ID = 'gdcn9KbNTQY';
+const SONG_CASES = {
+  parseYouTubeVideoId: [
+    `https://youtu.be/${SONG_ID}`, `https://youtu.be/${SONG_ID}?si=abc&t=4`, `youtu.be/${SONG_ID}/`,
+    `https://www.youtube.com/watch?v=${SONG_ID}`, `http://m.youtube.com/watch?list=x&v=${SONG_ID}#t=1`,
+    `HTTPS://MUSIC.YOUTUBE.COM/watch?v=${SONG_ID}`, `  youtube.com/shorts/${SONG_ID}  `, `youtube.com/live/${SONG_ID}?feature=share`,
+    `https://www.youtube-nocookie.com/embed/${SONG_ID}`, `https://youtube.com/v/${SONG_ID}`, `https://youtube.com:443/watch?v=${SONG_ID}`,
+    `https://youtube.com.example.com/watch?v=${SONG_ID}`, `https://example.com/watch?v=${SONG_ID}`,
+    `https://youtube.com@example.com/watch?v=${SONG_ID}`, `https://www.youtube.com/playlist?list=${SONG_ID}`,
+    `https://youtube.com/watch?v=${SONG_ID}x`, 'https://youtu.be/a1b2c3', 'https://youtube.com/shorts', 'https://youtube.com/watch?v=',
+    `https://youtube.com/watch?vv=1&v=${SONG_ID}&v=other`, SONG_ID, 'a song about teeth', 'https://', ''
+  ].map((text) => [text]),
+  resolveBattleVideos: [
+    [null], ['none'], [[]],
+    [[{ id: SONG_ID, title: ' A song ' }, { id: SONG_ID, title: 'Again' }, { id: 'short' }, null, 4, { id: 'wCio_xVlgQ0' }, { id: '3X4Udn7lbuY', title: 7 }]],
+    [[{ id: SONG_ID, title: 'x'.repeat(120) }]],
+    [Array.from({ length: 25 }, (_, i) => ({ id: `video_id_${String(i).padStart(2, '0')}`, title: `Song ${i}` }))]
+  ]
+};
+
+const LEVEL_CASES = {
+  resolveHeroPersonalization: ['easy', ' HARD ', 'extreme', undefined].flatMap((gameDifficulty) =>
+    ['pre_reader', 'early', 'Independent', 'fluent', undefined].flatMap((readingLevel) =>
+      ['3-4', '5-6', '7-8', '9-10', undefined].map((ageBand) => [JSON.parse(JSON.stringify({
+        gameDifficulty, readingLevel, ...(ageBand ? { storyProfile: { ageBand } } : {})
+      }))])))
+};
+
+/** Runs only the listed functions: for web modules where Android needs just a few. */
+const runSome = (module, cases, file) =>
+  runCases(Object.fromEntries(Object.keys(cases).map((fn) => [fn, module[fn]])), cases, file);
+
 /** Runs the web's own functions; `error: true` means the web refuses that input. */
 function runCases(module, cases, file) {
   const exported = Object.keys(module).filter((k) => typeof module[k] === 'function').sort();
@@ -137,6 +170,9 @@ export async function buildFixtures() {
   const fixtures = {
     ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
     curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
+    songs: runSome(await load('src/data/battleVideos.js'), SONG_CASES, 'src/data/battleVideos.js'),
+    levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.gameDifficulty })),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,
