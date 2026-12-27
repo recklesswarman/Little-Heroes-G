@@ -46,7 +46,7 @@ internal class KidHome(
     val account: StateFlow<Account>,
     private val streams: HouseholdStreams,
     val ledger: Ledger,
-    private val device: DeviceStore,
+    val device: DeviceStore,
     val scope: CoroutineScope,
     val now: () -> Instant,
 ) : PlayerRepository {
@@ -292,7 +292,51 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             },
         ).filterValues { it != null }
         val entry = OutboxEntry(key, code, kid.id, activity.type, activity.id, activity.title, toJson(args) as JsonObject)
-        return outbox.send(entry)?.toRecorded() ?: Recorded.Waiting
+        val result = outbox.send(entry)
+        val recorded = result?.toRecorded() ?: Recorded.Waiting
+        val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
+        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        return recorded
+    }
+
+    /**
+     * The line the web's reports, streaks and "done today" read, in the web's own shape
+     * (`toggleHabitIsland` in src/state/store.js). It pays nothing.
+     */
+    private fun writeLog(key: String, code: String, kid: Doc, activity: Activity, recorded: Recorded, txnId: String?) {
+        val paid = recorded as? Recorded.Saved ?: Recorded.Saved()
+        val now = home.now()
+        val here = now.atZone(ZoneId.systemDefault())
+        val id = "compl_$key"
+        val log = mapOf(
+            "id" to id,
+            "taskId" to (activity.taskId ?: activity.id),
+            "taskTitle" to activity.title,
+            "zone" to if (activity.type == "task") "Task Forest" else "Habit Islands",
+            "heroId" to kid.id,
+            "heroName" to kid.fields.text("name"),
+            "completedAt" to now.toString(),
+            "timestamp" to now.toEpochMilli(),
+            "dateString" to DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US).format(here),
+            "timeString" to DateTimeFormatter.ofPattern("hh:mm a", Locale.US).format(here),
+            "coinsAwarded" to paid.coins,
+            "pointsAwarded" to activity.goldPoints,
+            "xpAwarded" to paid.xp,
+            "sparksAwarded" to paid.sparks,
+            "status" to "pending",
+            "approvalRequestId" to txnId?.let { "req_$it" },
+            "approvedAt" to null,
+            "rejectedAt" to null,
+            "_domainUpdatedAt" to now.toString(),
+        )
+        // Not tied to the screen: without a connection this returns only once it is sent.
+        home.scope.launch {
+            try {
+                heroErrors { home.documents.merge("households/$code/task_logs/$id", log) }
+            } catch (_: HeroException) {
+                // The reports miss a line. The wallet and the parent's inbox don't depend on it.
+            }
+        }
     }
 
     private fun Fields.toRecorded(): Recorded.Saved {
@@ -327,6 +371,7 @@ internal class HouseholdKid(
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+    override val quests: QuestRepository = HouseholdQuests(home, activities)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 

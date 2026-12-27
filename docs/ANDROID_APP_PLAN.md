@@ -253,6 +253,11 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
 - The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. Sending in the background with WorkManager is still to do, and so is the page where a parent sees chores the server refused.
 
+**Milestone 2 progress**
+
+- Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
+- Still to do: photo proof, the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+
 **Milestone 5 progress**
 
 The kids' shop, pets and Hero HQ are being built in their own modules. The kids' frame is ready for them (milestone 1); each shows once its entry is turned on.

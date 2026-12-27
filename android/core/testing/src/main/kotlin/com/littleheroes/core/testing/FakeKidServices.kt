@@ -2,6 +2,7 @@ package com.littleheroes.core.testing
 
 import com.littleheroes.core.data.Activity
 import com.littleheroes.core.data.ActivityRepository
+import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
 import com.littleheroes.core.data.KidWallet
@@ -10,10 +11,15 @@ import com.littleheroes.core.data.PlayTime
 import com.littleheroes.core.data.PlayTimeRepository
 import com.littleheroes.core.data.Player
 import com.littleheroes.core.data.PlayerRepository
+import com.littleheroes.core.data.Quest
+import com.littleheroes.core.data.QuestNews
+import com.littleheroes.core.data.QuestRepository
+import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.UnsentActivity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
+import java.time.Instant
 
 /** The kids' side of the made-up family. Change any of its flows to try another situation. */
 class FakeKidServices(private val record: (String) -> Unit) : KidServices {
@@ -74,6 +80,43 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
 
+    override val quests = Quests()
+
+    inner class Quests : QuestRepository {
+        override val today = MutableStateFlow(
+            listOf(
+                quest("bedtime_brush", "Brush teeth", 10, isBrushing = true),
+                quest("make_bed", "Make the bed", 10, QuestState.Waiting),
+                quest("set_table", "Set the table", 15),
+                quest("feed_dog", "Feed the dog", 10),
+                quest("clean_toys", "Tidy the playroom", 20),
+                quest("read_story", "Read a story", 15, isHabit = true),
+            ),
+        )
+        override val news = MutableStateFlow(emptyList<QuestNews>())
+        override val messages = MutableStateFlow(listOf(KidMessage("m1", "hero_1", "Great job today!", false, Instant.parse("2026-12-25T17:00:00Z"))))
+        override val brushingDays = MutableStateFlow(5)
+
+        fun quest(id: String, title: String, points: Long, state: QuestState = QuestState.ToDo, isHabit: Boolean = false, isBrushing: Boolean = false) =
+            Quest(id, title, "$title, please.", isHabit, points, 5, isBrushing, state)
+
+        override fun seen(news: QuestNews) {
+            record("seen ${news.id}")
+            this.news.update { it - news }
+        }
+
+        override suspend fun answer(message: KidMessage, reply: String) {
+            record("answer ${message.id} $reply")
+            messages.update { all -> all.map { if (it.id == message.id) it.copy(reply = reply) else it } }
+        }
+
+        override suspend fun finish(quest: Quest): Recorded {
+            val done = activities.record(if (quest.isHabit) Activity.habit(quest.id, quest.title) else Activity.chore(quest.id, quest.title))
+            val state = if (done == Recorded.Waiting) QuestState.Sending else QuestState.Waiting
+            today.update { all -> all.map { if (it.id == quest.id) it.copy(state = state) else it } }
+            return done
+        }
+    }
     override val arcade = FakeArcade(this, record)
 
     override val online = MutableStateFlow(true)

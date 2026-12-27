@@ -214,6 +214,11 @@ internal class SavedDevice(context: Context) : DeviceStore {
     override var kidId: String?
         get() = saved.getString("kidId", null)
         set(value) = saved.edit().putString("kidId", value).apply()
+
+    override fun newsSeen(kidId: String): Instant? =
+        saved.getLong("newsSeen_$kidId", 0).takeIf { it > 0 }?.let(Instant::ofEpochMilli)
+
+    override fun setNewsSeen(kidId: String, until: Instant) = saved.edit().putLong("newsSeen_$kidId", until.toEpochMilli()).apply()
 }
 
 /** Whether Android has checked that the internet works. */
