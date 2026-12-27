@@ -3623,8 +3623,7 @@ class Store {
     return buildPetList(customPets);
   }
 
-  getPet(id) {
-    if (id === undefined || id === null) return this.getActivePet();
+  _buildPetSnapshot(id) {
     const petData = resolvePet(this.getAllPets(), id) || getPetsDatabase()[0];
     const level = this.getPetLevel(petData.id);
     const xp = this.getPetXp(petData.id);
@@ -3635,8 +3634,13 @@ class Store {
     return { ...petData, level, xp, levelData, statBonus, ...stats, image: avatar, avatar };
   }
 
+  getPet(id) {
+    if (id === undefined || id === null) return this.getActivePet();
+    return this._buildPetSnapshot(id);
+  }
+
   getActivePet() {
-    return this.getPet(this.state.selectedHero?.activePetId || '1');
+    return this._buildPetSnapshot(this.state.selectedHero?.activePetId || '1');
   }
 
   // petStatsMap (hunger/hygiene/energy/joy) used to live ONLY in the single
