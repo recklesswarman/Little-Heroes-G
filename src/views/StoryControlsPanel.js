@@ -17,6 +17,7 @@ import { heroSheetLook, storyPetName } from '../services/storySheetLook.js';
 import { renderIcon } from '../utils/icon.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 import { renderBedtimeNarratorSection, scheduleRexRulesSync } from './SettingsTabPanel.js';
+import { aiDevelopmentalReportService } from '../services/aiDevelopmentalReportService.js';
 import {
   clearParentPortalFormDirty,
   markParentPortalFormDirty
@@ -295,6 +296,7 @@ export function bindStoryControlsTab(root = document) {
     if (!topic) return;
     clearParentPortalFormDirty('story-avoid');
     store.addBlockedTopic(topic);
+    aiDevelopmentalReportService.clearCachedReports();
     Sound.click();
     scheduleRexRulesSync();
     refresh();
@@ -304,6 +306,7 @@ export function bindStoryControlsTab(root = document) {
   root.querySelectorAll('[data-story-remove-topic]').forEach((btn) => btn.addEventListener('click', () => {
     const t = btn.getAttribute('data-story-remove-topic');
     store.removeBlockedTopic(t);
+    aiDevelopmentalReportService.clearCachedReports();
     scheduleRexRulesSync();
     refresh();
   }));

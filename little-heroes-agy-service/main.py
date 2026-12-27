@@ -424,6 +424,7 @@ class ParentReportRequest(BaseModel):
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
     heroes: list[ParentReportHero] = Field(default_factory=list)
+    avoidTopics: list[str] = Field(default_factory=list)
     householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
@@ -692,6 +693,7 @@ async def parent_report(
         week_label=req.weekLabel,
         metrics_summary=req.metricsSummary,
         heroes=[h.model_dump() for h in req.heroes] if req.heroes else None,
+        avoid_topics=req.avoidTopics,
     )
 
 
