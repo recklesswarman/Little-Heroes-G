@@ -257,6 +257,13 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 
 - Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
 - Still to do: photo proof, the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+**Kid stories progress**
+
+Bedtime stories and picture books are built in `:feature:stories`. The area stays closed until all of it works.
+
+- Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
+- Waits for a server action, `logStorySafety`, so a kid's tablet can add to the parent's safety log.
+- Next: Tonight and saved stories, then making, reading and finishing a story.
 
 **Milestone 5 progress**
 
