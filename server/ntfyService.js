@@ -87,7 +87,7 @@ const SERVER_ONLY_NTFY_EVENTS = {
 };
 
 export function getServerNtfyEventChannel(kind) {
-  if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(SERVER_ONLY_NTFY_EVENTS, kind)) {
+  if (typeof kind === 'string' && Object.hasOwn(SERVER_ONLY_NTFY_EVENTS, kind)) {
     return SERVER_ONLY_NTFY_EVENTS[kind].channel;
   }
   return getNtfyEventChannel(kind);
@@ -120,7 +120,7 @@ function pruneOpsDedupeMap(currentNow, cooldownMs) {
 
 /** Build the ntfy request for an event, or null if the event is unknown or has no valid target topic. */
 export function buildNtfyRequest(kind, data = {}, config = getNtfyConfig()) {
-  if (typeof kind === 'string' && Object.prototype.hasOwnProperty.call(SERVER_ONLY_NTFY_EVENTS, kind)) {
+  if (typeof kind === 'string' && Object.hasOwn(SERVER_ONLY_NTFY_EVENTS, kind)) {
     const event = SERVER_ONLY_NTFY_EVENTS[kind];
     const target = resolveNtfyTarget(event.channel, config);
     if (!target) return null;

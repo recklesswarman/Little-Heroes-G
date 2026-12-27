@@ -617,7 +617,7 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
             const isCleansed = Boolean(entry && entry.cleansedCount > 0);
             const imgSrc = safeAssetImageUrl(
               isCleansed ? (boss.cleansedImage || boss.image) : boss.image,
-              isCleansed ? '/assets/bosses/sugar_bandit_cleansed.jpg' : '/assets/bosses/sugar_bandit.jpg'
+              isCleansed ? '/assets/bosses/sugar_bandit_v2_cleansed.jpg' : '/assets/bosses/sugar_bandit_v2.jpg'
             );
             const bestMs = entry?.bestSpeedScrubMs;
             const bestSecStr = (typeof bestMs === 'number' && Number.isFinite(bestMs) && bestMs > 0)

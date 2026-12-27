@@ -10,7 +10,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 _DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "pet_companions.json"
 
@@ -50,7 +50,7 @@ def _load_pet_catalog() -> tuple[list[dict[str, Any]], dict[str, dict[str, Any]]
 CANONICAL_PET_COMPANIONS, PET_COMPANION_LOOKUP = _load_pet_catalog()
 
 
-def resolve_pet_companion(pet_id: Optional[str]) -> dict[str, Any]:
+def resolve_pet_companion(pet_id: str | None) -> dict[str, Any]:
     """Resolve any built-in pet ID ('1'..'24'), string key, or legacy alias."""
     if pet_id is not None:
         norm = str(pet_id).strip().lower()
@@ -169,7 +169,7 @@ def sanitize_avoid_topics(items: Any) -> list[str]:
     return out
 
 
-def extract_hero_personalization(app_state: Optional[dict[str, Any]]) -> dict[str, Any]:
+def extract_hero_personalization(app_state: dict[str, Any] | None) -> dict[str, Any]:
     """Extract and sanitize hero personalization and parent rules from app_state."""
     state: dict[str, Any] = app_state if isinstance(app_state, dict) else {}
     raw_hero_ctx = state.get("heroContext")

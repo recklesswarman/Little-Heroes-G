@@ -26,7 +26,8 @@ const DEFAULT_LOADERS = {
   storySheetLook: () => import('../services/storySheetLook.js'),
   passkeyClient: () => import('../services/passkeyClient.js'),
   weeklyReportCard: () => import('../views/WeeklyReportCard.js'),
-  voiceService: () => import('../services/voiceService.js')
+  voiceService: () => import('../services/voiceService.js'),
+  storyAudio: () => import('../services/storyAudioService.js')
 };
 
 const NODE_PATHS = {
@@ -42,7 +43,8 @@ const NODE_PATHS = {
   storySheetLook: '../services/storySheetLook.js',
   passkeyClient: '../services/passkeyClient.js',
   weeklyReportCard: '../views/WeeklyReportCard.js',
-  voiceService: '../services/voiceService.js'
+  voiceService: '../services/voiceService.js',
+  storyAudio: '../services/storyAudioService.js'
 };
 
 const MODULE_CATALOGS = {
@@ -63,7 +65,8 @@ const MODULE_LABELS = {
   storySheetLook: 'AI Story Look',
   passkeyClient: 'Passkey Security',
   weeklyReportCard: 'Weekly Report Card',
-  voiceService: 'Voice Preview'
+  voiceService: 'Voice Preview',
+  storyAudio: 'Voice Preview'
 };
 
 const loaders = { ...DEFAULT_LOADERS };

@@ -92,7 +92,7 @@ export const FAMILY_NTFY_EVENT_KINDS = NTFY_EVENT_KINDS.filter(k => NTFY_EVENTS[
 export const OPS_NTFY_EVENT_KINDS = NTFY_EVENT_KINDS.filter(k => NTFY_EVENTS[k].channel === NTFY_CHANNELS.OPS);
 
 export function getNtfyEventChannel(kind) {
-  if (typeof kind !== 'string' || !Object.prototype.hasOwnProperty.call(NTFY_EVENTS, kind)) return null;
+  if (typeof kind !== 'string' || !Object.hasOwn(NTFY_EVENTS, kind)) return null;
   return NTFY_EVENTS[kind].channel;
 }
 
@@ -148,7 +148,7 @@ export function resolveNtfyTarget(channel, config = {}) {
 
 /** Build the ntfy request for an event, or null if the event is unknown or has no valid target topic. */
 export function buildNtfyRequest(kind, data = {}, config = {}) {
-  const event = typeof kind === 'string' && Object.prototype.hasOwnProperty.call(NTFY_EVENTS, kind) ? NTFY_EVENTS[kind] : null;
+  const event = typeof kind === 'string' && Object.hasOwn(NTFY_EVENTS, kind) ? NTFY_EVENTS[kind] : null;
   if (!event) return null;
   const target = resolveNtfyTarget(event.channel, config);
   if (!target) return null;

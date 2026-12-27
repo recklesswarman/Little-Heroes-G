@@ -8,7 +8,13 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import express from 'express';
 import rateLimit from 'express-rate-limit';
-import { createStoryAudioService, getStoryAudioConfig, storyAudioId, cleanWordTimings } from '../server/storyAudioService.js';
+import {
+  createStoryAudioService,
+  getStoryAudioConfig,
+  storyAudioId,
+  cleanWordTimings,
+  validateStoryAudioBatchPayload
+} from '../server/storyAudioService.js';
 import { createLocalAiHandlers, getLocalAiConfig } from '../server/localAiService.js';
 import { createPiRelayHandlers } from '../server/piRelayService.js';
 import { prepareStoryAudio, readyStoryAudio, wordIndexAt, matchSpokenWord, _resetStoryAudio } from '../src/services/storyAudioService.js';
@@ -336,22 +342,39 @@ await test('storyAudioService batch endpoint validates limits, returns cached hi
       }
     });
 
-    // Validation checks
-    let res = fakeRes();
-    await svc.handleBatchRequest(lanReq({ body: { texts: [] } }), res);
-    assert.equal(res.statusCode, 400, 'empty texts rejected');
+    // Validation checks (local handler, relay handler, and shared helper must match identically)
+    let relayFetchCalls = 0;
+    const relay = createPiRelayHandlers({
+      env: { PI_RELAY_URL: 'https://pi.example/pi-voice', PI_RELAY_TOKEN: 't'.repeat(32) },
+      fetchImpl: async () => {
+        relayFetchCalls += 1;
+        return { ok: true, status: 200, json: async () => ({ status: 'ready', items: [] }) };
+      }
+    });
+    const invalidCases = [
+      { label: 'empty texts', body: { texts: [] }, status: 400, error: 'texts array is required' },
+      { label: '>40 items', body: { texts: Array.from({ length: 41 }, (_, i) => `Line ${i}`) }, status: 413, error: 'Batch exceeds maximum of 40 items' },
+      { label: 'non-string item', body: { texts: ['Boom!', 42] }, status: 400, error: 'Each text must be a string' },
+      { label: '>240 char item', body: { texts: ['x'.repeat(241)] }, status: 413, error: 'Each batch item must be 240 characters or fewer' },
+      { label: 'control-char-only text', body: { texts: ['\u0007'] }, status: 400, error: 'Each text must be non-empty' },
+      { label: 'invalid voice', body: { texts: ['Boom!'], voice: '../bad' }, status: 400, error: 'Invalid voice' }
+    ];
+    let res;
+    for (const tc of invalidCases) {
+      const checked = validateStoryAudioBatchPayload(tc.body);
+      assert.deepEqual(checked, { ok: false, status: tc.status, body: { status: 'bad', error: tc.error } }, `${tc.label} helper rejected`);
 
-    res = fakeRes();
-    await svc.handleBatchRequest(lanReq({ body: { texts: Array.from({ length: 41 }, (_, i) => `Line ${i}`) } }), res);
-    assert.equal(res.statusCode, 413, '>40 items rejected');
+      res = fakeRes();
+      await svc.handleBatchRequest(lanReq({ body: tc.body }), res);
+      assert.equal(res.statusCode, tc.status, `${tc.label} local rejected`);
+      assert.deepEqual(res.body, checked.body, `${tc.label} local body matches`);
 
-    res = fakeRes();
-    await svc.handleBatchRequest(lanReq({ body: { texts: ['x'.repeat(241)] } }), res);
-    assert.equal(res.statusCode, 413, '>240 char item rejected');
-
-    res = fakeRes();
-    await svc.handleBatchRequest(lanReq({ body: { texts: ['Boom!'], voice: '../bad' } }), res);
-    assert.equal(res.statusCode, 400, 'invalid voice rejected');
+      res = fakeRes();
+      await relay.handleStoryAudioBatch({ body: tc.body }, res);
+      assert.equal(res.statusCode, tc.status, `${tc.label} relay rejected`);
+      assert.deepEqual(res.body, checked.body, `${tc.label} relay body matches`);
+    }
+    assert.equal(relayFetchCalls, 0, 'invalid relay batch payloads are rejected before upstream fetch');
 
     // Enqueue 3 uncached lines in 1 batch call
     res = fakeRes();

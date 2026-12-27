@@ -123,14 +123,10 @@ console.log('\n--- 5. Gold Points stay visible on phones (header pill is hidden 
 hero.points = 4321;
 const phoneDashHtml = renderDashboardView();
 const phoneHeaderHtml = renderTopHeader();
-const chipMatch = phoneDashHtml.match(/<span id="dash-mobile-points"[^>]*class="([^"]*)"[^>]*>[\s\S]*?<strong>([^<]*)<\/strong>/);
 const headerPointsMatch = phoneHeaderHtml.match(/<span id="header-points"[^>]*>([^<]*)<\/span>/);
 const headerPointsPill = phoneHeaderHtml.slice(phoneHeaderHtml.lastIndexOf('<div', phoneHeaderHtml.indexOf('id="header-points"')), phoneHeaderHtml.indexOf('id="header-points"'));
-assert(/class="hidden sm:flex/.test(headerPointsPill), 'Header Points pill is still hidden below sm (so the dashboard chip is needed on phones)');
-assert(Boolean(chipMatch), 'Dashboard renders a #dash-mobile-points Gold Points chip in the hero strip');
-assert(chipMatch && /(^|\s)sm:hidden(\s|$)/.test(chipMatch[1]), 'Gold Points chip is hidden at sm and up (no duplicate on desktop)');
-assert(chipMatch && headerPointsMatch && chipMatch[2] === headerPointsMatch[1], 'Gold Points chip shows the same wallet-backed balance as the header Points pill');
-assert(phoneDashHtml.indexOf('id="dash-mobile-points"') !== -1 && phoneDashHtml.indexOf('id="dash-mobile-points"') < phoneDashHtml.indexOf('id="dashboard-quest-tabs"'), 'Gold Points chip renders above segmented quest tabs');
+assert(Boolean(headerPointsMatch) && /class="flex items-center/.test(headerPointsPill), 'Header shows Gold Points at every width, phones included');
+assert(!phoneDashHtml.includes('id="dash-mobile-points"'), 'Dashboard does not repeat Gold Points under the header');
 
 // Verify attachDashboardListeners runs cleanly without errors
 document.body.setMockHtml(dashHtml);

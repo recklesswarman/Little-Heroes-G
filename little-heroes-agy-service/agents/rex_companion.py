@@ -22,7 +22,8 @@ import logging
 import os
 import threading
 
-from typing import Any, Callable, Optional
+from typing import Any
+from collections.abc import Callable
 
 from google.antigravity import Agent, LocalAgentConfig, types
 
@@ -87,14 +88,14 @@ _TONE_NOTES = {
 }
 
 
-def _age_profile_for_state(app_state: Optional[dict[str, Any]]) -> dict[str, str]:
+def _age_profile_for_state(app_state: dict[str, Any] | None) -> dict[str, str]:
     personalization = extract_hero_personalization(app_state)
     return _AGE_GUIDANCE.get(personalization["gameDifficulty"], _AGE_GUIDANCE["medium"])
 
 
 def build_pet_system_prompt(
-    pet_id: Optional[str] = "rex",
-    app_state: Optional[dict[str, Any]] = None,
+    pet_id: str | None = "rex",
+    app_state: dict[str, Any] | None = None,
 ) -> str:
     """Build pet-specific and age-appropriate system instructions for any of the 24 pets."""
     pet = resolve_pet_companion(pet_id)
@@ -178,8 +179,8 @@ FALLBACK_REPLY = RexAgentResponse(
 
 def _resolve_agent_dirs(
     hero_id: str,
-    household_id: Optional[str] = None,
-    uid: Optional[str] = None,
+    household_id: str | None = None,
+    uid: str | None = None,
 ) -> tuple[str, str]:
     """Resolve and containment-check session and artifact directories for a hero."""
     hero_id = validate_hero_id(hero_id)
@@ -205,8 +206,8 @@ def _resolve_agent_dirs(
 
 def _ensure_agent_dirs(
     hero_id: str,
-    household_id: Optional[str] = None,
-    uid: Optional[str] = None,
+    household_id: str | None = None,
+    uid: str | None = None,
 ) -> tuple[str, str]:
     """Create session and artifact directories for a hero (blocking disk I/O)."""
     dirs = _resolve_agent_dirs(hero_id, household_id=household_id, uid=uid)
@@ -227,13 +228,13 @@ def _ensure_agent_dirs(
 
 def _make_rex_config(
     hero_id: str,
-    conversation_id: Optional[str],
-    household_id: Optional[str] = None,
-    uid: Optional[str] = None,
+    conversation_id: str | None,
+    household_id: str | None = None,
+    uid: str | None = None,
     *,
     create_dirs: bool = True,
-    pet_id: Optional[str] = "rex",
-    app_state: Optional[dict[str, Any]] = None,
+    pet_id: str | None = "rex",
+    app_state: dict[str, Any] | None = None,
 ) -> LocalAgentConfig:
     """Build the LocalAgentConfig for this child's companion agent."""
     hero_id = validate_hero_id(hero_id)
@@ -324,7 +325,7 @@ def _format_bounded_memory_facts(rex_memory: dict[str, Any]) -> str:
 def _context_preamble(
     app_state: dict[str, Any],
     rex_memory: dict[str, Any],
-    pet_id: Optional[str] = None,
+    pet_id: str | None = None,
 ) -> str:
     """Compact context block so the companion is personal even before any tool call."""
     hero = (app_state or {}).get("hero", {}) or {}
@@ -418,10 +419,10 @@ def _make_future_error_consumer(
 
 def _persist_conversation_id_safe(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     conversation_id: str,
     save_dir_base: str,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     try:
         if uid is not None:
@@ -451,9 +452,9 @@ def _persist_conversation_id_safe(
 
 def _persist_child_name_safe(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     child_name: str,
-    uid: Optional[str] = None,
+    uid: str | None = None,
 ) -> None:
     try:
         if uid is not None:
@@ -495,10 +496,10 @@ def _submit_background_write(
 
 async def _load_pre_turn_state(
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     log_prefix: str = "[Rex]",
-    uid: Optional[str] = None,
-) -> tuple[Optional[str], dict[str, Any]]:
+    uid: str | None = None,
+) -> tuple[str | None, dict[str, Any]]:
     """Load persisted conversation_id and Rex memory in one read, concurrently with dir setup."""
     state_result, dirs_result = await asyncio.gather(
         load_rex_state_async(hero_id, household_id, AGY_SAVE_DIR_BASE, uid=uid),
@@ -547,10 +548,10 @@ async def _load_pre_turn_state(
 async def chat_with_rex(
     message: str,
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     app_state: dict[str, Any],
-    uid: Optional[str] = None,
-    pet_id: Optional[str] = None,
+    uid: str | None = None,
+    pet_id: str | None = None,
 ) -> RexAgentResponse:
     """
     Send a message to the child's active pet companion and return a structured RexAgentResponse.
@@ -614,11 +615,11 @@ def _log_agy_turn_usage(
     model_name: str,
     input_mode: str,
     budget_exceeded: bool,
-    latency_ms: Optional[float] = None,
+    latency_ms: float | None = None,
     fallback_used: bool = False,
-    outcome: Optional[str] = None,
-    error_code: Optional[str] = None,
-) -> Optional[dict[str, Any]]:
+    outcome: str | None = None,
+    error_code: str | None = None,
+) -> dict[str, Any] | None:
     """Emit one structured JSON usage line for a completed AGY turn (never logs child text or PII)."""
     return log_agy_usage(
         response=response,
@@ -635,14 +636,14 @@ def _log_agy_turn_usage(
 
 
 async def _run_rex_turn(
-    message: Optional[str],
+    message: str | None,
     hero_id: str,
-    household_id: Optional[str],
+    household_id: str | None,
     app_state: dict[str, Any],
     rex_memory: dict[str, Any],
-    conversation_id: Optional[str],
-    uid: Optional[str] = None,
-    pet_id: Optional[str] = None,
+    conversation_id: str | None,
+    uid: str | None = None,
+    pet_id: str | None = None,
     *,
     dirs_ready: bool = False,
 ) -> RexAgentResponse:

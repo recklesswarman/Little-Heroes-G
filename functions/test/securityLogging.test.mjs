@@ -4,7 +4,15 @@ import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
 const loggerMod = require("firebase-functions/logger");
-const { logSecurityEvent, parseTraceContext, runWithTraceContext } = require("../lib/logging.js");
+const {
+  errorSummary,
+  householdTag,
+  logInfo,
+  logSecurityEvent,
+  parseTraceContext,
+  redactFields,
+  runWithTraceContext,
+} = require("../lib/logging.js");
 const { handleUpdateCompanionSettings } = require("../lib/parentPortal.js");
 const { handleChatWithPet } = require("../lib/petCompanion.js");
 const { handleVerifyChoreSubmission } = require("../lib/subagents.js");
@@ -302,5 +310,76 @@ describe("functions structured security logging", () => {
     } finally {
       loggerMod.warn = origWarn;
     }
+  });
+
+  it("redacts the full unified sensitive key set and households/{code} paths in fields, errors, and log messages", () => {
+    const unifiedKeys = [
+      "pinHash",
+      "pinSalt",
+      "salt",
+      "transcript",
+      "userTranscript",
+      "user_transcript",
+      "transcriptText",
+      "audio",
+      "audioBytes",
+      "audio_bytes",
+      "audioBase64",
+      "audio_base64",
+      "childMessage",
+      "child_message",
+      "userMessage",
+      "user_message",
+      "messageText",
+      "message_text",
+      "text",
+      "prompt",
+      "reply",
+      "response",
+      "clientDataJSON",
+      "authenticatorData",
+      "signature",
+      "publicKey",
+      "childName",
+      "child_name",
+      "kidName",
+      "kid_name",
+      "idToken",
+      "id_token",
+      "x-api-key",
+    ];
+    const input = Object.fromEntries(unifiedKeys.map((k) => [k, `secret_${k}`]));
+    input.detail = "Failed reading households/FAM-4455/heroes/hero_1";
+    input.err = new Error("Missing doc households/FAM-7788/members/m1");
+    const redacted = redactFields(input);
+
+    for (const key of unifiedKeys) {
+      assert.equal(redacted[key], "[REDACTED]", `expected ${key} to be redacted in functions`);
+    }
+    assert.ok(!redacted.detail.includes("FAM-4455"));
+    assert.ok(redacted.detail.includes(`households/${householdTag("FAM-4455")}/heroes/hero_1`));
+    assert.ok(!redacted.err.message.includes("FAM-7788"));
+    assert.ok(redacted.err.message.includes(`households/${householdTag("FAM-7788")}/members/m1`));
+
+    const summary = errorSummary(new Error("Write failed at households/FAM-4455/heroes/hero_1"));
+    assert.ok(!summary.includes("FAM-4455"));
+    assert.ok(summary.includes(`households/${householdTag("FAM-4455")}/heroes/hero_1`));
+
+    const captured = [];
+    const origInfo = loggerMod.info;
+    loggerMod.info = (msg, payload) => captured.push({ msg, payload });
+    try {
+      logInfo("path_test", "Loaded households/FAM-4455/heroes/hero_1", {
+        childName: "Leo",
+        detail: "Path households/FAM-4455/pets/sparky",
+      });
+    } finally {
+      loggerMod.info = origInfo;
+    }
+    assert.equal(captured.length, 1);
+    assert.ok(!captured[0].msg.includes("FAM-4455"));
+    assert.ok(captured[0].msg.includes(`households/${householdTag("FAM-4455")}/heroes/hero_1`));
+    assert.equal(captured[0].payload.childName, "[REDACTED]");
+    assert.ok(!captured[0].payload.detail.includes("FAM-4455"));
   });
 });

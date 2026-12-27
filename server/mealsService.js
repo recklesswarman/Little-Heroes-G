@@ -26,6 +26,7 @@ import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
 import { fetchHousehold, householdCodesFromEnv, updateHouseholdField } from './householdReader.js';
 import { getClientIp, logSecurityEvent } from './securityLogger.js';
 import { logger } from './logger.js';
+import { createSingleFlight } from './singleFlight.js';
 import { tracedFetch } from './tracedFetch.js';
 
 const SCHOOL_TTL_MS = 3 * 60 * 60 * 1000;
@@ -37,30 +38,39 @@ const API_WRITER_ID = 'meals-api';
 /** School menu fetcher with a small in-memory cache (per school + date range). */
 export function createSchoolMenuFetcher({ fetchImpl = globalThis.fetch, now = () => Date.now() } = {}) {
   const cache = new Map();
+  const inFlight = createSingleFlight();
   return async function getSchoolMenu(slug, from, days) {
+    const cleanSlug = String(slug).trim();
     const to = addDays(from, days - 1);
-    const key = `${slug}|${from}|${to}`;
+    const key = `${cleanSlug}|${from}|${to}`;
     const hit = cache.get(key);
     if (hit && now() < hit.until) {
       if (hit.error) throw hit.error;
       return hit.body;
     }
-    try {
-      const res = await tracedFetch(
-        mealViewerUrl(slug, from, to),
-        { headers: { Accept: 'application/json' } },
-        { fetchImpl, timeoutMs: 15000, target: 'mealviewer:school-menu' }
-      );
-      if (!res.ok) throw new Error(`MealViewer returned ${res.status}`);
-      const body = { ...parseMealViewer(await res.json()), slug, from, to, fetchedAt: new Date(now()).toISOString() };
-      cache.set(key, { body, until: now() + SCHOOL_TTL_MS });
-      if (cache.size > 50) cache.delete(cache.keys().next().value);
-      return body;
-    } catch (err) {
-      if (hit?.body) return { ...hit.body, stale: true };
-      cache.set(key, { error: err, until: now() + SCHOOL_FAIL_TTL_MS });
-      throw err;
-    }
+    return inFlight.run(key, async () => {
+      const freshHit = cache.get(key);
+      if (freshHit && now() < freshHit.until) {
+        if (freshHit.error) throw freshHit.error;
+        return freshHit.body;
+      }
+      try {
+        const res = await tracedFetch(
+          mealViewerUrl(cleanSlug, from, to),
+          { headers: { Accept: 'application/json' } },
+          { fetchImpl, timeoutMs: 15000, target: 'mealviewer:school-menu' }
+        );
+        if (!res.ok) throw new Error(`MealViewer returned ${res.status}`);
+        const body = { ...parseMealViewer(await res.json()), slug: cleanSlug, from, to, fetchedAt: new Date(now()).toISOString() };
+        cache.set(key, { body, until: now() + SCHOOL_TTL_MS });
+        if (cache.size > 50) cache.delete(cache.keys().next().value);
+        return body;
+      } catch (err) {
+        if (freshHit?.body) return { ...freshHit.body, stale: true };
+        cache.set(key, { error: err, until: now() + SCHOOL_FAIL_TTL_MS });
+        throw err;
+      }
+    });
   };
 }
 

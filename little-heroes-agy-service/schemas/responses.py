@@ -7,7 +7,6 @@ renders animations, triggers navigation, and speaks the reply.
 """
 
 from __future__ import annotations
-from typing import Optional
 from pydantic import BaseModel, Field
 
 
@@ -44,7 +43,7 @@ class RexAgentResponse(BaseModel):
         ),
     )
 
-    suggested_action: Optional[str] = Field(
+    suggested_action: str | None = Field(
         default=None,
         description=(
             "Optional deep-link action the app should trigger after Rex speaks. "
@@ -53,7 +52,7 @@ class RexAgentResponse(BaseModel):
         ),
     )
 
-    story_chapter: Optional[str] = Field(
+    story_chapter: str | None = Field(
         default=None,
         description=(
             "For Bedtime Narrator agent only: the next story segment text. "
@@ -61,7 +60,7 @@ class RexAgentResponse(BaseModel):
         ),
     )
 
-    parent_note: Optional[str] = Field(
+    parent_note: str | None = Field(
         default=None,
         description=(
             "A brief note surfaced in the Parent Portal. "
@@ -70,7 +69,7 @@ class RexAgentResponse(BaseModel):
         ),
     )
 
-    habit_awarded: Optional[str] = Field(
+    habit_awarded: str | None = Field(
         default=None,
         description=(
             "habitId to auto-award if Rex wants to recognise a habit completion. "
@@ -78,7 +77,7 @@ class RexAgentResponse(BaseModel):
         ),
     )
 
-    user_transcript: Optional[str] = Field(
+    user_transcript: str | None = Field(
         default=None,
         description="The child's spoken words transcribed from audio, for live dialogue display.",
     )

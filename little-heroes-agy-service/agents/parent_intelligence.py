@@ -21,10 +21,10 @@ import json
 import logging
 import re
 
-from typing import Any, Optional
+from typing import Any
 from pydantic import BaseModel, Field
 
-from agents.telemetry import is_budget_stop_reason, log_agy_usage, start_timer
+from agents.structured_runner import run_structured_agent
 from gemini_config import resolve_gemini_config
 
 from google.antigravity import Agent, LocalAgentConfig, types
@@ -92,7 +92,7 @@ def _sanitize_focus_habits(items: Any) -> list[str]:
     return out
 
 
-def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, Any]]:
+def _sanitize_heroes(heroes: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
     if not isinstance(heroes, list):
         return []
     sanitized: list[dict[str, Any]] = []
@@ -126,7 +126,7 @@ def _sanitize_heroes(heroes: Optional[list[dict[str, Any]]]) -> list[dict[str, A
 
 
 def _sanitize_metrics_summary(
-    metrics_summary: Optional[dict[str, Any]],
+    metrics_summary: dict[str, Any] | None,
 ) -> dict[str, Any]:
     raw = metrics_summary if isinstance(metrics_summary, dict) else {}
     subjects_raw = raw.get("uniqueSubjects")
@@ -218,7 +218,7 @@ async def generate_developmental_report(
     child_name: str,
     week_label: str,
     metrics_summary: dict[str, Any],
-    heroes: Optional[list[dict[str, Any]]] = None,
+    heroes: list[dict[str, Any]] | None = None,
 ) -> DevelopmentalReportResponse:
     """Synthesizes a 4-pillar developmental report via AGY."""
     _, model_name, auth_kwargs = resolve_gemini_config()
@@ -254,64 +254,30 @@ Week: {_sanitize_text(week_label, 40) or "This Week"}
 Please synthesize the 4-Pillar Developmental Growth Report for this family, including habit_focus_areas and a non-screen recommended_reward.
 """
 
-    elapsed = start_timer()
-    usage_logged = False
-    try:
-        async with Agent(config) as agent:
-            resp = await agent.chat(prompt)
-            latency_ms = elapsed()
-            budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
-            data = await resp.structured_output() if not budget_exceeded else None
-            if data and not budget_exceeded:
-                log_agy_usage(
-                    resp,
-                    feature="parent_intelligence_agy",
-                    model_name=model_name,
-                    latency_ms=latency_ms,
-                    budget_exceeded=False,
-                    fallback_used=False,
-                    outcome="ok",
-                    target_logger=logger,
-                )
-                usage_logged = True
-                return DevelopmentalReportResponse(**data)
-            log_agy_usage(
-                resp,
-                feature="parent_intelligence_agy",
-                model_name=model_name,
-                latency_ms=latency_ms,
-                budget_exceeded=budget_exceeded,
-                fallback_used=True,
-                outcome="budget_exceeded"
-                if budget_exceeded
-                else "empty_structured_output",
-                target_logger=logger,
-            )
-            usage_logged = True
-            raise RuntimeError(
-                "ParentIntelligence agent exceeded token budget"
-                if budget_exceeded
-                else "ParentIntelligence agent returned empty structured output"
-            )
-    except AgentUnavailableError:
-        raise
-    except Exception as exc:
-        if not usage_logged:
-            log_agy_usage(
-                None,
-                feature="parent_intelligence_agy",
-                model_name=model_name,
-                latency_ms=elapsed(),
-                budget_exceeded=False,
-                fallback_used=True,
-                outcome="error",
-                error_code=type(exc).__name__,
-                target_logger=logger,
-            )
-        logger.warning(
-            "ParentIntelligence agent unavailable",
-            extra={"event": "parent_intelligence_unavailable", "error": str(exc)[:300]},
-        )
-        raise AgentUnavailableError(
-            f"ParentIntelligence agent unavailable: {exc}"
-        ) from exc
+    result = await run_structured_agent(
+        config,
+        prompt,
+        DevelopmentalReportResponse,
+        feature="parent_intelligence_agy",
+        model_name=model_name,
+        target_logger=logger,
+        agent_cls=Agent,
+    )
+    if result.output is not None:
+        return result.output
+
+    if isinstance(result.exception, AgentUnavailableError):
+        raise result.exception
+
+    cause = result.exception or RuntimeError(
+        "ParentIntelligence agent exceeded token budget"
+        if result.outcome == "budget_exceeded"
+        else "ParentIntelligence agent returned empty structured output"
+    )
+    logger.warning(
+        "ParentIntelligence agent unavailable",
+        extra={"event": "parent_intelligence_unavailable", "error": str(cause)[:300]},
+    )
+    raise AgentUnavailableError(
+        f"ParentIntelligence agent unavailable: {cause}"
+    ) from cause
