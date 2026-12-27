@@ -256,7 +256,8 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 **Milestone 2 progress**
 
 - Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
-- Still to do: photo proof, the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+- Done: photo proof (`:core:camera`, which the Magic Mirror can use too). Every quest but brushing takes a photo from the camera or from the tablet's pictures. It is made smaller, kept only in memory, uploaded to the household's folder, and checked by the web's own function as advice for the parent. When the check can't run, the parent is told so. A photo needs a connection; without one the kid can finish the quest without it. The camera itself is still to be tried on a real tablet.
+- Still to do: the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
 
 **Milestone 5 progress**
 

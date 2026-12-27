@@ -55,6 +55,15 @@ internal interface Documents {
     suspend fun forget()
 }
 
+/** Photos of finished chores: where they are kept, and the check a parent gets as advice. */
+internal interface ChorePhotos {
+    /** Returns the address a parent's device can load. */
+    suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String
+
+    /** `verifyChoreSubmission` in functions/src/subagents.ts. */
+    suspend fun check(chore: Fields): Fields?
+}
+
 /** Adds [amount] to whatever the server has, so two devices can both count. */
 internal data class Plus(val amount: Long)
 

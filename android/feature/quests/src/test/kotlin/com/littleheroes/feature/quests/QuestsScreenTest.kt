@@ -1,11 +1,19 @@
 package com.littleheroes.feature.quests
 
+import android.Manifest
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
@@ -24,10 +32,15 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import com.littleheroes.core.camera.CameraState
+import com.littleheroes.core.camera.PhotoCamera
+import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.QuestNews
 import com.littleheroes.core.data.QuestState
+import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.ReadAloud
@@ -43,9 +56,12 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 
 /** The room inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
@@ -80,11 +96,101 @@ class QuestsScreenTest {
         override fun stop() = Unit
     }
 
+    private val camera = object : PhotoCamera {
+        override var state by mutableStateOf(CameraState.Ready)
+        var photo: Bitmap? = Bitmap.createBitmap(1600, 1200, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF8A5A2B.toInt()) }
+
+        @Composable
+        override fun Viewfinder(modifier: Modifier) = Box(modifier.background(Color(0xFF33414D)))
+        override suspend fun takePhoto() = photo ?: throw IOException()
+    }
+
+    private fun allowCamera() = shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
+
+    private fun press(text: String) {
+        compose.onNodeWithText(text).performClick()
+        compose.waitForIdle()
+    }
+
+    private fun openPhoto(name: String) {
+        show()
+        find("Show a photo of Tidy the playroom").performClick()
+        compose.waitForIdle()
+        savePicture(name)
+    }
+
+    @Test
+    fun aPhotoIsTakenSeenAndSent() {
+        allowCamera()
+        openPhoto("photo-camera-wide")
+        press("Take the photo")
+        savePicture("photo-ready-wide")
+        compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
+        press("Send")
+        compose.waitUntil(5_000) { "photo of clean_toys" in services.calls }
+        compose.onNodeWithText("Great job!").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun aPhotoOnATallTablet() {
+        allowCamera()
+        openPhoto("photo-camera-tall")
+        press("Take the photo")
+        savePicture("photo-ready-tall")
+        press("Another photo")
+        compose.onNodeWithText("Take the photo").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-mdpi", fontScale = 1.5f)
+    fun aPhotoOnASmallScreenWithLargeText() {
+        allowCamera()
+        openPhoto("photo-small-large-text")
+        compose.onNodeWithText("Take the photo").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun withoutInternetThePhotoStaysAndTheQuestCanBeFinished() {
+        allowCamera()
+        quests.photoError = HeroException(Reason.Offline)
+        openPhoto("photo-camera-wide")
+        press("Take the photo")
+        press("Send")
+        compose.waitUntil(5_000) { compose.onAllNodesWithText("Done without a photo").fetchSemanticsNodes().isNotEmpty() }
+        savePicture("photo-not-sent")
+        compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
+        press("Done without a photo")
+        compose.onNodeWithText("Great job!").assertIsDisplayed()
+        assertTrue(services.calls.none { "photo" in it })
+    }
+
+    @Test
+    fun theCameraIsAskedForFirst() {
+        openPhoto("photo-ask")
+        compose.onNodeWithText("Use the camera").assertIsDisplayed()
+        compose.onNodeWithText("Pick a photo").assertIsDisplayed()
+        compose.onAllNodesWithText("Take the photo").assertCountEquals(0)
+    }
+
+    @Test
+    fun aBrokenCameraOrPhotoIsSaid() {
+        allowCamera()
+        camera.photo = null
+        openPhoto("photo-camera-wide")
+        press("Take the photo")
+        compose.onNodeWithText("That photo didn't work. Try another one.").assertIsDisplayed()
+        camera.state = CameraState.Missing
+        compose.onNodeWithText("You can pick a photo", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Set the table").assertIsDisplayed()
+    }
+
     private fun show() {
         compose.setContent {
             LittleHeroesTheme {
                 CompositionLocalProvider(LocalReadAloud provides voice) {
-                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav)) }
+                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), camera) }
                 }
             }
         }

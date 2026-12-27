@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -12,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
 import java.time.Instant
 
 /** START is Friday, December 25, 2026, 1 PM in New York: a day without school. */
@@ -113,6 +115,45 @@ class HouseholdQuestsTest {
             listOf<Any?>("set_table", "Set the table", "Task Forest", 15L, "pending", "req_act_x"),
             listOf("taskId", "taskTitle", "zone", "pointsAwarded", "status", "approvalRequestId").map { log[it] },
         )
+    }
+
+    private val jpeg = byteArrayOf(1, 2, 3)
+    private fun Setup.sentProof() = server.last("recordActivity").args["photoProof"].asFields()!!
+
+    @Test
+    fun `a photo goes to the household's folder, and the check to the parent`() = runTest {
+        val setup = plays()
+        setup.photos.answer = { mapOf("confidenceScore" to 94L, "parentRecommendation" to "Approve", "badgeEarned" to "Hero Star") }
+        val quests = setup.services.kid.quests
+        quests.finishWithPhoto(quests.today.first().last(), jpeg)
+        assertEquals(listOf("households/TESTFAM/chores/set_table_hero_1_${setup.now().toEpochMilli()}.jpg"), setup.photos.uploaded)
+        assertEquals(listOf<Any?>("AQID", "Set the table", "hero_1"), listOf("evidenceImageBase64", "taskTitle", "heroId").map { setup.photos.checked!![it] })
+        assertEquals(
+            mapOf("hasPhotoProof" to true, "photoUrl" to PHOTOS + "o/1.jpg", "aiConfidence" to 94L, "aiFeedback" to "Approve", "badgeEarned" to "Hero Star"),
+            setup.sentProof().mapValues { (_, value) -> if (value is Number) value.toLong() else value },
+        )
+    }
+
+    @Test
+    fun `a photo nobody checked says so`() = runTest {
+        val setup = plays()
+        setup.photos.answer = { awaitCancellation() }
+        val quests = setup.services.kid.quests
+        quests.finishWithPhoto(quests.today.first().last(), jpeg)
+        val proof = setup.sentProof()
+        assertEquals(0L, proof.number("aiConfidence"))
+        assertTrue("unavailable" in proof.text("aiFeedback")!!)
+    }
+
+    @Test
+    fun `a photo that can't be sent records nothing`() = runTest {
+        val setup = plays()
+        setup.photos.error = IOException()
+        val quests = setup.services.kid.quests
+        val table = quests.today.first().last()
+        assertEquals(Reason.Offline, reasonOf { quests.finishWithPhoto(table, jpeg) })
+        assertTrue("recordActivity" !in setup.server.actions())
+        assertEquals(QuestState.ToDo, setup.states()["set_table"])
     }
 
     @Test
