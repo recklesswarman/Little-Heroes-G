@@ -144,6 +144,39 @@ const LEVEL_CASES = {
       }))])))
 };
 
+const EVENT = { t: 5000, kind: 'wish-blocked', heroId: 'otis', reason: 'wish-filtered' };
+const FRIEND = { name: 'Pip', role: 'firefly', trait: 'shy', count: 2, lastSeen: 1000 };
+const STORY_CASES = {
+  cleanTopic: [
+    'Spiders', '  being   LOST ', 'x', '', 'needles!!', "bee's nest", 'bee\u2019s nest', 'a/b.c', '\u00c9clairs', 'ghost-train',
+    'y'.repeat(40), `${'z'.repeat(29)} zz`, '🦖', 7
+  ].map((topic) => [topic]),
+  normalizeStoryProfile: [
+    [null], [{}], [{ ageBand: '3-4', tone: 'silly', pronouns: 'she', petPronouns: 'it' }],
+    [{ ageBand: '9', tone: 'loud', pronouns: 'it', petPronouns: 4 }]
+  ],
+  // Only the shape of an idea. The word list behind it stays on the server, which checks it again.
+  checkParentIdea: [
+    'a dragon who collects lullabies', 'A picnic on the MOON with soup...', '  a   lighthouse \n at night ', '', '  ', 'Two suns. One moon', 'is it soup?!',
+    '3 owls', 'see www.example.com', 'http://example.com', 'the "big" owl', 'the \u201cbig\u201d owl', 'mail me@home', 'a {sleepy} owl',
+    `o${'w'.repeat(118)}`, `o${'w'.repeat(119)}`
+  ].map((idea) => [idea]),
+  normalizeSafetyLog: [
+    [null], [[]],
+    [[EVENT, { ...EVENT, t: 9000, reason: 'blocked-term:boo' }, { ...EVENT, kind: 'made-up' }, 3, { kind: 'plan-fallback' }]],
+    [Array.from({ length: 35 }, (_, i) => ({ ...EVENT, t: i }))]
+  ]
+};
+const MEMORY_CASES = {
+  normalizeStoryMemory: [
+    [null], [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'pip', role: 'moth', count: 1, lastSeen: 2000 }, { name: ' ' }, 4] }],
+    [{ recurringCharacters: [FRIEND, { name: 'Moss', count: 5 }, { ...FRIEND, name: 'Drift', lastSeen: 3000 }] }],
+    [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'Drift', lastSeen: 3000 }], removedFriends: { pip: 1000, drift: 2000 } }],
+    [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'Drift', lastSeen: 3000 }], clearedAt: 1500 }],
+    [{ recurringCharacters: Array.from({ length: 14 }, (_, i) => ({ name: `Pal ${i}`, count: i })) }]
+  ]
+};
+
 /** Runs only the listed functions: for web modules where Android needs just a few. */
 const runSome = (module, cases, file) =>
   runCases(Object.fromEntries(Object.keys(cases).map((fn) => [fn, module[fn]])), cases, file);
@@ -173,6 +206,10 @@ export async function buildFixtures() {
     songs: runSome(await load('src/data/battleVideos.js'), SONG_CASES, 'src/data/battleVideos.js'),
     levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.gameDifficulty })),
+    stories: runSome(await load('shared/storyEngine/controls.js'), STORY_CASES, 'shared/storyEngine/controls.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: fn === 'checkParentIdea' ? (result.ok ? result.text : null) : result })),
+    story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,

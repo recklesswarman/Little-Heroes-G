@@ -50,6 +50,7 @@ import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
 import com.littleheroes.feature.settings.BrushingSongsPage
 import com.littleheroes.feature.settings.LearningLevelPage
+import com.littleheroes.feature.settings.StoryControlsPage
 import com.littleheroes.feature.signin.signOut
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-internal enum class MorePage { LearningLevel, BrushingSongs }
+internal enum class MorePage { LearningLevel, BrushingSongs, StoryControls }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
 
@@ -73,7 +74,7 @@ private val SECTIONS = listOf(
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
         MoreRow(R.string.more_rex, R.drawable.ic_more_rex),
-        MoreRow(R.string.more_story, R.drawable.ic_more_story),
+        MoreRow(R.string.more_story, R.drawable.ic_more_story, MorePage.StoryControls),
     ),
     R.string.more_insights to listOf(
         MoreRow(R.string.more_progress, R.drawable.ic_more_progress),
@@ -87,7 +88,7 @@ private val SECTIONS = listOf(
  * Pages that are built but can't save yet, because the server has no action for them that checks
  * the parent session. Until it does, their rows open the web like the rest.
  */
-private val NOT_READY = setOf(MorePage.LearningLevel, MorePage.BrushingSongs)
+private val NOT_READY = setOf(MorePage.LearningLevel, MorePage.BrushingSongs, MorePage.StoryControls)
 
 /** Every other section of the parent panel, and signing out. Handles its own Back. */
 @Composable
@@ -104,6 +105,7 @@ internal fun MorePages(services: HeroServices, email: String?, notReady: Set<Mor
         null -> MoreList(services, email, notReady, scroll, { page = it }, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
+        MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
     }
 }
 

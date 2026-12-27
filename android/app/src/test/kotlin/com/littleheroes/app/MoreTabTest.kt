@@ -47,7 +47,7 @@ class MoreTabTest {
     fun pagesOpenInTheAppAndBackReturnsToTheList() {
         show()
         compose.onRoot().savePicture("more-with-pages")
-        for ((row, words) in mapOf("Learning level" to "Every level can win the battle", "Brushing songs" to "Your list")) {
+        for ((row, words) in mapOf("Learning level" to "Every level can win the battle", "Brushing songs" to "Your list", "Story controls" to "Whole family")) {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
