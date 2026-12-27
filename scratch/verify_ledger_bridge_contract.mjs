@@ -20,6 +20,7 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
+import { recordWorkoutCompletion } from '../src/state/workflows/workoutWorkflow.js';
 import { applyBuffPercent, buffPercentFromObserved } from '../shared/ledger/curves.js';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
@@ -87,6 +88,7 @@ async function run() {
     });
 
     const wallet = async (heroId = 'hero_a') => (await hRef.collection('wallets').doc(heroId).get()).data();
+    const walletRef = hRef.collection('wallets').doc('hero_a');
     const syncSnapshot = async () => {
       const w = await wallet();
       const approvals = (await hRef.collection('approval_requests').get()).docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -271,6 +273,89 @@ async function run() {
       assert.equal(w.balances.GOLD_POINTS, 123, 'parent edit sets points');
       assert.equal(w.heroLevel, 3, 'parent edit sets level');
       console.log('  ✅ parent edit adjusts balances and level');
+    }
+
+    // Games, quizzes and exercises: the coins the app shows are the coins the server keeps.
+    {
+      // A household seeded before this change still has the old arcade rule.
+      await hRef.collection('reward_rules').doc('arcade').set({ ruleId: 'arcade', activityType: 'arcade', tokens: 5, sparks: 5, dailyCap: 10, maxBuffPercent: 200, active: true, source: 'seed_v1' });
+      const gained = async (fn, calls = 1) => {
+        await syncSnapshot();
+        const a = await wallet();
+        const sent = results.length;
+        await op(fn);
+        for (let i = 0; i < 200 && results.length < sent + calls; i += 1) await new Promise((r) => setTimeout(r, 10));
+        const failed = results.slice(sent).filter((r) => !r.ok);
+        assert.deepEqual(failed.map((r) => r.err.message), [], 'the server accepts it');
+        const b = await wallet();
+        return {
+          coins: b.balances.HABIT_TOKENS - a.balances.HABIT_TOKENS - 50 * (b.heroLevel - a.heroLevel),
+          xp: b.balances.HERO_XP - a.balances.HERO_XP,
+          sparks: (b.pets['1']?.PET_SPARKS || 0) - (a.pets['1']?.PET_SPARKS || 0),
+          petXp: (b.pets['1']?.PET_XP || 0) - (a.pets['1']?.PET_XP || 0)
+        };
+      };
+      // A new day: nothing earned from games yet, here or on the server.
+      const freshDay = async () => {
+        await walletRef.update({ 'activityCounts.game_coins': null });
+        for (const h of [store.state.selectedHero, ...store.state.heroes]) h.arcadeCoinsEarnedToday = 0;
+      };
+      for (const [game, coins] of [['treat_catcher', 50], ['memory_match', 25], ['color_dash', 45], ['echo_match', 44], ['disco_challenge', 30], ['disco_confetti', 5]]) {
+        await freshDay();
+        assert.equal((await gained(() => store.awardDancePartyRewards(coins, game))).coins, coins, `${game} coins are kept`);
+      }
+      await freshDay();
+      assert.equal((await gained(() => store.awardDancePartyRewards(40, 'memory_match'))).coins, 25, 'a game never pays more than its most');
+      const quiz = await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'));
+      assert.deepEqual([quiz.coins, quiz.xp], [25, 20], 'map quiz coins and XP are kept');
+      assert.deepEqual(await gained(() => store.addXP(17)), { coins: 0, xp: 17, sparks: 0, petXp: 0 }, 'XP is saved as XP, not coins');
+
+      // Quick games and big arcade games share 50 coins a day; arcade rounds also pay the pet's Sparks.
+      await freshDay();
+      let arcade = (await gained(() => store.awardDancePartyRewards(30, 'disco_challenge'))).coins;
+      store.isScreenTimeLocked = () => false; // whatever time the test runs
+      for (let i = 0; i < 3; i += 1) {
+        let shown;
+        const got = await gained(() => { shown = store.recordArcadeResult('dino_run', 1000); });
+        assert.deepEqual([got.coins, got.sparks], [shown.coinsWon, shown.sparksWon], 'an arcade round keeps what it shows');
+        arcade += got.coins;
+      }
+      assert.equal(arcade, 50, 'all games together stop at 50 coins a day');
+      assert.equal(store.getGameCoinsLeft(), 0, 'the app knows there are none left');
+      assert.equal((await gained(() => store.awardDancePartyRewards(25, 'memory_match'), 0)).coins, 0, 'a quick game after that pays nothing');
+      // A tablet that has not heard yet asks anyway: no error, and no coins.
+      const late = await dispatchLedgerAction(db, TABLET, { action: 'recordActivity', code: CODE, args: { heroId: 'hero_a', activityType: 'dance_party', activityId: 'memory_match', cycleId: 'late', requestedTokens: 25 } });
+      assert.equal(late.alreadyPaidToday, true, 'the server says today is paid');
+      // Coins earned on another tablet count here too.
+      for (const h of [store.state.selectedHero, ...store.state.heroes]) h.arcadeCoinsEarnedToday = 0;
+      await syncSnapshot();
+      await op(() => store.addXP(1));
+      assert.equal(store.getGameCoinsLeft(), 0, "the app picks up today's game coins from the server");
+      const pushy = await dispatchLedgerAction(db, TABLET, { action: 'recordActivity', code: CODE, args: { heroId: 'hero_a', activityType: 'arcade', activityId: 'dino_run', cycleId: 'pushy', requestedTokens: 15 } });
+      assert.equal(pushy.txnDoc?.delta?.HABIT_TOKENS ?? 0, 0, 'and the server holds that limit itself');
+
+      // Exercises: once a day each, and the circuit pays for the ones still left.
+      const one = await gained(() => recordWorkoutCompletion(store, 'velociraptor_run', 60, 50, 15));
+      assert.deepEqual([one.coins, one.sparks, one.petXp], [50, 15, 90], 'an exercise keeps its coins, Sparks and pet XP');
+      // Another tablet that has not heard about it yet tries again: the server says no.
+      const logs = store.state.taskCompletionLogs;
+      store.state.taskCompletionLogs = [];
+      assert.equal((await gained(() => recordWorkoutCompletion(store, 'velociraptor_run', 60, 50, 15))).coins, 0, 'the server pays an exercise once a day');
+      store.state.taskCompletionLogs = logs;
+      assert.equal((await gained(() => recordWorkoutCompletion(store, 'circuit_full', 480, 400, 120), 7)).coins, 350, 'the circuit pays for the other seven');
+
+      // After the day's last paid quiz, playing on is fine and pays nothing.
+      const { day } = (await wallet()).activityCounts.world_map;
+      await walletRef.update({ 'activityCounts.world_map': { day, count: 20 } });
+      assert.equal((await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'))).coins, 0, 'the 21st quiz pays nothing');
+      assert.equal(walletService.balanceOf('hero_a', 'HABIT_TOKENS'), (await wallet()).balances.HABIT_TOKENS, 'and the app does not show coins that were not paid');
+
+      await walletRef.update({ 'activityCounts.world_map': null });
+
+      // A parent's own rule wins, and one that is off stays off.
+      await parent('upsertRewardRules', { activityType: 'world_map', tokens: 3, xp: 0 });
+      assert.equal((await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'))).coins, 3, "a parent's rule wins");
+      console.log('  ✅ games, quizzes and exercises keep the coins they show, within the daily limits');
     }
 
     // Everything else the app can send: no call may be malformed for the server.

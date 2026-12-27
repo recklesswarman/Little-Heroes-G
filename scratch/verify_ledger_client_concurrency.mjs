@@ -231,6 +231,44 @@ console.log('🧪 Running ledgerClient concurrency & bulk settlement tests...');
   assert.deepEqual(netRes1, { queued: true, idemId: 'idem_net_1' }, 'Network error preserves outbox return shape');
   assert.deepEqual(netRes2, { ok: true, seq: 2 }, 'Queued outbox error releases lane for next call');
   assert.equal(ledgerClient.readOutbox().length, 1);
+
+  // The ledger reports a lock timeout as `unavailable`: the purchase waits in the outbox,
+  // survives another busy answer, and is then sent again with the same clientUuid.
+  ledgerClient._resetForTest();
+  ledgerClient.setActiveHouseholdCode('CONC01');
+  const sentUuids = [];
+  ledgerClient.setCallableForTest(async (payload) => {
+    sentUuids.push(payload.args.clientUuid);
+    if (sentUuids.length < 3) {
+      const err = new Error('The ledger is busy right now. Please try again.');
+      err.code = 'functions/unavailable';
+      throw err;
+    }
+    return { alreadyDone: false };
+  });
+  const busyRes = await ledgerClient.run('purchase', { heroId: 'hero_busy', clientUuid: 'buy_1' }, { idemId: 'buy_1' });
+  assert.deepEqual(busyRes, { queued: true, idemId: 'buy_1' }, 'A busy ledger queues the purchase instead of failing it');
+  assert.equal((await ledgerClient.flushOutbox()).remaining, 1, 'A queued purchase is kept while the ledger is busy');
+  assert.deepEqual(await ledgerClient.flushOutbox(), { flushed: 1, remaining: 0, expired: 0 });
+  assert.deepEqual(sentUuids, ['buy_1', 'buy_1', 'buy_1']);
+
+  // A purchase queued while a flush is still waiting on the server must not be lost.
+  ledgerClient._resetForTest();
+  ledgerClient.setActiveHouseholdCode('CONC01');
+  const busy = () => Object.assign(new Error('The ledger is busy right now. Please try again.'), { code: 'functions/unavailable' });
+  ledgerClient.setCallableForTest(async () => { throw busy(); });
+  await ledgerClient.run('purchase', { heroId: 'hero_busy', clientUuid: 'buy_a' }, { idemId: 'buy_a' });
+  const flushGate = createDeferred();
+  ledgerClient.setCallableForTest(async (payload) => {
+    if (payload.args.clientUuid === 'buy_b') throw busy();
+    await flushGate.promise;
+    return { alreadyDone: false };
+  });
+  const flushing = ledgerClient.flushOutbox();
+  await ledgerClient.run('purchase', { heroId: 'hero_busy', clientUuid: 'buy_b' }, { idemId: 'buy_b' });
+  flushGate.resolve();
+  assert.deepEqual(await flushing, { flushed: 1, remaining: 1, expired: 0 });
+  assert.deepEqual(ledgerClient.readOutbox().map((e) => e.idemId), ['buy_b'], 'the flush keeps what was queued while it ran');
   console.log('  ✅ 4. Rejections, timeouts, and outbox-queued network errors release lane & slot');
 }
 
