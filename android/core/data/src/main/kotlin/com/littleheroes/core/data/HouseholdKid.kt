@@ -295,7 +295,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
         val result = outbox.send(entry)
         val recorded = result?.toRecorded() ?: Recorded.Waiting
         val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
-        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle" || activity.type == "pajamas_tidy")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
         return recorded
     }
 
@@ -312,7 +312,11 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "id" to id,
             "taskId" to (activity.taskId ?: activity.id),
             "taskTitle" to activity.title,
-            "zone" to if (activity.type == "task") "Task Forest" else "Habit Islands",
+            "zone" to when (activity.type) {
+                "task" -> "Task Forest"
+                "pajamas_tidy" -> "Bedtime Sanctuary"
+                else -> "Habit Islands"
+            },
             "heroId" to kid.id,
             "heroName" to kid.fields.text("name"),
             "completedAt" to now.toString(),
@@ -373,8 +377,10 @@ internal class HouseholdKid(
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
-    override val quests: QuestRepository = HouseholdQuests(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
+    private val daily = HouseholdQuests(home, activities)
+    override val quests: QuestRepository = daily
+    override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 

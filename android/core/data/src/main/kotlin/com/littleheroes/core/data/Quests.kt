@@ -118,11 +118,12 @@ internal class HouseholdQuests(private val home: KidHome, private val activities
     private fun Any?.entries() = (this as? List<*>).orEmpty().mapNotNull { it.asFields() }
 
     /** The kid's last wallet changes, newest first: what was done today, and what a parent answered. */
-    private val receipts: Flow<List<Doc>> = home.forPlayer { path, kid ->
+    internal val receipts: Flow<List<Doc>> = home.forPlayer { path, kid ->
         home.documents.watchAll("$path/ledger_transactions", "heroId" to kid, "createdAt" to true, RECEIPTS).map { it.value }
     }
 
-    private val waiting: Flow<Set<String>> = home.forPlayer { path, kid ->
+    /** Canonical IDs of the chores that wait for a parent's answer. */
+    internal val waiting: Flow<Set<String>> = home.forPlayer { path, kid ->
         home.documents.watchAll("$path/approval_requests", "status" to "pending").map { seen ->
             seen.value.filter { it.fields.text("heroId") == kid && it.fields.text("kind") == "task_points" }
                 .mapNotNullTo(mutableSetOf()) { it.fields.text("taskId")?.let(LedgerIds::canonicalTaskId) }
@@ -130,7 +131,7 @@ internal class HouseholdQuests(private val home: KidHome, private val activities
     }
 
     /** The family's day, which changes at midnight while the tablet lies on the table. */
-    private val day: Flow<LocalDate> = combine(
+    internal val day: Flow<LocalDate> = combine(
         home.clock,
         flow {
             while (true) {
@@ -163,7 +164,7 @@ internal class HouseholdQuests(private val home: KidHome, private val activities
             fields["refs"].asFields()?.text("activityId")?.let(LedgerIds::canonicalTaskId) == task
 
     /** The chore a receipt of [day] is for, or null. The day is in its ID, also when it was sent later. */
-    private fun Fields.chore(kidId: String, receiptId: String, day: LocalDate): String? {
+    internal fun Fields.chore(kidId: String, receiptId: String, day: LocalDate): String? {
         if (text("type") != "EARN_ACTIVITY") return null
         val refs = this["refs"].asFields().orEmpty()
         val type = refs.text("activityType") ?: return null

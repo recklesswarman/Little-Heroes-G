@@ -55,7 +55,8 @@ export const DATASETS = Object.freeze({
   trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
   trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
   trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES'],
-  picture_books: ['src/data/storyweaverSeedBooks.js', 'STORYWEAVER_SEED_BOOKS']
+  picture_books: ['src/data/storyweaverSeedBooks.js', 'STORYWEAVER_SEED_BOOKS'],
+  story_stickers: ['src/data/bedtimeUiCatalog.js', 'CONSTELLATION_STICKERS']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);

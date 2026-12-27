@@ -178,4 +178,5 @@ interface KidServices {
     val arcade: ArcadeRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
+    val storybook: StorybookRepository
 }
