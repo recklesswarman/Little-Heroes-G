@@ -851,13 +851,6 @@ const aiQuestCompletionsInFlight = new Set();
 let activeSpeakingTimer = null;
 let activeSpeakingMinEnd = 0;
 
-function findQuestCard(btn, cardClass, attr, id) {
-  const escapedId = id
-    ? (typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(id) : id.replace(/["\\]/g, '\\$&'))
-    : '';
-  return btn.closest?.(`.${cardClass}`) || (escapedId ? document.querySelector(`.${cardClass}[${attr}="${escapedId}"]`) : null);
-}
-
 function clearSpeakingCardHighlight() {
   if (activeSpeakingTimer) {
     clearTimeout(activeSpeakingTimer);
