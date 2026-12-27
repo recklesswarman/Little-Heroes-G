@@ -59,6 +59,7 @@ internal class StoriesViewModel(private val services: HeroServices) : ViewModel(
 
     fun forget(kid: Kid, friend: StoryFriend) = save { forgetFriend(kid, friend) }
     fun clearMemory(kid: Kid) = save { clearMemory(kid) }
+    fun setVoice(kid: Kid, petId: String?) = save { setVoice(kid, petId) }
     fun unblock(topic: String) = save { unblockTopic(topic) }
     fun setFreshIdeas(on: Boolean) = save { setFreshIdeas(on) }
     fun removeIdea(idea: String) = save { removeIdea(idea) }

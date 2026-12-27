@@ -5,8 +5,9 @@ import com.littleheroes.core.contract.StoryProfile
 import com.littleheroes.core.contract.StoryRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 
 /** Reads the web's `parentSettings.storyControls` and each kid's story fields. Only the server writes them for this app. */
 internal class HouseholdStories(
@@ -24,9 +25,17 @@ internal class HouseholdStories(
     }
 
     override val family = account.sharedLive(scope, stopTimeoutMillis) { home ->
-        documents.watch("households/${home.householdCode}", SETTINGS)
+        val household = documents.watch("households/${home.householdCode}", SETTINGS, PETS)
+        combine(household, documents.watchAll("households/${home.householdCode}/heroes")) { seen, kids ->
             // The household always exists on the server, so nothing there means it hasn't loaded.
-            .mapNotNull { seen -> seen.value?.let { it[SETTINGS].asFields().toFamilyStories() } }
+            seen.value?.let { saved ->
+                val settings = saved[SETTINGS].asFields()
+                settings.toFamilyStories().copy(
+                    voices = settings.voicesFor(kids.value.map { it.id }),
+                    homemadePets = saved.entries(PETS).mapNotNull { it.toHomemadePet() }.distinctBy { it.id },
+                )
+            }
+        }.filterNotNull()
     }
 
     override suspend fun changeProfile(kid: Kid, change: StoryProfileChange) {
@@ -50,6 +59,13 @@ internal class HouseholdStories(
     override suspend fun setFreshIdeas(on: Boolean) = save("patch" to mapOf("storyControls" to mapOf("researchEnabled" to on)))
     override suspend fun clearSafetyLog() = save("ops" to listOf(mapOf("op" to "clearStorySafetyLog")))
 
+    override suspend fun setVoice(kid: Kid, petId: String?) {
+        val code = account.ready().householdCode
+        session.withParent(WaitingTask(ParentTask.ChangeStoryVoice, kid.name)) {
+            ledger.run(code, "saveParentSettings", "ops" to listOf(mapOf("map" to "bedtimeNarratorPetIdByHero", "heroId" to kid.id, "petId" to petId)))
+        }
+    }
+
     private suspend fun change(list: String, op: String, value: String) =
         save("ops" to listOf(mapOf("list" to list, "op" to op, "value" to value)))
 
@@ -67,6 +83,7 @@ internal class HouseholdStories(
 
     private companion object {
         const val SETTINGS = "parentSettings"
+        const val PETS = "pets"
     }
 }
 
@@ -110,3 +127,22 @@ internal fun Fields?.toFamilyStories(): FamilyStories {
 
 private fun Fields.entries(key: String): List<Fields> = (this[key] as? List<*>).orEmpty().mapNotNull { it.asFields() }
 private fun Fields.texts(key: String): List<String> = (this[key] as? List<*>).orEmpty().filterIsInstance<String>()
+
+/** Before each kid had their own choice, one voice read to everyone. */
+private fun Fields?.voicesFor(kids: List<String>): Map<String, String> {
+    val each = this?.get("bedtimeNarratorPetIdByHero").asFields().orEmpty()
+    val everyone = this?.text("bedtimeNarratorPetId")
+    return kids.mapNotNull { id -> (if (id in each) each.text(id) else everyone)?.let { id to it } }.toMap()
+}
+
+/** The household's pet list also holds the web's own pets, which this app knows already. */
+private fun Fields.toHomemadePet(): HomemadePet? {
+    if (this["isCustom"] != true) return null
+    return HomemadePet(
+        id = text("id") ?: return null,
+        name = text("shortName") ?: text("name") ?: return null,
+        kind = text("archetype"),
+        pictureUrl = picture("avatar"),
+        heroId = text("targetChildProfile")?.takeIf { it != "all" },
+    )
+}
