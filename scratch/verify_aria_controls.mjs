@@ -1027,28 +1027,20 @@ check('PetSanctuaryView exposes disclosure ARIA on all 12 drawer buttons without
   }
 });
 
-check('BattleView #villain-switcher-dock uses renderToggleGroup and syncs aria-pressed live on click', () => {
+check('BattleView: the villain picker is a named group and marks the picked villain', () => {
   try {
     abandonBattleIfRunning();
-    const html = renderBattleView();
-    assert.match(html, /<div id="villain-switcher-dock" role="group" aria-label="Villain switcher"/);
-    assert.doesNotMatch(html, /<nav id="villain-switcher-dock"/);
-
-    document.body.setMockHtml(html);
+    document.body.setMockHtml(renderBattleView());
     attachBattleListeners();
-    const dock = document.getElementById('villain-switcher-dock');
-    assert.ok(dock, 'Expected #villain-switcher-dock');
-    const buttons = Array.from(dock.querySelectorAll('.villain-switch-btn'));
-    assert.ok(buttons.length >= 2, `Expected at least 2 villain switcher buttons, got ${buttons.length}`);
-
-    const initiallyPressed = buttons.filter((b) => b.getAttribute('aria-pressed') === 'true');
-    assert.equal(initiallyPressed.length, 1, 'Exactly one villain should initially have aria-pressed="true"');
-    const targetBtn = buttons.find((b) => b.getAttribute('aria-pressed') === 'false');
-    assert.ok(targetBtn, 'Expected an unselected villain button');
-
-    targetBtn.click();
-    assert.equal(targetBtn.getAttribute('aria-pressed'), 'true', 'Clicked villain button must update aria-pressed to true');
-    assert.equal(initiallyPressed[0].getAttribute('aria-pressed'), 'false', 'Previously selected villain button must update aria-pressed to false');
+    document.getElementById('battle-pick-villain-btn').click();
+    assert.match(document.getElementById('battle-hud').innerHTML, /role="group" aria-label="Villains"/);
+    const buttons = () => Array.from(document.querySelectorAll('.villain-switch-btn'));
+    const pressed = () => buttons().filter((b) => b.getAttribute('aria-pressed') === 'true').map((b) => b.getAttribute('data-villain-id'));
+    assert.equal(pressed().length, 1);
+    const other = buttons().find((b) => b.getAttribute('aria-pressed') === 'false');
+    const id = other.getAttribute('data-villain-id');
+    other.click();
+    assert.deepEqual(pressed(), [id]);
   } finally {
     abandonBattleIfRunning();
     document.body.setMockHtml('');

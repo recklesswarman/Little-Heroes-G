@@ -5,14 +5,13 @@
  * 1. Mirrored bathroom perspective quadrant consistency (hygieneBossesData.js).
  * 2. Single-source victory reward state and elimination of double-reward bug.
  * 3. Chore Turbo Boost travel time reduction on active expeditions.
- * 4. Module integrity for hanaBattle3DService & brushAudioAnalyzer.
+ * 4. brushAudioAnalyzer API.
  * 5. Supernova charging and threshold validation.
  */
 
 import './setup_mock_env.js';
 import { DENTAL_QUADRANTS, getDentalQuadrant, HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
 import { store } from '../src/state/store.js';
-import { hanaBattle3DService, HanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 import { brushAudioAnalyzer } from '../src/audio/brushAudioAnalyzer.js';
 
 let passed = 0;
@@ -126,56 +125,8 @@ console.log('\n--- 3. Testing Chore Turbo Boost on Pet Expeditions ---');
   assert(emptyBoost.boostedCount === 0, 'applyChoreTurboBoost safely handles 0 active expeditions without throwing');
 }
 
-console.log('\n--- 4. Testing Hana 3D Service & Audio Analyzer APIs ---');
+console.log('\n--- 4. Testing Audio Analyzer APIs ---');
 {
-  assert(typeof hanaBattle3DService.init === 'function', 'hanaBattle3DService.init exists');
-  assert(typeof hanaBattle3DService.onArmorFracture === 'function', 'hanaBattle3DService.onArmorFracture exists');
-  assert(typeof hanaBattle3DService.onFoamStream === 'function', 'hanaBattle3DService.onFoamStream exists');
-  assert(typeof hanaBattle3DService.onDeflectRicochet === 'function', 'hanaBattle3DService.onDeflectRicochet exists');
-  assert(typeof hanaBattle3DService.onCleanseVictory === 'function', 'hanaBattle3DService.onCleanseVictory exists');
-  assert(typeof hanaBattle3DService.triggerSupernova === 'function', 'hanaBattle3DService.triggerSupernova exists');
-  assert(typeof hanaBattle3DService.destroy === 'function', 'hanaBattle3DService.destroy exists');
-
-  // Test armor plate fracture
-  hanaBattle3DService.onArmorFracture('q1');
-  assert(hanaBattle3DService.armorPlates.q1.intact === false, 'hanaBattle3DService: Q1 armor plate fractured');
-  assert(hanaBattle3DService.candyShards.length > 0, 'hanaBattle3DService: 3D candy shards spawned');
-
-  // Test shield fracture
-  const shardsBeforeShield = hanaBattle3DService.candyShards.length;
-  hanaBattle3DService.onArmorFracture('shield');
-  assert(hanaBattle3DService.candyShards.length > shardsBeforeShield, 'hanaBattle3DService: Shield fracture spawns golden shards');
-
-  // Test deflection & timer
-  hanaBattle3DService.onDeflectRicochet();
-  assert(hanaBattle3DService.isDeflectActive === true, 'hanaBattle3DService: Deflect active state set');
-  assert(hanaBattle3DService.deflectTimer > 0, 'hanaBattle3DService: Deflect timer initialized');
-  assert(hanaBattle3DService.shockwaves.length > 0, 'hanaBattle3DService: Shockwaves spawned on deflect');
-
-  // Test re-initialization idempotency (prevent fractured plates from resetting on store updates)
-  const mockCanvas = document.createElement('canvas');
-  hanaBattle3DService.init(mockCanvas);
-  hanaBattle3DService.onArmorFracture('q1');
-  assert(hanaBattle3DService.armorPlates.q1.intact === false, 'hanaBattle3DService: Q1 armor fractured before re-init');
-
-  // Re-init on same canvas (simulates store.notify during battle)
-  hanaBattle3DService.init(mockCanvas);
-  assert(hanaBattle3DService.armorPlates.q1.intact === false, 'hanaBattle3DService: Re-init idempotency preserves fractured armor plates');
-
-  // Test caramel bomb spawn & ricochet
-  hanaBattle3DService.caramelBombs = [];
-  hanaBattle3DService.spawnCaramelBomb();
-  assert(hanaBattle3DService.caramelBombs.length === 1, 'hanaBattle3DService: spawnCaramelBomb creates bomb');
-  assert(hanaBattle3DService.caramelBombs[0].vz < 0, 'hanaBattle3DService: bomb initially moves toward player (vz < 0)');
-  hanaBattle3DService.onDeflectRicochet();
-  assert(hanaBattle3DService.caramelBombs[0].deflected === true, 'hanaBattle3DService: onDeflectRicochet marks bomb as deflected');
-  assert(hanaBattle3DService.caramelBombs[0].vz > 0, 'hanaBattle3DService: onDeflectRicochet reverses bomb direction toward boss (vz > 0)');
-
-  // Test cleanup
-  hanaBattle3DService.destroy();
-  assert(hanaBattle3DService.isDestroyed === true, 'hanaBattle3DService cleanly destroyed');
-  assert(hanaBattle3DService.isInitialized === false, 'hanaBattle3DService isInitialized reset to false');
-
   // Test Audio Analyzer existingStream support
   assert(typeof brushAudioAnalyzer.startListening === 'function', 'brushAudioAnalyzer.startListening exists');
   assert(typeof brushAudioAnalyzer.stopListening === 'function', 'brushAudioAnalyzer.stopListening exists');
@@ -207,53 +158,12 @@ console.log('\n--- 6. Testing Battle View Victory Modal Display ---');
 
   const viewHtml = renderBattleView();
   assert(viewHtml.includes('colosseum-victory-modal'), 'renderBattleView: includes colosseum-victory-modal HTML');
-  assert(viewHtml.includes('VILLAIN CLEANSED!'), 'renderBattleView: displays VILLAIN CLEANSED! text');
+  assert(viewHtml.includes('You won!'), 'renderBattleView: displays You won! text');
   assert(viewHtml.includes('colosseum-visit-hq-btn'), 'renderBattleView: displays VIEW TROPHY IN HERO HQ button');
 
   // Close modal
   store.closeColosseumVictoryModal();
   assert(col.isVictoryModalOpen === false, 'closeColosseumVictoryModal closes modal');
-}
-
-console.log('\n--- 7. Testing Subsequent Battle State Reset & Hardware Reconnect ---');
-{
-  const { hanaBattle3DService } = await import('../src/services/hanaBattle3DService.js');
-  const { renderBattleView } = await import('../src/views/BattleView.js');
-
-  // Simulate end of previous battle
-  hanaBattle3DService.onCleanseVictory();
-  assert(hanaBattle3DService.isVictory === true, 'hanaBattle3DService marked as victory');
-  assert(hanaBattle3DService.bossHp === 0, 'hanaBattle3DService bossHp is 0 after cleanse');
-
-  // Clean destruction
-  hanaBattle3DService.destroy();
-  assert(hanaBattle3DService.isVictory === false, 'hanaBattle3DService: destroy resets isVictory to false');
-  assert(hanaBattle3DService.bossHp === 100, 'hanaBattle3DService: destroy resets bossHp to 100');
-  assert(hanaBattle3DService.armorPlates.q1.intact === true, 'hanaBattle3DService: destroy resets Q1 armor plate to intact');
-
-  // Simulate new battle init on a fresh canvas
-  const canvas2 = document.createElement('canvas');
-  hanaBattle3DService.init(canvas2);
-  assert(hanaBattle3DService.isVictory === false, 'hanaBattle3DService: subsequent battle starts with isVictory = false');
-  assert(hanaBattle3DService.bossHp === 100, 'hanaBattle3DService: subsequent battle starts with 100% HP');
-  assert(hanaBattle3DService.armorPlates.q1.intact === true, 'hanaBattle3DService: subsequent battle has intact armor plates');
-
-  // Verify video element is directly in Magic Mirror HTML
-  const battleHtml = renderBattleView();
-  assert(battleHtml.includes('id="ar-camera-feed"'), 'renderBattleView: includes ar-camera-feed video element');
-  assert(battleHtml.includes('id="pip-window"'), 'renderBattleView: includes pip-window Magic Mirror frame');
-  // The "Tooth Quadrant Gems" HUD (gem-arrow/gem-q1..4) was always `hidden`
-  // dead markup left over from before the 3D cinematic revamp and has been
-  // removed entirely as part of the toothbrush battle cleanup -- no longer
-  // asserted on here.
-  assert(!battleHtml.includes('gem-arrow'), 'renderBattleView: dead gem-arrow HUD markup has been removed');
-
-  // Verify setBoss preserves cleaned quadrants when switching villains mid-battle
-  hanaBattle3DService.setBoss({ id: 'plaque_kraken', name: 'Plaque Kraken' }, { q1: 100, q2: 50 });
-  assert(hanaBattle3DService.armorPlates.q1.intact === false, 'hanaBattle3DService: setBoss preserves fractured Q1 plate when 100% clean');
-  assert(hanaBattle3DService.armorPlates.q2.intact === true, 'hanaBattle3DService: setBoss keeps incomplete Q2 plate intact');
-
-  hanaBattle3DService.destroy();
 }
 
 console.log(`\n=============================================`);

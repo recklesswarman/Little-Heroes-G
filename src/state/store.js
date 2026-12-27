@@ -9007,7 +9007,8 @@ class Store {
     };
   }
 
-  switchHero(heroId) {
+  // quiet: a battle paying both kids changes kid for a moment, unseen.
+  switchHero(heroId, { quiet } = {}) {
     this.clearPendingParentIntent();
     const previousHeroId = this.state.selectedHero?.id || this.state.selectedKidId || null;
     if (previousHeroId && this.state.bedtimeSanctuaryState && typeof this.state.bedtimeSanctuaryState === 'object') {
@@ -9168,7 +9169,7 @@ class Store {
       this._persistBedtimeSessions();
       this.syncActiveHeroMirrorsToState();
 
-      if (didChangeHero) {
+      if (didChangeHero && !quiet) {
         this.state.activeBedtimeStory = null;
         for (const listener of this.heroSwitchListeners) {
           try {
@@ -9191,8 +9192,8 @@ class Store {
         };
       }
 
-      Sound.fanfare();
-      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+      if (!quiet) Sound.fanfare();
+      if (!quiet && typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
         window.dispatchEvent(new CustomEvent('hero-switched', { detail: { heroId: hero.id } }));
       }
       this.saveState();

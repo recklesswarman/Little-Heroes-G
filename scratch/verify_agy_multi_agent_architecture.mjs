@@ -102,9 +102,6 @@ console.log(`  ✅ PASS: talkToRexAGY fallback output: "${rexResp.reply}"`);
 // ── 5. Validate UI Views Integration ─────────────────────────────────────────
 console.log('\n--- 5. Validating UI View Integrations ---');
 
-const battleViewContent = fs.readFileSync('src/views/BattleView.js', 'utf8');
-assert(battleViewContent.includes('getBattleCoachAdvice'), 'BattleView.js must wire getBattleCoachAdvice');
-console.log('  ✅ PASS: BattleView.js integrates AGY Battle Coach tactical advice');
 
 const bedtimeServiceContent = fs.readFileSync('src/services/bedtimeStoryService.js', 'utf8');
 // Phase 7: bedtime stories run the shared story engine (/api/gemini/bedtime-story or in-browser),

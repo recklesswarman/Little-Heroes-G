@@ -626,7 +626,7 @@ export const DENTAL_BADGES = [
     id: "enamel_guardian",
     name: "Enamel Guardian",
     icon: "🛡️",
-    desc: "Complete the full 120-second 4-quadrant brushing routine.",
+    desc: "Brush for the whole battle.",
     category: "Routine Endurance"
   },
   {
@@ -654,28 +654,28 @@ export const DENTAL_BADGES = [
     id: "plaque_whisperer",
     name: "Plaque Whisperer",
     icon: "🧚",
-    desc: "Clear a swarm of Sweet Tooth Sprites without taking damage.",
+    desc: "Hit the star 8 times in a battle.",
     category: "Minion Mastery"
   },
   {
     id: "shell_shatter",
     name: "Shell Shatter",
     icon: "💥",
-    desc: "Break The Tartar Tyrant's armor before it recharges.",
+    desc: "Blast through the Tartar Tyrant's armor.",
     category: "Armor Breaker"
   },
   {
     id: "minty_master",
     name: "Minty Master",
     icon: "❄️",
-    desc: "Keep the Minty Shield active for the entire two-minute battle.",
+    desc: "Put up the Minty Shield 3 times in one battle.",
     category: "Shield Endurance"
   },
   {
     id: "perfect_synergy",
     name: "Perfect Synergy",
     icon: "⚡",
-    desc: "Trigger a Victory Burst during a boss phase shift.",
+    desc: "Blast right after the villain gets angry.",
     category: "Combo Timing"
   }
 ];
