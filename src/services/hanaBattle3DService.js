@@ -1154,7 +1154,7 @@ class HanaBattle3DService {
         color: '#fbbf24',
         alpha: 1.0
       });
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
       return;
     }
 
@@ -1176,7 +1176,7 @@ class HanaBattle3DService {
           life: 1.4
         });
       }
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       return;
     }
 
@@ -1224,7 +1224,7 @@ class HanaBattle3DService {
         });
       }
 
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
     }
   }
 
@@ -1351,7 +1351,7 @@ class HanaBattle3DService {
       alpha: 1.0
     });
 
-    if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+    if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
   }
 
   /**
@@ -2773,7 +2773,7 @@ class HanaBattle3DService {
           });
           this.spawnShieldSparks(b.x, b.y, '#e0f2fe');
           this.spawnThemedHazardImpact(haz, b.x, b.y);
-          if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+          if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
           this.caramelBombs.splice(i, 1);
           continue;
         }
@@ -2916,7 +2916,6 @@ class HanaBattle3DService {
     }
 
     if (typeof Sound?.laser === 'function') Sound.laser();
-    else if (typeof Sound?.sparkle === 'function') Sound.sparkle();
     return true;
   }
 

@@ -2764,7 +2764,7 @@ function triggerDeflectSuccess() {
 
   const hazardName = currentSugarHazard ? currentSugarHazard.shortName.toUpperCase() : 'SUGAR';
   showComicHit(`${hazardName} DEFLECTED! 🛡️✨`);
-  if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+  if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
   currentRexCoachText = "ENAMEL POWER SURGE! You broke the sweet treat barrier!";
   updateRexDialogue();
   voicePrompts.speak(currentRexCoachText, null, null, { instant: true });
@@ -2890,7 +2890,7 @@ export function advanceToBrushPhase() {
   updateRexDialogue();
   syncCockpitHUD();
 
-  Sound.fanfare();
+  Sound.battleCheer();
   voicePrompts.speak("Flossing complete! Now 3, 2, 1, BRUSH!", null, null, { instant: true });
   playIntroCountdown();
 }
@@ -3212,7 +3212,6 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
     if (isZoneSwitch) {
       lastSpokenQuadId = activeQuad.id;
       if (typeof Sound?.zoneChime === 'function') Sound.zoneChime();
-      else if (typeof Sound?.picnicChime === 'function') Sound.picnicChime();
       speakHype('zoneSwitch');
 
       if (typeof document !== 'undefined') {
@@ -3341,7 +3340,7 @@ function playIntroCountdown() {
       overlay.classList.remove('hidden', 'opacity-0');
       overlay.classList.add('opacity-100');
       countText.textContent = 'BRUSH! 🪥';
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
     } else {
       if (introCountdownInterval) {
         clearInterval(introCountdownInterval);
@@ -3429,7 +3428,6 @@ function startMiniChallenge(secRemaining) {
     : { type, label: 'KEEP THE STREAK! 🔥', endSec: secRemaining - durationSec, failed: false };
   showMiniChallengeBanner(activeMiniChallenge, durationSec);
   if (typeof Sound?.miniChallengeStart === 'function') Sound.miniChallengeStart();
-  else if (typeof Sound?.levelUp === 'function') Sound.levelUp();
   showComicHit(`${activeMiniChallenge.label}`);
   speakHype('miniChallengeStart');
 }
@@ -3468,7 +3466,6 @@ function resolveMiniChallenge(success) {
     }
     showComicHit('MINI-CHALLENGE WIN! +10 COINS 🪙');
     if (typeof Sound?.miniChallengeComplete === 'function') Sound.miniChallengeComplete();
-    else if (typeof Sound?.levelUp === 'function') Sound.levelUp();
     speakHype('miniChallengeWin');
   }
 }
@@ -3604,8 +3601,7 @@ function handleScrubHit(activeQuad, source = 'manual', vision = null) {
 
     // When zone hits 100% clean: trigger 3D candy armor deconstruction!
     if (prevClean < 100 && quadrantCleanliness[zoneId] >= 100) {
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
-      else if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       showComicHit(`${activeQuad.name.toUpperCase()} 100% CLEAN! ✨`);
       hanaBattle3DService.onArmorFracture(zoneId);
     }
@@ -4252,7 +4248,7 @@ export function attachBattleListeners() {
 
     if (deflected) {
       if (typeof Sound?.tap === 'function') Sound.tap();
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       showComicHit('DEFLECTED! 🛡️✨');
       if (isDeflectFlurryActive) {
         triggerDeflectSuccess();
@@ -4320,7 +4316,7 @@ export function attachBattleListeners() {
         const deflected = hanaBattle3DService.checkAndDeflectBombAt ? hanaBattle3DService.checkAndDeflectBombAt(tapX, tapY) : false;
         if (deflected) {
           if (typeof Sound?.tap === 'function') Sound.tap();
-          if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+          if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
           showComicHit('TAPPED & DEFLECTED! 🛡️✨');
 
           if (isDeflectFlurryActive) {
@@ -4510,7 +4506,7 @@ export function attachBattleListeners() {
         mouthwashAckBtn.disabled = true;
         mouthwashAckBtn.className = 'mt-1 px-4 py-1.5 rounded-xl bg-emerald-600 text-white cursor-default font-headline font-black text-xs transition-all flex items-center gap-1';
         mouthwashAckBtn.innerHTML = `${renderIcon('check_circle', { className: 'text-sm' })} Rinsed ✓`;
-        if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+        if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
         store.acknowledgeHygieneReminder(kidId, 'mouthwash');
       }
     });
