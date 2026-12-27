@@ -49,6 +49,7 @@ import java.time.Instant
 import java.time.LocalTime
 import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 
 /**
@@ -84,6 +85,10 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("joinHousehold $code")
             account.value = Account.Ready(code, "uid_parent", "parent@example.com", isParent = true)
         }
+        override suspend fun joinAsKid(code: String, pairingToken: String?) {
+            record("joinAsKid $code")
+            account.value = Account.Ready(code, "uid_tablet", null, isParent = false)
+        }
         override suspend fun signOut() {
             record("signOut")
             account.value = Account.SignedOut
@@ -111,6 +116,15 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         private fun opened() {
             unlockedUntil.value = now.plusSeconds(20 * 60)
             unlockWanted.value = false
+        }
+        override suspend fun askForParent(task: WaitingTask) {
+            calls += "askForParent ${task.task}"
+            unlockedUntil.value = null
+            waitingTasks.value = listOf(task)
+            unlockWanted.value = true
+            unlockWanted.first { !it }
+            waitingTasks.value = emptyList()
+            if (unlockedUntil.value == null) throw HeroException(Reason.Cancelled)
         }
         override fun cancelUnlock() {
             calls += "cancelUnlock"
@@ -369,4 +383,6 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     override val storyReading = object : StoryReadingRepository {
         override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
     }
+
+    override val kid = FakeKidServices(::record)
 }

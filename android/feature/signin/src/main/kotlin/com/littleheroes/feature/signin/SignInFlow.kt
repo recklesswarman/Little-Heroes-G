@@ -121,26 +121,7 @@ private fun JoinPage(model: SignInModel, email: String?) {
     BackHandler(onBack = model::useAnotherAccount)
     PageHeader(stringResource(R.string.join_title), detail = stringResource(R.string.join_detail))
     Form {
-        CodeField(
-            model.householdCode,
-            R.string.join_code,
-            if (model.showPairing) ImeAction.Next else ImeAction.Done,
-            onDone = model::join,
-            inputTransformation = InputTransformation.allCaps(CODE_LETTERS),
-        )
-        if (model.showPairing) {
-            CodeField(
-                model.pairingCode,
-                R.string.join_pairing,
-                ImeAction.Done,
-                onDone = model::join,
-                detail = stringResource(R.string.join_pairing_detail),
-            )
-        } else {
-            TextButton(onClick = model::openPairing) { Text(stringResource(R.string.join_have_pairing)) }
-        }
-        ProblemNotice(model.problem)
-        MainButton(stringResource(R.string.join_button), model::join, Modifier.fillMaxWidth(), busy = model.busy)
+        JoinFields(model, onJoin = model::join)
         if (email != null) {
             Text(
                 stringResource(R.string.join_signed_in_as, email),
@@ -149,6 +130,45 @@ private fun JoinPage(model: SignInModel, email: String?) {
             )
         }
         SideButton(stringResource(R.string.join_other_account), model::useAnotherAccount, enabled = !model.busy)
+    }
+}
+
+@Composable
+private fun JoinFields(model: SignInModel, onJoin: () -> Unit) {
+    CodeField(
+        model.householdCode,
+        R.string.join_code,
+        if (model.showPairing) ImeAction.Next else ImeAction.Done,
+        onDone = onJoin,
+        inputTransformation = InputTransformation.allCaps(CODE_LETTERS),
+    )
+    if (model.showPairing) {
+        CodeField(
+            model.pairingCode,
+            R.string.join_pairing,
+            ImeAction.Done,
+            onDone = onJoin,
+            detail = stringResource(R.string.join_pairing_detail),
+        )
+    } else {
+        TextButton(onClick = model::openPairing) { Text(stringResource(R.string.join_have_pairing)) }
+    }
+    ProblemNotice(model.problem)
+    MainButton(stringResource(R.string.join_button), onJoin, Modifier.fillMaxWidth(), busy = model.busy)
+}
+
+/** Puts a kids' tablet in the household, without anyone signing in. [onBack] changes who uses this device. */
+@Composable
+fun KidJoinFlow(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val model = viewModel(key = "kid join") { SignInModel(services, AndroidCredentialSheet) }
+    val activity = LocalActivity.current
+    DisposableEffect(model) {
+        onDispose { if (activity?.isChangingConfigurations != true) model.clear() }
+    }
+    BackHandler(onBack = onBack)
+    ScrollingPage(modifier.fillMaxSize().safeDrawingPadding()) {
+        PageHeader(stringResource(R.string.kid_join_title), detail = stringResource(R.string.kid_join_detail), onBack = onBack)
+        Form { JoinFields(model, onJoin = model::joinAsKid) }
     }
 }
 
