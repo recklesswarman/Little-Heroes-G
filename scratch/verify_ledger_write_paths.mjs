@@ -294,6 +294,96 @@ assert.ok(shown.some((m) => /updated/i.test(m.message || '')), 'kid sees a "bein
 store.showNotice = realShow;
 console.log('  ✅ migrating mode blocks balance changes with a message');
 
+// 9. Authoritative pet catalog prices govern store.getPetPrice, buyPet checks, and optimistic deltas
+{
+  walletService._resetForTest();
+  ledgerClient._resetForTest();
+  ledgerClient.setActiveHouseholdCode('TESTFAM');
+  walletService.setLedgerMode('authoritative');
+  walletService._injectSnapshotForTest({
+    wallets: {
+      hero_a: { version: 10, balances: { HABIT_TOKENS: 100, GOLD_POINTS: 0, HERO_XP: 0 } }
+    },
+    heroes: [
+      { id: 'hero_a', name: 'Hero A', activePetId: '1', unlockedPetIds: ['1'] }
+    ],
+    catalog: [
+      { docId: 'pet:3', kind: 'pet', itemId: '3', costCoins: 80, active: true },
+      { docId: 'pet:4', kind: 'pet', itemId: '4', costCoins: 250, active: true },
+      { docId: 'pet:5', kind: 'pet', itemId: '5', costCoins: 60, active: false }
+    ],
+    fromCache: false
+  });
+
+  const testHero = store.state.heroes.find((h) => h.id === 'hero_a') || store.state.heroes[0];
+  testHero.id = 'hero_a';
+  testHero.coins = 100;
+  testHero.unlockedPetIds = ['1'];
+  store.state.selectedHero = testHero;
+
+  assert.equal(store.getPetPrice('3'), 80, 'lowered catalog price used');
+  assert.equal(store.getPetPrice('4'), 250, 'raised catalog price used');
+  assert.equal(store.getPetPrice('5'), 150, 'inactive catalog doc falls back to 150');
+  assert.equal(store.getPetPrice('6'), 150, 'missing catalog doc falls back to 150');
+
+  // Lowered price (80): child with 100 coins can buy pet 3 and gets -80 optimistic debit
+  const petCalls = [];
+  let inFlightBalance = null;
+  ledgerClient.setCallableForTest(async (payload) => {
+    petCalls.push(payload);
+    inFlightBalance = walletService.balanceOf('hero_a', 'HABIT_TOKENS');
+    return { ok: true, action: payload.action };
+  });
+
+  await store.buyPet('3');
+  await ledgerClient.whenIdleForTest();
+  assert.equal(petCalls.length, 1, 'lowered pet price purchase sent to ledger');
+  assert.equal(petCalls[0].action, 'purchase');
+  assert.equal(petCalls[0].args.kind, 'pet');
+  assert.equal(petCalls[0].args.itemId, '3');
+  assert.equal(inFlightBalance, 20, 'optimistic delta deducted lowered price (100 - 80 = 20)');
+
+  // Raised price (250): child with 200 coins (> 150 default, < 250 raised) is blocked with notice
+  walletService._injectSnapshotForTest({
+    wallets: {
+      hero_a: { version: 11, balances: { HABIT_TOKENS: 200, GOLD_POINTS: 0, HERO_XP: 0 } }
+    },
+    fromCache: false
+  });
+  testHero.coins = 200;
+  petCalls.length = 0;
+  const notices = [];
+  const origShowNotice = store.showNotice;
+  store.showNotice = (opts) => { notices.push(opts || {}); };
+  const blockedRes = await store.buyPet('4');
+  await ledgerClient.whenIdleForTest();
+  store.showNotice = origShowNotice;
+  assert.equal(blockedRes, false, 'raised pet price blocks purchase when coins < 250');
+  assert.equal(petCalls.length, 0, 'blocked raised-price purchase sends no ledger call');
+  assert.ok(notices.some((n) => String(n.message || '').includes('250')), 'notice quotes raised price 250');
+
+  // Raised price (250): child with 300 coins succeeds with -250 optimistic debit
+  walletService._injectSnapshotForTest({
+    wallets: {
+      hero_a: { version: 12, balances: { HABIT_TOKENS: 300, GOLD_POINTS: 0, HERO_XP: 0 } }
+    },
+    fromCache: false
+  });
+  testHero.coins = 300;
+  inFlightBalance = null;
+  await store.buyPet('4');
+  await ledgerClient.whenIdleForTest();
+  assert.equal(petCalls.length, 1, 'raised pet price purchase sent when affordable');
+  assert.equal(petCalls[0].args.itemId, '4');
+  assert.equal(inFlightBalance, 50, 'optimistic delta deducted raised price (300 - 250 = 50)');
+
+  // Legacy mode falls back to 150
+  walletService.setLedgerMode('legacy');
+  assert.equal(store.getPetPrice('3'), 150, 'legacy mode falls back to 150');
+  assert.equal(store.getPetPrice('4'), 150, 'legacy mode falls back to 150');
+}
+console.log('  ✅ Authoritative pet catalog prices, buyPet checks, and optimistic deltas verified');
+
 ledgerClient.onRunError(null);
 walletService._resetForTest();
 ledgerClient._resetForTest();

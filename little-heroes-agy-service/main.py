@@ -424,6 +424,7 @@ class ParentReportRequest(BaseModel):
     weekLabel: str = "This Week"
     metricsSummary: dict[str, Any] = Field(default_factory=dict)
     heroes: list[ParentReportHero] = Field(default_factory=list)
+    avoidTopics: list[str] = Field(default_factory=list)
     householdId: str | None = Field(
         None, description="Firestore household doc ID (required)."
     )
@@ -445,6 +446,9 @@ class ProactiveCheckinRequest(BaseModel):
     )
     petId: str | None = Field(
         None, description="Optional active pet companion ID or key."
+    )
+    activePet: BattleCoachActivePet | None = Field(
+        None, description="Optional sanitized custom active pet metadata."
     )
     heroContext: dict[str, Any] | None = Field(
         None,
@@ -692,6 +696,7 @@ async def parent_report(
         week_label=req.weekLabel,
         metrics_summary=req.metricsSummary,
         heroes=[h.model_dump() for h in req.heroes] if req.heroes else None,
+        avoid_topics=req.avoidTopics,
     )
 
 
@@ -712,6 +717,9 @@ async def proactive_checkin(
         bosses_defeated_count=req.bossesDefeatedCount,
         pet_id=req.petId,
         hero_context=req.heroContext,
+        active_pet=(
+            req.activePet.model_dump(exclude_none=True) if req.activePet else None
+        ),
     )
 
 

@@ -72,16 +72,20 @@ export async function toThumbnail(src, { size = 256, type = 'image/webp', qualit
 }
 
 /**
- * Prepare a Studio picture for saving on an item.
+ * Prepare a Studio picture for saving on an item and return a structured result
+ * that distinguishes missing input from thumbnail encoding failure.
  * 1. Shrink to a ~256 px WebP (about 10-25 KB).
  * 2. With Cloud Storage and a household code, upload it and return the download URL.
  * 3. Otherwise return the small data URI (small enough to live in the household document).
- * Returns '' when there is nothing usable (callers then use the default icon).
  */
-export async function persistStudioImage(dataUri, { itemId, householdCode, keepAlpha = false } = {}) {
-  if (!isGeneratedPicture(dataUri)) return '';
+export async function persistStudioImageResult(dataUri, { itemId, householdCode, keepAlpha = false } = {}) {
+  if (!isGeneratedPicture(dataUri)) {
+    return { ok: false, status: 'missing_input', image: '' };
+  }
   const thumb = await toThumbnail(dataUri, { keepAlpha });
-  if (!thumb) return '';
+  if (!thumb) {
+    return { ok: false, status: 'thumbnail_failed', image: '' };
+  }
   const code = String(householdCode || '').replace(/[^a-zA-Z0-9_-]/g, '_');
   const id = String(itemId || `item_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
   try {
@@ -91,13 +95,27 @@ export async function persistStudioImage(dataUri, { itemId, householdCode, keepA
         const res = await firebaseStorageService.uploadDataUrl(`households/${code}/studio/${id}.${thumb.startsWith('data:image/png') ? 'png' : 'webp'}`, thumb, {
           customMetadata: { kind: 'studio-prop' }
         });
-        if (res && !res.isFallback && /^https:\/\//i.test(res.downloadUrl || '')) return res.downloadUrl;
+        if (res && !res.isFallback && /^https:\/\//i.test(res.downloadUrl || '')) {
+          return { ok: true, status: 'uploaded', image: res.downloadUrl };
+        }
       }
     }
   } catch (err) {
     console.warn('[studioArt] Storage upload failed, keeping the small picture inline:', err?.message || err);
   }
-  return thumb;
+  return { ok: true, status: 'inline', image: thumb };
+}
+
+/**
+ * Prepare a Studio picture for saving on an item.
+ * 1. Shrink to a ~256 px WebP (about 10-25 KB).
+ * 2. With Cloud Storage and a household code, upload it and return the download URL.
+ * 3. Otherwise return the small data URI (small enough to live in the household document).
+ * Returns '' when there is nothing usable (callers then use the default icon).
+ */
+export async function persistStudioImage(dataUri, { itemId, householdCode, keepAlpha = false } = {}) {
+  const result = await persistStudioImageResult(dataUri, { itemId, householdCode, keepAlpha });
+  return result.ok ? result.image : '';
 }
 
 /** Longest data URI the household document should ever hold for one picture. */

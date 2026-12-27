@@ -449,6 +449,237 @@ function createMockHeroFirestore(initialDocs = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// 4b. Multi-hero offline flush runs with bounded concurrency & error isolation
+// ---------------------------------------------------------------------------
+{
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  function createDelayedMockHeroFirestore(initialDocs = {}, { delayMs = 30 } = {}) {
+    const base = createMockHeroFirestore(initialDocs);
+    let inFlight = 0;
+    let peakInFlight = 0;
+    const errorByPath = new Map();
+    const onTxStartHooks = new Map();
+
+    const wrappedFirestoreMod = {
+      ...base.firestoreMod,
+      async runTransaction(dbArg, updateFn) {
+        inFlight += 1;
+        if (inFlight > peakInFlight) peakInFlight = inFlight;
+        try {
+          let touchedPath = null;
+          const wrappedUpdateFn = async (tx) => {
+            const wrappedTx = {
+              async get(ref) {
+                touchedPath = ref.path;
+                const hook = onTxStartHooks.get(ref.path);
+                if (hook) {
+                  onTxStartHooks.delete(ref.path);
+                  await hook();
+                }
+                const injected = errorByPath.get(ref.path);
+                if (injected) throw injected;
+                if (delayMs > 0) await sleep(delayMs);
+                return tx.get(ref);
+              },
+              update(ref, patch) {
+                touchedPath = ref.path;
+                return tx.update(ref, patch);
+              }
+            };
+            return updateFn(wrappedTx);
+          };
+          await base.firestoreMod.runTransaction(dbArg, wrappedUpdateFn);
+          return touchedPath;
+        } finally {
+          inFlight -= 1;
+        }
+      }
+    };
+
+    return {
+      ...base,
+      firestoreMod: wrappedFirestoreMod,
+      getPeakInFlight: () => peakInFlight,
+      resetPeakInFlight: () => { peakInFlight = 0; },
+      setPathError: (path, err) => {
+        if (err) errorByPath.set(path, err);
+        else errorByPath.delete(path);
+      },
+      onPathTxStart: (path, fn) => { onTxStartHooks.set(path, fn); }
+    };
+  }
+
+  // 4b-1: Bounded concurrency (limit=3 across 6 heroes) beats sequential execution
+  try {
+    ledgerClient._resetForTest();
+    const CODE = 'CONCUR_FLUSH';
+    const heroIds = ['hero_c1', 'hero_c2', 'hero_c3', 'hero_c4', 'hero_c5', 'hero_c6'];
+    const initialDocs = {};
+    for (const id of heroIds) {
+      initialDocs[`households/${CODE}/heroes/${id}`] = {
+        id,
+        name: id,
+        worldMapProgress: { discoveredSecrets: ['base'] }
+      };
+    }
+    const DELAY_MS = 35;
+    const CONCURRENCY_LIMIT = 3;
+    const mockFs = createDelayedMockHeroFirestore(initialDocs, { delayMs: DELAY_MS });
+    mockFs.setOffline(true);
+
+    for (const id of heroIds) {
+      const ok = await ledgerClient.updateHeroProfileFields(CODE, id, {
+        worldMapProgress: { discoveredSecrets: [`secret_${id}`] }
+      }, {}, mockFs.db, mockFs.firestoreMod);
+      assert.equal(ok, false, `offline write queued for ${id}`);
+    }
+    assert.equal(ledgerClient.getPendingProfileWriteCount(), heroIds.length);
+
+    ledgerClient.setMaxConcurrentCallsForTest(CONCURRENCY_LIMIT);
+    mockFs.setOffline(false);
+
+    const startMs = Date.now();
+    const res = await ledgerClient.flushPendingProfileWrites();
+    const elapsedMs = Date.now() - startMs;
+
+    assert.equal(res.flushed, heroIds.length, 'all 6 queued heroes flushed');
+    assert.equal(res.remaining, 0, 'no heroes remaining after successful flush');
+    assert.equal(mockFs.getPeakInFlight(), CONCURRENCY_LIMIT, 'peak concurrency matches setMaxConcurrentCallsForTest');
+    assert.ok(
+      elapsedMs < DELAY_MS * heroIds.length * 0.8,
+      `parallel flush (${elapsedMs}ms) must beat sequential time (${DELAY_MS * heroIds.length}ms)`
+    );
+    for (const id of heroIds) {
+      const docData = mockFs.getDocData(`households/${CODE}/heroes/${id}`);
+      assert.deepEqual(
+        new Set(docData.worldMapProgress.discoveredSecrets),
+        new Set(['base', `secret_${id}`]),
+        `hero ${id} merged and persisted`
+      );
+    }
+
+    // 4b-2: Offline error re-queues only the failed hero while siblings flush
+    ledgerClient._resetForTest();
+    const partialHeroIds = ['hero_p1', 'hero_p2', 'hero_p3', 'hero_p4'];
+    const partialDocs = {};
+    for (const id of partialHeroIds) {
+      partialDocs[`households/${CODE}/heroes/${id}`] = {
+        id,
+        name: id,
+        worldMapProgress: { discoveredSecrets: ['init'] }
+      };
+    }
+    const partialFs = createDelayedMockHeroFirestore(partialDocs, { delayMs: 10 });
+    partialFs.setOffline(true);
+    for (const id of partialHeroIds) {
+      await ledgerClient.updateHeroProfileFields(CODE, id, {
+        worldMapProgress: { discoveredSecrets: [`p_${id}`] }
+      }, {}, partialFs.db, partialFs.firestoreMod);
+    }
+    assert.equal(ledgerClient.getPendingProfileWriteCount(), 4);
+
+    const offlineErr = new Error('Client is offline');
+    offlineErr.code = 'unavailable';
+    const failingPath = `households/${CODE}/heroes/hero_p2`;
+    partialFs.setOffline(false);
+    partialFs.setPathError(failingPath, offlineErr);
+
+    const partialRes = await ledgerClient.flushPendingProfileWrites();
+    assert.equal(partialRes.flushed, 3, '3 healthy heroes flushed');
+    assert.equal(partialRes.remaining, 1, 'only the offline hero remains queued');
+    assert.equal(ledgerClient.getPendingProfileWriteCount(), 1);
+    for (const id of ['hero_p1', 'hero_p3', 'hero_p4']) {
+      assert.ok(
+        partialFs.getDocData(`households/${CODE}/heroes/${id}`).worldMapProgress.discoveredSecrets.includes(`p_${id}`),
+        `sibling ${id} persisted despite hero_p2 offline failure`
+      );
+    }
+    assert.ok(
+      !partialFs.getDocData(failingPath).worldMapProgress.discoveredSecrets.includes('p_hero_p2'),
+      'failed hero_p2 was not persisted yet'
+    );
+
+    // Clear the error and retry: remaining hero flushes cleanly
+    partialFs.setPathError(failingPath, null);
+    const retryRes = await ledgerClient.flushPendingProfileWrites();
+    assert.equal(retryRes.flushed, 1, 'retried hero_p2 flushed');
+    assert.equal(retryRes.remaining, 0, 'queue empty after retry');
+    assert.ok(
+      partialFs.getDocData(failingPath).worldMapProgress.discoveredSecrets.includes('p_hero_p2'),
+      'hero_p2 persisted on retry'
+    );
+
+    // 4b-3: Non-network error does not block sibling heroes or throw out of flush
+    ledgerClient._resetForTest();
+    const errHeroIds = ['hero_e1', 'hero_e2', 'hero_e3', 'hero_e4'];
+    const errDocs = {};
+    for (const id of errHeroIds) {
+      errDocs[`households/${CODE}/heroes/${id}`] = {
+        id,
+        name: id,
+        worldMapProgress: { discoveredSecrets: ['init'] }
+      };
+    }
+    const errFs = createDelayedMockHeroFirestore(errDocs, { delayMs: 10 });
+    errFs.setOffline(true);
+    for (const id of errHeroIds) {
+      await ledgerClient.updateHeroProfileFields(CODE, id, {
+        worldMapProgress: { discoveredSecrets: [`e_${id}`] }
+      }, {}, errFs.db, errFs.firestoreMod);
+    }
+    const permErr = new Error('Missing or insufficient permissions');
+    permErr.code = 'permission-denied';
+    const permPath = `households/${CODE}/heroes/hero_e1`;
+    errFs.setOffline(false);
+    errFs.setPathError(permPath, permErr);
+
+    const errRes = await ledgerClient.flushPendingProfileWrites();
+    assert.equal(errRes.flushed, 3, 'sibling heroes still flush when one hero throws non-network error');
+    assert.equal(errRes.remaining, 0, 'non-network error is not re-queued');
+    for (const id of ['hero_e2', 'hero_e3', 'hero_e4']) {
+      assert.ok(
+        errFs.getDocData(`households/${CODE}/heroes/${id}`).worldMapProgress.discoveredSecrets.includes(`e_${id}`),
+        `sibling ${id} persisted despite hero_e1 permission-denied`
+      );
+    }
+
+    // 4b-4: Newer offline edit queued mid-flush is not deleted by the active flush
+    ledgerClient._resetForTest();
+    const midPath = `households/${CODE}/heroes/hero_mid`;
+    const midFs = createDelayedMockHeroFirestore({
+      [midPath]: { id: 'hero_mid', name: 'Mid', worldMapProgress: { discoveredSecrets: ['init'] } }
+    }, { delayMs: 15 });
+    midFs.setOffline(true);
+    await ledgerClient.updateHeroProfileFields(CODE, 'hero_mid', {
+      worldMapProgress: { discoveredSecrets: ['edit_1'] }
+    }, {}, midFs.db, midFs.firestoreMod);
+    midFs.setOffline(false);
+
+    // While edit_1 is in flight, queue a newer offline edit_2 under the same key
+    midFs.onPathTxStart(midPath, async () => {
+      const offlineOnlyFs = createMockHeroFirestore({});
+      offlineOnlyFs.setOffline(true);
+      await ledgerClient.updateHeroProfileFields(CODE, 'hero_mid', {
+        worldMapProgress: { discoveredSecrets: ['edit_2'] }
+      }, {}, midFs.db, offlineOnlyFs.firestoreMod);
+    });
+
+    const midRes1 = await ledgerClient.flushPendingProfileWrites();
+    assert.equal(midRes1.flushed, 1, 'initial snapshotted edit flushed');
+    assert.equal(midRes1.remaining, 1, 'newer edit queued mid-flush was preserved');
+    assert.ok(
+      midFs.getDocData(midPath).worldMapProgress.discoveredSecrets.includes('edit_1'),
+      'edit_1 persisted'
+    );
+
+    console.log('  ✅ multi-hero offline flush runs with bounded concurrency, isolates errors, and preserves mid-flush edits');
+  } finally {
+    ledgerClient._resetForTest();
+  }
+}
+
+// ---------------------------------------------------------------------------
 // 5. Authoritative-mode gameProgress repair push without writing forbidden hero keys
 // ---------------------------------------------------------------------------
 {
