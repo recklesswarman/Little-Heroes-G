@@ -17,11 +17,13 @@ dependencyResolutionManagement {
 rootProject.name = "little-heroes-android"
 
 include(":app")
+include(":core:camera")
 include(":core:contract")
 include(":core:data")
 include(":core:design")
 include(":core:kid")
 include(":core:pictures")
+include(":core:sound")
 include(":core:testing")
 include(":core:voice")
 include(":feature:arcade")
@@ -39,3 +41,4 @@ include(":feature:settings")
 include(":feature:shop")
 include(":feature:signin")
 include(":feature:stories")
+include(":feature:workout")

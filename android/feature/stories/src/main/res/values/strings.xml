@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="books_title">Picture books</string>
+    <string name="books_loading">Getting the books</string>
+    <string name="books_all">All books</string>
+    <string name="books_level_1">1, just starting</string>
+    <string name="books_level_2">2, learning words</string>
+    <string name="books_level_3">3, on my own</string>
+    <string name="books_reads_along">Reads along</string>
+    <string name="books_two_interests">%1$s and %2$s</string>
+    <string name="books_shelf">My shelf</string>
+    <string name="books_save">Save</string>
+    <string name="books_saved">Saved</string>
+    <string name="books_read_today">Read today</string>
+    <string name="books_read_yesterday">Read yesterday</string>
+    <string name="books_read_before">Read before</string>
+    <string name="books_put_on">Save %s on my shelf</string>
+    <string name="books_take_off">Take %s off my shelf</string>
+    <string name="books_level">Level %d</string>
+    <string name="books_for_you">For you</string>
+    <string name="books_open">Open</string>
+    <string name="books_open_this">Open %s</string>
+    <string name="books_and">" and "</string>
+    <string name="books_by_nobody">We don’t know who wrote this book.</string>
+    <string name="books_words_by">Words by %s.</string>
+    <string name="books_both_by">Words and pictures by %s.</string>
+    <string name="books_words_and_pictures_by">Words by %1$s, pictures by %2$s.</string>
+    <string name="books_none">No books here right now</string>
+    <string name="books_none_detail">Look for more books, or try another level.</string>
+    <string name="books_none_hidden">Some books are tucked away for your family. Look for more books, or try another level.</string>
+    <string name="books_none_hidden_all">Some books are tucked away for your family. Try another level, or ask a grown-up to pick with you.</string>
+    <string name="books_usual">Show my books</string>
+    <string name="books_more">More books</string>
+    <string name="books_looking">Looking for books…</string>
+    <string name="books_more_failed">More books need the internet. The books here are still yours to pick from.</string>
+    <string name="books_license">Free books from StoryWeaver by Pratham Books, shared under Creative Commons Attribution 4.0.</string>
+
+    <string name="book_back">Back to the books</string>
+    <string name="book_locked">Only this book can open here</string>
+    <string name="book_opening">Opening the book</string>
+    <string name="book_offline">This book needs the internet</string>
+    <string name="book_offline_detail">Your saved bedtime stories still open. Try the book again when the tablet is online.</string>
+    <string name="book_try_again">Try again</string>
+    <string name="book_saved_stories">Saved stories</string>
+    <string name="book_put_away">This book is tucked away</string>
+    <string name="book_put_away_detail">Pick another one, or ask a grown-up to pick with you.</string>
+</resources>

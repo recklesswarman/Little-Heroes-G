@@ -256,16 +256,30 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 **Milestone 2 progress**
 
 - Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
-- Still to do: photo proof, the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+- Done: photo proof (`:core:camera`, which the Magic Mirror can use too). Every quest but brushing takes a photo from the camera or from the tablet's pictures. It is made smaller, kept only in memory, uploaded to the household's folder, and checked by the web's own function as advice for the parent. When the check can't run, the parent is told so. A photo needs a connection; without one the kid can finish the quest without it. The camera itself is still to be tried on a real tablet.
+- Still to do: the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+
+**Kid stories progress**
+
+Bedtime stories and picture books are built in `:feature:stories`. The area stays closed until all of it works.
+
+- Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
+- Done: the server action `logStorySafety`, so a kid's tablet can add to the parent's safety log.
+- Next: Tonight and saved stories, then making, reading and finishing a story.
 
 **Milestone 5 progress**
 
-The kids' shop, pets and Hero HQ are being built in their own modules. The kids' frame is ready for them (milestone 1); each shows once its entry is turned on.
+The kids' shop, pets and Hero HQ are being built in their own modules.
 
 - Done: the shop (`:feature:shop`). Family treats ask a parent and set the points aside; digital items are bought right away at the price in the server's catalog. Snacks can be bought again. An item's bonus, group and use follow the web's rules. Checked with automatic tests only.
 - Different from the web on purpose: buying something doesn't put it on by itself, and hero gear isn't also put on the pet. The kid presses a button for that.
 - The web's own pictures are copied into the app at build time (`:core:pictures`), so they show without a connection. Add a folder in its `build.gradle.kts` when a screen needs more.
-- Next: pets, then Hero HQ.
+- Done: pets (`:feature:pets`): care, dress up, trips, moves and all pets. The page shows what the server really pays for a trip, which can be less than the web's preview: the extra is capped, and a pet's own XP doesn't grow with a longer trip. Checked with automatic tests only.
+- Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
+- The Moves tab starts Dino Workout with the move and the length the kid picked, and the kid comes back to it.
+- Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
+- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
+- Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 

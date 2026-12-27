@@ -19,7 +19,7 @@ import kotlin.coroutines.CoroutineContext
 private val builtInLooks: List<Fields> by lazy {
     (fromJson(WebData.load("profile_themes")) as List<*>).mapNotNull { it.asFields() }
 }
-private val builtInPets: Map<String, Fields> by lazy {
+internal val builtInPets: Map<String, Fields> by lazy {
     (fromJson(WebData.load("pets")) as List<*>).mapNotNull { it.asFields() }.associateBy { it.text("id").orEmpty() }
 }
 
@@ -147,7 +147,7 @@ internal class HouseholdKidShop(
                 heroErrors {
                     documents.edit(profile, "petSanctuary") { saved ->
                         // The same for every shop snack, as on the web.
-                        val needs = savedNeeds(saved, petId).plus(tummy = 35, happy = 20, energy = 15)
+                        val needs = needsAt(saved, petId, now()).plus(tummy = 35, happy = 20, energy = 15)
                         fed = needs
                         withNeeds(saved, petId, needs, now())
                     }
@@ -167,11 +167,11 @@ internal class HouseholdKidShop(
 }
 
 /** From shared/ledger/core.js. */
-private val HeroException.isAlreadyOwned: Boolean
+internal val HeroException.isAlreadyOwned: Boolean
     get() = reason == Reason.Refused && serverMessage?.contains("already owns one-time item") == true
 
 /** The web keeps a pet's gear under two names each. */
-private val webSocket = mapOf("masks" to "head", "capes" to "back", "armor" to "chest", "boots" to "feet")
+internal val webSocket = mapOf("masks" to "head", "capes" to "back", "armor" to "chest", "boots" to "feet")
 
 /** Port of normalizeGearSlot in src/data/petGearStudioData.js. */
 private fun petSlot(socket: String?): String = when (socket?.lowercase()) {
@@ -184,6 +184,10 @@ private fun petSlot(socket: String?): String = when (socket?.lowercase()) {
 /** "Rex the T-Rex" is called Rex, as on the web (getCompanionCopy). */
 internal fun petName(petId: String, customPets: Any?): String {
     val pet = byId(customPets)[petId] ?: builtInPets[petId] ?: builtInPets.getValue(FIRST_PET)
+    return shortName(pet)
+}
+
+internal fun shortName(pet: Fields): String {
     val name = pet.text("shortName") ?: pet.text("name") ?: return "Rex"
     return Regex("""^(.+?)\s+the\s+""", RegexOption.IGNORE_CASE).find(name)?.groupValues?.get(1) ?: name
 }
@@ -210,7 +214,7 @@ private fun treatsIn(saved: Any?, catalog: List<Doc>, requests: List<Doc>, heroI
 }
 
 /** What the kid has and wears. */
-private class Stuff(val heroId: String, val profile: Fields, petId: String, val owned: Map<String, Fields>) {
+internal class Stuff(val heroId: String, val profile: Fields, petId: String, val owned: Map<String, Fields>) {
     val gear = profile["equippedGear"].asFields().orEmpty()
     val petWears = profile["equippedPetGearMap"].asFields()?.get(petId).asFields().orEmpty()
     val look = profile.text("equippedProfileTheme") ?: FIRST_LOOK
@@ -221,7 +225,7 @@ private class Stuff(val heroId: String, val profile: Fields, petId: String, val 
     fun left(id: String): Int = owned[id]?.let { it.number("servingsRemaining") ?: it.number("qty") }?.coerceIn(0, 999)?.toInt() ?: 0
 }
 
-private fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season: String): List<KidItem> {
+internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season: String): List<KidItem> {
     val changedGear = byId(household["digitalGear"])
     val changedLooks = byId(household["profileThemes"])
     val looks = builtInLooks.associateBy { it.text("id").orEmpty() }
@@ -310,7 +314,7 @@ private fun Fields.kinds() = setOfNotNull(text("category")?.lowercase(), (text("
 private fun Set<String>.hasAny(vararg names: String) = names.any { it in this }
 
 /** The order of these checks is the web's (src/state/workflows/shopWorkflow.js). */
-private fun useOf(item: Fields): ItemUse {
+internal fun useOf(item: Fields): ItemUse {
     val kinds = item.kinds()
     return when {
         kinds.hasAny("snacks", "food") || item.text("usageType") != null -> ItemUse.Feed

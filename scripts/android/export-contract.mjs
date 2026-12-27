@@ -28,6 +28,9 @@ export const DATASETS = Object.freeze({
   pets: ['src/data/petsData.js', 'PETS_DATABASE'],
   pet_gear: ['src/data/petGearStudioData.js', 'PET_GEAR_CATALOG'],
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
+  hq_rooms: ['src/data/heroHQData.js', 'ROOM_THEMES'],
+  dental_badges: ['src/data/hygieneBossesData.js', 'DENTAL_BADGES'],
+  map_secrets: ['src/data/worldMapData.js', 'SECRET_SHRINES'],
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
@@ -42,7 +45,20 @@ export const DATASETS = Object.freeze({
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
   game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
   emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
-  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
+  workout_move_clips: ['src/data/workoutVoices.js', 'MOVE_CLIPS'],
+  workout_coach_clips: ['src/data/workoutVoices.js', 'COACH_CLIPS'],
+  workout_coach_lines: ['src/data/workoutVoices.js', 'COACH_LINES'],
+  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
+  starter_pets: ['src/data/petsData.js', 'STARTER_COMPANION_IDS'],
+  pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
+  pet_toys: ['src/data/penToys.js', 'STARTER_PEN_TOYS'],
+  pet_moves: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  move_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
+  trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
+  trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
+  trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
+  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES'],
+  picture_books: ['src/data/storyweaverSeedBooks.js', 'STORYWEAVER_SEED_BOOKS']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
@@ -214,6 +230,31 @@ const MEMORY_CASES = {
   ]
 };
 
+const COVER = 'https://storage.googleapis.com/static.storyweaver.org.in/illustration_crops/1/size4/a.jpg';
+const BOOK = { slug: '12-a-sleepy-spider', title: 'A Sleepy  Spider ', level: 2, description: 'Spiders nap.', authors: ['Ann', ' '], illustrators: [], publisher: 'Pratham Books', cover: COVER, hasAudio: true };
+const BOOK_CASES = {
+  normalizeStoryWeaverBook: [
+    BOOK, { ...BOOK, slug: '12 a' }, { ...BOOK, slug: 'spider' }, { ...BOOK, title: ' ' }, { ...BOOK, level: '3', hasAudio: false },
+    { ...BOOK, level: 'x', cover: 'https://example.com/a.jpg' }, { ...BOOK, cover: 'https://static.storyweaver.org.in/a.jpg' },
+    { ...BOOK, title: 'y'.repeat(200), description: 'z'.repeat(500), authors: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }
+  ].map((book) => [book]),
+  storyWeaverBookUrl: [['12-a-sleepy-spider'], ['12-../x'], ['']]
+};
+const BOOK_SAFETY_CASES = {
+  checkBookSafety: [
+    [BOOK, { avoidTopics: ['spider'] }], [BOOK, { avoidTopics: ['sleepy spider'] }], [BOOK, { avoidTopics: ['thunder'] }],
+    [{ slug: '9-the-big-storm' }, { avoidTopics: ['big storm'] }], [{ ...BOOK, title: 'Calm', slug: '1-calm' }, { avoidTopics: ['NAP'] }], [BOOK, { avoidTopics: [] }]
+  ]
+};
+const RECENT = { slug: '12-a-sleepy-spider', title: 'A Sleepy Spider', level: 2, cover: COVER, hasAudio: true, openedAt: 5000 };
+const SHELF_CASES = {
+  normalizeStoredPictureBookLibrary: [
+    [null], [{ preferredLevel: 2, readAlongOnly: false, savedSlugs: ['1-a', 'bad', '1-a', '2-b'], recentlyOpened: [RECENT, RECENT, { ...RECENT, slug: 'bad' }, { ...RECENT, slug: '3-c', level: 9, cover: 'http://x' }] }],
+    [{ preferredLevel: '4', readAlongOnly: 'yes' }], [{ preferredLevel: 'all', savedSlugs: Array.from({ length: 35 }, (_, i) => `${i}-b`) }],
+    [{ recentlyOpened: Array.from({ length: 25 }, (_, i) => ({ ...RECENT, slug: `${i}-b` })) }]
+  ]
+};
+
 /** Runs only the listed functions: for web modules where Android needs just a few. */
 const runSome = (module, cases, file) =>
   runCases(Object.fromEntries(Object.keys(cases).map((fn) => [fn, module[fn]])), cases, file);
@@ -266,6 +307,15 @@ export async function buildFixtures() {
     songs: runSome(await load('src/data/battleVideos.js'), SONG_CASES, 'src/data/battleVideos.js'),
     levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.gameDifficulty })),
+    book_levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.bookLevel })),
+    interests: runSome(await load('shared/heroPersonalization.js'), {
+      sanitizeInterests: [[null], [['Space', ' space ', 'Dino <b>saurs</b>', '', 4, "bee's & ants", 'x'.repeat(30)]], [Array.from({ length: 10 }, (_, i) => `tag ${i}`)]]
+    }, 'shared/heroPersonalization.js'),
+    books: runSome(await load('shared/storyweaver/normalize.js'), BOOK_CASES, 'shared/storyweaver/normalize.js'),
+    book_safety: runSome(await load('shared/storyweaver/safety.js'), BOOK_SAFETY_CASES, 'shared/storyweaver/safety.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.ok })),
+    book_shelf: runSome(await load('shared/storyweaver/library.js'), SHELF_CASES, 'shared/storyweaver/library.js'),
     stories: runSome(await load('shared/storyEngine/controls.js'), STORY_CASES, 'shared/storyEngine/controls.js')
       .map(({ fn, args, result }) => ({ fn, args, result: fn === 'checkParentIdea' ? (result.ok ? result.text : null) : result })),
     story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')

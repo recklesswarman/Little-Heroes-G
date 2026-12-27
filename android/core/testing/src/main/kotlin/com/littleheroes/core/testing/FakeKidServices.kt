@@ -2,6 +2,7 @@ package com.littleheroes.core.testing
 
 import com.littleheroes.core.data.Activity
 import com.littleheroes.core.data.ActivityRepository
+import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
@@ -17,6 +18,8 @@ import com.littleheroes.core.data.QuestRepository
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.UnsentActivity
+import com.littleheroes.core.data.WorkoutDay
+import com.littleheroes.core.data.WorkoutRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.Instant
@@ -80,6 +83,17 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
 
+    override val workouts = Workouts()
+
+    inner class Workouts : WorkoutRepository {
+        val today = MutableStateFlow(WorkoutDay(daysInARow = 3, level = "medium"))
+        override fun today(moves: List<String>) = today
+        override suspend fun moved() {
+            record("moved")
+            today.update { it.copy(daysInARow = it.daysInARow + 1) }
+        }
+    }
+
     override val quests = Quests()
 
     inner class Quests : QuestRepository {
@@ -116,8 +130,18 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
             today.update { all -> all.map { if (it.id == quest.id) it.copy(state = state) else it } }
             return done
         }
+
+        /** Set to try a photo that can't be sent. */
+        var photoError: HeroException? = null
+
+        override suspend fun finishWithPhoto(quest: Quest, jpeg: ByteArray): Recorded {
+            photoError?.let { throw it }
+            record("photo of ${quest.id}")
+            return finish(quest)
+        }
     }
     override val arcade = FakeArcade(this, record)
 
     override val online = MutableStateFlow(true)
+    override val pictureBooks = FakePictureBooks(record)
 }

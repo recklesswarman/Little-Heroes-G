@@ -324,6 +324,11 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "xpAwarded" to paid.xp,
             "sparksAwarded" to paid.sparks,
             "status" to "pending",
+            "hasPhotoProof" to activity.photo?.let { true },
+            "photoUrl" to activity.photo?.url,
+            "aiConfidence" to activity.photo?.let { it.confidence ?: 0 },
+            "aiFeedback" to activity.photo?.feedback,
+            "badgeEarned" to activity.photo?.badge?.ifEmpty { null },
             "approvalRequestId" to txnId?.let { "req_$it" },
             "approvedAt" to null,
             "rejectedAt" to null,
@@ -356,9 +361,11 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
 
 internal class HouseholdKid(
     home: KidHome,
+    photos: ChorePhotos,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
+    server: HomeServer,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -371,7 +378,9 @@ internal class HouseholdKid(
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
-    override val quests: QuestRepository = HouseholdQuests(home, activities)
+    override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
+    override val quests: QuestRepository = HouseholdQuests(home, activities, photos)
+    override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 

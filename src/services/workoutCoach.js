@@ -3,53 +3,16 @@
 // offline before the first visit), the device's own voice says the same words.
 import { Sound } from '../audio/sfx.js';
 import { DINO_WORKOUTS } from '../data/petsData.js';
+import { COACH_CLIPS, COACH_LINES, MOVE_CLIPS } from '../data/workoutVoices.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { speakCompanion, stopRex } from './voiceService.js';
 
+export { COACH_CLIPS, MOVE_CLIPS };
+
 const FOLDER = 'assets/workout/';
 const GAP = 0.12;
 
-// Where each line starts in its file and how long it is, in seconds. Per move: the intro,
-// three cues, halfway, one more cue, ten seconds left, and the cheer at the end.
-export const MOVE_CLIPS = [
-  [[0.08, 3.559], [3.739, 1.973], [5.812, 2.054], [7.966, 1.96], [10.026, 2.361], [12.487, 2.093], [14.68, 1.719], [16.499, 1.364]],
-  [[0.08, 4.29], [4.47, 3.508], [8.078, 2.645], [10.823, 2.236], [13.159, 2.397], [15.656, 2.682], [18.438, 2.529], [21.067, 1.743]],
-  [[0.08, 3.826], [4.006, 1.887], [5.993, 1.859], [7.952, 2.603], [10.655, 2.224], [12.979, 2.466], [15.545, 2.465], [18.11, 1.885]],
-  [[0.08, 4.586], [4.766, 2.179], [7.045, 2.757], [9.902, 1.578], [11.58, 2.099], [13.779, 1.983], [15.862, 2.178], [18.14, 1.223]],
-  [[0.08, 3.918], [4.098, 1.607], [5.805, 1.715], [7.62, 1.665], [9.385, 1.792], [11.277, 1.866], [13.243, 1.87], [15.213, 1.488]],
-  [[0.08, 4.711], [4.891, 1.927], [6.918, 2.732], [9.75, 2.374], [12.224, 2.59], [14.914, 2.043], [17.057, 2.676], [19.833, 2.275]],
-  [[0.08, 4.761], [4.941, 2.834], [7.875, 2.964], [10.939, 2.921], [13.96, 3.862], [17.922, 2.792], [20.814, 2.766], [23.68, 2.085]],
-  [[0.08, 6.062], [6.242, 2.428], [8.77, 2.922], [11.792, 3.305], [15.197, 3.062], [18.359, 2.733], [21.192, 3.497], [24.789, 2.732]]
-];
-export const COACH_CLIPS = {
-  c3: [0.08, 0.505],
-  c2: [0.685, 0.464],
-  c1: [1.249, 0.414],
-  go: [1.763, 0.461],
-  f3: [2.324, 0.505],
-  f2: [2.929, 0.464],
-  f1: [3.493, 0.414],
-  water: [4.007, 2.876],
-  pause: [6.983, 2.537],
-  back: [9.62, 1.331],
-  pay: [11.051, 1.908],
-  trophy: [13.059, 2.884],
-  n1: [16.043, 2.557],
-  n2: [18.7, 2.616],
-  n3: [21.416, 2.065],
-  n4: [23.581, 2.76],
-  n5: [26.441, 2.732],
-  n6: [29.273, 2.224],
-  n7: [31.597, 2.485]
-};
-const LINES = {
-  water: "Water break! Take a sip, and shake out your arms and legs.",
-  pause: "Let's take a little rest. Tap play when you are ready.",
-  back: "Welcome back! Let's go!",
-  pay: "You did it! You earned coins for that one!",
-  trophy: "All eight moves done! You are a true dinosaur hero!"
-};
 const CUE_AT = [60, 50, 40, 30, 20, 10];
 
 const files = new Map(); // file name -> { buffer, failed }
@@ -103,7 +66,7 @@ function findLine(workout, line) {
     return { text: next ? `Next up, ${next.name}!` : '', file: 'coach', clip: COACH_CLIPS[`n${move + 1}`] };
   }
   if (line === 3) return { text: 'Three! Two! One!', file: 'coach', clip: COACH_CLIPS.f3 };
-  return { text: LINES[line] || '', file: 'coach', clip: COACH_CLIPS[line] };
+  return { text: COACH_LINES[line] || '', file: 'coach', clip: COACH_CLIPS[line] };
 }
 
 /**

@@ -15,11 +15,13 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.util.Base64
 
 enum class QuestState {
     ToDo,
@@ -89,6 +91,12 @@ interface QuestRepository {
 
     /** Not for brushing: the battle records that itself. See [ActivityRepository.record]. */
     suspend fun finish(quest: Quest): Recorded
+
+    /**
+     * With a [jpeg] of what the kid did, for the parent. Needs a connection; without one nothing is
+     * recorded, and the kid can try again or finish without the photo.
+     */
+    suspend fun finishWithPhoto(quest: Quest, jpeg: ByteArray): Recorded
 }
 
 /** What a kid can answer: a name such as "heart", and its emoji. */
@@ -96,7 +104,11 @@ val messageReplies: Map<String, String> by lazy {
     WebData.load("message_replies").jsonObject.mapValues { it.value.jsonPrimitive.content }
 }
 
-internal class HouseholdQuests(private val home: KidHome, private val activities: ActivityRepository) : QuestRepository {
+internal class HouseholdQuests(
+    private val home: KidHome,
+    private val activities: ActivityRepository,
+    private val photos: ChorePhotos,
+) : QuestRepository {
     private data class Lists(val habits: List<Fields>, val chores: List<Fields>, val focusAreas: List<Any?>?)
 
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -219,15 +231,68 @@ internal class HouseholdQuests(private val home: KidHome, private val activities
         (hero["brushStreakData"].asFields()?.number("count") ?: hero.number("brushStreak") ?: 0).coerceIn(0, 9_999).toInt()
     }.distinctUntilChanged()
 
-    override suspend fun finish(quest: Quest): Recorded = activities.record(
-        if (quest.isHabit) Activity.habit(quest.id, quest.title, goldPoints = quest.goldPoints)
-        else Activity.chore(quest.id, quest.title, goldPoints = quest.goldPoints),
+    override suspend fun finish(quest: Quest): Recorded = record(quest, null)
+
+    private suspend fun record(quest: Quest, photo: PhotoProof?): Recorded = activities.record(
+        if (quest.isHabit) Activity.habit(quest.id, quest.title, photo, quest.goldPoints)
+        else Activity.chore(quest.id, quest.title, photo, quest.goldPoints),
     )
+
+    override suspend fun finishWithPhoto(quest: Quest, jpeg: ByteArray): Recorded {
+        val code = home.account.ready().householdCode
+        val kid = home.playingKid()
+        val chore = quest.id.replace(notInPath, "_")
+        val url = heroErrors {
+            // The same place and labels as `uploadChorePhotoProof` on the web.
+            photos.upload(
+                "households/$code/chores/${chore}_${kid.id}_${home.now().toEpochMilli()}.jpg", jpeg,
+                mapOf("householdId" to code, "heroId" to kid.id, "choreId" to chore, "category" to "chore_proof"),
+            )
+        }
+        val proof = check(quest, code, kid, jpeg, url)
+        // Someone else took the tablet meanwhile. Their account must not get this quest.
+        if (home.playingKid().id != kid.id) throw HeroException(Reason.NotAllowed)
+        return record(quest, proof)
+    }
+
+    /** Advice for the parent. When it can't run, the parent reads that, and the photo still goes along. */
+    private suspend fun check(quest: Quest, code: String, kid: Doc, jpeg: ByteArray, url: String): PhotoProof {
+        val hero = kid.fields
+        val name = hero.text("name")
+        val chore = mapOf(
+            "householdCode" to code, "heroId" to kid.id, "heroName" to name, "childName" to name,
+            "childAge" to hero.number("age")?.takeIf { it > 0 },
+            "readingLevel" to hero.text("readingLevel"), "gameDifficulty" to hero.text("gameDifficulty"),
+            "interests" to hero["interests"] as? List<*>, "focusHabits" to hero["focusHabits"] as? List<*>,
+            "petId" to hero.text("activePetId"),
+            "taskId" to quest.id, "taskTitle" to quest.title,
+            "evidenceText" to "Submitted via Little Heroes Kid Camera",
+            "evidenceImageBase64" to Base64.getEncoder().encodeToString(jpeg),
+        ).filterValues { it != null }
+        val answer = try {
+            withTimeoutOrNull(CHECK_MS) { heroErrors { photos.check(chore) } }
+        } catch (_: HeroException) {
+            null
+        }
+        return PhotoProof(
+            url = url,
+            confidence = answer?.number("confidenceScore")?.toInt(),
+            feedback = answer?.text("parentRecommendation") ?: UNCHECKED,
+            badge = answer?.text("badgeEarned").orEmpty(),
+        )
+    }
 
     private companion object {
         const val MODE = "domainSyncMode"
         const val HABITS = "habitIslands"
         const val CHORES = "taskForest"
+        val notInPath = Regex("[^a-zA-Z0-9_-]")
+
+        /** A kid is waiting for it. */
+        const val CHECK_MS = 20_000L
+
+        /** The web's words. */
+        const val UNCHECKED = "AI verification unavailable -- please review this photo manually."
         const val REJECTED = "REJECT_TASK_CLAWBACK"
 
         /** Enough for a busy day with many games. */

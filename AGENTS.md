@@ -4,6 +4,8 @@ For general repository conventions, deployment architecture, PWA caching, store 
 
 This repository enforces local parity with GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`) so changes are verified before pushing.
 
+**Android app:** several agents work on it at once, Antigravity included. Before you touch `android/` or anything for the app, read [`docs/ANDROID_TASKS.md`](docs/ANDROID_TASKS.md) on `origin/main`: it says who owns what, and holds each agent's task list.
+
 ## Prerequisites
 
 - **Node.js 24** (`>=24.12.0 <25`, as in the root `package.json` `engines`, which App Hosting also reads; required for the root app and `cloudflare-worker/`. The family Pi runs `/usr/bin/node`, which is upgraded separately) and **Node.js 22** (required for `functions/` and `functions-ledger/` Cloud Functions Gen 2)
