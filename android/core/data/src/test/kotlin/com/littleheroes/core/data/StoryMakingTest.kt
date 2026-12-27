@@ -1,0 +1,159 @@
+package com.littleheroes.core.data
+
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.IOException
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class StoryMakingTest {
+    private val asked = mutableListOf<Fields>()
+    private var headers = emptyMap<String, String>()
+    private var status = 200
+    private var isOffline = false
+    private var events = emptyList<Fields>()
+
+    /** Answers like createBedtimeStoryHandler in shared/storyEngine/httpHandlers.js. */
+    private val writer = HomeServer { path, sent, json ->
+        assertEquals("/api/gemini/bedtime-story", path)
+        if (isOffline) throw IOException("offline")
+        val body = parseJsonObject(json!!)!!
+        asked += body
+        headers = sent
+        val number = body.number("actNumber")
+        val chapter = mapOf(
+            "title" to "Chapter $number", "chapterText" to "Words $number. More.", "summary" to "Sum $number", "archetypeId" to "finders",
+            "blocks" to listOf(mapOf("type" to "paragraph", "text" to "Words $number. More."), mapOf("type" to "whisper", "text" to "Shh")),
+            "storyBible" to mapOf(
+                "title" to "The Bell", "archetypeId" to "finders", "plotDNA" to mapOf("conflict" to "lost bell"),
+                "characters" to listOf(mapOf("name" to "Juniper", "role" to "hero"), mapOf("name" to "Pip", "role" to "moth", "traits" to listOf("brave"))),
+            ),
+            "safetyEvents" to events.also { events = emptyList() },
+        )
+        ServerAnswer(status, toJson(chapter).toString().encodeToByteArray())
+    }
+
+    private fun TestScope.home(vararg hero: Pair<String, Any?>, ledger: FakeServer = FakeServer()) =
+        Setup(this, server = ledger, device = FakeDevice().apply { kidId = "hero_1" }, homeServer = writer).apply {
+            documents.put(
+                HOME, "pets" to emptyList<Any>(),
+                "parentSettings" to mapOf("storyControls" to mapOf("avoidTopics" to listOf("Spiders"), "researchEnabled" to false), "restrictedTopics" to listOf("thunder")),
+            )
+            documents.put("$HOME/heroes/hero_1", "name" to "Juniper", "activePetId" to "1", *hero)
+            documents.put("$HOME/ledger_config/household", "timeZone" to "America/New_York")
+            services.kid
+            runCurrent()
+        }
+
+    private val Setup.maker get() = services.kid.storyMaker
+    private val plan = StoryPlan("dino_jungle", "helping_friends", wish = " a moon picnic ", friends = listOf(StoryFriend("Pip", "moth", "brave")), sparks = listOf(StorySpark(StorySpark.Kind.Gear, "Hero Cowl")))
+    private fun Setup.hero() = documents.saved.value.getValue("$HOME/heroes/hero_1")
+    private fun Setup.told(id: String) = documents.saved.value["$HOME/bedtime_stories/$id"]
+
+    @Test
+    fun `the server hears what the parent decided, and who is asking`() = runTest {
+        val setup = home("storyProfile" to mapOf("ageBand" to "3-4", "tone" to "cozy", "pronouns" to "she", "petPronouns" to "he"), "interests" to listOf("Space"))
+        setup.maker.begin(plan)
+        val body = asked.single()
+        assertEquals(listOf("3-4", "cozy", "she", "he"), listOf("ageBand", "tone", "pronouns", "petPronouns").map { body[it] })
+        assertEquals(listOf("spiders", "thunder"), body["avoidTopics"])
+        assertEquals(false, body["researchEnabled"])
+        assertEquals(listOf<Any?>("Rex", "T-Rex", "a moon picnic", "Hero Cowl", listOf("Space")), listOf("petName", "petSpecies", "customWish", "equippedGear", "heroInterests").map { body[it] })
+        assertEquals("Bearer token of uid_parent", headers["Authorization"])
+        assertEquals("TESTFAM", headers["X-Household-Code"])
+    }
+
+    @Test
+    fun `four chapters make a story, with its memory and one reward`() = runTest {
+        val ledger = FakeServer().apply { answer = { if (it.action == "recordActivity") mapOf("txnId" to "act_x", "txnDoc" to mapOf("delta" to mapOf("HABIT_TOKENS" to 30L))) else emptyMap<String, Any?>() } }
+        val setup = home(ledger = ledger)
+        var story = setup.maker.begin(plan)
+        runCurrent()
+        assertEquals(1, (setup.told(story.id)!!["acts"] as List<*>).size)
+        assertNull(setup.hero()["storyMemory"])
+        repeat(3) { story = setup.maker.next(story) }
+        runCurrent()
+        assertTrue(story.isDone)
+        assertEquals(30L, (story.reward as Recorded.Saved).coins)
+        assertEquals(StoryBlock.Kind.Whisper, story.chapters.last().blocks.last().kind)
+        // Later chapters know the plan and what happened so far.
+        assertNotNull(asked[1]["storyBible"])
+        assertFalse("ledgerDigest" in asked[1])
+        assertEquals(listOf("Sum 1", "Sum 2", "Sum 3"), asked[3]["previousChapters"])
+
+        val saved = setup.told(story.id)!!
+        assertEquals(listOf<Any?>(true, "hero_1", "dino_jungle", "Juniper's Adventure in Dinosaur Fossil Jungle"), listOf("completed", "heroId", "realmId", "title").map { saved[it] })
+        assertEquals(story.id, (setup.hero()["bedtimeHistory"] as List<*>).single().asFields()!!["id"])
+        val memory = setup.hero()["storyMemory"].asFields()!!
+        assertEquals("Pip", (memory["recurringCharacters"] as List<*>).single().asFields()!!["name"])
+        val sent = ledger.last("recordActivity").args
+        assertEquals(listOf<Any?>("bedtime_story", story.id, "bedtime_story", "2026-12-25"), listOf("activityType", "activityId", "taskId", "cycleId").map { sent[it] })
+        assertEquals(story, setup.maker.next(story))
+        assertEquals(1, ledger.actions().count { it == "recordActivity" })
+        assertEquals(story.id, setup.services.kid.storybook.saved.first().single().id)
+    }
+
+    @Test
+    fun `a wish that was blocked is told to the parent and kept nowhere`() = runTest {
+        events = listOf(mapOf("kind" to "wish-blocked", "reason" to "wish-filtered"))
+        val setup = home()
+        val story = setup.maker.begin(plan)
+        runCurrent()
+        assertEquals("", setup.told(story.id)!!["customWish"])
+        assertEquals(listOf(mapOf("kind" to "wish-blocked", "reason" to "wish-filtered")), setup.server.last("logStorySafety").args["events"])
+        setup.maker.next(story)
+        assertEquals("", asked.last()["customWish"])
+    }
+
+    @Test
+    fun `a chapter that didn't come leaves the story as it was`() = runTest {
+        val setup = home()
+        isOffline = true
+        assertEquals(Reason.Offline, reasonOf { setup.maker.begin(plan) })
+        isOffline = false
+        runCurrent()
+        assertTrue(setup.documents.saved.value.keys.none { "bedtime_stories" in it })
+        val story = setup.maker.begin(plan)
+        status = 500
+        assertEquals(Reason.Unknown, reasonOf { setup.maker.next(story) })
+        status = 429
+        assertEquals(Reason.TooManyTries, reasonOf { setup.maker.next(story) })
+        status = 200
+        assertEquals(2, setup.maker.next(story).chapters.size)
+    }
+
+    @Test
+    fun `the kid picks from their own day, and heard lessons rest`() = runTest {
+        val now = START.toEpochMilli()
+        val setup = home(
+            "bedtimeHistory" to listOf(mapOf("moralId" to "brave_dark", "timestamp" to now - 1000)),
+            "expeditionHistory" to listOf(mapOf("petName" to "Rex the T-Rex", "biomeName" to "Coral Reef", "claimedAt" to now), mapOf("biomeName" to "Old", "claimedAt" to now - 200_000_000)),
+            "equippedWeapon" to "nope",
+            "storyMemory" to mapOf("recurringCharacters" to listOf(mapOf("name" to "Moss", "role" to "owl"))),
+        )
+        fun log(id: String, title: String, hero: String = "hero_1", status: String = "pending") =
+            setup.documents.put("$HOME/task_logs/$id", "heroId" to hero, "taskId" to id, "taskTitle" to title, "completedAt" to START.toString(), "timestamp" to now, "status" to status)
+        log("a", "Fed the dog")
+        log("b", "Not mine", hero = "hero_2")
+        log("c", "Sent back", status = "rejected")
+        runCurrent()
+        val choices = setup.maker.choices.first()
+        assertFalse(choices.lessons.any { it.id == "brave_dark" })
+        assertTrue(choices.lessons.any { it.season == "winter" })
+        assertEquals(listOf("Fed the dog", "Rex's Coral Reef Expedition", "Laser Toothbrush Saber"), choices.sparks.map { it.text })
+        assertEquals(listOf("Moss"), choices.friends.map { it.name })
+    }
+}

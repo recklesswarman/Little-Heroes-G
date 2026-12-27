@@ -179,4 +179,5 @@ interface KidServices {
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
     val storybook: StorybookRepository
+    val storyMaker: StoryMakerRepository
 }

@@ -295,7 +295,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
         val result = outbox.send(entry)
         val recorded = result?.toRecorded() ?: Recorded.Waiting
         val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
-        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle" || activity.type == "pajamas_tidy")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle" || activity.type == "pajamas_tidy" || activity.type == "bedtime_story")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
         return recorded
     }
 
@@ -315,6 +315,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "zone" to when (activity.type) {
                 "task" -> "Task Forest"
                 "pajamas_tidy" -> "Bedtime Sanctuary"
+                "bedtime_story" -> "Today's Path"
                 else -> "Habit Islands"
             },
             "heroId" to kid.id,
@@ -323,7 +324,8 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "timestamp" to now.toEpochMilli(),
             "dateString" to DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US).format(here),
             "timeString" to DateTimeFormatter.ofPattern("hh:mm a", Locale.US).format(here),
-            "coinsAwarded" to paid.coins,
+            // The web leaves the coins of a story out of its log.
+            "coinsAwarded" to if (activity.type == "bedtime_story") 0 else paid.coins,
             "pointsAwarded" to activity.goldPoints,
             "xpAwarded" to paid.xp,
             "sparksAwarded" to paid.sparks,
@@ -364,6 +366,7 @@ internal class HouseholdKid(
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
     server: HomeServer,
+    idToken: suspend () -> String?,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -381,6 +384,7 @@ internal class HouseholdKid(
     private val daily = HouseholdQuests(home, activities)
     override val quests: QuestRepository = daily
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
+    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 
