@@ -29,6 +29,9 @@ import {
   isPwaUpdateDismissed,
   applyPendingUpdate
 } from '../pwa/pwaUpdateState.js';
+import {
+  MAX_BATTLE_VIDEOS, STARTER_BATTLE_VIDEOS, lookUpYouTubeVideo, parseYouTubeVideoId, resolveBattleVideos
+} from '../data/battleVideos.js';
 
 // The long Companion Phrases card starts closed and stays as the parent left it.
 let phrasesSectionOpen = false;
@@ -988,6 +991,115 @@ export function renderRexSection({ settings = {}, editingCompanionPhraseId = nul
   `;
 }
 
+// Kept across the panel's full re-renders: what the parent typed, and the last answer.
+let battleVideoDraft = '';
+let battleVideoNote = null; // { text, bad }
+let battleVideoChecking = false;
+
+// The brushing song videos: add a YouTube link, or take a song off the list.
+function renderBattleVideoList(settings) {
+  const videos = resolveBattleVideos(settings.battleVideos);
+  const full = videos.length >= MAX_BATTLE_VIDEOS;
+  const missingStarter = STARTER_BATTLE_VIDEOS.some((s) => !videos.some((v) => v.id === s.id));
+  const note = battleVideoNote;
+  return `
+              <div id="battle-video-list-section" class="flex flex-col gap-3">
+                <div class="flex flex-col gap-0.5">
+                  <h4 class="text-xs font-black text-inverse-surface">Brushing songs (${videos.length} of ${MAX_BATTLE_VIDEOS})</h4>
+                  <p class="text-xs text-on-surface-variant">Each battle plays one of these at random, and not the same one twice in a row.</p>
+                </div>
+                ${videos.length ? `
+                <ul class="flex flex-col gap-2">
+                  ${videos.map((v) => `
+                  <li class="flex items-center gap-3 bg-surface-container-high rounded-2xl p-2 border border-surface-container-highest">
+                    <img src="https://i.ytimg.com/vi/${v.id}/mqdefault.jpg" alt="" loading="lazy" width="80" height="45" class="w-20 h-[45px] rounded-xl object-cover bg-surface-container-lowest shrink-0" />
+                    <a href="https://www.youtube.com/watch?v=${v.id}" target="_blank" rel="noopener noreferrer" class="flex-1 min-w-0 min-h-[44px] flex items-center text-xs font-bold text-inverse-surface hover:underline break-words">${escapeHtml(v.title)}<span class="sr-only"> (opens YouTube)</span></a>
+                    ${renderIconButton({
+                      icon: 'delete',
+                      label: `Remove ${v.title}`,
+                      title: 'Remove song',
+                      className: 'battle-video-remove-btn w-11 h-11 rounded-xl shrink-0 bg-surface-container-lowest hover:bg-red-500/20 text-on-surface-variant hover:text-red-400 border border-surface-container-highest flex items-center justify-center active:scale-95 transition-all cursor-pointer',
+                      attrs: { 'data-battle-video-id': v.id },
+                      iconClass: 'text-lg'
+                    })}
+                  </li>`).join('')}
+                </ul>` : '<p class="text-xs font-bold text-on-surface-variant bg-surface-container-high rounded-2xl p-3">No songs on the list. Battles play the built-in beat.</p>'}
+                <form id="battle-video-add-form" class="flex flex-col gap-1.5">
+                  <label for="battle-video-link" class="text-xs font-black text-inverse-surface">Add a YouTube link</label>
+                  <div class="flex gap-2">
+                    <input id="battle-video-link" type="text" inputmode="url" autocomplete="off" maxlength="300" placeholder="https://youtu.be/..." value="${escapeHtml(battleVideoDraft)}" aria-describedby="battle-video-note" ${note?.bad ? 'aria-invalid="true"' : ''} ${full ? 'disabled' : ''} class="flex-1 min-w-0 min-h-[44px] bg-surface-container-lowest border-2 border-surface-container-highest focus:border-primary rounded-xl px-3 text-sm font-bold text-inverse-surface disabled:opacity-50" />
+                    <button id="battle-video-add-btn" type="submit" ${full || battleVideoChecking ? 'disabled' : ''} class="min-h-[44px] px-4 rounded-xl bg-primary text-on-primary font-headline text-sm font-black chunky-btn-sm active:scale-95 disabled:opacity-50">${battleVideoChecking ? 'Checking...' : 'Add song'}</button>
+                  </div>
+                  <p id="battle-video-note" role="status" class="text-xs font-bold ${note?.bad ? 'text-rose-300' : 'text-primary'}">${escapeHtml(note?.text || (full ? 'The list is full. Remove a song to add another.' : ''))}</p>
+                </form>
+                ${missingStarter && !full ? '<button id="battle-video-starters-btn" type="button" class="self-start min-h-[44px] px-4 rounded-xl bg-surface-container-high hover:bg-surface-bright border border-surface-container-highest text-inverse-surface font-headline text-xs font-black active:scale-95">Put the starter songs back</button>' : ''}
+                <p class="text-xs text-on-surface-variant">Watch a video yourself before you add it. If a tablet has YouTube Restricted Mode on, YouTube may block some videos there. The battle then tries the next song.</p>
+              </div>`;
+}
+
+const savedBattleVideos = () => resolveBattleVideos(store.getState()?.parentSettings?.battleVideos);
+
+function saveBattleVideos(videos, text) {
+  battleVideoNote = { text, bad: false };
+  store.updateParentSettings({ battleVideos: resolveBattleVideos(videos) });
+}
+
+// Shows the current draft, note and busy state without waiting for a save.
+function refreshBattleVideoForm() {
+  store.notify(['parent_portal']);
+}
+
+async function addBattleVideo(text) {
+  if (battleVideoChecking) return;
+  battleVideoDraft = text;
+  const fail = (message) => {
+    battleVideoNote = { text: message, bad: true };
+    refreshBattleVideoForm();
+  };
+  const id = parseYouTubeVideoId(text);
+  if (!id) return fail("That isn't a link to a YouTube video. In YouTube, tap Share, then Copy link.");
+  if (savedBattleVideos().some((v) => v.id === id)) return fail('That song is already on the list.');
+  battleVideoChecking = true;
+  battleVideoNote = null;
+  refreshBattleVideoForm();
+  const found = await lookUpYouTubeVideo(id);
+  battleVideoChecking = false;
+  if (found.status === 'missing') return fail("YouTube can't find that video. It may be private or deleted.");
+  if (found.status === 'blocked') return fail("That video isn't allowed to play inside other apps. Please pick another one.");
+  battleVideoDraft = '';
+  const title = found.title || 'YouTube video';
+  // Read the list again: it may have changed on another device during the check.
+  const videos = savedBattleVideos();
+  if (videos.length >= MAX_BATTLE_VIDEOS) return fail('The list is full. Remove a song to add another.');
+  saveBattleVideos([...videos, { id, title }], found.status === 'ok'
+    ? `Added: ${title}`
+    : "Added, but YouTube couldn't be reached to check it.");
+}
+
+function bindBattleVideoList() {
+  const input = document.getElementById('battle-video-link');
+  input?.addEventListener('input', () => { battleVideoDraft = input.value; });
+  document.getElementById('battle-video-add-form')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    Sound.click();
+    addBattleVideo(input?.value || '');
+  });
+  document.querySelectorAll('.battle-video-remove-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const id = btn.getAttribute('data-battle-video-id');
+      const videos = savedBattleVideos();
+      const gone = videos.find((v) => v.id === id);
+      if (!gone) return;
+      Sound.click();
+      saveBattleVideos(videos.filter((v) => v.id !== id), `Removed: ${gone.title}`);
+    });
+  });
+  document.getElementById('battle-video-starters-btn')?.addEventListener('click', () => {
+    Sound.click();
+    saveBattleVideos([...savedBattleVideos(), ...STARTER_BATTLE_VIDEOS], 'The starter songs are back.');
+  });
+}
+
 /**
  * Dental routine settings (Toothbrush Battle Length, Camera Brushing Sensitivity,
  * Auto-Timers, Brushing Song Video, Song Intro Delay, and Floss & Mouthwash Reminders)
@@ -1015,6 +1127,7 @@ export function renderDentalRoutinesSection({ heroes = [], settings = {} } = {})
             <div class="pt-3 border-t border-surface-container-highest flex flex-col gap-4">
               ${renderSettingControl('battleVideoEnabled', settings)}
               ${renderSettingControl('battleVideoIntroDelaySec', settings)}
+              ${renderBattleVideoList(settings)}
             </div>
           </div>
 
@@ -1110,6 +1223,10 @@ export function renderBedtimeNarratorSection({ selectedHeroId = selectedBedtimeN
   const showChildPicker = heroes.length > 1;
   const selectedVoicePetId = store.getBedtimeNarratorPetId(targetHeroId || null) || '';
   const eligibleCustomPets = customPetsForHero(state.customPets, selectedHero);
+  const targetHeroPetId = String(selectedHero?.activePetId || '1');
+  const activePet = [...PETS_DATABASE, ...eligibleCustomPets].find((p) => String(p.id) === targetHeroPetId);
+  // "Match Active Companion" plays the voice of the pet this child has out now.
+  const sampleName = (opt) => (opt.id ? opt.name : activePet?.shortName || activePet?.name || 'Rex');
   const options = [
     { id: '', emoji: '🔄', name: 'Match Active Companion', desc: 'Default' },
     ...PETS_DATABASE.map(p => ({ id: p.id, emoji: p.emoji || '🦖', name: p.shortName || p.name, desc: p.archetype || '' })),
@@ -1166,7 +1283,8 @@ export function renderBedtimeNarratorSection({ selectedHeroId = selectedBedtimeN
               ${options.map(opt => {
                 const isSelected = selectedVoicePetId === opt.id;
                 return `
-                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" class="bedtime-voice-select-btn min-h-[44px] rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
+                  <div class="flex flex-col gap-1.5">
+                    <button type="button" data-bedtime-voice-pet-id="${escapeHtml(opt.id)}" data-bedtime-voice-hero-id="${escapeHtml(targetHeroId)}" aria-pressed="${isSelected ? 'true' : 'false'}" class="bedtime-voice-select-btn flex-1 min-h-[44px] rounded-2xl p-3 flex flex-col items-center justify-center gap-1 border-2 transition-all active:scale-95 ${
                       isSelected ? 'bg-primary text-on-primary border-primary-container shadow-xs font-black' : 'bg-surface-container-high hover:bg-surface-bright text-inverse-surface border-surface-container-highest'
                     }">
                       ${opt.isCustom && opt.avatar
@@ -1176,6 +1294,11 @@ export function renderBedtimeNarratorSection({ selectedHeroId = selectedBedtimeN
                       <span class="font-headline text-[11px] font-black text-center leading-tight">${escapeHtml(opt.name)}</span>
                       <span class="text-[9px] text-center leading-tight capitalize ${isSelected ? 'text-on-primary/90' : 'text-on-surface-variant'}">${escapeHtml(opt.desc)}</span>
                     </button>
+                    <button type="button" data-bedtime-voice-preview="${escapeHtml(opt.id || targetHeroPetId)}" data-voice-name="${escapeHtml(sampleName(opt))}" aria-label="Hear ${escapeHtml(sampleName(opt))}" class="bedtime-voice-preview-btn min-h-[44px] rounded-2xl px-3 flex items-center justify-center gap-1.5 bg-surface-container-highest hover:bg-surface-bright text-inverse-surface text-xs font-black active:scale-95 cursor-pointer">
+                      ${renderIcon('volume_up', { className: 'text-base' })}
+                      <span data-voice-preview-label>Hear it</span>
+                    </button>
+                  </div>
                   `;
               }).join('')}
             </div>
@@ -1246,6 +1369,8 @@ export function bindSettingsTab({ flashFeedback = null, savedLabel = null } = {}
       applyPendingUpdate();
     });
   }
+
+  bindBattleVideoList();
 
   document.querySelectorAll('[data-setting-toggle]').forEach((btn) => {
     btn.addEventListener('click', () => {

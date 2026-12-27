@@ -14,6 +14,7 @@ import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
+import { resolveBattleVideos } from '../data/battleVideos.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
@@ -577,7 +578,13 @@ function checkLaserToothbrushEquipped() {
 }
 
 function isBattleVideoEnabled() {
-  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false;
+  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false
+    && getBattleVideoIds().length > 0;
+}
+
+// The songs the parent listed in the Parent Panel; the battle plays one at random.
+function getBattleVideoIds() {
+  return resolveBattleVideos(store.getState()?.parentSettings?.battleVideos).map((v) => v.id);
 }
 
 // Display live captions in #battle-hype-caption on announcerService.js's
@@ -739,6 +746,7 @@ function scheduleBattleLaunch(opts = {}) {
     battleIntroPending = false;
     pendingBattleLaunchOpts = null;
     battleMediaController.mountPip({
+      videoIds: getBattleVideoIds(),
       onPosition: syncCanvasHudInset,
       onFallback: handlePipFallback,
       onSkipIntro: skipBattleVideoIntro,
@@ -759,6 +767,7 @@ function scheduleBattleLaunch(opts = {}) {
     startBattle(launchOpts);
   }, delayMs);
   battleMediaController.mountPip({
+    videoIds: getBattleVideoIds(),
     onPosition: syncCanvasHudInset,
     onFallback: handlePipFallback,
     onSkipIntro: skipBattleVideoIntro,
