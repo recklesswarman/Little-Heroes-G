@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -175,7 +176,7 @@ internal fun DiscoStage(game: DiscoGame, stage: Stage) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), Arrangement.SpaceBetween) {
         GlassButton(stringResource(if (music) R.string.disco_stop_music else R.string.disco_play_music)) { music = !music }
         val coins = stage.model.confettiCoins
-        GlassButton(if (coins > 0) stringResource(R.string.disco_confetti_pays, coins) else stringResource(R.string.disco_confetti)) {
+        GlassButton(if (coins > 0) pluralStringResource(R.plurals.disco_confetti_pays, coins, coins) else stringResource(R.string.disco_confetti)) {
             blasts++
             stage.model.confetti()
         }
@@ -230,9 +231,9 @@ internal fun ColorPad(
     }
 }
 
-private class Paint(val word: Int, val color: Color, val ink: Color, val shape: Int)
+internal class Paint(val word: Int, val color: Color, val ink: Color, val shape: Int)
 
-private val PlayColor.paint: Paint
+internal val PlayColor.paint: Paint
     get() = when (this) {
         PlayColor.Red -> Paint(R.string.color_red, ArcadeColors.red, Color.White, R.drawable.arcade_shape_red)
         PlayColor.Blue -> Paint(R.string.color_blue, ArcadeColors.blue, Color.White, R.drawable.arcade_shape_blue)

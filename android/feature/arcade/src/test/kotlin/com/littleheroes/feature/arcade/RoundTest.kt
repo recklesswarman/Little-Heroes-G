@@ -14,6 +14,7 @@ import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.Reason
 import com.littleheroes.feature.arcade.game.BerryGame
 import com.littleheroes.feature.arcade.game.GameCue
+import com.littleheroes.feature.arcade.game.ColorGame
 import com.littleheroes.feature.arcade.game.GermGame
 import com.littleheroes.feature.arcade.game.MazeGame
 import com.littleheroes.feature.arcade.game.MemoryGame
@@ -230,11 +231,12 @@ class RoundTest : ArcadeTest() {
 
     @Test
     fun soundOffAlsoStopsTheVoice() {
-        open(ArcadeGame.Color)
+        val game = open(ArcadeGame.Color).quick as ColorGame
         assertEquals(1, spoken.size)
         press("Turn sound off")
         compose.onNodeWithContentDescription("Turn sound on").assertIsDisplayed()
-        press("Red".takeIf { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: "Blue")
+        press(compose.activity.getString(game.wanted.paint.word))
+        assertEquals(2, game.round)
         assertEquals(1, spoken.size)
     }
 
