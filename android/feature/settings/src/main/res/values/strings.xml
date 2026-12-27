@@ -6,6 +6,7 @@
     <string name="settings_problem_many">Too many tries. Wait a few minutes, then try again.</string>
     <string name="settings_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
     <string name="settings_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
+    <string name="settings_problem_full">The list is full. Remove something first.</string>
     <string name="settings_problem_gone">That isn\'t there any more.</string>
     <string name="settings_problem_unknown">Something went wrong. Try again.</string>
 
@@ -78,6 +79,21 @@
     <string name="stories_pronouns_detail">%1$s %2$s, pet %3$s</string>
     <string name="stories_pronouns_sheet_detail">What stories call them</string>
     <string name="stories_pet_of">%s’s pet</string>
+    <string name="stories_voice">Who reads aloud</string>
+    <string name="voice_matches">Matches the pet they have out</string>
+    <string name="voice_detail">This voice reads %1$s’s stories, whichever pet %1$s has out.</string>
+    <string name="voice_match">Match the pet they have out</string>
+    <string name="voice_usual">The usual choice</string>
+    <string name="voice_line">Hi, I\'m %s! Once upon a time, a little hero looked up at the stars.</string>
+    <string name="voice_hear">Hear %s</string>
+    <string name="voice_stop">Stop %s</string>
+    <string name="voice_none">No voice could be played. Check the text-to-speech setting in Android’s settings.</string>
+    <string name="voice_kind_dino">Dino</string>
+    <string name="voice_kind_mystic">Mystic</string>
+    <string name="voice_kind_water">Water</string>
+    <string name="voice_kind_robot">Robot</string>
+    <string name="voice_kind_beast">Beast</string>
+    <string name="voice_kind_own">Their own</string>
     <string name="stories_friends">Story friends</string>
     <string name="stories_family">Whole family</string>
     <string name="stories_topics">Blocked topics</string>

@@ -44,6 +44,7 @@ class FirebaseHeroServices internal constructor(
     now: () -> Instant = Instant::now,
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
     web: PublicWeb = PlainWeb(),
+    server: HomeServer = HostedServer(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -58,6 +59,7 @@ class FirebaseHeroServices internal constructor(
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
+    override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
 }

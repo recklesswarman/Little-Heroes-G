@@ -12843,7 +12843,7 @@ class Store {
   }
 
   clearStorySafetyLog() {
-    this.updateParentSettings({ storySafetyLog: [] });
+    this.updateParentSettings({ storySafetyLog: [], storySafetyLogClearedAt: Date.now() });
   }
 
   /** The parent-controlled fields a child's story request carries. */

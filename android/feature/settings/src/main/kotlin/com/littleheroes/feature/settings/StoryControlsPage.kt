@@ -29,6 +29,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -44,15 +45,29 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.design.Panel
+import com.littleheroes.core.voice.AndroidStorySpeaker
+import com.littleheroes.core.voice.StorySpeaker
 import java.time.Instant
 
-private enum class StoryPage { Hub, Friends, Topics, Ideas, Log }
+private enum class StoryPage { Hub, Voice, Friends, Topics, Ideas, Log }
 
 internal enum class StorySheet { Age, Mood, Pronouns }
 
 /** What bedtime stories are like for each kid, and what stays out of them. Handles its own Back. */
 @Composable
-fun StoryControlsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier, now: () -> Instant = Instant::now) {
+fun StoryControlsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    StoryControlsPages(services, onBack, { AndroidStorySpeaker(context, services.storyReading) }, Instant::now, modifier)
+}
+
+@Composable
+internal fun StoryControlsPages(
+    services: HeroServices,
+    onBack: () -> Unit,
+    speaker: () -> StorySpeaker,
+    now: () -> Instant,
+    modifier: Modifier = Modifier,
+) {
     val model = viewModel { StoriesViewModel(services) }
     val state by model.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(StoryPage.Hub) }
@@ -70,6 +85,7 @@ fun StoryControlsPage(services: HeroServices, onBack: () -> Unit, modifier: Modi
     }
     when (page) {
         StoryPage.Hub -> Hub(stories, state, model, open, onBack, modifier, now)
+        StoryPage.Voice -> VoicePage(stories, state, model, viewModel { VoiceSamples(speaker()) }, home, modifier)
         StoryPage.Friends -> FriendsPage(stories, state, model, home, modifier)
         StoryPage.Topics -> TopicsPage(stories.family, state, model, home, modifier)
         StoryPage.Ideas -> IdeasPage(stories.family, state, model, home, modifier)
@@ -107,6 +123,9 @@ private fun Hub(
                     R.string.stories_pronouns_detail, kid.name, stringResource(mine.profile.kid.words), stringResource(mine.profile.pet.words),
                 )
                 RowButton(R.drawable.settings_person, R.string.stories_pronouns, pronouns, !state.busy) { sheet = StorySheet.Pronouns }
+                Divider()
+                val voice = family.voices[kid.id]?.let { id -> readersFor(kid, family).find { it.petId == id }?.name } ?: stringResource(R.string.voice_matches)
+                RowButton(R.drawable.settings_speaker, R.string.stories_voice, voice) { open(StoryPage.Voice) }
                 Divider()
                 RowButton(R.drawable.settings_people, R.string.stories_friends, mine.friends.joinToString { it.name }.ifEmpty { none }) { open(StoryPage.Friends) }
             }

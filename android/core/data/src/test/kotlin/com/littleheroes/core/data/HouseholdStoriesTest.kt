@@ -59,6 +59,20 @@ class HouseholdStoriesTest {
     }
 
     @Test
+    fun `events from before the log was cleared stay away`() = runTest {
+        val setup = Setup(this)
+        val event = { t: Long, kind: String -> mapOf("t" to t, "kind" to kind, "heroId" to "hero_1", "reason" to "wish-filtered") }
+        setup.documents.put(
+            HOME,
+            "parentSettings" to mapOf(
+                "storySafetyLog" to listOf(event(4, "wish-blocked"), event(5, "wish-blocked"), event(6, "chat-reply-blocked")),
+                "storySafetyLogClearedAt" to 5L,
+            ),
+        )
+        assertEquals(listOf(6L), setup.services.storyControls.family.first().safetyLog.map { it.at })
+    }
+
+    @Test
     fun `settings nobody changed have the web's defaults`() = runTest {
         val setup = Setup(this)
         setup.documents.put(HOME, "name" to "Test family")
