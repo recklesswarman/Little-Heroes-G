@@ -28,26 +28,65 @@ class ChorePhotoProofModal {
   constructor() {
     this.isOpen = false;
     this.task = null;
+    this.heroId = null;
     this.stream = null;
     this.hasActiveStream = false;
     this.photoDataUrl = null;
     this.isAnalyzing = false;
+    this.submitAbortController = null;
+    this.unsubscribeHeroSwitch = null;
     this.permissionState = 'prompt'; // 'granted' | 'prompt' | 'denied' | 'unsupported'
     this.errorState = null;
     this.openToken = 0;
   }
 
+  _abortPendingAnalysis() {
+    if (!this.submitAbortController) return;
+    const controller = this.submitAbortController;
+    this.submitAbortController = null;
+    try {
+      controller.abort();
+    } catch (err) {
+      ignoreExpectedError('aborting chore photo analysis controller', err);
+    }
+  }
+
+  _unsubscribeFromHeroSwitch() {
+    if (typeof this.unsubscribeHeroSwitch === 'function') {
+      this.unsubscribeHeroSwitch();
+      this.unsubscribeHeroSwitch = null;
+    }
+  }
+
+  _isStaleSubmission(token, expectedHeroId) {
+    if (!this.isOpen || token !== this.openToken) return true;
+    const currentHeroId = store.getSelectedHero?.()?.id || store.state?.selectedHero?.id || null;
+    if (expectedHeroId && currentHeroId !== expectedHeroId) return true;
+    return false;
+  }
+
   open(task) {
     initModalDialogA11y();
     const opener = captureOpenerForExternalModal();
+    this._abortPendingAnalysis();
+    this._unsubscribeFromHeroSwitch();
     this.stopCamera();
     this.task = task;
+    this.heroId = store.getSelectedHero?.()?.id || store.state?.selectedHero?.id || null;
     this.isOpen = true;
     this.photoDataUrl = null;
     this.isAnalyzing = false;
     this.hasActiveStream = false;
     this.errorState = null;
     const token = ++this.openToken;
+
+    if (typeof store.onHeroSwitch === 'function') {
+      this.unsubscribeHeroSwitch = store.onHeroSwitch(() => {
+        if (this.isOpen) {
+          this.close();
+        }
+      });
+    }
 
     this.render();
     this.bindEvents();
@@ -88,8 +127,12 @@ class ChorePhotoProofModal {
 
   close() {
     this.openToken++;
+    this.isAnalyzing = false;
+    this._abortPendingAnalysis();
+    this._unsubscribeFromHeroSwitch();
     this.stopCamera();
     this.isOpen = false;
+    this.heroId = null;
     const modalEl = document.getElementById('chore-photo-modal-root');
     if (modalEl) modalEl.remove();
     syncModalDialogA11y();
@@ -399,17 +442,21 @@ class ChorePhotoProofModal {
 
   async handleFileUpload(file) {
     if (!file) return;
+    const token = this.openToken;
     this.clearInlineNotice();
     try {
       // Downscale/compress before storing -- an unprocessed phone camera
       // photo can be several MB, which bloats every subsequent state save
       // and cloud sync (see processPhotoFitWithinBounds's doc comment for
       // why this can't just reuse processProfilePhoto's square crop).
-      this.photoDataUrl = await processPhotoFitWithinBounds(file);
+      const processedUrl = await processPhotoFitWithinBounds(file);
+      if (!this.isOpen || token !== this.openToken) return;
+      this.photoDataUrl = processedUrl;
       this.stopCamera();
       this.showPreview();
       Sound.camera();
     } catch (err) {
+      if (!this.isOpen || token !== this.openToken) return;
       const mainInput = document.getElementById('chore-file-input');
       const fallbackInput = document.getElementById('chore-file-input-fallback');
       if (mainInput) mainInput.value = '';
@@ -465,11 +512,19 @@ class ChorePhotoProofModal {
     this.isAnalyzing = true;
     this.clearInlineNotice();
 
+    const token = this.openToken;
+    const task = this.task;
+    const photoDataUrl = this.photoDataUrl;
     const state = store.getState();
     const hero = store.getSelectedHero?.() || state.selectedHero || {};
+    const heroId = this.heroId || hero.id || null;
     const activePet = store.getActivePet?.() || null;
 
     const companion = getCompanionCopy(activePet);
+
+    this._abortPendingAnalysis();
+    const abortController = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    this.submitAbortController = abortController;
 
     // Show AI loading state
     const submitBtn = document.getElementById('chore-submit-proof-btn');
@@ -481,9 +536,9 @@ class ChorePhotoProofModal {
     try {
       // Analyze with Vision Service
       const analysis = await aiVisionChoreService.analyzeChorePhoto({
-        taskId: this.task.id,
-        taskTitle: this.task.title,
-        heroId: hero.id,
+        taskId: task.id,
+        taskTitle: task.title,
+        heroId: heroId || hero.id,
         heroName: hero.name,
         ...(Number.isFinite(Number(hero.age)) && Number(hero.age) > 0 ? { childAge: Number(hero.age) } : {}),
         ...(hero.readingLevel ? { readingLevel: hero.readingLevel } : {}),
@@ -493,20 +548,32 @@ class ChorePhotoProofModal {
         petId: activePet?.id,
         petName: activePet?.name || companion.fullName,
         ...(activePet?.isCustom === true ? { customPet: activePet } : {}),
-        photoDataUrl: this.photoDataUrl,
-        householdId: state.household?.syncCode || ''
+        photoDataUrl,
+        householdId: state.household?.syncCode || '',
+        ...(abortController ? { signal: abortController.signal } : {})
       });
+
+      if (this.submitAbortController === abortController) {
+        this.submitAbortController = null;
+      }
+      if (abortController?.signal?.aborted || this._isStaleSubmission(token, heroId)) {
+        if (this.openToken === token) {
+          this.isAnalyzing = false;
+        }
+        return;
+      }
 
       // Submit into store with photo evidence & +5 bonus tokens!
       const guardedKidFeedback = typeof analysis?.feedbackForKid === 'string' && analysis.feedbackForKid.trim()
         ? guardReplyText(analysis.feedbackForKid, {
             petName: companion.shortName,
             childName: hero.name || 'Little Hero',
-            heroId: hero.id
+            heroId: heroId || hero.id
           }).text
         : analysis?.feedbackForKid;
       const result = store.submitChoreWithPhoto({
-        task: this.task,
+        task,
+        heroId,
         photoUrl: analysis.photoUrl,
         aiConfidence: analysis.confidenceScore,
         aiFeedback: analysis.parentRecommendation,
@@ -529,11 +596,28 @@ class ChorePhotoProofModal {
 
       this.close();
     } catch (err) {
+      if (this.submitAbortController === abortController) {
+        this.submitAbortController = null;
+      }
+      if (
+        err?.name === 'AbortError' ||
+        abortController?.signal?.aborted ||
+        this._isStaleSubmission(token, heroId)
+      ) {
+        if (this.openToken === token) {
+          this.isAnalyzing = false;
+          if (this.isOpen) {
+            this.resetSubmitButton();
+          }
+        }
+        return;
+      }
       console.error('Error submitting chore proof:', err);
       // Fallback submit -- verification could not run, so report that honestly
       const fallbackResult = store.submitChoreWithPhoto({
-        task: this.task,
-        photoUrl: this.photoDataUrl,
+        task,
+        heroId,
+        photoUrl: photoDataUrl,
         aiConfidence: 0,
         aiFeedback: 'AI verification unavailable -- please review this photo manually.',
         kidFeedback: `Great job snapping proof! ${companion.shortName} is super happy! ${companion.emoji}⭐`,
