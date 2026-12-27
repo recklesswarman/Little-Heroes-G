@@ -43,7 +43,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
-import { playCountKey, playRewardFor, playRewardRule } from "./core/playRewards.js";
+import { playIsSpent, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
 const MAX_BOUND = 100_000;
@@ -765,6 +765,15 @@ async function dispatchLedgerActionInner(
     const itemId = String(args.itemId || "").trim();
     if (!kind || !itemId) throw new HttpsError("invalid-argument", "kind and itemId required");
     const docId = ids.catalogDocId(kind, itemId);
+    const normalizedHeroIds = args.heroIds !== undefined
+      ? (Array.isArray(args.heroIds)
+        ? [...new Set((args.heroIds as unknown[])
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter(Boolean))]
+          .slice(0, 20)
+        : [])
+      : undefined;
     const entry = {
       itemId,
       kind,
@@ -785,6 +794,7 @@ async function dispatchLedgerActionInner(
             .filter((r) => currenciesMod.MEMBER_GRANT_REASONS.has(r))
         }
         : {}),
+      ...(normalizedHeroIds !== undefined ? { heroIds: normalizedHeroIds } : {}),
       active: args.active !== false,
       updatedAt: nowIso
     };
@@ -794,8 +804,8 @@ async function dispatchLedgerActionInner(
       return { saved: true, docId, entry };
     }
     // A new shop item: tell the kids it is for, once.
-    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
-      ? args.heroIds.slice(0, 20).map((id) => String(id))
+    const forHeroIds: Array<string | null> = normalizedHeroIds && normalizedHeroIds.length > 0
+      ? normalizedHeroIds
       : [null];
     await db.runTransaction(async (tx) => {
       const isNew = !(await tx.get(catRef)).exists;
@@ -1080,13 +1090,14 @@ async function dispatchLedgerActionInner(
         }
 
         const paidPlay = playUnlessRuled(specificSnap, genericSnap);
-        const countKey = paidPlay ? playCountKey(paidPlay, activityType, activityId) : activityType;
-        if (paidPlay && !existing.exists && paidPlay.dailyCap > 0) {
+        const counts = wSnap.data()?.activityCounts || {};
+        const today = (key: string) => {
+          const c = counts[key];
+          return c && c.day >= day ? { count: Number(c.count) || 0, tokens: Number(c.tokens) || 0 } : { count: 0, tokens: 0 };
+        };
+        if (paidPlay && !existing.exists && playIsSpent(paidPlay, activityType, today)) {
           // Playing on after the day's last paid round is fine: it just pays nothing.
-          const count = (wSnap.data()?.activityCounts || {})[countKey];
-          if (count && count.day >= day && count.count >= paidPlay.dailyCap) {
-            return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
-          }
+          return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
         }
 
         return {
@@ -1095,7 +1106,7 @@ async function dispatchLedgerActionInner(
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay, countKey }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -1137,7 +1148,6 @@ async function dispatchLedgerActionInner(
           activityType,
           activityId,
           cycleId: ctx.cycleId,
-          countKey: ctx.countKey,
           petId: args.petId ?? null,
           buffPercentTokens: buffFor(args.buffPercentTokens, args.observedTokens, rule.tokens ?? 0),
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),

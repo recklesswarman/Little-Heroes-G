@@ -21,6 +21,7 @@ import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
+import { createVisibilityInterval } from "../utils/visibilityInterval.js";
 
 // Every path that can receive a cloud snapshot goes through this service, so the
 // hydration workflow ships with it: a snapshot is never dropped for want of a chunk.
@@ -558,10 +559,7 @@ class FirestoreSyncService {
     // 60-second backoff for writes rather than locking out sync for 24h
     markQuotaExhaustedGlobal(cooldownMs);
     this._scheduleQuotaRetry(cooldownMs);
-    if (this.presenceInterval) {
-      clearInterval(this.presenceInterval);
-      this.presenceInterval = null;
-    }
+    this.stopPresenceHeartbeat();
     // CRITICAL: We deliberately do NOT call this.stopSync().
     // The Firestore onSnapshot read stream operates under a separate 50,000 daily read quota
     // and must remain connected so all devices continue to receive live updates.
@@ -587,25 +585,37 @@ class FirestoreSyncService {
       const state = store.getState();
       if (state && state.household) {
         state.household.lastSync = "Sync Paused (Saved on Device)";
-        store.notify();
+        store.notify(['sync']);
       }
     } catch (err) {
       ignoreExpectedError('quota_store_notify_fallback', err);
     }
   }
 
+  stopPresenceHeartbeat() {
+    if (this.presenceInterval) {
+      this.presenceInterval.stop();
+      this.presenceInterval = null;
+    }
+  }
+
   startPresenceHeartbeat() {
     if (typeof window === 'undefined') return;
-    if (this.presenceInterval) {
-      clearInterval(this.presenceInterval);
-    }
+    this.stopPresenceHeartbeat();
 
-    // Ping device presence at relaxed 5-minute intervals to conserve write quota
-    this.presenceInterval = setInterval(() => {
-      if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
-        this.pingDevicePresence(this.currentCode);
-      }
-    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+    // Ping device presence at relaxed 5-minute intervals while visible to conserve write quota.
+    // Resume catch-up is disabled because cloudBootstrap.js already calls syncNow() on visibilitychange.
+    this.presenceInterval = createVisibilityInterval({
+      callback: () => {
+        if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
+          this.pingDevicePresence(this.currentCode);
+        }
+      },
+      intervalMs: PRESENCE_HEARTBEAT_INTERVAL_MS,
+      catchUpOnResume: false,
+      now: () => this._now()
+    });
+    this.presenceInterval.start();
   }
 
   /**
@@ -1159,6 +1169,7 @@ class FirestoreSyncService {
       topLevelMapKeys: new Map(),
       stateSnapshot: new Map(),
       stateSnapshotFastJson: new Map(),
+      dailyJourneyByHero: new Map(),
       heroesMap: new Map(),
       presentTopKeys: new Set(),
       presentSnapshotKeys: new Set(),
@@ -1216,6 +1227,17 @@ class FirestoreSyncService {
           baseline.presentSnapshotKeys.add(snapKey);
           const safeSnapVal = sanitizeForFirestore(snapVal);
           baseline.stateSnapshot.set(snapKey, stableStringify(safeSnapVal));
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            for (const [heroId, heroDays] of Object.entries(safeSnapVal)) {
+              if (!heroId || !isPlainObject(heroDays)) continue;
+              const dayMap = new Map();
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                dayMap.set(dayKey, stableStringify(dayRec));
+              }
+              baseline.dailyJourneyByHero.set(heroId, dayMap);
+            }
+          }
         }
         continue;
       }
@@ -1270,6 +1292,44 @@ class FirestoreSyncService {
             baseline.presentSnapshotKeys.delete(snapKey);
             baseline.stateSnapshot.delete(snapKey);
             baseline.stateSnapshotFastJson.delete(snapKey);
+            if (snapKey === 'dailyJourneyByHero') {
+              baseline.dailyJourneyByHero.clear();
+            }
+          } else if (snapKey === 'dailyJourneyByHero' && isPlainObject(snapVal)) {
+            baseline.presentSnapshotKeys.add(snapKey);
+            for (const [heroId, heroDays] of Object.entries(snapVal)) {
+              if (!heroId) continue;
+              if (isFieldSentinel(heroDays)) {
+                baseline.dailyJourneyByHero.delete(heroId);
+                continue;
+              }
+              if (!isPlainObject(heroDays)) continue;
+              let dayMap = baseline.dailyJourneyByHero.get(heroId);
+              if (!dayMap) {
+                dayMap = new Map();
+                baseline.dailyJourneyByHero.set(heroId, dayMap);
+              }
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                if (isFieldSentinel(dayRec)) {
+                  dayMap.delete(dayKey);
+                } else {
+                  const cachedDaySer = precomputed?.dailyJourneyDaySerialized?.get(heroId)?.get(dayKey);
+                  dayMap.set(dayKey, cachedDaySer !== undefined ? cachedDaySer : stableStringify(dayRec));
+                }
+              }
+            }
+            const cachedSer = precomputed?.snapshotSerialized?.get(snapKey);
+            if (cachedSer !== undefined) {
+              baseline.stateSnapshot.set(snapKey, cachedSer);
+            } else {
+              baseline.stateSnapshot.delete(snapKey);
+            }
+            if (typeof precomputed?.dailyJourneyFullFastJson === 'string') {
+              baseline.stateSnapshotFastJson.set(snapKey, precomputed.dailyJourneyFullFastJson);
+            } else {
+              baseline.stateSnapshotFastJson.delete(snapKey);
+            }
           } else {
             baseline.presentSnapshotKeys.add(snapKey);
             const cachedSer = precomputed?.snapshotSerialized?.get(snapKey);
@@ -1396,7 +1456,6 @@ class FirestoreSyncService {
         expeditionHistory: rawExpeditionHistory.length > 100 ? rawExpeditionHistory.slice(0, 100) : rawExpeditionHistory,
         unlockedArtifacts: state.unlockedArtifacts || [],
         gameMasteryMap: state.gameMasteryMap || {},
-        aiQuests: state.aiQuests || [],
         heroAiQuestsMap: state.heroAiQuestsMap || {},
         recentlyUnlocked: Array.isArray(state.recentlyUnlocked) ? state.recentlyUnlocked.slice(0, 100) : [],
         realLifeRewards: buildSlimRealLifeRewards(state.realLifeRewards),
@@ -1441,6 +1500,8 @@ class FirestoreSyncService {
       const topSerialized = new Map();
       const topSafeValues = new Map();
       const snapshotSerialized = new Map();
+      const dailyJourneyDaySerialized = new Map();
+      let dailyJourneyFullFastJson = null;
       const heroSerialized = new Map();
 
       // 1. Diff top-level data fields against synced baseline
@@ -1479,6 +1540,10 @@ class FirestoreSyncService {
           }
         }
       }
+      if (!baseline || baseline.presentTopKeys.has('aiQuests')) {
+        patch.aiQuests = deleteField();
+        hasParentChanges = true;
+      }
       if (split) {
         for (const key of SPLIT_TOP_LEVEL_KEYS) {
           if (!baseline || baseline.presentTopKeys.has(key)) {
@@ -1516,10 +1581,44 @@ class FirestoreSyncService {
             continue;
           }
           snapshotSerialized.set(snapKey, serialized);
-          snapshotPatch[snapKey] = safeSnapVal;
-          hasSnapshotChanges = true;
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            const journeyPatch = {};
+            for (const [heroId, heroDays] of Object.entries(safeSnapVal)) {
+              if (!heroId || !isPlainObject(heroDays)) continue;
+              const baseHeroDays = baseline.dailyJourneyByHero.get(heroId);
+              let heroPatch = null;
+              for (const [dayKey, dayRec] of Object.entries(heroDays)) {
+                if (!dayKey) continue;
+                const daySer = stableStringify(dayRec);
+                if (baseHeroDays && baseHeroDays.get(dayKey) === daySer) continue;
+                if (!heroPatch) heroPatch = {};
+                heroPatch[dayKey] = dayRec;
+                if (!dailyJourneyDaySerialized.has(heroId)) dailyJourneyDaySerialized.set(heroId, new Map());
+                dailyJourneyDaySerialized.get(heroId).set(dayKey, daySer);
+              }
+              if (heroPatch) {
+                journeyPatch[heroId] = heroPatch;
+              }
+            }
+            if (Object.keys(journeyPatch).length === 0) {
+              if (typeof curFast === 'string') baseline.stateSnapshotFastJson.set(snapKey, curFast);
+              baseline.stateSnapshot.set(snapKey, serialized);
+              continue;
+            }
+            dailyJourneyFullFastJson = typeof curFast === 'string' ? curFast : JSON.stringify(safeSnapVal);
+            snapshotPatch[snapKey] = journeyPatch;
+            hasSnapshotChanges = true;
+          } else {
+            snapshotPatch[snapKey] = safeSnapVal;
+            hasSnapshotChanges = true;
+          }
         } else {
-          snapshotPatch[snapKey] = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          const safeSnapVal = canReuseTop ? topSafeValues.get(snapKey) : sanitizeForFirestore(rawSnapVal);
+          if (snapKey === 'dailyJourneyByHero' && isPlainObject(safeSnapVal)) {
+            dailyJourneyFullFastJson = JSON.stringify(safeSnapVal);
+            snapshotSerialized.set(snapKey, stableStringify(safeSnapVal));
+          }
+          snapshotPatch[snapKey] = safeSnapVal;
           hasSnapshotChanges = true;
         }
       }
@@ -1850,7 +1949,13 @@ class FirestoreSyncService {
               isAuthoritative,
               split,
               sanitized,
-              trimmedByGuard ? null : { topSerialized, snapshotSerialized, heroSerialized }
+              trimmedByGuard ? null : {
+                topSerialized,
+                snapshotSerialized,
+                dailyJourneyDaySerialized,
+                dailyJourneyFullFastJson,
+                heroSerialized
+              }
             );
           }
         })());
@@ -1896,7 +2001,7 @@ class FirestoreSyncService {
       this.retryDelayMs = this.retryBaseDelayMs;
       this._clearRetryTimer();
       if (hadError) {
-        store.notify();
+        store.notify(['sync']);
       }
 
       // Slide persistent link window forward (RFC 6749 Section 6)
@@ -1906,7 +2011,7 @@ class FirestoreSyncService {
         this.lastPushError = 'quota';
         this._recordPushFailure('quota');
         this.markQuotaExhausted(error);
-        store.notify();
+        store.notify(['sync']);
         return;
       }
       const code = error?.code || error?.message || 'unknown';
@@ -1916,7 +2021,7 @@ class FirestoreSyncService {
       this.lastPushError = detail;
       this._recordPushFailure(detail);
       this._scheduleRetry();
-      store.notify();
+      store.notify(['sync']);
       console.error('[sync] push failed', error?.code, error?.message);
       reportError(error, { service: 'firestoreSyncService', op: 'pushStateToCloud', severity: 'error', code: error?.code });
     } finally {
@@ -2044,7 +2149,7 @@ class FirestoreSyncService {
     if (targetDeviceId === this.deviceId) {
       store.handleDeviceRevoked();
     } else {
-      store.notify();
+      store.notify(['devices']);
     }
 
     return { success: true };
@@ -2067,7 +2172,7 @@ class FirestoreSyncService {
     const isResume = opts.reason === 'resume' && !force;
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      store.notify();
+      store.notify(['sync']);
       return {
         success: false,
         verified: false,
@@ -2090,7 +2195,7 @@ class FirestoreSyncService {
       const nextLastSync = "Sync Paused (Saved on Device)";
       if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
         state.household.lastSync = nextLastSync;
-        store.notify();
+        store.notify(['sync']);
       }
       return {
         success: true,
@@ -2105,7 +2210,7 @@ class FirestoreSyncService {
       const nextLastSync = "Local Mode Active";
       if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
         state.household.lastSync = nextLastSync;
-        store.notify();
+        store.notify(['sync']);
       }
       return { success: true, verified: true, mode: 'local', message: "Running in local resilient mode" };
     }
@@ -2177,7 +2282,7 @@ class FirestoreSyncService {
           if (!isResume || prevLastSync !== nextLastSync) {
             state.household.lastSync = nextLastSync;
             if (!isResume || state.household.lastSync !== prevLastSync) {
-              store.notify();
+              store.notify(['sync']);
             }
           }
         }
@@ -2317,7 +2422,7 @@ class FirestoreSyncService {
       }
     }
 
-    store.notify();
+    store.notify(['devices']);
     return { success: true };
   }
 

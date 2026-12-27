@@ -4,6 +4,7 @@
  * hardcoded personal LAN IPs, or competing currency labels appear in user-facing
  * UI modules under src/views/, src/components/, or src/arcade/.
  */
+import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,6 +27,8 @@ import {
 import { getCompanionGreeting } from '../src/utils/companionGreeting.js';
 import { PETS_DATABASE } from '../src/data/petsData.js';
 import { MOVEMENT_ROUTINES } from '../src/data/movementRoutinesData.js';
+import { getHabitCoinsDisplay } from '../src/components/TopHeader.js';
+import { walletFacade } from '../src/services/ledgerFacade.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, '..');
@@ -57,6 +60,27 @@ test('userCopy exports canonical currency labels and formatCoins helper', () => 
   assert.equal(formatCoins(40), '40 Coins');
   assert.equal(formatCoins(40, { sign: true }), '+40 Coins');
   assert.equal(formatCoins(1250, { long: true }), '1,250 Habit Coins');
+});
+
+test('getHabitCoinsDisplay reads legacy coins, authoritative wallet balances, and loading fallback', () => {
+  const origIsLegacy = walletFacade.isLegacyLedger;
+  const origBalanceOf = walletFacade.balanceOf;
+  try {
+    walletFacade.isLegacyLedger = () => true;
+    assert.equal(getHabitCoinsDisplay({ id: 'h1', coins: 1250 }), '1,250');
+    assert.equal(getHabitCoinsDisplay({ id: 'h1', coins: 0 }), '0');
+    assert.equal(getHabitCoinsDisplay(null), '0');
+
+    walletFacade.isLegacyLedger = () => false;
+    walletFacade.balanceOf = () => 2450;
+    assert.equal(getHabitCoinsDisplay({ id: 'h1', coins: 10 }), '2,450');
+
+    walletFacade.balanceOf = () => null;
+    assert.equal(getHabitCoinsDisplay({ id: 'h1', coins: 10 }), '…');
+  } finally {
+    walletFacade.isLegacyLedger = origIsLegacy;
+    walletFacade.balanceOf = origBalanceOf;
+  }
 });
 
 test('formatWeekLabel converts ISO week keys into friendly dates', () => {
@@ -240,16 +264,22 @@ const BANNED_PATTERNS = [
   { name: 'Raw uppercase category interpolation (3D GEAR)', regex: /Use My New 3D \$\{/i },
   { name: 'Security protocol jargon (WebAuthn)', regex: /\bWebAuthn\b/i },
   { name: 'Internal architecture jargon (Cloud ledger mode / Legacy mode)', regex: /\b(Cloud\s+ledger\s+mode|Legacy\s+mode)\b/i },
-  { name: 'Network protocol jargon (Plain HTTP / HTTPS required)', regex: /\b(Plain\s+HTTP|HTTPS\s+required)\b/i }
+  { name: 'Network protocol jargon (Plain HTTP / HTTPS required)', regex: /\b(Plain\s+HTTP|HTTPS\s+required)\b/i },
+  { name: 'Internal companion check-in jargon (Proactive Check-In)', regex: /\bProactive\s+Check-In\b/ },
+  { name: 'Internal screen-time lock jargon (Screen Time Curfew / Lock Active)', regex: /\bScreen\s+Time\s+Curfew\s*\/\s*Lock\s+Active\b/i },
+  { name: 'Hardcoded quest return label (RETURN TO WORLD MAP (QUEST 7))', regex: /RETURN\s+TO\s+WORLD\s+MAP\s*\(QUEST\s*7\)/i }
 ];
 
-test('security jargon rules reject WebAuthn, Cloud ledger mode, Legacy mode, Plain HTTP, and HTTPS required', () => {
+test('security and kid-banner jargon rules reject internal copy and hardcoded quest return labels', () => {
   const samples = [
     'Server-verified WebAuthn passkey',
     'Cloud ledger mode is required for passkeys',
     'Legacy mode',
     'Plain HTTP device detected',
-    'HTTPS required'
+    'HTTPS required',
+    'Rex Proactive Check-In',
+    'Screen Time Curfew / Lock Active',
+    'RETURN TO WORLD MAP (QUEST 7)'
   ];
   for (const sample of samples) {
     const matched = BANNED_PATTERNS.some((rule) => rule.regex.test(sample));
@@ -467,3 +497,4 @@ if (failures > 0) {
   process.exit(1);
 }
 console.log('\n✅ All user copy hygiene checks passed!');
+process.exit(0);

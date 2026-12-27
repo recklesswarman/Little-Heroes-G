@@ -440,6 +440,10 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
         context
       });
       if (!turn.reply) return res.status(502).json({ error: 'Rex had nothing to say.' });
+      const requestedTone = typeof body.parentRules?.tone === 'string'
+        ? body.parentRules.tone.trim().toLowerCase()
+        : '';
+      const voiceTone = Object.hasOwn(PARENT_TONES, requestedTone) ? requestedTone : 'energetic';
       return res.json({
         success: true,
         reply: turn.reply.slice(0, 600),
@@ -449,7 +453,7 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
         petName: persona.name,
         model,
         emotion: turn.actions.length ? 'excited' : 'happy',
-        voiceTone: 'energetic',
+        voiceTone,
         source: 'rex-agent'
       });
     } catch (err) {

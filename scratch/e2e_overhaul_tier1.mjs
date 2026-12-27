@@ -436,8 +436,8 @@ addTest('F3', 'F3.5 Unavailable SpeechRecognition silently falls back to brushin
 // ===========================================================================
 // F4: Tartar Tyrant Boss & Speed Scrub (5 tests)
 // ===========================================================================
-addTest('F4', 'F4.1 Tartar Tyrant is 8th boss in HYGIENE_BOSSES alongside intact Tartar Titan', async () => {
-  assert.strictEqual(bossesDataMod.HYGIENE_BOSSES.length, 8, `HYGIENE_BOSSES must contain 8 bosses (got ${bossesDataMod.HYGIENE_BOSSES.length})`);
+addTest('F4', 'F4.1 Tartar Tyrant is a boss in HYGIENE_BOSSES alongside intact Tartar Titan', async () => {
+  assert.strictEqual(bossesDataMod.HYGIENE_BOSSES.length, 14, `HYGIENE_BOSSES must contain 14 bosses (got ${bossesDataMod.HYGIENE_BOSSES.length})`);
   const titan = bossesDataMod.HYGIENE_BOSSES.find(b => b.id === 'tartar_titan');
   const tyrant = bossesDataMod.HYGIENE_BOSSES.find(b => b.id === 'tartar_tyrant');
   assert.ok(titan, 'tartar_titan must remain intact');
@@ -1161,23 +1161,23 @@ addTest('F12', 'F12.5 DashboardView renders active Weekly Challenge card with pr
 // ===========================================================================
 // F13: Boss Rotation Fix (5 tests)
 // ===========================================================================
-addTest('F13', 'F13.1 BattleView ROTATING_VILLAINS exports all 8 HYGIENE_BOSSES IDs', () => {
+addTest('F13', 'F13.1 BattleView ROTATING_VILLAINS exports all 14 HYGIENE_BOSSES IDs', () => {
   const expectedIds = bossesDataMod.HYGIENE_BOSSES.map(b => b.id);
-  assert.strictEqual(battleViewMod.ROTATING_VILLAINS.length, 8, `ROTATING_VILLAINS must have 8 bosses (got ${battleViewMod.ROTATING_VILLAINS.length})`);
+  assert.strictEqual(battleViewMod.ROTATING_VILLAINS.length, 14, `ROTATING_VILLAINS must have 14 bosses (got ${battleViewMod.ROTATING_VILLAINS.length})`);
   for (const id of expectedIds) {
     assert.ok(battleViewMod.ROTATING_VILLAINS.includes(id), `ROTATING_VILLAINS missing ${id}`);
   }
 });
 
-addTest('F13', 'F13.2 drawNextHygieneBossId cycles through all 8 bosses without repeat in a bag', () => {
+addTest('F13', 'F13.2 drawNextHygieneBossId cycles through all 14 bosses without repeat in a bag', () => {
   resetStoreBaseline();
   assert.strictEqual(typeof store.drawNextHygieneBossId, 'function', 'store.drawNextHygieneBossId must exist');
   const hero = store.getSelectedHero();
   const drawn = new Set();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 14; i++) {
     drawn.add(store.drawNextHygieneBossId(hero.id));
   }
-  assert.strictEqual(drawn.size, 8, `8 consecutive draws must visit all 8 bosses (visited ${drawn.size})`);
+  assert.strictEqual(drawn.size, 14, `14 consecutive draws must visit all 14 bosses (visited ${drawn.size})`);
 });
 
 addTest('F13', 'F13.3 drawNextHygieneBossId never repeats lastBossId across shuffle-bag boundaries', () => {
