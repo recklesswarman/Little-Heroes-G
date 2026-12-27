@@ -90,8 +90,22 @@ export async function buildData() {
     out[name] = value;
   }
   out.story_voices = await buildStoryVoices();
-  assertPlainJson(out.story_voices, 'story_voices');
+  Object.assign(out, await buildStoryRules());
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_plot_types']) assertPlainJson(out[name], name);
   return out;
+}
+
+/** The choices behind a new bedtime story. Their words are in the app itself. */
+async function buildStoryRules() {
+  const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
+  const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
+  const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
+  return {
+    story_lessons: BEDTIME_MORALS.map(({ id, seasonId }) => ({ id, ...(seasonId ? { season: seasonId } : {}) })),
+    story_places: ALL_BEDTIME_REALMS.map(({ id, name }) => ({ id, name })),
+    story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
+    story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
+  };
 }
 
 const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', 'aquatic', 'mech', 'robot'];
@@ -231,6 +245,32 @@ const MEMORY_CASES = {
   ]
 };
 
+const PLOT = { setting: 'a  cave', conflict: 'the bell is lost', problemType: 'lost-thing', twistType: 'made-up', arc: 'y'.repeat(50) };
+const BIBLE = {
+  title: 'The Lost Bell', archetypeId: 'finders', plotDNA: PLOT,
+  characters: [
+    { name: 'Juniper', role: 'hero' }, { name: 'Rex', role: 'friend' }, { name: 'Pip', role: 'moth', traits: ['brave', 'x'] },
+    { name: 'Ollie', role: 'companion' }, { name: 'Moss', role: '', traits: [] }, { name: ' ' }
+  ]
+};
+const STORY = { id: 'story_9', title: 'Bell Night', moralId: 'brave_dark', realmId: 'space', petName: 'Rex the T-Rex', storyBible: BIBLE };
+const PLOTS = Array.from({ length: 32 }, (_, i) => ({ id: `s${i}`, t: 1000 + i, title: `Story ${i}`, pt: 'lost-thing', fp: { conflict: 'x' }, characters: ['A', 4, '', 'B', 'C', 'D', 'E'] }));
+const MEMORY = { ledger: [...PLOTS, { ...PLOTS[3], t: 5000, title: 'Newer' }, { t: 1 }, 7], recurringCharacters: [FRIEND, { name: 'Moss', role: 'owl', trait: 'wise', count: 5, lastSeen: 10 }, { name: 'Drift' }, { name: 'Dot' }] };
+const NOW = { now: 90000 };
+const COMMIT_CASES = {
+  normalizeStoryMemory: [[null], [MEMORY], [{ ...MEMORY, clearedAt: 1020, removedFriends: { ' MOSS ': 2000, pip: 900, '': 5000 } }]],
+  memoryForRequest: [[null], [MEMORY]],
+  commitStory: [
+    [null, STORY, NOW], [MEMORY, STORY, NOW], [{ ...MEMORY, ledger: [{ id: 'story_9', t: 500, title: 'Old' }] }, STORY, NOW],
+    [MEMORY, { ...STORY, storyBible: null }, NOW], [null, { id: 'story_1' }, NOW], [null, { ...STORY, title: '' }, NOW],
+    [{ ...MEMORY, removedFriends: { moss: 80000 } }, STORY, NOW]
+  ]
+};
+const LOOK_CASES = {
+  heroHairFor: [['hero_1'], ['hero_2'], ['otis'], [''], ['kid 🦖']],
+  petSkinFor: [['hero_1', '1', 'T-Rex'], ['hero_2', '9', 'Lion'], ['hero_1', '4', 'baby bear'], ['', '', ''], ['otis', '3', 'Stegosaurus'], ['otis', '3', 'Dandelion']]
+};
+
 const COVER = 'https://storage.googleapis.com/static.storyweaver.org.in/illustration_crops/1/size4/a.jpg';
 const BOOK = { slug: '12-a-sleepy-spider', title: 'A Sleepy  Spider ', level: 2, description: 'Spiders nap.', authors: ['Ann', ' '], illustrators: [], publisher: 'Pratham Books', cover: COVER, hasAudio: true };
 const BOOK_CASES = {
@@ -321,6 +361,11 @@ export async function buildFixtures() {
       .map(({ fn, args, result }) => ({ fn, args, result: fn === 'checkParentIdea' ? (result.ok ? result.text : null) : result })),
     story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
+    story_memory: runSome(await load('shared/storyEngine/memory.js'), COMMIT_CASES, 'shared/storyEngine/memory.js'),
+    story_look: [
+      ...runSome(await load('shared/storyEngine/characterSheet.js'), LOOK_CASES, 'shared/storyEngine/characterSheet.js'),
+      ...runSome(await load('shared/storyEngine/engine.js'), { petSpeciesFromName: [['Rex the T-Rex'], ['Luna'], ['Theo THE  Big Lion '], ['']] }, 'shared/storyEngine/engine.js')
+    ],
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
     school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),

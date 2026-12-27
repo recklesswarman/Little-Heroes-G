@@ -24,6 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +55,7 @@ import java.time.format.DateTimeFormatter
 
 private const val STAR = "M12 3.500l2.600 5.400 5.900.8-4.300 4.100 1 5.900L12 16.900l-5.200 2.800 1-5.900L3.500 9.700l5.900-.8z"
 private val music by lazy { kidIcon("M4.700 17.500a2.800 2.800 0 1 0 5.600 0a2.800 2.800 0 1 0 -5.600 0", "M14.700 15.500a2.800 2.800 0 1 0 5.600 0a2.800 2.800 0 1 0 -5.600 0", "M10.300 17.500V6l10-2v11.500") }
+private val plus by lazy { kidIcon("M12 5v14M5 12h14", stroke = 2.5f) }
 private val star by lazy { kidIcon(STAR) }
 private val starOn by lazy { kidIcon(filled = listOf(STAR)) }
 
@@ -64,7 +66,7 @@ internal enum class StoriesTab { Tonight, Saved }
 internal fun StoriesScreen(scope: KidScope) {
     val book = scope.services.kid.storybook
     val stories by remember(book) { book.saved }.collectAsStateWithLifecycle(null)
-    var tab by rememberSaveable { mutableStateOf(StoriesTab.Tonight) }
+    val model = storyModel(scope)
     KidPage(scope, stringResource(R.string.stories_title)) {
         FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             KidTabs(
@@ -72,23 +74,30 @@ internal fun StoriesScreen(scope: KidScope) {
                     KidTab(StoriesTab.Tonight, stringResource(R.string.stories_tonight), R.drawable.stories_moon),
                     KidTab(StoriesTab.Saved, stories?.let { stringResource(R.string.stories_saved, it.size) } ?: stringResource(R.string.books_saved), R.drawable.stories_book),
                 ),
-                tab, { tab = it }, Modifier.padding(end = 10.dp).widthIn(max = 412.dp),
+                model.tab, { model.tab = it }, Modifier.padding(end = 10.dp).widthIn(max = 412.dp),
             )
             LullabyButton()
         }
-        when (tab) {
+        when (model.tab) {
             StoriesTab.Tonight -> TonightPage(scope)
-            StoriesTab.Saved -> SavedStories(scope, stories)
+            StoriesTab.Saved -> SavedStories(scope, model, stories)
         }
     }
 }
 
+@Composable
+internal fun Loading() {
+    val words = stringResource(R.string.stories_loading)
+    Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(Modifier.semantics { contentDescription = words }) }
+}
+
 /** It plays on while the kid looks around here, and stops when they leave. */
 @Composable
-private fun LullabyButton() {
+internal fun LullabyButton(isQuiet: Boolean = false) {
     val lullaby = LocalLullaby.current
     val model = viewModel { LullabyModel(lullaby) }
     val isOn by model.isOn.collectAsStateWithLifecycle()
+    SideEffect { model.isQuiet.value = isQuiet }
     LifecycleResumeEffect(model) { onPauseOrDispose { model.stop() } }
     val colors = MaterialTheme.colorScheme
     Surface(
@@ -103,21 +112,20 @@ private fun LullabyButton() {
 }
 
 @Composable
-private fun ColumnScope.SavedStories(scope: KidScope, all: List<SavedStory>?) {
+private fun ColumnScope.SavedStories(scope: KidScope, model: StoryModel, all: List<SavedStory>?) {
     val book = scope.services.kid.storybook
     var onlyFavorites by rememberSaveable { mutableStateOf(false) }
-    if (all == null) {
-        val words = stringResource(R.string.stories_loading)
-        Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(Modifier.semantics { contentDescription = words }) }
-        return
-    }
+    if (all == null) return Loading()
     val favorites = all.filter { it.isFavorite }
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp)) {
         Row(Modifier.padding(end = 10.dp), Arrangement.spacedBy(10.dp)) {
             Choice(stringResource(R.string.saved_all, all.size), !onlyFavorites) { onlyFavorites = false }
             Choice(stringResource(R.string.saved_favorites, favorites.size), onlyFavorites) { onlyFavorites = true }
         }
-        SmallButton(stringResource(R.string.books_title), { scope.nav.open(booksPlace) }, icon = openBook)
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SmallButton(stringResource(R.string.books_title), { scope.nav.open(booksPlace) }, icon = openBook)
+            SmallButton(stringResource(R.string.saved_new), { scope.nav.open(makePlace) }, isMain = true, icon = plus)
+        }
     }
     val shown = if (onlyFavorites) favorites else all
     if (shown.isEmpty()) {
@@ -129,14 +137,14 @@ private fun ColumnScope.SavedStories(scope: KidScope, all: List<SavedStory>?) {
     } else {
         LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             items(shown, key = { it.id }) { story ->
-                StoryCard(story, onFavorite = { book.setFavorite(story, it) }, onRead = { scope.nav.open(storyPlace(story.id)) })
+                StoryCard(story, onFavorite = { book.setFavorite(story, it) }, onContinue = { model.goOnFrom(story); scope.nav.open(makePlace) }, onRead = { scope.nav.open(storyPlace(story.id)) })
             }
         }
     }
 }
 
 @Composable
-private fun StoryCard(story: SavedStory, onFavorite: (Boolean) -> Unit, onRead: () -> Unit) {
+private fun StoryCard(story: SavedStory, onFavorite: (Boolean) -> Unit, onContinue: () -> Unit, onRead: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val place = StoryPlace.of(story.placeId)
     Surface(shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
@@ -155,7 +163,11 @@ private fun StoryCard(story: SavedStory, onFavorite: (Boolean) -> Unit, onRead: 
                     Text("${it.emoji}  ${it.name}", style = KidType.body.copy(fontSize = 16.sp), color = colors.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 val read = stringResource(R.string.saved_read_this, story.title)
-                SmallButton(stringResource(R.string.saved_read), onRead, Modifier.fillMaxWidth().semantics { contentDescription = read }, isMain = true)
+                val goOn = stringResource(R.string.saved_continue_this, story.title)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SmallButton(stringResource(R.string.saved_continue), onContinue, Modifier.weight(1f).semantics { contentDescription = goOn })
+                    SmallButton(stringResource(R.string.saved_read), onRead, Modifier.weight(1f).semantics { contentDescription = read }, isMain = true)
+                }
             }
         }
     }

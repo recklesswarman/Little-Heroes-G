@@ -18,6 +18,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.Lifecycle
 import com.littleheroes.core.data.EveningStep
+import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
@@ -25,6 +26,7 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -76,7 +78,7 @@ class TonightTest {
 
     private val lullaby = object : Lullaby {
         val events = mutableListOf<String>()
-        override suspend fun play() {
+        override suspend fun play(isQuiet: StateFlow<Boolean>) {
             events += "plays"
             try {
                 awaitCancellation()
@@ -122,6 +124,14 @@ class TonightTest {
         assertEquals(listOf("record pajamas_tidy pajamas_tidy"), family.calls)
         compose.onNodeWithText("Pick a story").performClick()
         assertEquals(listOf(makePlace), opened)
+    }
+
+    @Test
+    fun pajamasTheServerHasAlreadyAreFine() {
+        family.kid.activities.answer = Recorded.Saved(alreadyPaid = true)
+        show()
+        compose.onNodeWithText("All cozy").performClick()
+        compose.onNodeWithText("Time for our story.").assertIsDisplayed()
     }
 
     @Test
