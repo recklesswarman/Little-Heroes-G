@@ -935,8 +935,9 @@ async function reserveChoreCooldown(
   let previousHeroTimestamp: unknown = null;
 
   await db.runTransaction(async (t) => {
-    const callerSnap = await t.get(callerLimitRef);
-    const heroSnap = heroRef ? await t.get(heroRef) : null;
+    const [callerSnap, heroSnap] = heroRef
+      ? await t.getAll(callerLimitRef, heroRef)
+      : [await t.get(callerLimitRef), null];
 
     // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
     // check two children's chores back to back (a refusal here falls back to an unchecked reward).
@@ -1014,8 +1015,9 @@ async function releaseChoreReservation(
 
   try {
     await db.runTransaction(async (t) => {
-      const callerSnap = await t.get(callerLimitRef);
-      const heroSnap = heroRef ? await t.get(heroRef) : null;
+      const [callerSnap, heroSnap] = heroRef
+        ? await t.getAll(callerLimitRef, heroRef)
+        : [await t.get(callerLimitRef), null];
 
       if (callerSnap.exists && callerSnap.data()?.pendingReservationToken === reservation.token) {
         t.update(callerLimitRef, {
@@ -1176,42 +1178,25 @@ export async function handleVerifyChoreSubmission(
     if (heroId) {
       const heroRef = db.collection("heroes").doc(heroId);
       const completedAt = Timestamp.fromMillis((deps.nowMs || Date.now)());
-      await db.runTransaction(async (t) => {
-        const heroDoc = await t.get(heroRef);
-        if (!heroDoc.exists) {
-          t.set(
-            heroRef,
-            {
-              xp: evaluation.xpEarned,
-              coins: evaluation.coinsEarned,
-              streak: 1,
-              ownerUid: caller.uid,
-              ...(authorizedHouseholdCode ? { householdCode: authorizedHouseholdCode } : {}),
-              lastChoreSubmissionAt: completedAt,
-              createdAt: completedAt
-            },
-            { merge: true }
-          );
-        } else {
-          t.update(heroRef, {
-            xp: FieldValue.increment(evaluation.xpEarned),
-            coins: FieldValue.increment(evaluation.coinsEarned),
-            streak: FieldValue.increment(1),
-            pendingReservationToken: FieldValue.delete()
-          });
-        }
-        const logRef = heroRef.collection("questHistory").doc();
-        t.set(logRef, {
-          questId: questKey,
-          questTitle: title,
-          approved: evaluation.verified,
-          confidenceScore: evaluation.confidenceScore,
-          xpEarned: evaluation.xpEarned,
-          coinsEarned: evaluation.coinsEarned,
-          submittedByUid: caller.uid,
-          completedAt
-        });
+      const batch = db.batch();
+      batch.update(heroRef, {
+        xp: FieldValue.increment(evaluation.xpEarned),
+        coins: FieldValue.increment(evaluation.coinsEarned),
+        streak: FieldValue.increment(1),
+        pendingReservationToken: FieldValue.delete()
       });
+      const logRef = heroRef.collection("questHistory").doc();
+      batch.set(logRef, {
+        questId: questKey,
+        questTitle: title,
+        approved: evaluation.verified,
+        confidenceScore: evaluation.confidenceScore,
+        xpEarned: evaluation.xpEarned,
+        coinsEarned: evaluation.coinsEarned,
+        submittedByUid: caller.uid,
+        completedAt
+      });
+      await batch.commit();
     }
 
     // 3. Canonical verification response

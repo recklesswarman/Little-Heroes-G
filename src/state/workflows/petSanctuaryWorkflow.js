@@ -8,12 +8,80 @@
 import { Sound } from '../../audio/soundFacade.js';
 import { safeConfetti } from '../../utils/safeConfetti.js';
 import { HABIT_COINS } from '../../utils/userCopy.js';
+import { secureRandomHex } from '../../utils/secureRandom.js';
+import { getPetsDatabase } from '../petFallbacks.js';
 import { getCatalog } from '../storeCatalogs.js';
 
 const confetti = safeConfetti;
 const EXPEDITION_HISTORY_CAP = 50;
+const getExpeditionBiome = (id) => getCatalog('petExpeditions')?.getExpeditionBiome?.(id) || null;
+const calculateExpeditionAffinity = (...args) =>
+  getCatalog('petExpeditions')?.calculateExpeditionAffinity?.(...args) || { multiplier: 1, label: 'Ready' };
 const generateExpeditionRewards = (...args) =>
   getCatalog('petExpeditions')?.generateExpeditionRewards?.(...args) || { coins: 25, xp: 30, sparks: 10, artifact: null };
+
+export function startPetExpedition(store, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
+  const hero = store.getSelectedHero();
+  store._ensureHeroJourneyFields(hero);
+  const rawPetId = petId || (hero && hero.activePetId) || '1';
+  const durationMs = durationMinutes * 60 * 1000;
+  const now = Date.now();
+
+  const activeList = hero.activeExpeditions;
+  const heroLevel = hero?.level || 1;
+  const maxSlots = heroLevel >= 3 ? 2 : 1;
+
+  const pId = Number(rawPetId) || rawPetId;
+  const isAlreadyExploring = activeList.some((e) => String(e.petId) === String(pId));
+  if (!isAlreadyExploring && activeList.length < maxSlots) {
+    const builtInPets = getPetsDatabase();
+    const pet = store.state.pets.find((p) => String(p.id) === String(pId)) || builtInPets.find((p) => String(p.id) === String(pId)) || store.state.pets[0] || builtInPets[0];
+    const biome = getExpeditionBiome(biomeId);
+    const affinity = calculateExpeditionAffinity(pet, biomeId);
+
+    // If snack packed, deduct small treat tokens (free if insufficient)
+    if (snackPacked && (hero.coins || 0) >= 5) {
+      hero.coins -= 5; // LEGACY_LEDGER: intercepted by attachLedgerBridge(store) in authoritative mode
+    }
+
+    const expeditionRecord = {
+      id: 'exp_' + now + '_' + secureRandomHex(2),
+      petId: pId,
+      petName: pet.name,
+      petAvatar: pet.avatar,
+      biomeId: biome.id,
+      biomeName: biome.name,
+      biomeEmoji: biome.emoji,
+      durationMinutes,
+      startTime: now,
+      endTime: now + durationMs,
+      snackPacked,
+      affinityBonus: affinity.hasAffinity
+    };
+
+    activeList.push(expeditionRecord);
+
+    store.logAction(
+      `${pet.name} departed for ${biome.name}! 🎒🗺️`,
+      `${durationMinutes}-min expedition • ${affinity.hasAffinity ? '+35% Affinity Bonus 🌟' : 'Perimeter Exploration'}`
+    );
+  }
+
+  const sanct = store._syncSanctuaryExpeditionForHero(hero);
+  store.syncActiveHeroMirrorsToState();
+
+  Sound.tap();
+  if (store.state.expeditionModal) {
+    store.state.expeditionModal.activeTab = 'active';
+  }
+
+  store.saveState();
+
+  return {
+    success: true,
+    expedition: sanct.expedition
+  };
+}
 
 export function claimExpeditionRewards(store, expeditionId) {
   const currentHero = store.getSelectedHero();

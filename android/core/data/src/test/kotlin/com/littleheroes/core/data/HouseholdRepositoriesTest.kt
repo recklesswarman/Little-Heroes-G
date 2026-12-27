@@ -88,6 +88,78 @@ class HouseholdRepositoriesTest {
         assertFalse("heroId" in setup.server.calls.last().args)
     }
 
+    @Test
+    fun `messages read only the bounded newest slice and keep all 3 kid copies of the 10 newest broadcasts`() = runTest {
+        val setup = Setup(this)
+        val kids = listOf("hero_1", "hero_2", "hero_3")
+        setup.putKids(*kids.toTypedArray())
+        val expireAt = START.plusSeconds(86_400L * 30).toString()
+        for (broadcast in 1..150) {
+            val sentAt = START.minusSeconds((150 - broadcast) * 60L).toString()
+            for (kid in kids) {
+                setup.documents.put(
+                    "$HOME/kid_messages/b_${broadcast.toString().padStart(3, '0')}_$kid",
+                    "heroId" to kid,
+                    "text" to "Message $broadcast",
+                    "forEveryone" to true,
+                    "sentAt" to sentAt,
+                    "expireAt" to expireAt,
+                )
+            }
+        }
+
+        val messages = setup.services.inbox.messages.first()
+        val query = setup.documents.watchAllQueries.last { it.path == "$HOME/kid_messages" }
+        assertEquals("sentAt" to true, query.orderBy)
+        assertEquals(40L, query.limit)
+        assertEquals(40, setup.documents.watchAllEmittedCounts["$HOME/kid_messages"])
+        assertEquals(40, messages.size)
+
+        val newestTen = messages.groupBy { it.sentAt to it.text }.values.take(10)
+        assertEquals(10, newestTen.size)
+        assertEquals((150 downTo 141).map { "Message $it" }, newestTen.map { it.first().text })
+        newestTen.forEach { copies ->
+            assertEquals(kids.toSet(), copies.map { it.heroId }.toSet())
+        }
+    }
+
+    @Test
+    fun `expired messages lingering before TTL deletion are filtered out from the bounded slice`() = runTest {
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put(
+            "$HOME/kid_messages/expired",
+            "heroId" to "hero_1",
+            "text" to "Old",
+            "forEveryone" to false,
+            "sentAt" to START.minusSeconds(10).toString(),
+            "expireAt" to START.minusSeconds(1).toString(),
+        )
+        setup.documents.put(
+            "$HOME/kid_messages/active",
+            "heroId" to "hero_2",
+            "text" to "Fresh",
+            "forEveryone" to false,
+            "sentAt" to START.minusSeconds(20).toString(),
+            "expireAt" to START.plusSeconds(3600).toString(),
+        )
+
+        assertEquals(listOf("active"), setup.services.inbox.messages.first().map { it.id })
+
+        setup.documents.offline.value = true
+        assertEquals(listOf("active"), setup.services.inbox.messages.first().map { it.id })
+    }
+
+    @Test
+    fun `message window limit scales with active kids and caps at 300`() {
+        assertEquals(20L, messageWindowLimit(0))
+        assertEquals(20L, messageWindowLimit(1))
+        assertEquals(40L, messageWindowLimit(3))
+        assertEquals(300L, messageWindowLimit(29))
+        assertEquals(300L, messageWindowLimit(30))
+        assertEquals(300L, messageWindowLimit(50))
+    }
+
     // Rewards
 
     private val family = NewReward("Zoo trip", 90, "Outing", "park", "See the lions.", setOf("hero_2", "hero_1"))
@@ -200,9 +272,11 @@ class HouseholdRepositoriesTest {
     @Test
     fun `a refused reward isn't shown to kids`() = runTest {
         val setup = Setup(this).unlocked { throw refusal(Code.INVALID_ARGUMENT, "costPoints is too high") }
+        setup.putKids("hero_1", "hero_2")
         setup.putRewards(slim)
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.addReward(family) })
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardCost("park_trip", 1_000_000) })
+        assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardHeroes("park_trip", setOf("hero_1")) })
         assertEquals(listOf(slim), setup.savedRewards())
     }
 
@@ -393,12 +467,30 @@ class HouseholdRepositoriesTest {
         val rewards = setup.services.rewards
         rewards.setRewardHeroes("reward_1", setOf("hero_2", "left_the_family"))
         assertEquals(listOf(slim, custom + ("heroIds" to listOf("hero_2")), "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_2"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1", "hero_2"))
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1"))
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_1"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", emptySet())
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
+        val callsBeforeGone = setup.server.calls.size
         assertEquals(Reason.NoLongerThere, reasonOf { rewards.setRewardHeroes("gone", setOf("hero_1")) })
+        assertEquals(callsBeforeGone, setup.server.calls.size)
     }
 
     @Test
