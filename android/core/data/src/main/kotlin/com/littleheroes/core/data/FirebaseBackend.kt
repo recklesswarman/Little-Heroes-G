@@ -16,6 +16,8 @@ import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.storage.FirebaseStorage
+import com.google.firebase.storage.StorageMetadata
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
@@ -34,6 +36,25 @@ import java.time.Instant
 internal class FunctionsTransport(private val functions: FirebaseFunctions) : LedgerTransport {
     override suspend fun call(payload: Fields): Any? =
         functions.getHttpsCallable("ledger").call(payload).await().getData()
+}
+
+internal class StoredChorePhotos(private val storage: FirebaseStorage, private val functions: FirebaseFunctions) : ChorePhotos {
+    init {
+        // A kid is waiting. The SDK would try for ten minutes.
+        storage.maxUploadRetryTimeMillis = 20_000
+        storage.maxOperationRetryTimeMillis = 10_000
+    }
+
+    override suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String {
+        val about = StorageMetadata.Builder().setContentType("image/jpeg")
+        labels.forEach { (name, value) -> about.setCustomMetadata(name, value) }
+        val file = storage.reference.child(path)
+        file.putBytes(jpeg, about.build()).await()
+        return file.downloadUrl.await().toString()
+    }
+
+    override suspend fun check(chore: Fields): Fields? =
+        functions.getHttpsCallable("verifyChoreSubmission").call(chore).await().getData().asFields()
 }
 
 internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : Documents {

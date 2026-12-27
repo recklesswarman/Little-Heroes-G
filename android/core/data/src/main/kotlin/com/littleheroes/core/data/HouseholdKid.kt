@@ -330,6 +330,11 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "xpAwarded" to paid.xp,
             "sparksAwarded" to paid.sparks,
             "status" to "pending",
+            "hasPhotoProof" to activity.photo?.let { true },
+            "photoUrl" to activity.photo?.url,
+            "aiConfidence" to activity.photo?.let { it.confidence ?: 0 },
+            "aiFeedback" to activity.photo?.feedback,
+            "badgeEarned" to activity.photo?.badge?.ifEmpty { null },
             "approvalRequestId" to txnId?.let { "req_$it" },
             "approvedAt" to null,
             "rejectedAt" to null,
@@ -362,6 +367,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
 
 internal class HouseholdKid(
     home: KidHome,
+    photos: ChorePhotos,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
@@ -381,7 +387,7 @@ internal class HouseholdKid(
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
-    private val daily = HouseholdQuests(home, activities)
+    private val daily = HouseholdQuests(home, activities, photos)
     override val quests: QuestRepository = daily
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken)

@@ -2,6 +2,7 @@ package com.littleheroes.core.testing
 
 import com.littleheroes.core.data.Activity
 import com.littleheroes.core.data.ActivityRepository
+import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
@@ -128,6 +129,15 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
             val state = if (done == Recorded.Waiting) QuestState.Sending else QuestState.Waiting
             today.update { all -> all.map { if (it.id == quest.id) it.copy(state = state) else it } }
             return done
+        }
+
+        /** Set to try a photo that can't be sent. */
+        var photoError: HeroException? = null
+
+        override suspend fun finishWithPhoto(quest: Quest, jpeg: ByteArray): Recorded {
+            photoError?.let { throw it }
+            record("photo of ${quest.id}")
+            return finish(quest)
         }
     }
     override val arcade = FakeArcade(this, record)
