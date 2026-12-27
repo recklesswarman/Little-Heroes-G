@@ -109,8 +109,9 @@ internal const val TAPS = 3
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class PetsViewModel(
     private val heroId: String, private val repository: KidPetsRepository, private val clock: () -> Instant,
+    startTab: PetsTab = PetsTab.Care,
 ) : ViewModel() {
-    private val choices = MutableStateFlow(Choices())
+    private val choices = MutableStateFlow(Choices(tab = startTab))
     private val opened = MutableStateFlow(0)
 
     /** Null while loading. */
@@ -263,8 +264,8 @@ internal class PetsViewModel(
     }
 
     companion object {
-        fun factory(heroId: String, repository: KidPetsRepository, clock: () -> Instant): ViewModelProvider.Factory = viewModelFactory {
-            initializer { PetsViewModel(heroId, repository, clock) }
+        fun factory(heroId: String, repository: KidPetsRepository, clock: () -> Instant, startTab: PetsTab): ViewModelProvider.Factory = viewModelFactory {
+            initializer { PetsViewModel(heroId, repository, clock, startTab) }
         }
     }
 }
