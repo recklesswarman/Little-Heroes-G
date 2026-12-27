@@ -7,11 +7,8 @@
 //                                                     or {status:'failed'|'off'} (use Piper / browser voice)
 //   GET  /api/local/story-audio/<id>.wav            the chapter audio
 //
-// The cache/render pipeline is generic (keyed by a hash of text + voice, nothing
-// story-specific), so battle hype lines reuse it with a different, more energetic
-// voice (src/services/battleHypeAudioService.js) rather than growing a second
-// Kokoro pipeline; `voice` is optional and bedtime stories never send it, so their
-// behavior (and cache) is unchanged.
+// The cache/render pipeline is generic (keyed by a hash of text + voice). `voice` is
+// optional and bedtime stories never send it.
 //
 // The Kokoro service is scripts/pi/voice-extras/voice_extras.py (KOKORO_URL, default
 // http://127.0.0.1:5010 on the Pi). Files live in STORY_AUDIO_DIR (default ~/apps/story-audio),

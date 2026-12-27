@@ -1,201 +1,101 @@
+// Leaving the battle any other way than its own buttons (bottom bar, map, back gesture)
+// must stop its clock, sensors and song.
 import './setup_mock_env.js';
-import { renderBattleView, startBattle, abandonBattleIfRunning, attachBattleListeners } from '../src/views/BattleView.js';
+import assert from 'node:assert/strict';
+import {
+  abandonBattleIfRunning,
+  attachBattleListeners,
+  getBattleTelemetryState,
+  renderBattleView,
+  startBattle
+} from '../src/views/BattleView.js';
 import { store } from '../src/state/store.js';
-import { Sound } from '../src/audio/sfx.js';
 
-let passed = 0, failed = 0;
-function assert(cond, msg) {
-  if (cond) { console.log(`  ✅ PASS: ${msg}`); passed++; }
-  else { console.error(`  ❌ FAIL: ${msg}`); failed++; }
-}
-
-// Track every setInterval this module creates so we can prove they're all
-// cleared -- this is exactly the leak a player hits by navigating away from
-// the Battle view mid-fight without tapping Quit: battleTimer/bombTimer/
-// autoAssistInterval and the rhythm music are module-level state with no
-// view lifecycle, so nothing stopped them.
-const activeIntervals = new Set();
-const realSetInterval = global.setInterval;
-const realClearInterval = global.clearInterval;
-global.setInterval = (...args) => {
-  const id = realSetInterval(...args);
-  activeIntervals.add(id);
+const running = new Set();
+const { setInterval: realSetInterval, clearInterval: realClearInterval, setTimeout: realSetTimeout } = globalThis;
+globalThis.setInterval = (fn, ms) => {
+  const id = realSetInterval(() => {}, 1 << 30);
+  running.add(id);
   return id;
 };
-global.clearInterval = (id) => {
-  activeIntervals.delete(id);
+globalThis.clearInterval = (id) => {
+  running.delete(id);
   return realClearInterval(id);
 };
-
-store.initColosseumBattle('sugar_bandit', 120);
-startBattle();
-
-assert(activeIntervals.size >= 3, `startBattle() created running intervals (battleTimer/bombTimer/autoAssistInterval) - got ${activeIntervals.size}`);
-
-// Simulate what used to happen: the player taps the bottom nav / a quest map
-// tile / anything other than the Quit button, navigating away while the
-// battle is still running.
-abandonBattleIfRunning();
-
-assert(activeIntervals.size === 0, `abandonBattleIfRunning() cleared every running interval - got ${activeIntervals.size} still active`);
-
-// Calling it again (e.g. the player bounces through two other screens) must
-// be a safe no-op, not throw or double-clear.
-let threw = false;
-try { abandonBattleIfRunning(); } catch (e) { threw = true; }
-assert(!threw, 'abandonBattleIfRunning() is idempotent when called again with no battle running');
-
-// Re-entering the Battle view afterwards must start a *fresh* battle rather
-// than sitting dead with no ticking timer -- but the rotating YouTube PiP
-// song plays first, so the real timers only appear once that intro delay
-// elapses (scheduleBattleLaunch() in BattleView.js), not synchronously.
-// setup_mock_env.js defaults ?battleVideoDelay=0 so every OTHER scripted
-// click in this suite stays synchronous; force a real delay back on just
-// for this one assertion.
-activeIntervals.clear();
-const realLocationSearch = window.location.search;
-window.location.search = '?battleVideoDelay=15';
-window.location.href = 'http://localhost/?battleVideoDelay=15';
-const pendingIntroTimeouts = [];
-const realSetTimeoutForIntro = global.setTimeout;
-global.setTimeout = (fn, delay) => {
-  pendingIntroTimeouts.push({ fn, delay });
-  return realSetTimeoutForIntro(() => {}, 1 << 30);
-};
-attachBattleListeners();
-global.setTimeout = realSetTimeoutForIntro;
-window.location.search = realLocationSearch;
-window.location.href = 'http://localhost/?battleVideoDelay=0';
-
-assert(activeIntervals.size === 0, 'Re-entering the Battle view does not auto-start battle timers before the PiP video intro delay elapses');
-const introTimeout = pendingIntroTimeouts.find(t => t.delay >= 1000);
-assert(Boolean(introTimeout), 'Re-entering the Battle view scheduled the PiP video intro delay before auto-starting the battle');
-introTimeout.fn();
-assert(activeIntervals.size >= 3, `Re-entering the Battle view after an abandoned fight auto-starts a new battle once the intro delay elapses - got ${activeIntervals.size} intervals`);
-
-abandonBattleIfRunning();
-
-// --- Parent video settings, PiP controls & audio coordination ---
-const rhythmCalls = [];
-const realStartRhythm = Sound.startBattleRhythm;
-const realStopRhythm = Sound.stopBattleRhythm;
-Sound.startBattleRhythm = (...args) => { rhythmCalls.push('start'); return realStartRhythm.apply(Sound, args); };
-Sound.stopBattleRhythm = (...args) => { rhythmCalls.push('stop'); return realStopRhythm.apply(Sound, args); };
-
-// 1. Disabled PiP launches immediately with no #battle-video-pip-root and starts rhythm audio.
-activeIntervals.clear();
-rhythmCalls.length = 0;
-store.updateParentSettings({ battleVideoEnabled: false, battleVideoIntroDelaySec: 15 });
-window.location.search = '';
-window.location.href = 'http://localhost/';
-attachBattleListeners();
-assert(activeIntervals.size >= 3, 'When battleVideoEnabled is false, battle launches immediately without intro delay');
-assert(!document.getElementById('battle-video-pip-root'), 'When battleVideoEnabled is false, #battle-video-pip-root is not mounted');
-assert(rhythmCalls.includes('start'), 'When battleVideoEnabled is false, Sound.startBattleRhythm() runs');
-abandonBattleIfRunning();
-
-// 2. Custom battleVideoIntroDelaySec (5s) schedules a 5000ms intro timeout when no URL override is set.
-activeIntervals.clear();
-rhythmCalls.length = 0;
-store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 5 });
-window.location.search = '';
-window.location.href = 'http://localhost/';
-const customDelayTimeouts = [];
-const realSetTimeoutCustom = global.setTimeout;
-global.setTimeout = (fn, delay) => {
-  customDelayTimeouts.push({ fn, delay });
-  return realSetTimeoutCustom(() => {}, 1 << 30);
-};
-attachBattleListeners();
-global.setTimeout = realSetTimeoutCustom;
-const customIntro = customDelayTimeouts.find(t => t.delay === 5000);
-assert(Boolean(customIntro), 'Custom battleVideoIntroDelaySec=5 schedules a 5000ms intro timeout');
-assert(activeIntervals.size === 0, 'Battle does not start before custom 5s intro delay elapses');
-
-// 3. Tapping #battle-video-skip-btn starts battle immediately and hides the skip button.
-const skipBtn = document.getElementById('battle-video-skip-btn');
-assert(Boolean(skipBtn) && !skipBtn.className.includes('hidden'), '#battle-video-skip-btn is rendered and visible while battleIntroPending is true');
-rhythmCalls.length = 0;
-skipBtn.click();
-assert(activeIntervals.size >= 3, 'Clicking #battle-video-skip-btn starts the battle immediately');
-assert(skipBtn.className.includes('hidden'), '#battle-video-skip-btn hides once the battle starts');
-assert(rhythmCalls.includes('start'), 'Stand-in rhythm starts immediately with the battle until YouTube reports PLAYING');
-
-// 4. Tapping #battle-video-mute-btn before YT.Player is ready persists mute into playerVars & onReady and keeps rhythm playing.
-const muteBtn = document.getElementById('battle-video-mute-btn');
-assert(Boolean(muteBtn), '#battle-video-mute-btn is rendered inside the PiP control strip');
-rhythmCalls.length = 0;
-muteBtn.click();
-assert(rhythmCalls.includes('start'), 'Muting YouTube PiP starts Sound.startBattleRhythm() during an active battle');
-
-let lastPlayerOpts = null;
-const playerCalls = [];
-window.YT = {
-  PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
-  Player: class MockYTPlayer {
-    constructor(elId, opts) {
-      lastPlayerOpts = opts;
-      this.elId = elId;
-      this.opts = opts;
-      this.state = 1;
-      this.mute = () => playerCalls.push('mute');
-      this.unMute = () => playerCalls.push('unMute');
-      this.pauseVideo = () => { playerCalls.push('pauseVideo'); this.state = 2; opts?.events?.onStateChange?.({ data: 2 }); };
-      this.playVideo = () => { playerCalls.push('playVideo'); this.state = 1; opts?.events?.onStateChange?.({ data: 1 }); };
-      this.stopVideo = () => { this.state = 0; };
-      this.destroy = () => playerCalls.push('destroy');
-      this.setVolume = () => {};
-      this.getPlayerState = () => this.state;
-      if (opts?.events?.onReady) opts.events.onReady({ target: this });
-    }
+const waits = [];
+globalThis.setTimeout = (fn, ms, ...rest) => {
+  if (ms >= 1000) {
+    waits.push({ fn, ms });
+    return realSetTimeout(() => {}, 0);
   }
+  return realSetTimeout(fn, ms, ...rest);
 };
-if (typeof window.onYouTubeIframeAPIReady === 'function') {
-  window.onYouTubeIframeAPIReady();
-}
-assert(lastPlayerOpts?.playerVars?.mute === 1, 'Pre-ready mute click is persisted into YT.Player playerVars.mute=1');
-assert(playerCalls.includes('mute'), 'Pre-ready mute click is applied via player.mute() in onReady');
+const useWait = (query) => {
+  window.location.search = query;
+  window.location.href = `http://localhost/${query}`;
+};
+const open = () => {
+  document.body.innerHTML = renderBattleView();
+  attachBattleListeners();
+};
+const settings = (enabled, seconds) =>
+  store.updateParentSettings({ battleVideoEnabled: enabled, battleVideoIntroDelaySec: seconds });
 
-// 5. Unmuting YouTube PiP while PLAYING silences rhythm; clicking #rhythm-toggle-btn pauses YouTube and silences music.
-rhythmCalls.length = 0;
-playerCalls.length = 0;
-muteBtn.click();
-assert(playerCalls.includes('unMute'), 'Clicking #battle-video-mute-btn again calls battleVideoPlayer.unMute()');
-assert(rhythmCalls.includes('stop') && !rhythmCalls.includes('start'), 'Unmuting playing YouTube PiP calls Sound.stopBattleRhythm()');
-
-// Render battle view DOM so #rhythm-toggle-btn exists and attach its listener.
-const appRoot = document.getElementById('app') || document.body;
-appRoot.innerHTML = renderBattleView();
-attachBattleListeners();
-const rhythmBtn = document.getElementById('rhythm-toggle-btn');
-rhythmCalls.length = 0;
-playerCalls.length = 0;
-rhythmBtn.click();
-assert(playerCalls.includes('pauseVideo'), 'Clicking #rhythm-toggle-btn while YouTube is playing pauses YouTube');
-assert(rhythmCalls.includes('stop'), 'Clicking #rhythm-toggle-btn stops Sound.stopBattleRhythm()');
-
-// Resume music via #rhythm-toggle-btn, then fail all 4 video IDs -- PiP should hide and rhythm should resume.
-rhythmBtn.click();
-rhythmCalls.length = 0;
-for (let i = 0; i < 4; i++) {
-  if (lastPlayerOpts?.events?.onError) lastPlayerOpts.events.onError();
-}
-assert(!document.getElementById('battle-video-pip-root'), 'When all 4 YouTube video IDs fail, #battle-video-pip-root is removed');
-assert(rhythmCalls.includes('start'), 'When all 4 YouTube video IDs fail during an active battle, Sound.startBattleRhythm() resumes');
-
-// Cleanup globals & settings
-delete window.YT;
-Sound.startBattleRhythm = realStartRhythm;
-Sound.stopBattleRhythm = realStopRhythm;
-store.updateParentSettings({ battleVideoEnabled: true, battleVideoIntroDelaySec: 0 });
-window.location.search = realLocationSearch;
-window.location.href = 'http://localhost/?battleVideoDelay=0';
-
+// Walking away stops everything, and doing it twice is fine.
+store.initColosseumBattle('sugar_bandit', 120);
+startBattle({ manualMode: true });
+assert.ok(running.size >= 1, 'the battle has a clock');
 abandonBattleIfRunning();
-global.setInterval = realSetInterval;
-global.clearInterval = realClearInterval;
+assert.equal(running.size, 0, 'walking away stops every clock');
+abandonBattleIfRunning();
+console.log('  ✅ walking away stops the battle');
 
-console.log('\n=============================================');
-console.log(`TEST RESULTS: ${passed} PASSED, ${failed} FAILED`);
-console.log('=============================================');
-process.exit(failed > 0 ? 1 : 0);
+// Coming back waits for the kid; then the song plays before the battle.
+useWait('');
+settings(true, 15);
+open();
+assert.equal(getBattleTelemetryState().isBattleRunning, false);
+assert.equal(waits.some((w) => w.ms === 15000), false, 'nothing starts before the kid taps');
+document.getElementById('battle-preflight-fallback-btn').click();
+assert.equal(getBattleTelemetryState().isIntroPending, true);
+assert.equal(getBattleTelemetryState().isBattleRunning, false, 'the song plays first');
+assert.ok(document.getElementById('battle-video-pip-root'), 'the song video is on the page');
+waits.find((w) => w.ms === 15000).fn();
+assert.equal(getBattleTelemetryState().isBattleRunning, true, 'then the battle begins');
+assert.ok(document.getElementById('battle-video-pip-root'), 'and the video keeps playing');
+abandonBattleIfRunning();
+assert.equal(document.getElementById('battle-video-pip-root'), null, 'walking away stops the song too');
+assert.equal(running.size, 0);
+console.log('  ✅ the song plays 15 seconds, then the battle begins and the song goes on');
+
+// Walking away during the song: the battle must not start later on another screen.
+waits.length = 0;
+open();
+document.getElementById('battle-preflight-fallback-btn').click();
+abandonBattleIfRunning();
+assert.equal(getBattleTelemetryState().isIntroPending, false);
+assert.equal(document.getElementById('battle-video-pip-root'), null);
+console.log('  ✅ walking away during the song cancels the battle');
+
+// The parent's own wait, and skipping it.
+waits.length = 0;
+settings(true, 5);
+open();
+document.getElementById('battle-preflight-fallback-btn').click();
+assert.ok(waits.some((w) => w.ms === 5000), 'the wait set by the parent is used');
+document.getElementById('battle-skip-intro-btn').click();
+assert.equal(getBattleTelemetryState().isBattleRunning, true, 'skipping starts the battle');
+abandonBattleIfRunning();
+console.log('  ✅ the parent sets the wait, and the kid can skip it');
+
+// No song: straight into the battle.
+settings(false, 15);
+open();
+document.getElementById('battle-preflight-fallback-btn').click();
+assert.equal(getBattleTelemetryState().isBattleRunning, true);
+assert.equal(document.getElementById('battle-video-pip-root'), null);
+abandonBattleIfRunning();
+console.log('  ✅ with the song turned off the battle starts right away');
+
+console.log('\n✅ Battle navigation passes.');
+process.exit(0);

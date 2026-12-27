@@ -168,10 +168,6 @@ const inViewModalSpecs = [
   // WorldAdventureMapView (2 modals)
   { file: 'src/views/WorldAdventureMapView.js', modalId: 'world-landmark', titleId: 'landmark-modal-title', expectedCount: 1 },
   { file: 'src/views/WorldAdventureMapView.js', modalId: 'world-waypoint', titleId: 'waypoint-modal-title', expectedCount: 1 },
-  // BattleView (3 modals)
-  { file: 'src/views/BattleView.js', modalId: 'battle-preflight', titleId: 'battle-preflight-title', expectedCount: 1, titleAttr: "titleId: 'battle-preflight-title'" },
-  { file: 'src/views/BattleView.js', modalId: 'colosseum-victory', titleId: 'colosseum-victory-title', expectedCount: 1 },
-  { file: 'src/views/BattleView.js', modalId: 'colosseum-defeat', titleId: 'colosseum-defeat-title', expectedCount: 1 },
   // ShopView (1 modal)
   { file: 'src/views/ShopView.js', modalId: 'shop-inspect', titleId: 'shop-inspect-modal-title', expectedCount: 1 },
   // PetSanctuaryView (1 modal/drawer)

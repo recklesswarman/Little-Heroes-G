@@ -34,6 +34,7 @@ retryBtn.click();
 assert(store.state.activeWaypointChoreKey === 'brush_teeth_am', 'Breadcrumb still intact after Try Again re-launches the battle');
 
 console.log('\n--- 3. Tapping "Give Up" instead DOES clear the breadcrumb ---');
+startBattle();
 quitBattle(); // mid-battle again -> defeat modal again
 document.body.setMockHtml(renderBattleView());
 attachBattleListeners();
