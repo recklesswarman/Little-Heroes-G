@@ -30,7 +30,9 @@ export const DATASETS = Object.freeze({
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
-  phet_sims: ['shared/phetSims.js', 'PHET_SIMS']
+  phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
+  game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
+  game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);

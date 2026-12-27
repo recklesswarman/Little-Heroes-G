@@ -87,6 +87,11 @@ internal class ParentSession(
         return action()
     }
 
+    override suspend fun askForParent(task: WaitingTask) {
+        lock()
+        awaitUnlock(task)
+    }
+
     private suspend fun awaitUnlock(task: WaitingTask) {
         val mine = synchronized(guard) {
             if (unlockedUntil.value?.isAfter(now()) == true) return

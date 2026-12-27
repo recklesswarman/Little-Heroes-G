@@ -40,10 +40,12 @@ private fun <T> Flow<Seen<List<T>>>.known(): Flow<List<T>> =
 private fun Documents.removedKids(home: String): Flow<Seen<Set<String>>> = watchAll("$home/wallets")
     .map { all -> Seen(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
 
-private fun Documents.kids(home: String): Flow<List<Kid>> =
+internal fun Documents.kidDocs(home: String): Flow<List<Doc>> =
     combine(watchAll("$home/heroes"), removedKids(home)) { heroes, removed ->
         Seen(heroes.value.filter { it.id !in removed.value }, heroes.fromCache || removed.fromCache)
-    }.list { docs -> docs.map { it.toKid() } }
+    }.list { it }
+
+private fun Documents.kids(home: String): Flow<List<Kid>> = kidDocs(home).map { docs -> docs.map { it.toKid() } }
 
 internal class HouseholdFamily(documents: Documents, account: StateFlow<Account>) : FamilyRepository {
     // The web app keeps the order of the documents too.

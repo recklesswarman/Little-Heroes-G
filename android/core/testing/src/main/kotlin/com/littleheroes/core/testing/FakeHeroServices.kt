@@ -27,6 +27,7 @@ import com.littleheroes.core.data.ShopItemKind
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import java.time.Instant
 import java.time.LocalTime
@@ -61,6 +62,10 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("joinHousehold $code")
             account.value = Account.Ready(code, "uid_parent", "parent@example.com", isParent = true)
         }
+        override suspend fun joinAsKid(code: String, pairingToken: String?) {
+            record("joinAsKid $code")
+            account.value = Account.Ready(code, "uid_tablet", null, isParent = false)
+        }
         override suspend fun signOut() {
             record("signOut")
             account.value = Account.SignedOut
@@ -88,6 +93,15 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         private fun opened() {
             unlockedUntil.value = now.plusSeconds(20 * 60)
             unlockWanted.value = false
+        }
+        override suspend fun askForParent(task: WaitingTask) {
+            calls += "askForParent ${task.task}"
+            unlockedUntil.value = null
+            waitingTasks.value = listOf(task)
+            unlockWanted.value = true
+            unlockWanted.first { !it }
+            waitingTasks.value = emptyList()
+            if (unlockedUntil.value == null) throw HeroException(Reason.Cancelled)
         }
         override fun cancelUnlock() {
             calls += "cancelUnlock"
@@ -226,4 +240,6 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             saved.removeAll { it.id == id }
         }
     }
+
+    override val kid = FakeKidServices(::record)
 }

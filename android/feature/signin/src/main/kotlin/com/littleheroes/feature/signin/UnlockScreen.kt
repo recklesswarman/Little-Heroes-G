@@ -252,6 +252,7 @@ private fun WaitingTask.words(): String = when (task) {
     ParentTask.Pair -> stringResource(R.string.unlock_for_pair)
     ParentTask.AddPasskey -> stringResource(R.string.unlock_for_passkey)
     ParentTask.RemovePasskey -> stringResource(R.string.unlock_for_passkey_removal)
+    ParentTask.OpenParentSide -> stringResource(R.string.unlock_for_parent_side)
     ParentTask.Approve -> named(R.string.unlock_for_approve)
     ParentTask.Reject -> named(R.string.unlock_for_reject)
     ParentTask.AddReward -> named(R.string.unlock_for_new_reward)

@@ -1,12 +1,16 @@
 package com.littleheroes.core.data
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.os.Build
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldPath
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Query
@@ -17,6 +21,8 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.retryWhen
@@ -97,6 +103,10 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         }.await()
     }
 
+    override suspend fun update(path: String, fields: Fields) {
+        db.document(path).update(fields.mapValues { (_, value) -> if (value is Plus) FieldValue.increment(value.amount) else value }).await()
+    }
+
     override suspend fun forget() {
         val old = db
         old.terminate().await()
@@ -153,6 +163,10 @@ internal class FirebaseSignIn(private val auth: FirebaseAuth) : SignIn {
         auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
     }
 
+    override suspend fun anonymously() {
+        auth.signInAnonymously().await()
+    }
+
     override suspend fun sendPasswordReset(email: String) {
         auth.sendPasswordResetEmail(email).await()
     }
@@ -194,4 +208,25 @@ internal class SavedDevice(context: Context) : DeviceStore {
     override var wrongPins: WrongPins
         get() = WrongPins(saved.getInt("wrongPins", 0), Instant.ofEpochMilli(saved.getLong("lastWrongPin", 0)))
         set(value) = saved.edit().putInt("wrongPins", value.count).putLong("lastWrongPin", value.lastAt.toEpochMilli()).apply()
+
+    override var kidId: String?
+        get() = saved.getString("kidId", null)
+        set(value) = saved.edit().putString("kidId", value).apply()
+}
+
+/** Whether Android has checked that the internet works. */
+internal fun onlineState(context: Context): StateFlow<Boolean> {
+    val manager = context.getSystemService(ConnectivityManager::class.java)
+    fun works(network: NetworkCapabilities?) = network?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+    val online = MutableStateFlow(works(manager.getNetworkCapabilities(manager.activeNetwork)))
+    manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+            online.value = works(capabilities)
+        }
+
+        override fun onLost(network: Network) {
+            online.value = false
+        }
+    })
+    return online
 }

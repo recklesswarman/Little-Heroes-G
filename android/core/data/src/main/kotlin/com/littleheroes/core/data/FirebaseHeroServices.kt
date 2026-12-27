@@ -10,6 +10,9 @@ import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
@@ -29,10 +32,13 @@ fun createHeroServices(context: Context): HeroServices {
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
+        online = onlineState(app),
+        disk = Dispatchers.IO,
     )
 }
 
-/** Everything the parent screens need, from the family's real household. */
+/** Everything the screens need, from the family's real household. */
 class FirebaseHeroServices internal constructor(
     signIn: SignIn,
     documents: Documents,
@@ -42,6 +48,9 @@ class FirebaseHeroServices internal constructor(
     scope: CoroutineScope,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
+    outbox: OutboxStore = MemoryOutbox(),
+    online: StateFlow<Boolean> = MutableStateFlow(true),
+    disk: CoroutineContext = background,
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -53,6 +62,11 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+
+    // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
+    override val kid: KidServices by lazy {
+        HouseholdKid(KidHome(documents, household.account, ledger, device, scope, now), outbox, online, disk)
+    }
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

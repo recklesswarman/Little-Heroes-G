@@ -110,6 +110,20 @@ internal class FakeDocuments : Documents {
         saved.update { it + (path to it[path].orEmpty() + fields) }
     }
 
+    override suspend fun update(path: String, fields: Fields) {
+        val before = saved.value.getValue(path)
+        var after = before
+        fields.forEach { (name, value) ->
+            val map = name.substringBefore('.', "")
+            if (map.isEmpty()) {
+                after = after + (name to if (value is Plus) (before.number(name) ?: 0) + value.amount else value)
+            } else {
+                after = after + (map to after[map].asFields().orEmpty() + (name.substringAfter('.') to value))
+            }
+        }
+        saved.update { it + (path to after) }
+    }
+
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
         editError?.let { throw it }
         val before = saved.value.getValue(path)
@@ -149,6 +163,10 @@ internal class FakeSignIn(start: User?) : SignIn {
         user.value = User("uid_parent", email)
     }
     override suspend fun withGoogle(idToken: String) = withEmail("parent@example.com", "")
+    override suspend fun anonymously() {
+        error?.let { throw it }
+        user.value = User("uid_tablet", null)
+    }
     override suspend fun sendPasswordReset(email: String) {
         error?.let { throw it }
     }
@@ -162,6 +180,7 @@ internal class FakeDevice : DeviceStore {
     override val deviceLabel = "Test phone"
     override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
     override var wrongPins = WrongPins()
+    override var kidId: String? = null
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -171,10 +190,12 @@ internal class Setup(
     val server: FakeServer = FakeServer(),
     val device: FakeDevice = FakeDevice(),
     val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
+    val outbox: MemoryOutbox = MemoryOutbox(),
+    val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
 ) {
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now,
+        EmptyCoroutineContext, ::now, outbox, online,
     )
 
     init {

@@ -44,9 +44,19 @@ internal interface Documents {
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
 
+    /**
+     * Changes fields of an existing document, also without a connection: listeners see it at once and
+     * it is sent later. Returns once the server has it, which can take days. A dot in a name leads
+     * into a map, and [Plus] adds to a number.
+     */
+    suspend fun update(path: String, fields: Fields)
+
     /** Deletes the copy kept on this device. */
     suspend fun forget()
 }
+
+/** Adds [amount] to whatever the server has, so two devices can both count. */
+internal data class Plus(val amount: Long)
 
 internal interface LedgerTransport {
     suspend fun call(payload: Fields): Any?
@@ -59,6 +69,9 @@ internal interface SignIn {
     fun currentUser(): User?
     suspend fun withEmail(email: String, password: String)
     suspend fun withGoogle(idToken: String)
+
+    /** An account without a name, for a kids' tablet. */
+    suspend fun anonymously()
     suspend fun sendPasswordReset(email: String)
     fun signOut()
 }
@@ -78,4 +91,7 @@ internal interface DeviceStore {
 
     /** Kept between starts, so that closing the app doesn't give more tries. */
     var wrongPins: WrongPins
+
+    /** The kid who plays on this tablet. */
+    var kidId: String?
 }

@@ -48,9 +48,9 @@ private val WEB_ONLY = listOf(
         listOf(R.string.more_progress, R.string.more_standards, R.string.more_activity, R.string.more_reports),
 )
 
-/** What the app doesn't have yet, and signing out. */
+/** What the app doesn't have yet, the way to the kids' side, and signing out. */
 @Composable
-fun MoreTab(services: HeroServices, email: String?, modifier: Modifier = Modifier) {
+fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modifier: Modifier = Modifier) {
     val browser = LocalUriHandler.current
     var noBrowser by remember { mutableStateOf(false) }
     ScrollingPage(modifier.fillMaxSize()) {
@@ -73,6 +73,8 @@ fun MoreTab(services: HeroServices, email: String?, modifier: Modifier = Modifie
                 SectionTitle(title)
                 Panel { rows.forEach { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge) } }
             }
+            SectionTitle(R.string.more_kid_side)
+            SideButton(stringResource(R.string.more_open_kid_side), onOpenKids, Modifier.fillMaxWidth())
             SectionTitle(R.string.more_account)
             SignOutPart(services, email)
         }
