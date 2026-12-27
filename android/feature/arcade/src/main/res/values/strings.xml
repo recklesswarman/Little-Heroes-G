@@ -90,6 +90,8 @@
         <item quantity="one">%1$d move with %2$s</item>
         <item quantity="other">%1$d moves with %2$s</item>
     </plurals>
+    <string name="dance_workouts">Dino Workout</string>
+    <string name="dance_workouts_about">Move with the coaches</string>
     <string name="dance_tip">Why it helps, for parents</string>
     <string name="dance_for_parents">For parents</string>
     <string name="dance_start">Start dancing</string>

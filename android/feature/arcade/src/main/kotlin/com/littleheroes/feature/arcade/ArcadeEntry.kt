@@ -4,20 +4,25 @@ import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidEntry
 import com.littleheroes.core.kid.KidPlace
+import com.littleheroes.feature.workout.WorkoutScreen
 
 /**
  * Games and dances. The detail is the web's name of a game or dance: `memory_match` opens the
- * shelf with it picked, and `memory_match/hard` plays it.
+ * shelf with it picked, and `memory_match/hard` plays it. `workout` is Dino Workout.
  */
-val arcadeEntry = KidEntry(ready = true, fullScreen = { Playing.of(it) != null }) { scope, detail ->
+val arcadeEntry = KidEntry(ready = true, fullScreen = { Playing.of(it) != null || it == WORKOUT }) { scope, detail ->
     val playing = Playing.of(detail)
     fun open(detail: String) = scope.nav.open(KidPlace(KidArea.Arcade, detail))
-    if (playing == null) {
-        ArcadeScreen(scope, choicesFor(detail), onPlay = { open(it.detail) })
+    if (detail == WORKOUT) {
+        WorkoutScreen(scope)
+    } else if (playing == null) {
+        ArcadeScreen(scope, choicesFor(detail), onPlay = { open(it.detail) }, onWorkout = { open(WORKOUT) })
     } else {
         RoundScreen(scope, playing, onClose = { open(playing.key) })
     }
 }
+
+private const val WORKOUT = "workout"
 
 /** What a kid plays now, and how hard. */
 internal sealed interface Playing {

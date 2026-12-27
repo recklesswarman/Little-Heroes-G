@@ -60,7 +60,7 @@ internal enum class Pace(private val key: String, val level: String) {
     fun petXp(move: Move, isOneMove: Boolean): Long = if (isOneMove && move.isOfTheDay) (xp * 1.25).roundToLong() else xp
 
     companion object {
-        private val lengths by lazy { WebData.load("workout_lengths").jsonObject }
+        private val lengths by lazy { WebData.load("move_lengths").jsonObject }
 
         /** Until the kid chooses. */
         fun forLevel(level: String?) = entries.firstOrNull { it.level == level } ?: Middle
@@ -89,7 +89,7 @@ internal fun loadMoves(today: LocalDate): List<Move> {
     val clips = WebData.load("workout_move_clips").jsonArray
     val pets = WebData.load("pets").jsonArray
     val coachOfTheDay = pets[today.dayOfYear % 8].text("id") // As getDailyRotatingPetCoach.
-    return WebData.load("dino_workouts").jsonArray.mapIndexed { index, web ->
+    return WebData.load("pet_moves").jsonArray.mapIndexed { index, web ->
         val coachId = web.text("coachId")
         val says = web.jsonObject.getValue("audioCues")
         val own = clips[index].jsonArray

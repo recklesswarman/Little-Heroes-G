@@ -27,6 +27,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
+    implementation(project(":feature:workout"))
     implementation(project(":core:pictures"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)

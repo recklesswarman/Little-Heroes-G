@@ -77,7 +77,7 @@ import com.littleheroes.core.pictures.R as Parts
 
 /** The arcade's shelf: nine games and four dances. [start] is what lies open at first. */
 @Composable
-internal fun ArcadeScreen(scope: KidScope, start: Choices, onPlay: (Playing) -> Unit) {
+internal fun ArcadeScreen(scope: KidScope, start: Choices, onPlay: (Playing) -> Unit, onWorkout: () -> Unit) {
     val model = viewModel { ArcadeViewModel(scope.services.kid, start) }
     val shelf by model.shelf.collectAsStateWithLifecycle()
     val pet = remember(scope.kid.activePetId) { ArcadePet.of(scope.kid.activePetId) }
@@ -87,7 +87,7 @@ internal fun ArcadeScreen(scope: KidScope, start: Choices, onPlay: (Playing) -> 
                 val words = stringResource(R.string.arcade_loading)
                 CircularProgressIndicator(Modifier.semantics { contentDescription = words })
             }
-            else -> Shelf(open, pet, scope.kid.name, model, onPlay, Modifier.weight(1f))
+            else -> Shelf(open, pet, scope.kid.name, model, onPlay, onWorkout, Modifier.weight(1f))
         }
     }
 }
@@ -105,7 +105,7 @@ private fun LocalTime.words(): String = DateTimeFormatter.ofLocalizedTime(Format
 @Composable
 private fun Shelf(
     open: Shelf, pet: ArcadePet, kidName: String, model: ArcadeViewModel,
-    onPlay: (Playing) -> Unit, modifier: Modifier,
+    onPlay: (Playing) -> Unit, onWorkout: () -> Unit, modifier: Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val isWide = maxWidth > maxHeight && maxWidth >= 720.dp
@@ -117,7 +117,7 @@ private fun Shelf(
             Column(at, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TopRow(open, model)
                 if (open.side == ArcadeSide.Games) Games(open, pet, model, isSmall, Modifier.weight(1f))
-                else Dances(open, pet, kidName, model, isWide, Modifier.weight(1f))
+                else Dances(open, pet, kidName, model, isWide, onWorkout, Modifier.weight(1f))
             }
         }
         if (isWide) {
@@ -241,7 +241,7 @@ private fun words(range: Range): String = when (range.to) {
 
 @Composable
 private fun Dances(
-    open: Shelf, pet: ArcadePet, kidName: String, model: ArcadeViewModel, isWide: Boolean, modifier: Modifier,
+    open: Shelf, pet: ArcadePet, kidName: String, model: ArcadeViewModel, isWide: Boolean, onWorkout: () -> Unit, modifier: Modifier,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
         WarmUp(pet, kidName, Modifier.weight(if (isWide) 1.35f else 1.2f))
@@ -265,6 +265,16 @@ private fun Dances(
                         }
                     }
                 }
+            }
+        }
+        Surface(onWorkout, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+            Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                Text(stringResource(R.string.dance_workouts), style = kidTitle(18.sp))
+                Text(
+                    stringResource(R.string.dance_workouts_about), Modifier.weight(1f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp),
+                )
+                Icon(painterResource(R.drawable.arcade_ic_right), null, Modifier.size(22.dp))
             }
         }
     }

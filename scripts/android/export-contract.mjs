@@ -42,12 +42,9 @@ export const DATASETS = Object.freeze({
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
   game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
   emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
-  dino_workouts: ['src/data/petsData.js', 'DINO_WORKOUTS'],
-  workout_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
   workout_move_clips: ['src/data/workoutVoices.js', 'MOVE_CLIPS'],
   workout_coach_clips: ['src/data/workoutVoices.js', 'COACH_CLIPS'],
   workout_coach_lines: ['src/data/workoutVoices.js', 'COACH_LINES'],
-  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
   snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
   starter_pets: ['src/data/petsData.js', 'STARTER_COMPANION_IDS'],
   pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
@@ -57,8 +54,7 @@ export const DATASETS = Object.freeze({
   trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
   trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
   trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
-  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES']
-  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
+  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES'],
   picture_books: ['src/data/storyweaverSeedBooks.js', 'STORYWEAVER_SEED_BOOKS']
 });
 

@@ -72,7 +72,7 @@ internal class HouseholdWorkouts(private val home: KidHome, private val activiti
         val hero = home.hero.first()
         val now = home.now()
         val petId = hero.text("activePetId") ?: FIRST_PET
-        val before = savedNeeds(hero["petSanctuary"], petId)
+        val before = needsAt(hero["petSanctuary"].asFields(), petId, now)
         val pet = before.copy(happy = 100, energy = maxOf(20, before.energy - 10))
         home.updateHero(
             buildMap {

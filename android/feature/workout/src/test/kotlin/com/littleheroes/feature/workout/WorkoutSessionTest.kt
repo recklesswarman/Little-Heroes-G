@@ -46,7 +46,7 @@ class WorkoutSessionTest {
 
     @Test
     fun `the eight moves are the web's, and one is today's`() {
-        assertEquals(WebData.load("dino_workouts").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }, moves.map { it.id })
+        assertEquals(WebData.load("pet_moves").jsonArray.map { it.jsonObject.getValue("id").jsonPrimitive.content }, moves.map { it.id })
         assertEquals(poses.size, moves.size + 1)
         assertEquals(listOf("Raptor"), moves.filter { it.isOfTheDay }.map { it.coach })
         assertEquals("/assets/pets/rex.webp", moves[3].picture)

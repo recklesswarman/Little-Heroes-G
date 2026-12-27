@@ -54,6 +54,15 @@ class ShelfTest : ArcadeTest() {
     }
 
     @Test
+    fun dinoWorkoutOpensFromTheDancesEvenAtBedtime() {
+        kid.playTime.playTime.update { it.copy(lock = PlayLock.Bedtime, bedtimeEnds = LocalTime.of(7, 0)) }
+        showEntry("dance")
+        press("Dino Workout")
+        assertEquals(listOf<String?>("workout"), opened)
+        assertTrue(arcadeEntry.fullScreen("workout"))
+    }
+
+    @Test
     fun atBedtimeEveryGameSleepsButDancesDoNot() {
         kid.playTime.playTime.update { it.copy(lock = PlayLock.Bedtime, bedtimeEnds = LocalTime.of(7, 0)) }
         showEntry()
