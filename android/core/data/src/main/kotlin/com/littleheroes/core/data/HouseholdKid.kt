@@ -325,6 +325,7 @@ internal class HouseholdKid(
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+    override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

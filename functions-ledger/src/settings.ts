@@ -1,6 +1,6 @@
 import { Firestore } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
-import { AuthContext, householdRef, requireParentSession } from "./auth";
+import { AuthContext, householdRef, requireMember, requireParentSession } from "./auth";
 import { MAX_BATTLE_VIDEOS, resolveBattleVideos } from "./webRules/battleVideos.js";
 import {
   AGE_BANDS,
@@ -8,8 +8,12 @@ import {
   IDEAS_MAX,
   PET_PRONOUN_CHOICES,
   PRONOUN_CHOICES,
+  SAFETY_KINDS,
+  appendSafetyEvent,
   checkParentIdea,
+  cleanReason,
   cleanTopic,
+  normalizeSafetyLog,
   normalizeStoryControls,
   normalizeStoryProfile
 } from "./webRules/controls.js";
@@ -21,6 +25,8 @@ type Fields = Record<string, unknown>;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX_OPS = 30;
 const MAX_INTRO_SECONDS = 30;
+const MAX_SAFETY_EVENTS = 10;
+const DAY_MS = 86_400_000;
 
 /** The reading level, story age and book level that go with each learning level (store._applyHeroTierUpdate). */
 const TIERS = [
@@ -279,5 +285,44 @@ export async function handleSaveKidLearning(
       }, { merge: true });
     }
     return { saved: true, heroId };
+  });
+}
+
+/**
+ * Tells the parent what the story filters stopped. Any device of the household may add to the log,
+ * which is on the parent's side, but only a parent can read or clear it with these actions.
+ */
+export async function handleLogStorySafety(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>,
+  nowMs: number
+): Promise<Record<string, unknown>> {
+  await requireMember(db, code, auth);
+  const heroId = requireId(args.heroId, "heroId");
+  if (!Array.isArray(args.events) || args.events.length === 0 || args.events.length > MAX_SAFETY_EVENTS) {
+    throw invalid(`events must be a list of 1 to ${MAX_SAFETY_EVENTS}`);
+  }
+  const events = args.events.map((raw) => {
+    const event = requireOnly(raw, ["kind", "reason"], "event");
+    if (!SAFETY_KINDS.includes(event.kind as string)) throw invalid(`kind must be one of ${SAFETY_KINDS.join(", ")}`);
+    return { kind: event.kind as string, heroId, reason: cleanReason(event.reason) };
+  });
+
+  const hRef = householdRef(db, code);
+  return db.runTransaction(async (tx) => {
+    const [household, hero] = await Promise.all([tx.get(hRef), tx.get(hRef.collection("heroes").doc(heroId))]);
+    if (!household.exists || !hero.exists) throw new HttpsError("not-found", "No such kid");
+    let log = normalizeSafetyLog(mapOf(household.get("parentSettings")).storySafetyLog);
+    for (const event of events) {
+      // The same books are filtered again each time a kid opens the library: once a day is enough.
+      const isOld = event.kind === "library-book-filtered" && log.some((seen) => (
+        seen?.kind === event.kind && seen.heroId === heroId && seen.reason === event.reason && nowMs - seen.t < DAY_MS
+      ));
+      if (!isOld) log = appendSafetyEvent(log, event, { now: nowMs });
+    }
+    tx.set(hRef, { parentSettings: { storySafetyLog: log } }, { merge: true });
+    return { logged: true };
   });
 }

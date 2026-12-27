@@ -12,6 +12,8 @@ import com.littleheroes.core.data.Player
 import com.littleheroes.core.data.PlayerRepository
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.UnsentActivity
+import com.littleheroes.core.data.WorkoutDay
+import com.littleheroes.core.data.WorkoutRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -71,6 +73,17 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         override fun dismiss(key: String) {
             record("dismiss $key")
             unsent.update { all -> all.filterNot { it.key == key } }
+        }
+    }
+
+    override val workouts = Workouts()
+
+    inner class Workouts : WorkoutRepository {
+        val today = MutableStateFlow(WorkoutDay(daysInARow = 3, level = "medium"))
+        override fun today(moves: List<String>) = today
+        override suspend fun moved() {
+            record("moved")
+            today.update { it.copy(daysInARow = it.daysInARow + 1) }
         }
     }
 

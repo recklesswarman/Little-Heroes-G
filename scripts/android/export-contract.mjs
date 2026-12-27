@@ -38,6 +38,11 @@ export const DATASETS = Object.freeze({
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
   game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
   emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
+  dino_workouts: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  workout_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
+  workout_move_clips: ['src/data/workoutVoices.js', 'MOVE_CLIPS'],
+  workout_coach_clips: ['src/data/workoutVoices.js', 'COACH_CLIPS'],
+  workout_coach_lines: ['src/data/workoutVoices.js', 'COACH_LINES'],
   snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
 });
 

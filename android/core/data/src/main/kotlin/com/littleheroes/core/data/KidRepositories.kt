@@ -166,5 +166,6 @@ interface KidServices {
     val wallet: Flow<KidWallet>
     val playTime: PlayTimeRepository
     val activities: ActivityRepository
+    val workouts: WorkoutRepository
     val online: StateFlow<Boolean>
 }
