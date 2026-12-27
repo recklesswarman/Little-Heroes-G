@@ -3,6 +3,7 @@ package com.littleheroes.core.data
 import com.littleheroes.core.contract.BrushingSongs
 import com.littleheroes.core.contract.BrushingSongs.Song
 import com.littleheroes.core.contract.LearningLevel
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
@@ -17,14 +18,16 @@ internal class HouseholdSettings(
     private val ledger: Ledger,
     private val session: ParentSession,
     private val web: PublicWeb,
+    scope: CoroutineScope,
+    stopTimeoutMillis: Long,
 ) : SettingsRepository {
-    override val levels = account.live { home ->
+    override val levels = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watchAll("households/${home.householdCode}/heroes")
             .list { docs -> docs.map { it.id to it.level() } }
             .map { it.toMap() }
     }
 
-    override val songs = account.live { home ->
+    override val songs = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", SETTINGS)
             // The household always exists on the server, so nothing there means it hasn't loaded.
             .mapNotNull { seen -> seen.value?.let { it[SETTINGS].asFields().toSongSettings() } }

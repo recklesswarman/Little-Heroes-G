@@ -55,6 +55,7 @@ class HouseholdSettingsTest {
         val setup = Setup(this).settingsAre("battleVideoEnabled" to false, "battleVideoIntroDelaySec" to 5L, "battleVideos" to listOf(saved(song), 3))
         assertEquals(SongSettings(false, 5, listOf(song)), setup.services.settings.songs.first())
         setup.settingsAre("battleVideos" to emptyList<Any>())
+        runCurrent()
         assertEquals(emptyList<Song>(), setup.services.settings.songs.first().songs)
     }
 
