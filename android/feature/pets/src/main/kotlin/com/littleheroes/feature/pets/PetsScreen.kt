@@ -44,18 +44,25 @@ import com.littleheroes.core.pictures.R as Parts
  * The pets page: caring for a pet, dressing it, trips, moves with a dinosaur coach, and every pet.
  * The frame around it shows the kid, the points and the coins. [speak] reads text aloud.
  * [startMoves] opens the exercises, one or all eight (a null move) for that many seconds each.
- * Until there is such a page, it is null and the moves can only be looked at.
+ * [opensAt] is the part to show first: "dress", "trips" or "moves". Otherwise it is the pet's care.
  */
 @Composable
 fun PetsScreen(
     services: HeroServices,
     heroId: String,
     speak: (String) -> Unit,
+    startMoves: (moveId: String?, seconds: Int) -> Unit,
     modifier: Modifier = Modifier,
-    startMoves: ((moveId: String?, seconds: Int) -> Unit)? = null,
+    opensAt: String? = null,
     clock: () -> Instant = Instant::now,
 ) {
-    val model = viewModel<PetsViewModel>(key = "pets $heroId", factory = PetsViewModel.factory(heroId, services.kidPets, clock))
+    val startTab = when (opensAt) {
+        "dress" -> PetsTab.Dress
+        "trips" -> PetsTab.Trips
+        "moves" -> PetsTab.Moves
+        else -> PetsTab.Care
+    }
+    val model = viewModel<PetsViewModel>(key = "pets $heroId", factory = PetsViewModel.factory(heroId, services.kidPets, clock, startTab))
     val state by model.state.collectAsStateWithLifecycle()
     when (val now = state) {
         PetsUiState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -72,7 +79,7 @@ fun PetsScreen(
 
 @Composable
 private fun OpenPets(
-    state: PetsUiState.Open, model: PetsViewModel, speak: (String) -> Unit, startMoves: ((String?, Int) -> Unit)?, modifier: Modifier,
+    state: PetsUiState.Open, model: PetsViewModel, speak: (String) -> Unit, startMoves: (String?, Int) -> Unit, modifier: Modifier,
 ) {
     BoxWithConstraints(modifier.fillMaxSize()) {
         val isWide = maxWidth > maxHeight && maxWidth >= 720.dp

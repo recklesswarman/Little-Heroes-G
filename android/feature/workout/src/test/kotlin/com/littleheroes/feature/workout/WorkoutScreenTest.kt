@@ -133,6 +133,15 @@ class WorkoutScreenTest {
     }
 
     @Test
+    fun aMoveOrAllEightPickedElsewhereBeginRightAway() {
+        open()
+        compose.runOnUiThread { model.begin(WorkoutStart("stegosaurus_walks", 60)) }
+        assertEquals(listOf<Any>(Stage.Ready, false, "stegosaurus_walks", 60), session.state.run { listOf(stage, isAll, model.moves[move].id, left) })
+        compose.runOnUiThread { model.begin(WorkoutStart(null, 30)) }
+        assertEquals(listOf<Any>(Stage.Ready, true, 0, 30), session.state.run { listOf(stage, isAll, move, left) })
+    }
+
+    @Test
     fun everyPageOnItsSide() = everyPage("wide")
 
     @Test

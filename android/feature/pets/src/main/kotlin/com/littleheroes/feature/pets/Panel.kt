@@ -81,7 +81,7 @@ private fun Detail.with(
 ) = Detail(art, where, title, text, chips, small, waiting, done, saveFor, action, second)
 
 @Composable
-internal fun detailOf(state: PetsUiState.Open, model: PetsViewModel, startMoves: ((String?, Int) -> Unit)?): Detail? = when (state.choices.tab) {
+internal fun detailOf(state: PetsUiState.Open, model: PetsViewModel, startMoves: (String?, Int) -> Unit): Detail? = when (state.choices.tab) {
     PetsTab.Care -> when (state.choices.way) {
         CareWay.Snacks -> snackDetail(state, model)
         CareWay.Bath -> bathDetail(state, model)
@@ -235,7 +235,7 @@ private fun planDetail(state: PetsUiState.Open, model: PetsViewModel): Detail? {
 }
 
 @Composable
-private fun moveDetail(state: PetsUiState.Open, startMoves: ((String?, Int) -> Unit)?): Detail? {
+private fun moveDetail(state: PetsUiState.Open, startMoves: (String?, Int) -> Unit): Detail? {
     val move = state.move ?: return null
     val isAllDone = state.moves?.moves?.all { it.isDoneToday } == true
     val seconds = state.choices.seconds
@@ -251,9 +251,8 @@ private fun moveDetail(state: PetsUiState.Open, startMoves: ((String?, Int) -> U
             Chip(stringResource(R.string.pets_xp, pay.xpWith(move).toInt()), colors.primary, R.drawable.pets_up),
         ),
         done = if (!move.isDoneToday) null else stringResource(if (isAllDone) R.string.pets_all_done else R.string.pets_done_until_tomorrow),
-        small = if (startMoves == null) stringResource(R.string.pets_moves_soon) else "",
-        action = startMoves?.let { start -> Press(stringResource(if (move.isDoneToday) R.string.pets_do_again else R.string.pets_start)) { start(move.id, seconds) } },
-        second = startMoves?.takeIf { !move.isDoneToday }?.let { start -> Press(stringResource(R.string.pets_all_in_a_row)) { start(null, seconds) } },
+        action = Press(stringResource(if (move.isDoneToday) R.string.pets_do_again else R.string.pets_start)) { startMoves(move.id, seconds) },
+        second = if (move.isDoneToday) null else Press(stringResource(R.string.pets_all_in_a_row)) { startMoves(null, seconds) },
     )
 }
 

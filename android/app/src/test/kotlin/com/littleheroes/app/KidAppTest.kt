@@ -68,9 +68,9 @@ class KidAppTest {
     @Test
     fun tabsStartOverAndBackEndsOnTheDailyScreen() {
         tab("Map").performClick()
+        compose.onRoot().savePicture("kid-area-not-ready")
         tab("Shop").performClick()
         tab("Shop").assertIsSelected()
-        compose.onRoot().savePicture("kid-area-not-ready")
         compose.activityRule.scenario.recreate()
         tab("Shop").assertIsSelected()
         back()

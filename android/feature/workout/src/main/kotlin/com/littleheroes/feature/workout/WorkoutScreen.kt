@@ -63,9 +63,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import java.time.LocalDate
 
-/** Dino Workout, for the whole screen. Never locked: moving is good at any time. */
+/** A move that was picked somewhere else, or all eight in a row without one, for that many [seconds] each. */
+data class WorkoutStart(val moveId: String?, val seconds: Int)
+
+/**
+ * Dino Workout, for the whole screen. Never locked: moving is good at any time.
+ * With a [start] it begins right away instead of asking what to do.
+ */
 @Composable
-fun WorkoutScreen(scope: KidScope) {
+fun WorkoutScreen(scope: KidScope, start: WorkoutStart? = null, onClose: () -> Unit = scope.nav::back) {
     val context = LocalContext.current
     val voice = LocalReadAloud.current
     val isQuiet = LocalKidSounds.current.muted
@@ -76,9 +82,9 @@ fun WorkoutScreen(scope: KidScope) {
         WorkoutViewModel(scope.services.kid, loadMoves(LocalDate.now()), sound) {
             sounds.cancel()
             speaker.close()
-        }
+        }.apply { if (start != null) begin(start) }
     }
-    WorkoutPages(model, scope.kid.name, scope.nav::back)
+    WorkoutPages(model, scope.kid.name, onClose)
 }
 
 /** What the drawing needs to know about each move besides its data. */
