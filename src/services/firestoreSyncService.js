@@ -566,7 +566,7 @@ class FirestoreSyncService {
       const state = store.getState();
       if (state && state.household) {
         state.household.lastSync = "Sync Paused (Saved on Device)";
-        store.notify();
+        store.notify(['sync']);
       }
     } catch (err) {
       ignoreExpectedError('quota_store_notify_fallback', err);
@@ -1987,7 +1987,7 @@ class FirestoreSyncService {
       this.retryDelayMs = this.retryBaseDelayMs;
       this._clearRetryTimer();
       if (hadError) {
-        store.notify();
+        store.notify(['sync']);
       }
 
       // Slide persistent link window forward (RFC 6749 Section 6)
@@ -1997,7 +1997,7 @@ class FirestoreSyncService {
         this.lastPushError = 'quota';
         this._recordPushFailure('quota');
         this.markQuotaExhausted(error);
-        store.notify();
+        store.notify(['sync']);
         return;
       }
       const code = error?.code || error?.message || 'unknown';
@@ -2007,7 +2007,7 @@ class FirestoreSyncService {
       this.lastPushError = detail;
       this._recordPushFailure(detail);
       this._scheduleRetry();
-      store.notify();
+      store.notify(['sync']);
       console.error('[sync] push failed', error?.code, error?.message);
       reportError(error, { service: 'firestoreSyncService', op: 'pushStateToCloud', severity: 'error', code: error?.code });
     } finally {
@@ -2135,7 +2135,7 @@ class FirestoreSyncService {
     if (targetDeviceId === this.deviceId) {
       store.handleDeviceRevoked();
     } else {
-      store.notify();
+      store.notify(['devices']);
     }
 
     return { success: true };
@@ -2158,7 +2158,7 @@ class FirestoreSyncService {
     const isResume = opts.reason === 'resume' && !force;
 
     if (typeof navigator !== 'undefined' && navigator.onLine === false) {
-      store.notify();
+      store.notify(['sync']);
       return {
         success: false,
         verified: false,
@@ -2181,7 +2181,7 @@ class FirestoreSyncService {
       const nextLastSync = "Sync Paused (Saved on Device)";
       if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
         state.household.lastSync = nextLastSync;
-        store.notify();
+        store.notify(['sync']);
       }
       return {
         success: true,
@@ -2196,7 +2196,7 @@ class FirestoreSyncService {
       const nextLastSync = "Local Mode Active";
       if (state.household && (!isResume || state.household.lastSync !== nextLastSync)) {
         state.household.lastSync = nextLastSync;
-        store.notify();
+        store.notify(['sync']);
       }
       return { success: true, verified: true, mode: 'local', message: "Running in local resilient mode" };
     }
@@ -2268,7 +2268,7 @@ class FirestoreSyncService {
           if (!isResume || prevLastSync !== nextLastSync) {
             state.household.lastSync = nextLastSync;
             if (!isResume || state.household.lastSync !== prevLastSync) {
-              store.notify();
+              store.notify(['sync']);
             }
           }
         }
@@ -2408,7 +2408,7 @@ class FirestoreSyncService {
       }
     }
 
-    store.notify();
+    store.notify(['devices']);
     return { success: true };
   }
 
