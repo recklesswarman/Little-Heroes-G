@@ -13,6 +13,7 @@ import com.littleheroes.core.data.KidShop
 import com.littleheroes.core.data.KidShopRepository
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Treat
+import com.littleheroes.core.data.Tries
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,7 +28,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.UUID
 
 /** The two halves of the shop. */
 internal enum class ShopSide { Treats, Items }
@@ -118,8 +118,7 @@ internal class ShopViewModel(private val heroId: String, private val repository:
         if (item.use == ItemUse.Feed) ShopNote.Fed else null,
     ) { tryId -> repository.use(heroId, item, tryId) }
 
-    /** One ID per thing the kid is trying to do. It is kept while the server may already have it, so nothing is paid twice. */
-    private val tries = mutableMapOf<String, String>()
+    private val tries = Tries()
 
     private fun act(name: String, failed: ShopNote, isDone: (KidShop) -> Boolean, then: ShopNote? = null, action: suspend (String) -> Unit) {
         // A second tap can arrive before the button is redrawn.
@@ -127,8 +126,7 @@ internal class ShopViewModel(private val heroId: String, private val repository:
         choices.update { it.copy(isBusy = true, note = null) }
         viewModelScope.launch {
             val note = try {
-                action(tries.getOrPut(name) { UUID.randomUUID().toString() })
-                tries.remove(name)
+                tries.run(name, action)
                 // Until the new balance is here, the button would offer the same thing again.
                 withTimeoutOrNull(5_000) { shop.first { it?.getOrNull()?.let(isDone) == true } }
                 then
@@ -136,7 +134,6 @@ internal class ShopViewModel(private val heroId: String, private val repository:
                 if (e.reason == Reason.Offline) {
                     ShopNote.NoConnection
                 } else {
-                    if (e.reason != Reason.Unknown) tries.remove(name)
                     failed
                 }
             }

@@ -48,6 +48,16 @@ export const DATASETS = Object.freeze({
   workout_coach_clips: ['src/data/workoutVoices.js', 'COACH_CLIPS'],
   workout_coach_lines: ['src/data/workoutVoices.js', 'COACH_LINES'],
   snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
+  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
+  starter_pets: ['src/data/petsData.js', 'STARTER_COMPANION_IDS'],
+  pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
+  pet_toys: ['src/data/penToys.js', 'STARTER_PEN_TOYS'],
+  pet_moves: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  move_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
+  trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
+  trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
+  trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
+  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);

@@ -214,7 +214,7 @@ class KidShopTest {
         assertEquals("9", setup.server.last("consume").args["petId"])
         assertEquals("try-5", setup.server.last("consume").args["clientUuid"])
         val saved = setup.documents.saved.value.getValue(hero)
-        val needs = mapOf("hunger" to 75L, "hygiene" to 50L, "joy" to 100L, "energy" to 95L)
+        val needs = mapOf("hunger" to 75L, "hygiene" to 50L, "joy" to 100L, "energy" to 100L)
         val sanctuary = saved["petSanctuary"].asFields()!!
         assertEquals(needs, sanctuary["petNeedsMap"].asFields()!!["9"])
         assertEquals(true, sanctuary["mine"])

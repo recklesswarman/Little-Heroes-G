@@ -159,6 +159,7 @@ interface HeroServices {
     val rewards: RewardsRepository
     val security: SecurityRepository
     val kidShop: KidShopRepository
+    val kidPets: KidPetsRepository
     val settings: SettingsRepository
     val storyControls: StoryControlsRepository
     val storyReading: StoryReadingRepository

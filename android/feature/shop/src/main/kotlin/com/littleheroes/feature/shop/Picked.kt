@@ -24,11 +24,9 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.TextUnit
@@ -41,6 +39,7 @@ import com.littleheroes.core.data.Treat
 import com.littleheroes.core.design.readAloud
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
+import com.littleheroes.core.pictures.KidSaving
 import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.SpeakButton
@@ -123,7 +122,7 @@ private fun ColumnScope.TreatAction(treat: Treat, state: ShopUiState.Open, model
             Quiet(counted(R.plurals.shop_points_after, points - treat.costPoints))
             KidButton(stringResource(R.string.shop_ask), { model.ask(treat) }, busy = state.isBusy)
         }
-        else -> Saving(points, treat.costPoints, counted(R.plurals.shop_points_short, treat.costPoints - points), Money.Points.color)
+        else -> KidSaving(points, treat.costPoints, counted(R.plurals.shop_points_short, treat.costPoints - points), Money.Points.color)
     }
 }
 
@@ -143,8 +142,8 @@ private fun ColumnScope.ItemAction(item: KidItem, state: ShopUiState.Open, model
             KidButton(stringResource(R.string.shop_get), { model.buy(item) }, busy = state.isBusy)
         }
         shop.coins < item.costCoins ->
-            Saving(shop.coins, item.costCoins, counted(R.plurals.shop_coins_short, item.costCoins - shop.coins), Money.Coins.color)
-        else -> Saving(shop.sparks, item.costSparks, counted(R.plurals.shop_sparks_short, item.costSparks - shop.sparks), Money.Sparks.color)
+            KidSaving(shop.coins, item.costCoins, counted(R.plurals.shop_coins_short, item.costCoins - shop.coins), Money.Coins.color)
+        else -> KidSaving(shop.sparks, item.costSparks, counted(R.plurals.shop_sparks_short, item.costSparks - shop.sparks), Money.Sparks.color)
     }
 }
 
@@ -216,17 +215,6 @@ private fun Status(text: String, icon: Int? = null) {
         if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
         Text(text, style = kidTitle(22.sp))
     }
-}
-
-/** How far along the kid is. The words say it too. */
-@Composable
-private fun Saving(have: Long, cost: Long, words: String, color: Color) {
-    val part = (have.toFloat() / cost).coerceIn(0.04f, 1f)
-    Box(
-        Modifier.fillMaxWidth().height(20.dp).clip(RoundedCornerShape(10.dp))
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest).clearAndSetSemantics {},
-    ) { Box(Modifier.fillMaxWidth(part).height(20.dp).background(color, RoundedCornerShape(10.dp))) }
-    Text(words, style = kidTitle(20.sp))
 }
 
 @Composable
