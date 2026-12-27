@@ -53,6 +53,7 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+    override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

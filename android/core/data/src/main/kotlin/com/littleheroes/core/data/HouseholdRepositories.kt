@@ -20,7 +20,7 @@ import kotlin.coroutines.CoroutineContext
 
 /** Follows the household this device is in. Emits nothing while there is none. */
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow<T> =
+internal fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow<T> =
     map { it as? Account.Ready }
         .distinctUntilChanged { old, new -> old?.uid == new?.uid && old?.householdCode == new?.householdCode }
         .flatMapLatest { if (it == null) emptyFlow() else watch(it) }
