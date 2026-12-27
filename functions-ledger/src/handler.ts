@@ -43,6 +43,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from "./core/goldenVillain.js";
 import { playIsSpent, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
@@ -1126,9 +1127,18 @@ async function dispatchLedgerActionInner(
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+        let rule: FirebaseFirestore.DocumentData = ctx.paidPlay
           ? playRewardRule(ctx.paidPlay, args)
           : ruleSnap?.data() || {};
+        // The app says it showed a golden villain; the bonus is paid only when this
+        // brush really is a golden one.
+        if (
+          brushSlot &&
+          (args.metadata as { combatStats?: { goldenVillain?: unknown } } | undefined)?.combatStats?.goldenVillain === true &&
+          isGoldenVillain(ctx.day, brushSlot)
+        ) {
+          rule = { ...rule, tokens: (Number(rule.tokens) || 0) + GOLDEN_VILLAIN_BONUS_TOKENS };
+        }
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);

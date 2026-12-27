@@ -5,7 +5,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-const BATTLE_FILES = ['src/views/BattleView.js', 'src/services/hanaBattle3DService.js', 'src/state/workflows/battleWorkflow.js'];
+const BATTLE_FILES = ['src/views/BattleView.js', 'src/battle/battleEngine.js', 'src/battle/battleHud.js', 'src/services/battleMediaController.js', 'src/state/workflows/battleWorkflow.js'];
 const CHIMES = /Sound\??\.(sparkle|fanfare|taskCompleteFanfare|levelUp|picnicChime|coin|sampleCoin|musicalChime|confirm|correctAnswer)\b/g;
 for (const file of BATTLE_FILES) {
   const found = readFileSync(new URL(`../${file}`, import.meta.url), 'utf8').match(CHIMES);
