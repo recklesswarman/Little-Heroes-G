@@ -110,6 +110,23 @@ export function getPetDisplayAvatar(pet) {
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
 let activeArcadeSegment = 'games'; // 'games' | 'move'
 let openParentTipId = null;
+const warmupPetTimeouts = new Set();
+
+function scheduleWarmupPetTimeout(callback, delayMs) {
+  const timeoutId = setTimeout(() => {
+    warmupPetTimeouts.delete(timeoutId);
+    callback();
+  }, delayMs);
+  warmupPetTimeouts.add(timeoutId);
+  return timeoutId;
+}
+
+function clearWarmupPetTimeouts() {
+  for (const timeoutId of warmupPetTimeouts) {
+    clearTimeout(timeoutId);
+  }
+  warmupPetTimeouts.clear();
+}
 
 export function getArcadeSegment() {
   return activeArcadeSegment;
@@ -1502,7 +1519,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Hehehe! That tickles! Let\'s stretch our superhero muscles!';
       petHearts = true;
       petAnimation = 'animate-bounce';
-      setTimeout(() => {
+      scheduleWarmupPetTimeout(() => {
         petHearts = false;
         petAnimation = 'animate-bounce-slow';
         store.notify();
@@ -1518,7 +1535,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Big stretch up high! ☀️ Waking up our hero energy!';
       petAnimation = 'animate-bounce';
       confetti({ particleCount: 25, spread: 40, origin: { y: 0.6 } });
-      setTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1200);
+      scheduleWarmupPetTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1200);
       store.notify();
     });
   }
@@ -1529,7 +1546,7 @@ export function attachDancePartyEvents() {
       Sound.laser();
       petSpeech = 'Tornado Spin! Whoooosh! Look at that rotation!';
       petAnimation = 'animate-spin';
-      setTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1000);
+      scheduleWarmupPetTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1000);
       store.notify();
     });
   }
@@ -1541,7 +1558,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Hero High-Five! 🐾 You and me are the ultimate team!';
       petHearts = true;
       confetti({ particleCount: 30, spread: 50, origin: { y: 0.6 } });
-      setTimeout(() => { petHearts = false; store.notify(); }, 1200);
+      scheduleWarmupPetTimeout(() => { petHearts = false; store.notify(); }, 1200);
       store.notify();
     });
   }
@@ -2225,6 +2242,7 @@ function cleanupMovementSession() {
 // TREAT CATCH & MEMORY MATCH HELPERS
 // -------------------------------------------------------------
 function cleanupTimers() {
+  clearWarmupPetTimeouts();
   clearInterval(lockTimer);
   lockTimer = null;
   echoSessionToken++;
@@ -2256,6 +2274,7 @@ function cleanupTimers() {
 // or switches siblings -- stops all timers, audio, and ArcadeModal, and resets
 // arcadeMode back to 'hub' with all routine and sub-game flags cleared.
 export function abandonDancePartyIfRunning() {
+  clearWarmupPetTimeouts();
   cleanupMovementSession();
   cleanupTimers();
   closeActiveArcadeGame();

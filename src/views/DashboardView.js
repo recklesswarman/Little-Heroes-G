@@ -11,7 +11,6 @@ import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
-import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
@@ -394,7 +393,7 @@ function renderProactiveCheckinContent(cached, activePet = store.getActivePet?.(
         </div>
         <div class="min-w-0">
           <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 flex items-center gap-1">
-            <span>${companion.shortNameHtml} Proactive Check-In</span>
+            <span>Message from ${companion.shortNameHtml}</span>
             ${renderIcon('auto_awesome', { className: 'text-[12px]' })}
           </span>
           <p class="text-xs sm:text-sm font-bold text-inverse-surface line-clamp-2 leading-snug mt-0.5">${escapeHtml(cached.result.rex_message.reply)}</p>
@@ -410,7 +409,7 @@ export function renderDashboardView() {
   // Calendar "get ready" chores only show for their kids, on their evening, and
   // "school days only" chores rest on no-school days (the Pi's newest school calendar).
   const todayKey = dayKey(Date.now());
-  const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
+  const choreOpts = { hero, schoolCalendar: store.getActiveSchoolCalendar?.() || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const effectiveFocusHabits = resolveEffectiveFocusHabits(hero, state.parentSettings);
@@ -472,7 +471,7 @@ export function renderDashboardView() {
         </div>
         <div class="flex flex-col min-w-0 flex-1">
           <span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1">
-            <span>Screen Time Curfew / Lock Active</span>
+            <span>Screen Time Break</span>
             ${renderIcon('bedtime', { className: 'text-xs' })}
           </span>
           <p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">
@@ -1108,7 +1107,11 @@ export async function requestAiSparkQuests({
     const res = await cloudFunctionsService.generateDailyMicroQuests(payload);
     if (Array.isArray(res?.quests) && res.quests.length > 0) {
       source = res.source || 'cloud';
-      quests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+      quests = res.quests.map((q) => ({
+        ...q,
+        source: q.source || source,
+        ...(hero?.id ? { heroId: hero.id } : {})
+      }));
     }
   } catch (err) {
     console.warn('Failed to generate AI quests:', err);

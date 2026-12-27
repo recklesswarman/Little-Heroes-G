@@ -14,6 +14,7 @@ import { safeConfetti } from '../utils/safeConfetti.js';
 import { speakHype, maybeSpeakIdleEncouragement, resetAnnouncerHitCounter } from '../services/announcerService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { resolveSettingValue } from '../data/parentSettingsSchema.js';
+import { resolveBattleVideos } from '../data/battleVideos.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
@@ -577,7 +578,13 @@ function checkLaserToothbrushEquipped() {
 }
 
 function isBattleVideoEnabled() {
-  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false;
+  return resolveSettingValue('battleVideoEnabled', store.getState()?.parentSettings || {}) !== false
+    && getBattleVideoIds().length > 0;
+}
+
+// The songs the parent listed in the Parent Panel; the battle plays one at random.
+function getBattleVideoIds() {
+  return resolveBattleVideos(store.getState()?.parentSettings?.battleVideos).map((v) => v.id);
 }
 
 // Display live captions in #battle-hype-caption on announcerService.js's
@@ -739,6 +746,7 @@ function scheduleBattleLaunch(opts = {}) {
     battleIntroPending = false;
     pendingBattleLaunchOpts = null;
     battleMediaController.mountPip({
+      videoIds: getBattleVideoIds(),
       onPosition: syncCanvasHudInset,
       onFallback: handlePipFallback,
       onSkipIntro: skipBattleVideoIntro,
@@ -759,6 +767,7 @@ function scheduleBattleLaunch(opts = {}) {
     startBattle(launchOpts);
   }, delayMs);
   battleMediaController.mountPip({
+    videoIds: getBattleVideoIds(),
     onPosition: syncCanvasHudInset,
     onFallback: handlePipFallback,
     onSkipIntro: skipBattleVideoIntro,
@@ -1293,6 +1302,7 @@ function renderVictoryModal(colState, selectedBoss) {
   const validatedCleansedImage = safeImageUrl(currentBoss.cleansedImage);
   const resolvedCleansedImage = validatedCleansedImage ? safeImageUrl(resolvePublicAssetUrl(validatedCleansedImage)) : '';
   const cleansedFallbackAvatar = currentBoss.cleansedAvatar || currentBoss.avatar || '✨';
+  const returnContext = resolveBattleReturnContext();
 
   return `
     <div id="colosseum-victory-modal" data-modal-backdrop class="fixed inset-0 z-40 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
@@ -1350,7 +1360,7 @@ function renderVictoryModal(colState, selectedBoss) {
           </div>
           <div class="h-6 w-0.5 bg-slate-800"></div>
           <div class="flex flex-col items-center">
-            <span class="text-xs text-slate-400 font-bold">XP ⭐</span>
+            <span class="text-xs text-slate-400 font-bold">XP ✨</span>
             <span class="font-headline font-black text-base text-cyan-400">+${reward.xp}</span>
           </div>
           <div class="h-6 w-0.5 bg-slate-800"></div>
@@ -1380,13 +1390,13 @@ function renderVictoryModal(colState, selectedBoss) {
             ${renderIcon('apartment', { className: 'text-lg font-bold' })} VIEW TROPHY IN HERO HQ
           </button>
 
-          ${resolveBattleReturnContext().targetView === 'bedtime_story' ? `
+          ${returnContext.targetView === 'bedtime_story' ? `
             <button id="colosseum-return-bedtime-btn" class="w-full py-3 min-h-[44px] rounded-2xl bg-linear-to-r from-[#00d2d3] to-[#0284c7] text-surface-container-lowest font-headline font-black text-xs uppercase tracking-wider shadow-[0_4px_0_0_#05253b] hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-1.5 cursor-pointer">
               ${renderIcon('auto_stories', { className: 'text-base' })} CONTINUE BEDTIME ROUTINE (STEP 2)
             </button>
-          ` : resolveBattleReturnContext().targetView === 'quest_map' ? `
+          ` : returnContext.targetView === 'quest_map' ? `
             <button id="colosseum-return-map-btn" class="w-full py-2.5 min-h-[44px] rounded-2xl bg-slate-800 text-amber-400 border border-amber-400/40 font-headline font-bold text-xs uppercase hover:bg-slate-700 active:scale-95 transition-all flex items-center justify-center gap-1 cursor-pointer">
-              ${renderIcon('explore', { className: 'text-base' })} RETURN TO WORLD MAP (QUEST 7)
+              ${renderIcon('explore', { className: 'text-base' })} ${escapeHtml(returnContext.returnLabel)}
             </button>
           ` : ''}
           
@@ -2755,7 +2765,7 @@ function triggerDeflectSuccess() {
 
   const hazardName = currentSugarHazard ? currentSugarHazard.shortName.toUpperCase() : 'SUGAR';
   showComicHit(`${hazardName} DEFLECTED! 🛡️✨`);
-  if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+  if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
   currentRexCoachText = "ENAMEL POWER SURGE! You broke the sweet treat barrier!";
   updateRexDialogue();
   voicePrompts.speak(currentRexCoachText, null, null, { instant: true });
@@ -2881,7 +2891,7 @@ export function advanceToBrushPhase() {
   updateRexDialogue();
   syncCockpitHUD();
 
-  Sound.fanfare();
+  Sound.battleCheer();
   voicePrompts.speak("Flossing complete! Now 3, 2, 1, BRUSH!", null, null, { instant: true });
   playIntroCountdown();
 }
@@ -3203,7 +3213,6 @@ export function startBattle({ manualMode = false, simulate = false } = {}) {
     if (isZoneSwitch) {
       lastSpokenQuadId = activeQuad.id;
       if (typeof Sound?.zoneChime === 'function') Sound.zoneChime();
-      else if (typeof Sound?.picnicChime === 'function') Sound.picnicChime();
       speakHype('zoneSwitch');
 
       if (typeof document !== 'undefined') {
@@ -3332,7 +3341,7 @@ function playIntroCountdown() {
       overlay.classList.remove('hidden', 'opacity-0');
       overlay.classList.add('opacity-100');
       countText.textContent = 'BRUSH! 🪥';
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
     } else {
       if (introCountdownInterval) {
         clearInterval(introCountdownInterval);
@@ -3420,7 +3429,6 @@ function startMiniChallenge(secRemaining) {
     : { type, label: 'KEEP THE STREAK! 🔥', endSec: secRemaining - durationSec, failed: false };
   showMiniChallengeBanner(activeMiniChallenge, durationSec);
   if (typeof Sound?.miniChallengeStart === 'function') Sound.miniChallengeStart();
-  else if (typeof Sound?.levelUp === 'function') Sound.levelUp();
   showComicHit(`${activeMiniChallenge.label}`);
   speakHype('miniChallengeStart');
 }
@@ -3459,7 +3467,6 @@ function resolveMiniChallenge(success) {
     }
     showComicHit('MINI-CHALLENGE WIN! +10 COINS 🪙');
     if (typeof Sound?.miniChallengeComplete === 'function') Sound.miniChallengeComplete();
-    else if (typeof Sound?.levelUp === 'function') Sound.levelUp();
     speakHype('miniChallengeWin');
   }
 }
@@ -3595,8 +3602,7 @@ function handleScrubHit(activeQuad, source = 'manual', vision = null) {
 
     // When zone hits 100% clean: trigger 3D candy armor deconstruction!
     if (prevClean < 100 && quadrantCleanliness[zoneId] >= 100) {
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
-      else if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       showComicHit(`${activeQuad.name.toUpperCase()} 100% CLEAN! ✨`);
       hanaBattle3DService.onArmorFracture(zoneId);
     }
@@ -4243,7 +4249,7 @@ export function attachBattleListeners() {
 
     if (deflected) {
       if (typeof Sound?.tap === 'function') Sound.tap();
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       showComicHit('DEFLECTED! 🛡️✨');
       if (isDeflectFlurryActive) {
         triggerDeflectSuccess();
@@ -4311,7 +4317,7 @@ export function attachBattleListeners() {
         const deflected = hanaBattle3DService.checkAndDeflectBombAt ? hanaBattle3DService.checkAndDeflectBombAt(tapX, tapY) : false;
         if (deflected) {
           if (typeof Sound?.tap === 'function') Sound.tap();
-          if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+          if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
           showComicHit('TAPPED & DEFLECTED! 🛡️✨');
 
           if (isDeflectFlurryActive) {
@@ -4501,7 +4507,7 @@ export function attachBattleListeners() {
         mouthwashAckBtn.disabled = true;
         mouthwashAckBtn.className = 'mt-1 px-4 py-1.5 rounded-xl bg-emerald-600 text-white cursor-default font-headline font-black text-xs transition-all flex items-center gap-1';
         mouthwashAckBtn.innerHTML = `${renderIcon('check_circle', { className: 'text-sm' })} Rinsed ✓`;
-        if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+        if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
         store.acknowledgeHygieneReminder(kidId, 'mouthwash');
       }
     });
