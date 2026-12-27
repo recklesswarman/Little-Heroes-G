@@ -168,6 +168,7 @@ internal class FakeSignIn(start: User?) : SignIn {
     override val user = MutableStateFlow(start)
     var error: Exception? = null
     override fun currentUser() = user.value
+    override suspend fun idToken() = user.value?.let { "token of ${it.uid}" }
     override suspend fun withEmail(email: String, password: String) {
         error?.let { throw it }
         user.value = User("uid_parent", email)
@@ -197,10 +198,11 @@ internal class Setup(
     val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
     stopTimeoutMillis: Long = 0L,
     web: PublicWeb = PublicWeb { throw IOException("No web in tests") },
+    homeServer: HomeServer = HomeServer { _, _, _ -> throw IOException("No server in tests") },
 ) {
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now, stopTimeoutMillis, web,
+        EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer,
     )
 
     init {
