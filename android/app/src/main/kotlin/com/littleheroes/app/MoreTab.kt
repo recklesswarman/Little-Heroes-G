@@ -84,16 +84,16 @@ private val SECTIONS = listOf(
     ),
 )
 
-/** Every other section of the parent panel, and signing out. Handles its own Back. */
+/** Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back. */
 @Composable
-fun MoreTab(services: HeroServices, email: String?, modifier: Modifier = Modifier) {
+fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf<MorePage?>(null) }
     // Outside the pages, so the list is where the parent left it.
     val scroll = rememberScrollState()
     val home = { page = null }
     BackHandler(enabled = page != null, onBack = home)
     when (page) {
-        null -> MoreList(services, email, scroll, { page = it }, modifier)
+        null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
@@ -106,6 +106,7 @@ private fun MoreList(
     email: String?,
     scroll: ScrollState,
     onOpen: (MorePage) -> Unit,
+    onOpenKids: () -> Unit,
     modifier: Modifier,
 ) {
     val browser = LocalUriHandler.current
@@ -133,6 +134,8 @@ private fun MoreList(
                 }
             }
             if (noBrowser) Notice(stringResource(R.string.more_no_browser), isError = true)
+            SectionTitle(R.string.more_kid_side)
+            SideButton(stringResource(R.string.more_open_kid_side), onOpenKids, Modifier.fillMaxWidth())
             SectionTitle(R.string.more_account)
             SignOutPart(services, email)
         }

@@ -225,7 +225,7 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ```bash
 cd android && ./gradlew test lintDebug assembleDebug assembleRelease
 ```
-- Set `ANDROID_HOME` to an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`. The plan is in `docs/ANDROID_APP_PLAN.md`.
+- Set `ANDROID_HOME` to an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`. The plan is in `docs/ANDROID_APP_PLAN.md`. `android/README.md` says how the modules fit together and how to fill an area of the kids' side.
 - The build runs `scripts/android/export-contract.mjs` to read web data, shared rules and `src/styles/theme.css` colors. Edit those on the web side only; nothing generated is committed. Edits to them also run the `android` job.
 - `shared/ledger/ids.js` and `shared/ledger/curves.js` have Kotlin ports in `android/core/contract`. Change both together: the Kotlin tests compare every function with the web's own results, and the export stops if a function is added without a test case. The song list rules of `src/data/battleVideos.js`, the learning level from `shared/heroPersonalization.js` and the story settings rules of `shared/storyEngine/controls.js` and `memory.js` are ported and compared the same way.
 - Tests run on Robolectric (Android 16 and 17), with no Android emulator. `WelcomeScreenTest` also saves pictures to `android/app/build/screenshots/`.

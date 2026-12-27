@@ -172,10 +172,18 @@ internal class HouseholdAccount(
         saveLink(user, usable)
     }
 
+    override suspend fun joinAsKid(code: String, pairingToken: String?) {
+        // Before making an account, which a mistyped code would leave behind.
+        if (usableHouseholdCode(code) == null) throw HeroException(Reason.WrongSecret)
+        if (signIn.currentUser() == null) heroErrors { signIn.anonymously() }
+        joinHousehold(code, pairingToken)
+    }
+
     override suspend fun signOut() {
         synchronized(guard) {
             finding?.cancel()
             device.membership = null
+            device.kidId = null
             account.value = Account.SignedOut
         }
         heroErrors { signIn.signOut() }

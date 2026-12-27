@@ -68,14 +68,14 @@ enum class ParentTab(@param:StringRes val label: Int, @param:DrawableRes val ico
 private data class TabKey(val tab: ParentTab, val owner: String, val visit: Int = 0) : NavKey
 
 @Composable
-fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLock) {
+fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLock, onOpenKids: () -> Unit) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
     TabFrame(owner = account.uid, securityVisit = timesLocked) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(services)
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)
-            ParentTab.More -> MoreTab(services, account.email)
+            ParentTab.More -> MoreTab(services, account.email, onOpenKids)
         }
     }
 }
@@ -127,7 +127,7 @@ internal fun TabFrame(owner: String, securityVisit: Int, content: @Composable (P
     }
 }
 
-private fun quickFade(): ContentTransform = fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+internal fun quickFade(): ContentTransform = fadeIn(tween(150)) togetherWith fadeOut(tween(150))
 
 @Composable
 private fun BottomBar(current: ParentTab, onPick: (ParentTab) -> Unit) {
