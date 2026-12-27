@@ -22,7 +22,6 @@
     <string name="tab_security">Security</string>
     <string name="tab_more">More</string>
 
-    <string name="more_all_on_web">For now, these open on the web.</string>
     <string name="more_some_on_web">Some of these still open on the web.</string>
     <string name="more_on_web">Opens on the web</string>
     <string name="more_no_browser">No browser found on this device.</string>

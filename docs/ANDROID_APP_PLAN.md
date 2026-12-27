@@ -242,11 +242,10 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 
 The Parent Portal is being built before milestones 1 to 3, together with the parts of milestone 1 it needs (parent sign-in, joining, live data).
 
-- Done: sign-in, joining a household, unlocking by PIN or fingerprint, and the Inbox, Rewards and Security tabs. The More tab links to the web for every other section. Checked with automatic tests only.
+- Done: sign-in, joining a household, unlocking by PIN or fingerprint, the Inbox, Rewards and Security tabs, and under More the Learning level, Brushing songs and Story controls pages. The More tab links to the web for every other section. Checked with automatic tests only.
 - How the lock works: lists stay visible, and only actions ask for the PIN. The app always starts locked, locks again after 10 minutes without a touch, and waits 1, 5 and then 15 minutes after the fifth, sixth and later wrong PINs. The server doesn't limit wrong PINs for a signed-in parent account, so that wait is only in the app.
 - Before the kids' screens ship: going from a kid's screen to the parent's must ask for the PIN, and reward assignment and gear bonuses need a server action that requires a parent session (today any member of the household may write them, as on the web).
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
-- Built but hidden: Learning level, Brushing songs and Story controls. They wait for server actions that check the parent session before saving. Until then their rows under More open the web, like the other sections.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
 **Milestone 5 progress**
@@ -260,8 +259,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules. They stay
 - Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
 - The Moves tab only leads to the exercises. Those pages are not built yet.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
-- Done: Hero HQ (`:feature:hq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
-- Next: put the shop, pets and Hero HQ in the kids' frame.
+- Next: Hero HQ.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
