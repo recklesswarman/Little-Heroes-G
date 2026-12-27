@@ -97,6 +97,16 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         }.await()
     }
 
+    override suspend fun change(path: String, edit: (Fields) -> Fields) {
+        val document = db.document(path)
+        db.runTransaction { transaction ->
+            // For a document that isn't there, update() would fail anyway.
+            val changes = edit(transaction.get(document).data.orEmpty())
+            if (changes.isNotEmpty()) transaction.update(document, changes)
+            null
+        }.await()
+    }
+
     override suspend fun forget() {
         val old = db
         old.terminate().await()

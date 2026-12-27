@@ -44,6 +44,12 @@ internal interface Documents {
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
 
+    /**
+     * Changes several fields of an existing document in one transaction. [edit] gets the whole
+     * document, may run more than once, and returns only the fields to change.
+     */
+    suspend fun change(path: String, edit: (Fields) -> Fields)
+
     /** Deletes the copy kept on this device. */
     suspend fun forget()
 }

@@ -133,7 +133,7 @@ internal fun Doc.toDevice(ownUid: String) = FamilyDevice(
     lastSeenAt = fields.time("lastSeenAt") ?: fields.time("joinedAt"),
 )
 
-private val defaultBedtime = Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0))
+internal val defaultBedtime = Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0))
 
 /** Reads the household's ledger settings the way the server does (shared/ledger/bedtime.js). */
 internal fun Fields?.toBedtime(): Bedtime {

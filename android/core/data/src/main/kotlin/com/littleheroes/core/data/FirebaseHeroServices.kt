@@ -32,7 +32,7 @@ fun createHeroServices(context: Context): HeroServices {
     )
 }
 
-/** Everything the parent screens need, from the family's real household. */
+/** Everything the screens need, from the family's real household. */
 class FirebaseHeroServices internal constructor(
     signIn: SignIn,
     documents: Documents,
@@ -53,6 +53,7 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+    override val play: PlayRepository = HouseholdPlay(documents, household.account, ledger, now)
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

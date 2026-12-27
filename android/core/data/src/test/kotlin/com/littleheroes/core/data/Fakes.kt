@@ -117,6 +117,13 @@ internal class FakeDocuments : Documents {
         edit(before[field])
         saved.update { it + (path to before + (field to edit(before[field]))) }
     }
+
+    override suspend fun change(path: String, edit: (Fields) -> Fields) {
+        editError?.let { throw it }
+        val before = saved.value.getValue(path)
+        edit(before)
+        saved.update { it + (path to before + edit(before)) }
+    }
 }
 
 internal data class Call(val action: String, val code: String, val args: Fields)

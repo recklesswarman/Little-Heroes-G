@@ -226,4 +226,6 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             saved.removeAll { it.id == id }
         }
     }
+
+    override val play = FakePlay(now, ::record)
 }
