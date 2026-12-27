@@ -656,7 +656,7 @@ export function renderMathLabView() {
         <p class="kid-read text-sm sm:text-base font-extrabold text-white">${escapeHtml(checkPrompt.question)}</p>
         <div class="flex flex-wrap gap-2">
           ${checkPrompt.options.map((opt, idx) => `
-          <button type="button" data-math-check-option="${idx}" data-check-sim="${escapeHtml(checkSim.id)}" class="min-h-[44px] px-4 py-2 rounded-xl border-2 font-headline font-black text-sm active:scale-95 transition-transform cursor-pointer ${lab.checkStatus === 'correct' && idx === checkPrompt.answer ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${escapeHtml(opt)}</button>`).join('')}
+          <button type="button" data-math-check-option="${idx}" data-check-sim="${escapeHtml(checkSim.id)}" ${lab.checkStatus === 'correct' ? 'disabled' : ''} class="min-h-[44px] px-4 py-2 rounded-xl border-2 font-headline font-black text-sm active:scale-95 transition-transform cursor-pointer ${lab.checkStatus === 'correct' && idx === checkPrompt.answer ? 'bg-emerald-500 text-slate-950 border-emerald-300' : 'bg-[#162b3f] hover:bg-[#1d3750] text-white border-cyan-400/50'}">${escapeHtml(opt)}</button>`).join('')}
         </div>
         ${lab.checkFeedback ? `<p data-math-check-feedback role="status" aria-live="polite" class="text-xs font-bold ${lab.checkStatus === 'correct' ? 'text-emerald-300' : 'text-amber-300'}">${escapeHtml(lab.checkFeedback)}</p>` : ''}
       </section>
@@ -704,6 +704,7 @@ export function attachMathLabListeners() {
   });
 
   document.querySelectorAll('[data-math-check-option]').forEach((btn) => btn.addEventListener('click', () => {
+    if (lab.checkStatus === 'correct') return;
     const checkSection = document.querySelector('[data-math-lab-check]');
     const simId = btn.getAttribute('data-check-sim') || checkSection?.getAttribute('data-check-sim') || lab.open || 'number-play';
     lab.checkSimId = simId;

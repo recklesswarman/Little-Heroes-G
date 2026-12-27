@@ -32,6 +32,13 @@ internal fun refusal(code: Code, message: String, cause: Throwable? = null): Fir
 
 internal fun sessionRequired() = refusal(Code.PERMISSION_DENIED, "Parent session required")
 
+internal data class WatchAllQuery(
+    val path: String,
+    val where: Pair<String, Any>?,
+    val orderBy: Pair<String, Boolean>?,
+    val limit: Long?,
+)
+
 internal class FakeDocuments : Documents {
     val saved = MutableStateFlow<Map<String, Fields>>(emptyMap())
     val merged = mutableListOf<String>()
@@ -57,14 +64,38 @@ internal class FakeDocuments : Documents {
     /** True until the server answers, or without a connection. */
     val offline = MutableStateFlow(false)
 
-    override fun watchAll(path: String, where: Pair<String, Any>?): Flow<Seen<List<Doc>>> = combine(saved, offline) { all, cached ->
-        watchError(path)?.let { throw it }
-        val docs = all.filterKeys { it.substringBeforeLast('/') == path }
-            .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
-            .filter { where == null || it.fields[where.first] == where.second }
-            .sortedBy { it.id }
-        Seen(docs, cached)
-    }.trackListener(path)
+    val watchAllQueries = mutableListOf<WatchAllQuery>()
+    val watchAllEmittedCounts = mutableMapOf<String, Int>()
+
+    override fun watchAll(
+        path: String,
+        where: Pair<String, Any>?,
+        orderBy: Pair<String, Boolean>?,
+        limit: Long?,
+    ): Flow<Seen<List<Doc>>> {
+        watchAllQueries += WatchAllQuery(path, where, orderBy, limit)
+        return combine(saved, offline) { all, cached ->
+            watchError(path)?.let { throw it }
+            val filtered = all.filterKeys { it.substringBeforeLast('/') == path }
+                .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
+                .filter { where == null || it.fields[where.first] == where.second }
+            val ordered = if (orderBy == null) {
+                filtered.sortedBy { it.id }
+            } else {
+                val (field, descending) = orderBy
+                val comparator = Comparator<Doc> { a, b ->
+                    val byField = compareFieldValues(a.fields[field], b.fields[field])
+                    if (byField != 0) byField else a.id.compareTo(b.id)
+                }
+                filtered
+                    .filter { field in it.fields }
+                    .sortedWith(if (descending) comparator.reversed() else comparator)
+            }
+            val docs = if (limit == null) ordered else ordered.take(limit.toInt())
+            watchAllEmittedCounts[path] = docs.size
+            Seen(docs, cached)
+        }.trackListener(path)
+    }
 
     private fun <T> Flow<T>.trackListener(path: String): Flow<T> = onStart {
         synchronized(active) { active[path] = (active[path] ?: 0) + 1 }
@@ -74,6 +105,16 @@ internal class FakeDocuments : Documents {
             val next = (active[path] ?: 1) - 1
             if (next <= 0) active.remove(path) else active[path] = next
         }
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun compareFieldValues(a: Any?, b: Any?): Int = when {
+        a == null && b == null -> 0
+        a == null -> -1
+        b == null -> 1
+        a is Comparable<*> && a::class == b::class -> (a as Comparable<Any>).compareTo(b)
+        a is Number && b is Number -> a.toDouble().compareTo(b.toDouble())
+        else -> a.toString().compareTo(b.toString())
     }
 
     override val refusals = MutableSharedFlow<Unit>(extraBufferCapacity = 1)

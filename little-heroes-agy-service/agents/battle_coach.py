@@ -13,16 +13,21 @@ Roles:
 from __future__ import annotations
 
 import logging
-import re
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from google.antigravity import Agent, LocalAgentConfig, types
 from agents.pet_catalog import (
+    MAX_CUSTOM_PET_BACKSTORY_LENGTH,
+    MAX_CUSTOM_PET_FIELD_LENGTH,
+    MAX_CUSTOM_PET_NAME_LENGTH,
+    MAX_CUSTOM_PET_SHORT_NAME_LENGTH,
+    MAX_CUSTOM_VOICE_LINE_LENGTH,
     extract_hero_personalization,
-    resolve_pet_companion,
+    resolve_companion,
     sanitize_child_name,
+    sanitize_untrusted_text,
 )
 from agents.structured_runner import run_structured_agent
 from gemini_config import resolve_gemini_config
@@ -30,20 +35,19 @@ from tools import get_dental_streaks, get_battle_history
 
 logger = logging.getLogger("little_heroes_agy.battle_coach")
 
-_CTRL_RE = re.compile(r"[\x00-\x1f\x7f]")
-_SAFE_TEXT_STRIP_RE = re.compile(r"[^A-Za-z0-9 '\-.,!&()]")
-_WHITESPACE_RE = re.compile(r"\s+")
-
 MAX_BOSS_NAME_LENGTH = 60
 MAX_BOSS_TITLE_LENGTH = 80
 MAX_BOSS_FIELD_LENGTH = 60
 MAX_BOSS_DESC_LENGTH = 140
-MAX_CUSTOM_PET_NAME_LENGTH = 40
-MAX_CUSTOM_PET_SHORT_NAME_LENGTH = 30
-MAX_CUSTOM_PET_FIELD_LENGTH = 40
-MAX_CUSTOM_PET_BACKSTORY_LENGTH = 120
-MAX_CUSTOM_VOICE_LINE_LENGTH = 80
 MAX_WEAPON_LENGTH = 40
+
+__all_custom_pet_limits__ = (
+    MAX_CUSTOM_PET_NAME_LENGTH,
+    MAX_CUSTOM_PET_SHORT_NAME_LENGTH,
+    MAX_CUSTOM_PET_FIELD_LENGTH,
+    MAX_CUSTOM_PET_BACKSTORY_LENGTH,
+    MAX_CUSTOM_VOICE_LINE_LENGTH,
+)
 
 _BATTLE_AGE_GUIDANCE = {
     "easy": {
@@ -147,6 +151,66 @@ BUILT_IN_BOSSES: dict[str, dict[str, Any]] = {
         "description": "Encased in jagged calcified rock armor that hardens over time.",
         "isCustom": False,
     },
+    "donut_dragon": {
+        "id": "donut_dragon",
+        "name": "The Donut Dragon",
+        "title": "Frosted Sprinkle Fire-Breather",
+        "shieldName": "Strawberry Glaze Shell",
+        "attackName": "Sprinkle Storm Breath",
+        "weakness": "Swirly Circle Scrub",
+        "description": "Swoops in on wafer wings and puffs sticky sprinkles between your teeth.",
+        "isCustom": False,
+    },
+    "popcorn_crab": {
+        "id": "popcorn_crab",
+        "name": "The Popcorn Crab",
+        "title": "Kernel-Tossing Pincher",
+        "shieldName": "Buttery Bucket Shield",
+        "attackName": "Kernel Pop Pinch",
+        "weakness": "Gumline Sweep",
+        "description": "Hides in a popcorn bucket and wedges tricky kernels along your gumline.",
+        "isCustom": False,
+    },
+    "syrup_snail": {
+        "id": "syrup_snail",
+        "name": "The Syrup Snail",
+        "title": "Slow and Sticky Pancake Racer",
+        "shieldName": "Pancake Spiral Shell",
+        "attackName": "Maple Syrup Slide",
+        "weakness": "Slow and Steady Strokes",
+        "description": "Leaves a gooey maple trail over your teeth that sticks around until you brush it away.",
+        "isCustom": False,
+    },
+    "sour_scorpion": {
+        "id": "sour_scorpion",
+        "name": "The Sour Scorpion",
+        "title": "Lemon-Tailed Enamel Pincher",
+        "shieldName": "Sour Sugar Crust",
+        "attackName": "Lemon Zing Sting",
+        "weakness": "Gentle Foam Rinse",
+        "description": "Flicks sour sugar crystals that make acid puddles on your enamel.",
+        "isCustom": False,
+    },
+    "marshmallow_mammoth": {
+        "id": "marshmallow_mammoth",
+        "name": "The Marshmallow Mammoth",
+        "title": "Fluffy Tooth-Stomper",
+        "shieldName": "Puffy Marshmallow Coat",
+        "attackName": "Squishy Stomp",
+        "weakness": "Molar Top Scrub",
+        "description": "Squishes gooey marshmallow into every groove on top of your molars.",
+        "isCustom": False,
+    },
+    "jawbreaker_bear": {
+        "id": "jawbreaker_bear",
+        "name": "The Jawbreaker Bear",
+        "title": "Rainbow-Ringed Roller",
+        "shieldName": "Rainbow Candy Rings",
+        "attackName": "Rolling Ring Crash",
+        "weakness": "Layer by Layer Scrub",
+        "description": "Curls inside a giant rock-hard candy and rolls over your teeth, one sugary layer at a time.",
+        "isCustom": False,
+    },
 }
 
 BOSS_ID_ALIASES: dict[str, str] = {
@@ -156,12 +220,7 @@ BOSS_ID_ALIASES: dict[str, str] = {
 
 
 def _sanitize_untrusted_text(raw: Any, max_len: int, fallback: str = "") -> str:
-    if not isinstance(raw, str):
-        return fallback
-    cleaned = _CTRL_RE.sub(" ", raw)
-    cleaned = _SAFE_TEXT_STRIP_RE.sub("", cleaned)
-    cleaned = _WHITESPACE_RE.sub(" ", cleaned).strip()[:max_len].strip()
-    return cleaned or fallback
+    return sanitize_untrusted_text(raw, max_len, fallback)
 
 
 def resolve_battle_boss(
@@ -241,58 +300,7 @@ def resolve_battle_companion(
     active_pet: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Resolve one of the 24 canonical companions or a sanitized custom pet."""
-    if isinstance(active_pet, dict) and active_pet.get("isCustom") is True:
-        name = _sanitize_untrusted_text(
-            active_pet.get("name"), MAX_CUSTOM_PET_NAME_LENGTH
-        )
-        short_name = _sanitize_untrusted_text(
-            active_pet.get("shortName"),
-            MAX_CUSTOM_PET_SHORT_NAME_LENGTH,
-            name[:MAX_CUSTOM_PET_SHORT_NAME_LENGTH] if name else "",
-        )
-        if name or short_name:
-            species = _sanitize_untrusted_text(
-                active_pet.get("archetype") or active_pet.get("species"),
-                MAX_CUSTOM_PET_FIELD_LENGTH,
-                "companion",
-            )
-            backstory = _sanitize_untrusted_text(
-                active_pet.get("backstory"), MAX_CUSTOM_PET_BACKSTORY_LENGTH
-            )
-            assigned_habit = _sanitize_untrusted_text(
-                active_pet.get("assignedHabit"), MAX_CUSTOM_PET_FIELD_LENGTH
-            )
-            raw_lines = active_pet.get("customVoiceLines")
-            voice_lines: list[str] = []
-            if isinstance(raw_lines, list):
-                for line in raw_lines[:2]:
-                    clean_line = _sanitize_untrusted_text(
-                        line, MAX_CUSTOM_VOICE_LINE_LENGTH
-                    )
-                    if clean_line:
-                        voice_lines.append(clean_line)
-            return {
-                "id": str(active_pet.get("id") or pet_id or "custom_pet")[:40],
-                "name": name or short_name,
-                "shortName": short_name or name,
-                "emoji": "✨",
-                "species": species,
-                "backstory": backstory,
-                "assignedHabit": assigned_habit,
-                "customVoiceLines": voice_lines,
-                "isCustom": True,
-            }
-
-    canonical = resolve_pet_companion(pet_id)
-    return {
-        "id": canonical["id"],
-        "name": canonical["name"],
-        "shortName": canonical["shortName"],
-        "emoji": canonical.get("emoji", "🦖"),
-        "role": canonical.get("role", ""),
-        "prompt": canonical.get("prompt", ""),
-        "isCustom": False,
-    }
+    return resolve_companion(pet_id=pet_id, active_pet=active_pet)
 
 
 def _format_boss_line(boss: dict[str, Any]) -> str:
@@ -428,7 +436,47 @@ class BattleCoachResponse(BaseModel):
 
 BATTLE_COACH_SYSTEM_PROMPT = build_battle_coach_system_prompt()
 
-# Subagent configuration to attach to Rex Companion
+
+def build_subagent_battle_coach(
+    pet_id: str | None = None,
+    app_state: dict[str, Any] | None = None,
+    active_pet: dict[str, Any] | None = None,
+) -> types.SubagentConfig:
+    """Build a per-turn Battle Coach SubagentConfig reflecting active pet & parent rules."""
+    resolved_active_pet = (
+        active_pet
+        if isinstance(active_pet, dict)
+        else (
+            app_state.get("activePet")
+            if isinstance(app_state, dict)
+            and isinstance(app_state.get("activePet"), dict)
+            else None
+        )
+    )
+    effective_pet_id = (
+        pet_id
+        or (resolved_active_pet.get("id") if resolved_active_pet else None)
+        or "rex"
+    )
+    personalization = extract_hero_personalization(app_state)
+    system_instructions = build_battle_coach_system_prompt(
+        pet_id=effective_pet_id,
+        active_pet=resolved_active_pet,
+        hero_context=personalization,
+        hero_name=personalization["childName"],
+    )
+    return types.SubagentConfig(
+        name="battle_coach",
+        description="Tactical toothbrushing coach that gives real-time cadence and technique advice during boss battles.",
+        system_instructions=system_instructions,
+        tools=[get_dental_streaks, get_battle_history],
+        capabilities=types.SubagentCapabilities(
+            agent_behavior=types.AgentBehavior.AUTONOMOUS,
+        ),
+    )
+
+
+# Default subagent configuration (kept for backward compatibility)
 subagent_battle_coach = types.SubagentConfig(
     name="battle_coach",
     description="Tactical toothbrushing coach that gives real-time cadence and technique advice during boss battles.",

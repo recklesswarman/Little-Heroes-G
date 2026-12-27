@@ -26,6 +26,7 @@ import { renderIcon } from '../utils/icon.js';
 import { renderAppShell } from '../components/AppShell.js';
 import { announceStatus } from '../utils/ariaControls.js';
 import { buildStableSelector } from '../utils/modalDialogA11y.js';
+import { createVisibilityInterval } from '../utils/visibilityInterval.js';
 
 const REFRESH_MS = 60 * 1000;
 const CLOCK_MS = 15 * 1000;
@@ -650,8 +651,8 @@ function onVisibility() {
 
 export function stopFridgeDisplay() {
   paintSeq++;
-  clearInterval(refreshTimer);
-  clearInterval(clockTimer);
+  refreshTimer?.stop();
+  clockTimer?.stop();
   refreshTimer = null;
   clockTimer = null;
   try { wakeLock?.release?.(); } catch (err) { ignoreExpectedError('screen WakeLock already released or unsupported', err); }
@@ -702,6 +703,7 @@ export function attachFridgeDisplayListeners() {
   // refresh leaves a settled "not set up" or error screen in place until it has news.
   const paint = async ({ showLoading = false, forceSnapshotProbe = false } = {}) => {
     const seq = ++paintSeq;
+    refreshTimer?.markExecuted();
     if (!lastSnapshot && showLoading) {
       loadStatus = 'loading';
       renderCurrentBody();
@@ -762,15 +764,27 @@ export function attachFridgeDisplayListeners() {
   stopFridgeDisplay();
   paint({ showLoading: !lastSnapshot });
   updateClock(root);
-  refreshTimer = setInterval(() => paint(), REFRESH_MS);
-  clockTimer = setInterval(() => {
-    const was = `${root.dataset.night}|${root.dataset.evening}`;
-    updateClock(root);
-    if (was !== `${root.dataset.night}|${root.dataset.evening}`) {
-      renderCurrentBody();
+  refreshTimer = createVisibilityInterval({
+    callback: () => paint(),
+    intervalMs: REFRESH_MS,
+    catchUpOnResume: true,
+    staleThresholdMs: REFRESH_MS
+  });
+  refreshTimer.start();
+  clockTimer = createVisibilityInterval({
+    callback: () => {
+      const was = `${root.dataset.night}|${root.dataset.evening}`;
       updateClock(root);
-    }
-  }, CLOCK_MS);
+      if (was !== `${root.dataset.night}|${root.dataset.evening}`) {
+        renderCurrentBody();
+        updateClock(root);
+      }
+    },
+    intervalMs: CLOCK_MS,
+    catchUpOnResume: true,
+    staleThresholdMs: CLOCK_MS
+  });
+  clockTimer.start();
   requestWakeLock();
   document.addEventListener('visibilitychange', onVisibility);
   root.querySelector('[data-fridge-exit]')?.addEventListener('click', () => {

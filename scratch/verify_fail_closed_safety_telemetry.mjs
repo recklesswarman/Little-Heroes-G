@@ -351,9 +351,16 @@ if (fs.existsSync(subagentsLib) && fs.existsSync(parentPortalLib)) {
         Timestamp: { fromMillis: (ms) => ({ toMillis: () => ms }) },
         getFirestore: () => ({
           collection: (coll) => ({ doc: (id) => makeMockRef(coll, id || 'auto') }),
+          batch: () => ({
+            set() { return this; },
+            update() { return this; },
+            delete() { return this; },
+            commit: async () => {}
+          }),
           runTransaction: async (fn) => {
             const tx = {
               get: async (ref) => ref.get(),
+              getAll: async (...refs) => Promise.all(refs.map((ref) => ref.get())),
               set: () => {},
               update: () => {},
               delete: () => {}

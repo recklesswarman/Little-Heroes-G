@@ -53,7 +53,7 @@ class FirebaseHeroServices internal constructor(
     override val account: AccountRepository = household
     override val unlock: ParentUnlock = session
     override val family: FamilyRepository = householdFamily
-    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, ledger, session, now, scope, stopTimeoutMillis)
+    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, householdFamily.kids, ledger, session, now, scope, stopTimeoutMillis)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
 }
