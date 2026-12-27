@@ -138,7 +138,7 @@ async function run() {
     console.log('  ✅ family tablet can set the first PIN and unlock the Parent Portal with it');
 
     // Changing an existing PIN needs the current one (a parent session) or a real parent account.
-    await rejects(call(KID, 'setParentPin', { newPin: '1111' }), 'permission-denied', 'kid changes PIN');
+    await rejects(call(KID, 'setParentPin', { newPin: '3579' }), 'permission-denied', 'kid changes PIN');
     await call(TABLET, 'setParentPin', { newPin: '3690' });
     await call(GOOGLE_PARENT, 'setParentPin', { newPin: '2580' });
     console.log('  ✅ only an unlocked session or a signed-in parent can change the PIN');
@@ -276,7 +276,22 @@ async function run() {
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { parentEmails: ['parent@example.com'] }));
     await assertFails(updateDoc(doc(googleDb, 'households', CODE), { revokedDeviceIds: [] }));
     await assertFails(updateDoc(doc(anonDb, 'households', CODE), { petSparkMap: { hero_a: { 1: 999 } } }));
-    console.log('  ✅ rules: anonymous tablets cannot edit parent lists; nobody can from the client on the ledger');
+    // Retired flat wardrobe & hero card mirrors must be blocked in authoritative mode (top-level and stateSnapshot).
+    const flatWardrobeSamples = {
+      equippedGearMap: { '1': 'cowl_hero' },
+      equippedPetGear: 'cowl_hero',
+      equippedPetGearSlots: { '1': { hat: 'Hero Cowl' } },
+      equippedPetGearMap: { '1': { masks: 'cowl_hero' } },
+      customGearDyesMap: { '1': { head: '#ff0000' } },
+      savedHeroCards: [{ id: 'card_1', title: 'Test Card' }]
+    };
+    for (const [k, v] of Object.entries(flatWardrobeSamples)) {
+      await assertFails(updateDoc(doc(googleDb, 'households', CODE), { [k]: v }));
+      await assertFails(updateDoc(doc(anonDb, 'households', CODE), { [k]: v }));
+      await assertFails(updateDoc(doc(googleDb, 'households', CODE), { stateSnapshot: { [k]: v } }));
+    }
+    await assertSucceeds(updateDoc(doc(googleDb, 'households', CODE), { mealPlan: { tuesday: 'pasta' } }));
+    console.log('  ✅ rules: anonymous tablets cannot edit parent lists; nobody can write ledger or flat wardrobe/card mirrors on the ledger');
 
     // --- Co-parent invites: addParent, verified email reconciliation, and removeParent ---
     await rejects(

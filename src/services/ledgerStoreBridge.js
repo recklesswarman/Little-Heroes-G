@@ -13,7 +13,10 @@
  */
 
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
+import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
+import { registerLedgerServices } from './ledgerFacade.js';
+import * as parentMessagesCard from '../components/parentMessagesCard.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
@@ -396,6 +399,14 @@ function takeUneditedFromServer(local, remote, lastSeen) {
 }
 
 export function attachLedgerBridge(store) {
+  registerLedgerServices({
+    parentMessagesCard: {
+      render: parentMessagesCard.renderParentMessagesForHero,
+      attach: parentMessagesCard.attachParentMessageListeners,
+      reset: parentMessagesCard.resetParentMessagesState
+    }
+  });
+  walletService.ensureKidMessages();
   if (!store || store.__ledgerBridgeAttached) return store;
   store.__ledgerBridgeAttached = true;
 
@@ -472,8 +483,38 @@ export function attachLedgerBridge(store) {
   // Last server profile seen per kid: a field that still equals it has no unsaved
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
+  loadCachedBedtime(store);
+  let _lastKidMessagesSig = '[]';
+  const _kidMessagesSignature = () => {
+    if (typeof walletService.getAllKidMessages !== 'function') return '[]';
+    const all = walletService.getAllKidMessages();
+    if (!Array.isArray(all) || all.length === 0) return '[]';
+    return JSON.stringify(
+      all
+        .map((m) => [m?.messageId || '', m?.heroId || '', m?.text || '', m?.reply || '', m?.repliedAt || '', m?.pendingReply ? 1 : 0])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    );
+  };
   walletService.subscribe(() => {
-    if (_notifyingFromWallet || isLegacyLedger()) return;
+    const config = walletService.getHouseholdConfig?.();
+    if (config) applyBedtime(store, config.bedtime);
+    if (_notifyingFromWallet) return;
+    if (isLegacyLedger()) {
+      const nextMsgSig = _kidMessagesSignature();
+      if (nextMsgSig !== _lastKidMessagesSig) {
+        _lastKidMessagesSig = nextMsgSig;
+        _notifyingFromWallet = true;
+        try {
+          if (typeof store.notify === 'function') {
+            store.notify(['messages']);
+          }
+        } finally {
+          _notifyingFromWallet = false;
+        }
+      }
+      return;
+    }
+    _lastKidMessagesSig = _kidMessagesSignature();
     _notifyingFromWallet = true;
     try {
       // Sync live hero profiles (non-currency fields + per-kid HQ) into store.state.heroes
@@ -595,17 +636,69 @@ export function attachLedgerBridge(store) {
   store.__syncLedgerProfilesNow = _syncProfiles;
 
   // A cloud sync rebuilds the kids from the household copy; put the server's
-  // balances back before anything shows them.
+  // balances and authoritative per-hero wardrobe/card fields back before
+  // anything shows or re-syncs them.
+  const _WARDROBE_CARD_KEYS = Object.freeze([
+    'equippedPetGear',
+    'equippedPetGearMap',
+    'customGearDyesMap',
+    'savedHeroCards'
+  ]);
+  const _cloneWardrobeVal = (val) => {
+    if (val === undefined || val === null || typeof val !== 'object') return val;
+    try {
+      return JSON.parse(JSON.stringify(val));
+    } catch {
+      return val;
+    }
+  };
   const _origHydrate = store.hydrateFromCloud;
   if (typeof _origHydrate === 'function') {
     store.hydrateFromCloud = function (...args) {
       if (isLegacyLedger()) {
         return _origHydrate.apply(this, args);
       }
+      // Snapshot pre-hydrate per-hero wardrobe & card fields so stale/frozen
+      // household doc fields (or heroesMap) never clobber live authoritative profiles.
+      const preHydrateWardrobeById = new Map();
+      const captureHero = (h) => {
+        if (!h?.id || preHydrateWardrobeById.has(h.id)) return;
+        const snap = {};
+        for (const k of _WARDROBE_CARD_KEYS) {
+          if (Object.hasOwn(h, k)) snap[k] = _cloneWardrobeVal(h[k]);
+        }
+        preHydrateWardrobeById.set(h.id, snap);
+      };
+      captureHero(this.state?.selectedHero);
+      for (const h of this.state?.heroes || []) captureHero(h);
+
       let notifyRequested = false;
+      let notifyWildcard = false;
+      const collectedSlices = new Set();
       const origNotify = this.notify;
-      this.notify = () => {
+      this.notify = (slices = null) => {
         notifyRequested = true;
+        if (slices == null || slices === '*') {
+          notifyWildcard = true;
+          return;
+        }
+        if (typeof slices === 'string') {
+          const trimmed = slices.trim();
+          if (!trimmed || trimmed === '*') notifyWildcard = true;
+          else collectedSlices.add(trimmed);
+          return;
+        }
+        if (typeof slices[Symbol.iterator] === 'function') {
+          for (const s of slices) {
+            if (s === '*') {
+              notifyWildcard = true;
+              return;
+            }
+            if (typeof s === 'string' && s.trim()) {
+              collectedSlices.add(s.trim());
+            }
+          }
+        }
       };
       let res;
       try {
@@ -613,6 +706,31 @@ export function attachLedgerBridge(store) {
       } finally {
         this.notify = origNotify;
       }
+
+      // Restore authoritative per-hero wardrobe & card fields from live
+      // households/{code}/heroes/{heroId} profiles (or pre-hydrate local edits
+      // while a local profile sync is pending / before profile loads).
+      const hasPendingProfileSync = Boolean(_profileSyncTimer);
+      const restoreWardrobe = (h) => {
+        if (!h?.id) return;
+        const serverProf = walletService.getHeroProfile(h.id);
+        const preSnap = preHydrateWardrobeById.get(h.id);
+        for (const k of _WARDROBE_CARD_KEYS) {
+          if (hasPendingProfileSync && preSnap && Object.hasOwn(preSnap, k)) {
+            h[k] = _cloneWardrobeVal(preSnap[k]);
+          } else if (serverProf && Object.hasOwn(serverProf, k)) {
+            h[k] = _cloneWardrobeVal(serverProf[k]);
+          } else if (preSnap && Object.hasOwn(preSnap, k)) {
+            h[k] = _cloneWardrobeVal(preSnap[k]);
+          }
+        }
+      };
+      for (const h of this.state?.heroes || []) restoreWardrobe(h);
+      restoreWardrobe(this.state?.selectedHero);
+      if (typeof this.syncActiveHeroMirrorsToState === 'function') {
+        this.syncActiveHeroMirrorsToState();
+      }
+
       _projectBalances(this);
       if (typeof this.reconcileOnboardingStage === 'function') {
         this.reconcileOnboardingStage({
@@ -621,7 +739,7 @@ export function attachLedgerBridge(store) {
         });
       }
       if (notifyRequested && typeof this.notify === 'function') {
-        this.notify();
+        this.notify(notifyWildcard || collectedSlices.size === 0 ? undefined : Array.from(collectedSlices));
       }
       return res;
     };
@@ -692,14 +810,22 @@ export function attachLedgerBridge(store) {
   _wrapShadow(store, 'submitChoreWithPhoto', function (shadow, payload = {}) {
     const {
       task,
+      heroId: explicitHeroId = null,
       photoUrl = '',
       aiConfidence = 92,
       aiFeedback = '',
       badgeEarned = 'Photo Master'
     } = payload || {};
-    if (!task || !task.id || shadow.result?.alreadyDone) return null;
-    const heroId = _heroId(this);
-    const petId = _activePetId(this);
+    if (!task || !task.id || shadow.result?.alreadyDone || shadow.result?.success === false) return null;
+    const heroId = explicitHeroId ? String(explicitHeroId) : _heroId(this);
+    const targetHero = (this.state?.heroes || []).find((h) => h && h.id === heroId)
+      || (this.state?.selectedHero?.id === heroId ? this.state.selectedHero : null);
+    const targetProfile = walletService.getHeroProfile(heroId);
+    const rawPetId = targetProfile?.activePetId || targetHero?.activePetId || null;
+    const petId = rawPetId != null ? String(rawPetId) : (explicitHeroId ? null : _activePetId(this));
+    const kidName = targetProfile?.name
+      || targetHero?.name
+      || (heroId === _heroId(this) ? (this.getSelectedHero?.()?.name || this.state?.selectedHero?.name || '') : '');
     const isHabit = (this.state.habitIslands || []).some((h) => h && h.id === task.id) || task.zone === 'Habit Islands';
     const activityType = isHabit ? 'habit' : 'task';
     const actKey = String(task.id);
@@ -732,7 +858,7 @@ export function attachLedgerBridge(store) {
       type: 'task_point_approval',
       heroId,
       kidId: heroId,
-      kidName: this.getSelectedHero?.()?.name || this.state?.selectedHero?.name || '',
+      kidName,
       taskId: task.id,
       lockKey: canonicalTaskId(task.id),
       title: task.title || task.name || actKey,
@@ -1001,6 +1127,9 @@ export function attachLedgerBridge(store) {
       activityId: actKey,
       cycleId: actCycle,
       taskId: gameId,
+      petId: _activePetId(this),
+      requestedTokens: shadow.result?.coinsWon ?? 0,
+      requestedSparks: shadow.result?.sparksWon ?? 0,
       metadata: { score, options }
     }, { idemId: actId });
   });
@@ -1083,7 +1212,7 @@ export function attachLedgerBridge(store) {
     return ledgerClient.run('recordActivity', {
       heroId,
       ..._observed(shadow, heroId),
-      activityType: 'toy_box',
+      activityType: 'bonus_xp',
       activityId: actKey,
       cycleId: actCycle,
       requestedXp: amt
@@ -1207,6 +1336,7 @@ export function attachLedgerBridge(store) {
     // but never send a purchase for it.
     if (!_charged(shadow, heroId)) return null;
     const clientTxnId = _nextNonce(`buy_pet_${petId}`);
+    const price = typeof this.getPetPrice === 'function' ? this.getPetPrice(petId) : 150;
     return ledgerClient.run('purchase', {
       heroId,
       kind: 'pet',
@@ -1214,7 +1344,7 @@ export function attachLedgerBridge(store) {
       clientUuid: clientTxnId
     }, {
       idemId: clientTxnId,
-      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -150 } }
+      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -price } }
     });
   });
 
@@ -1266,7 +1396,8 @@ export function attachLedgerBridge(store) {
     const clientTxnId = _nextNonce(`buy_pet_gear_${itemId}`);
     return ledgerClient.run('purchase', {
       heroId,
-      kind: 'pet_gear',
+      // Gear the Shop also sells is bought at the Shop's price.
+      kind: this.getShopPetGear?.(item) ? 'digital_gear' : 'pet_gear',
       itemId: String(itemId),
       petId: _activePetId(this, petId),
       metadata: { slot },
@@ -1700,6 +1831,43 @@ export function attachLedgerBridge(store) {
     return res;
   });
 
+  // The saved title, so a reward the server doesn't have yet gets its real name.
+  const rewardTitle = (rewardId) => {
+    const title = (store.state.realLifeRewards || []).find((r) => r?.id === rewardId)?.title;
+    return title ? { title } : {};
+  };
+
+  _wrap(store, 'addNewRealLifeReward', function (orig, rewardData) {
+    const res = orig.call(this, rewardData);
+    const reward = this.state.realLifeRewards.at(-1);
+    ledgerClient.run('upsertCatalog', {
+      kind: 'reward',
+      itemId: reward.id,
+      title: reward.title,
+      costPoints: Math.max(1, Math.trunc(Number(reward.costPoints) || 50)),
+      active: true,
+      announce: true,
+      ...(reward.heroIds ? { heroIds: reward.heroIds } : {})
+    }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.addNewRealLifeReward' }));
+    return res;
+  });
+
+  _wrap(store, 'setRealLifeRewardHeroIds', function (orig, rewardId, heroIds) {
+    const res = orig.call(this, rewardId, heroIds);
+    if (!res) return res;
+    const reward = (this.state.realLifeRewards || []).find((r) => r && r.id === rewardId);
+    if (!reward) return res;
+    this.__lastLedgerOp = ledgerClient.run('upsertCatalog', {
+      kind: 'reward',
+      itemId: String(reward.id),
+      title: reward.title,
+      costPoints: Math.max(1, Math.trunc(Number(reward.costPoints) || 50)),
+      active: true,
+      heroIds: Array.isArray(reward.heroIds) ? reward.heroIds : []
+    }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.setRealLifeRewardHeroIds' }));
+    return res;
+  });
+
   _wrap(store, 'deleteRealLifeReward', function (orig, rewardId) {
     const res = orig.call(this, rewardId);
     if (rewardId) {
@@ -1715,6 +1883,7 @@ export function attachLedgerBridge(store) {
       updates.push(ledgerClient.run('upsertCatalog', {
         itemId: id,
         kind: 'reward',
+        ...rewardTitle(id),
         costPoints: Math.max(1, parseInt(cost, 10) || 1),
         active: true
       }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.updateAllPricing.reward' })));
@@ -1744,6 +1913,7 @@ export function attachLedgerBridge(store) {
     return ledgerClient.run('upsertCatalog', {
       itemId: String(rewardId),
       kind: 'reward',
+      ...rewardTitle(rewardId),
       costPoints: res.costPoints,
       active: true
     }).then(() => res);

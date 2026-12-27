@@ -183,7 +183,7 @@ def test_difficulty_tiers_map_to_distinct_age_guidance_and_avoid_topics():
     assert "Hydra" in hard_prompt
 
 
-def test_all_8_built_in_bosses_and_24_companions_are_grounded():
+def test_all_14_built_in_bosses_and_24_companions_are_grounded():
     expected_boss_ids = {
         "sugar_bandit",
         "plaque_kraken",
@@ -193,6 +193,12 @@ def test_all_8_built_in_bosses_and_24_companions_are_grounded():
         "cookie_colossus",
         "gummy_ghost",
         "tartar_tyrant",
+        "donut_dragon",
+        "popcorn_crab",
+        "syrup_snail",
+        "sour_scorpion",
+        "marshmallow_mammoth",
+        "jawbreaker_bear",
     }
     assert set(BUILT_IN_BOSSES.keys()) == expected_boss_ids
 
@@ -206,7 +212,7 @@ def test_all_8_built_in_bosses_and_24_companions_are_grounded():
         assert boss_data["shieldName"] in prompt
         assert boss_data["attackName"] in prompt
 
-    # Default subagent prompt also knows all 8 built-in bosses
+    # Default subagent prompt also knows all 14 built-in bosses
     default_prompt = build_battle_coach_system_prompt()
     for boss_data in BUILT_IN_BOSSES.values():
         assert boss_data["name"] in default_prompt

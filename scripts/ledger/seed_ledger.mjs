@@ -224,7 +224,10 @@ export function buildCatalog(householdData) {
   for (const list of Object.values(PET_GEAR_CATALOG)) {
     for (const g of Array.isArray(list) ? list : []) {
       if (!g?.id) continue;
-      const coins = typeof g.costCoins === 'number' ? g.costCoins : Math.max(50, n(g.level, 1) * 50);
+      // Gear the Shop also sells costs the Shop's price (store.getGearPrice).
+      const shop = [...listOr(s.digitalGear), ...DIGITAL_REWARDS_CATALOG].find((d) => d?.id === g.id && d.category === 'Pet Gear');
+      const price = shop?.costCoins ?? g.costCoins;
+      const coins = typeof price === 'number' ? price : Math.max(50, n(g.level, 1) * 50);
       put(cat('pet_gear', g.id, g.name, { coins }));
     }
   }
@@ -251,7 +254,10 @@ export function buildCatalog(householdData) {
   const rewards = [...(Array.isArray(s.realLifeRewards) ? s.realLifeRewards : []), ...(Array.isArray(s.rewards) ? s.rewards : [])];
   for (const r of rewards) {
     if (!r?.id) continue;
-    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }));
+    const heroIds = Array.isArray(r.heroIds)
+      ? [...new Set(r.heroIds.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))].slice(0, 20)
+      : [];
+    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }, heroIds.length > 0 ? { heroIds } : {}));
   }
   return [...out.values()];
 }

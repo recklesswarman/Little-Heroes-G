@@ -17,6 +17,7 @@
  */
 
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { catalogDocId } from '../../shared/ledger/ids.js';
 import { readLegacyBalance } from './ledgerFacade.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
@@ -100,8 +101,12 @@ const _walletsById = new Map();       // heroId -> wallet doc
 const _pendingApprovals = new Map();  // approvalId -> approval doc
 const _optimisticApprovals = new Map(); // txnId -> { txnId, approval, createdAt }
 const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
+const _petCatalogById = new Map();    // `pet:${petId}` -> catalog doc
 const _heroesById = new Map();        // heroId -> hero profile doc
+let _householdConfig = null;          // ledger_config/household doc (bedtime, time zone)
 const _membersByUid = new Map();      // uid -> member doc
+const _kidMessagesById = new Map();   // messageId -> kid message doc
+const _optimisticMessageReplies = new Map(); // messageId -> { reply, repliedAt, pending }
 const _overlaysByHero = new Map();    // heroId -> Array<{ txnId, deltas, createdAt }>
 const _listeners = new Set();
 
@@ -338,6 +343,11 @@ export function getPendingApprovals() {
   return out;
 }
 
+/** The household's settings doc, or null until the server has answered. */
+export function getHouseholdConfig() {
+  return _householdConfig;
+}
+
 export function getMembers() {
   return Array.from(_membersByUid.values());
 }
@@ -348,6 +358,107 @@ export function removeMemberLocal(uid) {
   _membersByUid.delete(key);
   _notify();
   return true;
+}
+
+function _toMillis(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    const parsed = Date.parse(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'object') {
+    if (typeof value.toMillis === 'function') {
+      const ms = Number(value.toMillis());
+      return Number.isFinite(ms) ? ms : null;
+    }
+    const sec = value.seconds ?? value._seconds;
+    if (typeof sec === 'number' && Number.isFinite(sec)) {
+      const nanos = Number(value.nanoseconds ?? value._nanoseconds) || 0;
+      return sec * 1000 + Math.floor(nanos / 1e6);
+    }
+  }
+  return null;
+}
+
+function _reconcileOptimisticMessageReplies() {
+  if (_optimisticMessageReplies.size === 0) return;
+  for (const messageId of Array.from(_optimisticMessageReplies.keys())) {
+    const doc = _kidMessagesById.get(messageId);
+    if (!doc || doc.reply) {
+      _optimisticMessageReplies.delete(messageId);
+    }
+  }
+}
+
+export function getKidMessages(heroId, nowMs = _nowFn()) {
+  if (!heroId) return [];
+  const targetHeroId = String(heroId);
+  const messages = [];
+  for (const msg of _kidMessagesById.values()) {
+    if (!msg || msg.heroId !== targetHeroId) continue;
+    if (typeof msg.text !== 'string' || !msg.text.trim()) continue;
+    const expireMs = _toMillis(msg.expireAt);
+    if (expireMs !== null && expireMs <= nowMs) continue;
+    const opt = !msg.reply ? _optimisticMessageReplies.get(msg.messageId) : null;
+    messages.push(
+      opt
+        ? { ...msg, reply: opt.reply, repliedAt: opt.repliedAt, pendingReply: Boolean(opt.pending) }
+        : { ...msg }
+    );
+  }
+  messages.sort((a, b) => {
+    const aMs = _toMillis(a.sentAt) ?? 0;
+    const bMs = _toMillis(b.sentAt) ?? 0;
+    if (bMs !== aMs) return bMs - aMs;
+    const aId = String(a.messageId || '');
+    const bId = String(b.messageId || '');
+    return aId < bId ? 1 : aId > bId ? -1 : 0;
+  });
+  return messages;
+}
+
+export function getAllKidMessages() {
+  const out = [];
+  for (const msg of _kidMessagesById.values()) {
+    if (!msg) continue;
+    const opt = !msg.reply ? _optimisticMessageReplies.get(msg.messageId) : null;
+    out.push(
+      opt
+        ? { ...msg, reply: opt.reply, repliedAt: opt.repliedAt, pendingReply: Boolean(opt.pending) }
+        : { ...msg }
+    );
+  }
+  return out;
+}
+
+export function applyOptimisticMessageReply(messageId, reply, { pending = false } = {}) {
+  const id = String(messageId || '').trim();
+  const key = String(reply || '').trim();
+  if (!id || !key) return;
+  _optimisticMessageReplies.set(id, {
+    reply: key,
+    repliedAt: new Date(_nowFn()).toISOString(),
+    pending: Boolean(pending)
+  });
+  _notify();
+}
+
+export function clearOptimisticMessageReply(messageId) {
+  const id = String(messageId || '').trim();
+  if (!id) {
+    if (_optimisticMessageReplies.size === 0) return;
+    _optimisticMessageReplies.clear();
+    _notify();
+    return;
+  }
+  if (_optimisticMessageReplies.delete(id)) {
+    _notify();
+  }
 }
 
 export function getInventoryForHero(heroId) {
@@ -370,6 +481,23 @@ export function heroOwnsItem(heroId, kind, itemId) {
   if (kind && doc.kind && doc.kind !== kind) return false;
   // The ledger writes `qty`; `quantity` is only on older test fixtures.
   return (Number(doc.qty ?? doc.quantity) || 0) > 0;
+}
+
+export function getPetPrice(petId) {
+  if (!isAuthoritativeLedger()) return null;
+  if (petId === undefined || petId === null || String(petId).trim() === '') return null;
+  let docId;
+  try {
+    docId = catalogDocId('pet', String(petId));
+  } catch (err) {
+    ignoreExpectedError('invalid_pet_id_for_catalog', err);
+    return null;
+  }
+  const doc = _petCatalogById.get(docId);
+  if (!doc || doc.active === false) return null;
+  const cost = Number(doc.costCoins);
+  if (!Number.isFinite(cost) || cost <= 0) return null;
+  return Math.trunc(cost);
 }
 
 export function hasPendingLock(heroId, lockKey) {
@@ -704,6 +832,43 @@ function _attachMembersListener(normalized, token) {
   return true;
 }
 
+function _attachKidMessagesListener(normalized, token) {
+  if (_attachedStreams.has('kid_messages')) return true;
+  const spec = _buildMapStreamSpec('kid_messages', normalized, token, {
+    map: _kidMessagesById,
+    idKey: 'messageId',
+    includeMetadata: true,
+    onServer: () => {
+      _reconcileOptimisticMessageReplies();
+      return false;
+    }
+  });
+  if (!spec) return false;
+  _registerHandle('kid_messages', _getStreamMonitor().superviseSnapshot('kid_messages', spec));
+  return true;
+}
+
+function _attachCatalogListener(normalized, token) {
+  if (_attachedStreams.has('catalog')) return true;
+  const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
+  const fsApi = _fs();
+  if (!activeDb || !fsApi || typeof fsApi.collection !== 'function' || typeof fsApi.query !== 'function' || typeof fsApi.where !== 'function') {
+    return false;
+  }
+  const catalogQ = fsApi.query(
+    fsApi.collection(activeDb, 'households', normalized, 'catalog'),
+    fsApi.where('kind', '==', 'pet')
+  );
+  const spec = _buildMapStreamSpec('catalog', normalized, token, {
+    ref: catalogQ,
+    map: _petCatalogById,
+    idKey: 'docId'
+  });
+  if (!spec) return false;
+  _registerHandle('catalog', _getStreamMonitor().superviseSnapshot('catalog', spec));
+  return true;
+}
+
 export function ensureInventory() {
   _requestedStreams.add('inventory');
   if (!_householdCode || _attachedStreams.has('inventory')) return _attachedStreams.has('inventory');
@@ -714,6 +879,18 @@ export function ensureMembers() {
   _requestedStreams.add('members');
   if (!_householdCode || _attachedStreams.has('members')) return _attachedStreams.has('members');
   return _attachMembersListener(_householdCode, _startToken);
+}
+
+export function ensureKidMessages() {
+  _requestedStreams.add('kid_messages');
+  if (!_householdCode || _attachedStreams.has('kid_messages')) return _attachedStreams.has('kid_messages');
+  return _attachKidMessagesListener(_householdCode, _startToken);
+}
+
+export function ensureCatalog() {
+  _requestedStreams.add('catalog');
+  if (!_householdCode || _attachedStreams.has('catalog')) return _attachedStreams.has('catalog');
+  return _attachCatalogListener(_householdCode, _startToken);
 }
 
 export function isStreamAttached(name) {
@@ -826,12 +1003,40 @@ function _attachListeners(normalized, token) {
     _registerHandle('heroes', _getStreamMonitor().superviseSnapshot('heroes', heroesSpec));
   }
 
-  // 4 & 5. Inventory and Members are demand-gated; attach immediately only if already requested.
+  // The household's settings doc (core boot: one bedtime for every kid)
+  if (typeof fsApi.doc === 'function') {
+    const configRef = fsApi.doc(activeDb, 'households', normalized, 'ledger_config', 'household');
+    _registerHandle('household_config', _getStreamMonitor().superviseSnapshot('household_config', {
+      attach: (onData, onErr) => fsApi.onSnapshot(configRef, onData, onErr),
+      beforeReconnect: runBeforeReconnect,
+      immediateFirstPermissionDenied: true,
+      onSnapshot: (snap) => {
+        if (_startToken !== token) return;
+        const data = snap?.data?.();
+        // An empty answer from this device's own copy says nothing about the server.
+        if (!data && snap?.metadata?.fromCache !== false) return;
+        _householdConfig = data || {};
+        _notify();
+      },
+      onError: (err) => {
+        if (_startToken !== token) return;
+        console.warn('[walletService] household_config listener error:', err?.code || err?.message);
+      }
+    }));
+  }
+
+  // 4, 5, 6 & 7. Inventory, Members, Kid Messages, and Pet Catalog are demand-gated; attach immediately only if already requested.
   if (_requestedStreams.has('inventory')) {
     _attachInventoryListener(normalized, token);
   }
   if (_requestedStreams.has('members')) {
     _attachMembersListener(normalized, token);
+  }
+  if (_requestedStreams.has('kid_messages')) {
+    _attachKidMessagesListener(normalized, token);
+  }
+  if (_requestedStreams.has('catalog')) {
+    _attachCatalogListener(normalized, token);
   }
 
   _notify();
@@ -888,6 +1093,7 @@ export function stop() {
     _visibilityHandler = null;
   }
   _householdCode = null;
+  _householdConfig = null;
   _status = 'idle';
   _hasServerWalletSnapshot = false;
   _hasServerApprovalSnapshot = false;
@@ -899,8 +1105,11 @@ export function stop() {
   _pendingApprovals.clear();
   _optimisticApprovals.clear();
   _inventoryByKey.clear();
+  _petCatalogById.clear();
   _heroesById.clear();
   _membersByUid.clear();
+  _kidMessagesById.clear();
+  _optimisticMessageReplies.clear();
   _overlaysByHero.clear();
 }
 
@@ -917,10 +1126,14 @@ export function _injectSnapshotForTest({
   wallets = null,
   approvals = null,
   inventory = null,
+  catalog = null,
   heroes = null,
   members = null,
+  kidMessages = null,
+  householdConfig = null,
   fromCache = false
 } = {}) {
+  if (householdConfig) _householdConfig = householdConfig;
   if (wallets) {
     for (const [heroId, data] of Object.entries(wallets)) {
       ingestWalletDoc(heroId, data);
@@ -948,6 +1161,15 @@ export function _injectSnapshotForTest({
     }
     if (!fromCache) _hasServerInventorySnapshot = true;
   }
+  if (catalog) {
+    _petCatalogById.clear();
+    for (const item of catalog) {
+      const docId = item.docId || (item.kind && item.itemId ? catalogDocId(item.kind, item.itemId) : null);
+      if (docId) {
+        _petCatalogById.set(docId, { docId, ...item });
+      }
+    }
+  }
   if (heroes) {
     _heroesById.clear();
     for (const h of heroes) {
@@ -959,6 +1181,16 @@ export function _injectSnapshotForTest({
     for (const m of members) {
       _membersByUid.set(m.uid, m);
     }
+  }
+  if (kidMessages) {
+    _kidMessagesById.clear();
+    for (const msg of kidMessages) {
+      if (!msg) continue;
+      const id = msg.messageId || msg.id;
+      if (!id) continue;
+      _kidMessagesById.set(id, { messageId: id, ...msg });
+    }
+    _reconcileOptimisticMessageReplies();
   }
   _notify();
 }
@@ -991,9 +1223,15 @@ export const walletService = {
   applyOptimisticApproval,
   clearOptimisticApproval,
   getMembers,
+  getHouseholdConfig,
   removeMemberLocal,
+  getKidMessages,
+  getAllKidMessages,
+  applyOptimisticMessageReply,
+  clearOptimisticMessageReply,
   getInventoryForHero,
   heroOwnsItem,
+  getPetPrice,
   hasPendingLock,
   needsRedo,
   applyOptimistic,
@@ -1004,6 +1242,8 @@ export const walletService = {
   refreshFromServer,
   ensureInventory,
   ensureMembers,
+  ensureKidMessages,
+  ensureCatalog,
   isStreamAttached,
   start,
   stop,

@@ -487,12 +487,10 @@ export function attachRewardModalListeners() {
   const starsBtn = document.getElementById('reward-modal-stars-btn');
   if (starsBtn) {
     starsBtn.addEventListener('click', () => {
-      // Stop the underlying modal timer so it never auto-closes behind the star celebration overlay
+      // Close RewardModal cleanly before launching the full-screen star celebration
       clearRewardAutoCloseTimers();
-      const timingRow = document.getElementById('reward-timing-controls');
-      if (timingRow) timingRow.classList.add('hidden');
-      const timerElem = document.getElementById('reward-timer-countdown');
-      if (timerElem) timerElem.classList.add('hidden');
+      stopCelebrationShader();
+      store.closeReward();
       Sound.sparkle();
       triggerInteractiveCelebration(55);
     });

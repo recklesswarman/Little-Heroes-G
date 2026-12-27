@@ -17,6 +17,7 @@ import { ignoreExpectedError } from './telemetryService.js';
 
 let _walletService = null;
 let _ledgerClient = null;
+let _messages = null;
 let _storeInstance = null;
 let _cachedLedgerMode = 'legacy';
 let _pendingHouseholdCode = null;
@@ -66,7 +67,8 @@ function _loadLedgerClientAsync() {
   return _clientLoadPromise;
 }
 
-export function registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge: attachFn } = {}, storeInstance = null) {
+export function registerLedgerServices({ walletService, ledgerClient, attachLedgerBridge: attachFn, parentMessagesCard } = {}, storeInstance = null) {
+  if (parentMessagesCard) _messages = parentMessagesCard;
   if (walletService) {
     _walletService = walletService;
     if (_cachedLedgerMode !== 'legacy' && walletService.getLedgerMode?.() === 'legacy') {
@@ -138,12 +140,20 @@ export const walletFacade = {
     return _walletService ? _walletService.heroOwnsItem(heroId, kind, itemId) : false;
   },
 
+  getPetPrice(petId) {
+    return _walletService ? _walletService.getPetPrice(petId) : null;
+  },
+
   hasPendingLock(heroId, lockKey) {
     return _walletService ? _walletService.hasPendingLock(heroId, lockKey) : false;
   },
 
   needsRedo(heroId, lockKey) {
     return _walletService ? _walletService.needsRedo(heroId, lockKey) : false;
+  },
+
+  get messages() {
+    return _messages;
   }
 };
 

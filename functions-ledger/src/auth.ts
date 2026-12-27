@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { FieldValue, Firestore, Timestamp } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
+import { parentPinProblem } from "./core/parentPin.js";
 import { hashIp, logSecurityEvent, markSecurityAudited, recordSecurityEvent } from "./securityAudit";
 
 export const PIN_SESSION_TTL_MS = 20 * 60 * 1000;
@@ -1491,9 +1492,8 @@ export async function handleSetParentPin(
   nowMs: number = Date.now()
 ) {
   const newPin = String(args.newPin || "").trim();
-  if (!/^\d{4,8}$/.test(newPin)) {
-    throw new HttpsError("invalid-argument", "PIN must be 4 to 8 digits");
-  }
+  const problem = parentPinProblem(newPin);
+  if (problem) throw new HttpsError("invalid-argument", problem);
 
   const hRef = householdRef(db, code);
   const memRef = hRef.collection("members").doc(auth.uid);

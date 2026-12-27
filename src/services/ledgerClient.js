@@ -14,6 +14,9 @@ import { walletService } from './walletService.js';
 import { createCallableTracePayload } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { activityTxnId } from '../../shared/ledger/ids.js';
+import { MESSAGE_REPLIES } from '../../shared/ledger/messages.js';
 import {
   mergeHeroProfile,
   hasTransactionalProfileFields,
@@ -308,6 +311,20 @@ async function _invokeCallable(payload, opts = {}) {
   }
 }
 
+// A game, quiz or exercise's winnings. The server pays up to its limit (shared/ledger/playRewards.js).
+function _runPlayReward(args) {
+  const play = { cycleId: String(Date.now()), requestedTokens: 0, requestedXp: 0, ...args };
+  const idemId = activityTxnId(play.heroId, play.activityType, play.activityId, play.cycleId);
+  return run('recordActivity', play, {
+    idemId,
+    optimistic: {
+      heroId: play.heroId,
+      txnId: idemId,
+      deltas: { [CURRENCIES.HABIT_TOKENS]: play.requestedTokens, [CURRENCIES.HERO_XP]: play.requestedXp }
+    }
+  });
+}
+
 /**
  * Execute a ledger Cloud Function action.
  *
@@ -321,6 +338,7 @@ async function _invokeCallable(payload, opts = {}) {
  *   omitted/null for non-hero auth actions so they are not blocked by hero money queues)
  */
 export async function run(action, args = {}, opts = {}) {
+  if (action === 'play') return _runPlayReward(args);
   const code = String(opts.code || args.code || _activeHouseholdCode || '').trim().toUpperCase();
   const idemId = opts.idemId || args.activityId || args.clientTxnId || null;
   const queueOnNetworkError = opts.queueOnNetworkError !== undefined ? Boolean(opts.queueOnNetworkError) : Boolean(idemId);
@@ -341,6 +359,10 @@ export async function run(action, args = {}, opts = {}) {
     const data = queueKey
       ? await _enqueueScheduledCall(queueKey, invoke)
       : await invoke();
+    // Nothing was added, so no wallet update will come to replace what the app showed.
+    if (data?.alreadyDone && opts.optimistic?.heroId) {
+      walletService.clearOptimistic(opts.optimistic.heroId, opts.optimistic.txnId || idemId);
+    }
     return data;
   } catch (err) {
     if (queueOnNetworkError && idemId && _isNetworkError(err)) {
@@ -421,6 +443,8 @@ export async function flushOutbox(nowMs = Date.now()) {
         _reportRunError(entry.action, err, { reported: !isBenignPurchaseRace });
       }
     }
+    // Keep anything queued while this flush was waiting on the server.
+    remaining.push(...readOutbox().filter((e) => !entries.some((x) => x.idemId === e.idemId && x.action === e.action)));
     _writeOutbox(remaining);
   } finally {
     _flushing = false;
@@ -493,6 +517,33 @@ export async function revokeInviteTokens(code = '') {
   return await run('revokeInviteTokens', {}, { code: normalized, queueOnNetworkError: false, silent: true });
 }
 
+/**
+ * Kid emoji answer to a parent message (`households/{code}/kid_messages/{messageId}`).
+ * Uses a deterministic idempotency key so offline/network failures queue in `ledger_outbox_v1`
+ * and retry automatically when connectivity returns without losing the child's tap.
+ */
+export async function replyToMessage({ messageId, heroId, reply } = {}, opts = {}) {
+  const cleanMessageId = String(messageId || '').trim();
+  const cleanHeroId = String(heroId || '').trim();
+  const cleanReply = String(reply || '').trim();
+  if (!cleanMessageId || !cleanHeroId || !Object.prototype.hasOwnProperty.call(MESSAGE_REPLIES, cleanReply)) {
+    const err = new Error('Invalid message reply arguments');
+    err.code = 'invalid-argument';
+    throw err;
+  }
+  _ensureAutoFlushListeners();
+  const idemId = opts.idemId || `reply:${cleanMessageId}:${cleanHeroId}`;
+  return await run(
+    'replyToMessage',
+    { messageId: cleanMessageId, heroId: cleanHeroId, reply: cleanReply },
+    {
+      ...opts,
+      idemId,
+      queueOnNetworkError: opts.queueOnNetworkError !== undefined ? Boolean(opts.queueOnNetworkError) : true
+    }
+  );
+}
+
 function _isOfflineOrNetworkError(err) {
   const code = String(err?.code || '').replace(/^firestore\//, '').toLowerCase();
   const msg = String(err?.message || '').toLowerCase();
@@ -546,18 +597,36 @@ export async function flushPendingProfileWrites() {
   let flushed = 0;
   try {
     const entries = Array.from(_pendingProfileWrites.entries());
-    for (const [key, item] of entries) {
+    for (const [key] of entries) {
       _pendingProfileWrites.delete(key);
-      const ok = await updateHeroProfileFields(
-        item.code,
-        item.heroId,
-        item.fields,
-        item.counters,
-        item.firestoreOverride,
-        item.firestoreModOverride
-      );
-      if (ok) flushed += 1;
     }
+    const workerCount = Math.min(entries.length, Math.max(1, _maxConcurrentCalls));
+    let nextIndex = 0;
+    const runWorker = async () => {
+      while (nextIndex < entries.length) {
+        const item = entries[nextIndex][1];
+        nextIndex += 1;
+        try {
+          const ok = await updateHeroProfileFields(
+            item.code,
+            item.heroId,
+            item.fields,
+            item.counters,
+            item.firestoreOverride,
+            item.firestoreModOverride
+          );
+          if (ok) flushed += 1;
+        } catch (err) {
+          reportError(err, {
+            service: 'ledgerClient',
+            op: 'flushPendingProfileWrites.heroUpdate',
+            severity: 'error',
+            code: err?.code
+          });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
   } finally {
     _flushingProfileWrites = false;
   }
@@ -737,6 +806,7 @@ export const ledgerClient = {
   joinHouseholdWithInvite,
   createInviteToken,
   revokeInviteTokens,
+  replyToMessage,
   updateHeroProfileFields,
   _setFirebaseLoaderForTest,
   _resetForTest

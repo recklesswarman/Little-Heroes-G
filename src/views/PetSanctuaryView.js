@@ -697,6 +697,7 @@ function renderActiveDrawer(drawer, activePet, archetype, needs, petLevel, petLe
     <!-- Drawer Content Sheet -->
     <div 
       id="sanctuary-drawer-sheet" 
+      data-drawer="${drawer}"
       ${sheetA11yAttrs}
       class="${
         isDockedWardrobe
@@ -1577,6 +1578,7 @@ function renderRosterDrawer(activePet) {
         ${filteredPets.map(pet => {
           const isOwned = store.isPetUnlocked(pet.id);
           const isActive = isOwned && String(pet.id) === String(activePet.id);
+          const petPrice = typeof store.getPetPrice === 'function' ? store.getPetPrice(pet.id) : PET_PRICE_COINS;
           const archetype = getPetArchetype(pet);
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
@@ -1659,15 +1661,15 @@ function renderRosterDrawer(activePet) {
                     ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
-                ` : heroCoins >= PET_PRICE_COINS ? `
+                ` : heroCoins >= petPrice ? `
                   <button 
                     type="button"
                     class="unlock-sanctuary-pet-btn min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
-                    data-cost-coins="${PET_PRICE_COINS}"
+                    data-cost-coins="${petPrice}"
                   >
                     ${renderIcon('lock_open', { className: 'text-xs' })}
-                    <span data-confirm-label>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                    <span data-confirm-label>UNLOCK ${petPrice} 🪙</span>
                   </button>
                 ` : `
                   <button 
@@ -1675,10 +1677,10 @@ function renderRosterDrawer(activePet) {
                     disabled
                     class="unlock-sanctuary-pet-btn btn-disabled-surface min-h-[44px] px-3 py-1.5 rounded-xl font-black text-[11px] tracking-wider inline-flex items-center gap-1 shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
-                    data-cost-coins="${PET_PRICE_COINS}"
+                    data-cost-coins="${petPrice}"
                   >
                     ${renderIcon('lock', { className: 'text-xs' })}
-                    <span>Need ${Math.max(0, PET_PRICE_COINS - heroCoins)} more 🪙</span>
+                    <span>Need ${Math.max(0, petPrice - heroCoins)} more 🪙</span>
                   </button>
                 `}
                 </div>
@@ -1961,7 +1963,7 @@ export function attachPetSanctuaryListeners() {
 
         const lines = [
           `${petName} returned from ${biomeName}!`,
-          `🪙 +${coinsAwarded} Habit Coins • ⭐ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
+          `🪙 +${coinsAwarded} Habit Coins • ✨ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
         ];
         if (rewards.artifactDropped) {
           const rarity = rewards.artifactDropped.rarity ? ` (${rewards.artifactDropped.rarity})` : '';
@@ -2112,7 +2114,8 @@ export function attachPetSanctuaryListeners() {
   document.querySelectorAll('.unlock-sanctuary-pet-btn').forEach(btn => {
     if (btn.disabled) return;
     const petId = btn.getAttribute('data-pet-id');
-    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? PET_PRICE_COINS));
+    const fallbackPrice = petId && typeof store.getPetPrice === 'function' ? store.getPetPrice(petId) : PET_PRICE_COINS;
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? fallbackPrice));
     attachTwoTapConfirm(
       btn,
       () => {
@@ -2235,12 +2238,34 @@ export const subscribedSlices = Object.freeze([
   'pet_gear'
 ]);
 
+/**
+ * Background updates rebuild this whole screen. When the same drawer is still open, keep it
+ * where it was: without this it slides up again (seen as constant flashing) and its lists
+ * jump back to the top.
+ */
+function holdOpenDrawer() {
+  const scrollers = (sheet) => [sheet, ...(sheet.querySelectorAll?.('.overflow-y-auto') || [])];
+  const before = globalThis.document?.getElementById?.('sanctuary-drawer-sheet');
+  const drawer = before?.getAttribute?.('data-drawer');
+  if (!drawer) return () => {};
+  const offsets = scrollers(before).map((el) => el.scrollTop);
+  return () => {
+    const sheet = globalThis.document.getElementById('sanctuary-drawer-sheet');
+    if (!sheet || sheet === before || sheet.getAttribute?.('data-drawer') !== drawer) return;
+    sheet.classList.remove('animate-slide-up');
+    globalThis.document.getElementById('drawer-backdrop')?.classList.remove('animate-fade-in');
+    scrollers(sheet).forEach((el, i) => { el.scrollTop = offsets[i] || 0; });
+  };
+}
+
 export function mount(root, { setMainContent } = {}) {
+  const restoreOpenDrawer = holdOpenDrawer();
   if (typeof setMainContent === 'function') {
     setMainContent(renderPetSanctuaryView());
   } else if (root) {
     root.innerHTML = renderPetSanctuaryView();
   }
+  restoreOpenDrawer();
   attachPetSanctuaryListeners();
 }
 

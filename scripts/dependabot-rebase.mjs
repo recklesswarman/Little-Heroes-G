@@ -31,6 +31,7 @@ export const MARKER_SUFFIX = ' -->';
  * Job names defined in `.github/workflows/ci.yml`.
  */
 export const CI_CHECK_NAMES = new Set([
+  'android',
   'changes',
   'workflow-lint',
   'root-tests',

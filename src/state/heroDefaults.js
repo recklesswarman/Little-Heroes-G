@@ -101,6 +101,8 @@ export function createDefaultHero(overrides = {}) {
     screenTimeRate: 2, // 2 minutes per point
     isScreenTimePaused: false,
     screenTimeLockMessage: DEFAULT_HERO_SCREEN_TIME_LOCK_MESSAGE,
+    companionTurnsToday: 0,
+    companionTurnsDate: '',
     arcadeHighScores: {},
     arcadeSessionHistory: [],
     arcadeCoinsEarnedToday: 0,

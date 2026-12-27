@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The web client ID of the Google sign-in setup. While blank, the Google button is hidden. -->
+    <string name="google_server_client_id" translatable="false"></string>
+</resources>

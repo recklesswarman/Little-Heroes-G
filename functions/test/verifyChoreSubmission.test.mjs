@@ -15,7 +15,13 @@ function createHarness() {
   let firestoreState = {
     docs: new Map(),
     transactionCalls: 0,
+    txGetCalls: [],
+    txGetAllCalls: [],
+    batchCalls: 0,
+    batchCommits: 0,
+    dataRpcs: 0,
     writes: [],
+    nextBatchCommitError: null,
   };
 
   const mockLogger = {
@@ -74,6 +80,28 @@ function createHarness() {
     };
   }
 
+  function applyStagedWrites(staged, { requireExistingOnUpdate = false } = {}) {
+    if (requireExistingOnUpdate) {
+      for (const write of staged) {
+        if (write.op === "update" && !firestoreState.docs.has(write.path)) {
+          throw new Error(`NOT_FOUND: ${write.path}`);
+        }
+      }
+    }
+    for (const write of staged) {
+      firestoreState.writes.push(write);
+      if (write.op === "delete") {
+        firestoreState.docs.delete(write.path);
+      } else if (write.op === "set") {
+        const prev = write.opts?.merge ? (firestoreState.docs.get(write.path) || {}) : {};
+        firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+      } else if (write.op === "update") {
+        const prev = firestoreState.docs.get(write.path) || {};
+        firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
+      }
+    }
+  }
+
   const mockFirestore = {
     collection(colName) {
       return {
@@ -82,12 +110,47 @@ function createHarness() {
         },
       };
     },
+    batch() {
+      firestoreState.batchCalls++;
+      const staged = [];
+      return {
+        set(ref, payload, opts) {
+          staged.push({ op: "set", path: ref.path, payload, opts });
+          return this;
+        },
+        update(ref, payload) {
+          staged.push({ op: "update", path: ref.path, payload });
+          return this;
+        },
+        delete(ref) {
+          staged.push({ op: "delete", path: ref.path });
+          return this;
+        },
+        async commit() {
+          firestoreState.batchCommits++;
+          firestoreState.dataRpcs++;
+          if (firestoreState.nextBatchCommitError) {
+            const err = firestoreState.nextBatchCommitError;
+            firestoreState.nextBatchCommitError = null;
+            throw err;
+          }
+          applyStagedWrites(staged, { requireExistingOnUpdate: true });
+        },
+      };
+    },
     async runTransaction(fn) {
       firestoreState.transactionCalls++;
       const staged = [];
       const tx = {
         async get(ref) {
+          firestoreState.txGetCalls.push(ref.path);
+          firestoreState.dataRpcs++;
           return makeSnap(ref.path);
+        },
+        async getAll(...refs) {
+          firestoreState.txGetAllCalls.push(refs.map((ref) => ref.path));
+          firestoreState.dataRpcs++;
+          return refs.map((ref) => makeSnap(ref.path));
         },
         set(ref, payload, opts) {
           staged.push({ op: "set", path: ref.path, payload, opts });
@@ -100,18 +163,10 @@ function createHarness() {
         },
       };
       const result = await fn(tx);
-      for (const write of staged) {
-        firestoreState.writes.push(write);
-        if (write.op === "delete") {
-          firestoreState.docs.delete(write.path);
-        } else if (write.op === "set") {
-          const prev = write.opts?.merge ? (firestoreState.docs.get(write.path) || {}) : {};
-          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
-        } else if (write.op === "update") {
-          const prev = firestoreState.docs.get(write.path) || {};
-          firestoreState.docs.set(write.path, applyPatch(prev, write.payload));
-        }
+      if (staged.length > 0) {
+        firestoreState.dataRpcs++;
       }
+      applyStagedWrites(staged);
       return result;
     },
   };
@@ -208,8 +263,17 @@ function createHarness() {
       firestoreState = {
         docs: new Map(),
         transactionCalls: 0,
+        txGetCalls: [],
+        txGetAllCalls: [],
+        batchCalls: 0,
+        batchCommits: 0,
+        dataRpcs: 0,
         writes: [],
+        nextBatchCommitError: null,
       };
+    },
+    failNextBatchCommit(err) {
+      firestoreState.nextBatchCommitError = err;
     },
     getFirestoreState() {
       return firestoreState;
@@ -943,4 +1007,128 @@ test("defaults legacy payloads omitting heroName, readingLevel, and petId safely
   assert.ok(!promptText.includes("hero_legacy_99"), "raw heroId must never be interpolated as child display name");
   assert.ok(promptText.includes("early (ages 5-6"), "omitted readingLevel must default to early");
   assert.ok(sysText.includes("Rex the T-Rex"), "omitted petId must default to Rex persona 1");
+});
+
+test("batches cooldown reads with tx.getAll and commits post-AI hero writes with a single WriteBatch", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_batched");
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_batched",
+      taskId: "clean_toys",
+      taskTitle: "Clean Toys",
+      evidenceText: "All done!",
+    },
+  });
+
+  assert.equal(res.verified, true);
+  const state = harness.getFirestoreState();
+  assert.equal(state.transactionCalls, 1, "happy path must run only the cooldown reservation transaction");
+  assert.equal(state.txGetAllCalls.length, 1, "reserveChoreCooldown must batch callerLimitRef and heroRef with tx.getAll");
+  assert.deepEqual(state.txGetAllCalls[0], [
+    "subagent_rate_limits/chore_uid_parent_1",
+    "heroes/hero_batched",
+  ]);
+  assert.equal(state.txGetCalls.length, 0, "reserveChoreCooldown must not issue sequential tx.get calls when heroId is present");
+  assert.equal(state.batchCalls, 1, "post-AI persistence must use a single WriteBatch");
+  assert.equal(state.batchCommits, 1, "post-AI persistence must commit once");
+  // 1 tx.getAll + 1 reserve tx commit + 1 post-AI batch commit = 3 transaction/batch RPCs (down from 5)
+  assert.equal(state.dataRpcs, 3, "happy path must execute 3 transaction/batch RPCs instead of 5");
+
+  const heroDoc = state.docs.get("heroes/hero_batched");
+  assert.equal(heroDoc.xp, 35);
+  assert.equal(heroDoc.coins, 18);
+  assert.equal(heroDoc.streak, 1);
+  assert.equal(heroDoc.pendingReservationToken, undefined);
+  assert.ok(
+    state.writes.some((w) => w.path.startsWith("heroes/hero_batched/questHistory/")),
+    "WriteBatch must write questHistory entry atomically"
+  );
+});
+
+test("uses single tx.get and skips WriteBatch when heroId is omitted", async () => {
+  harness.reset();
+  harness.seedHousehold("FAM_NO_HERO", { parentUids: [AUTH_PARENT.uid] });
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+
+  const res = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      householdCode: "FAM_NO_HERO",
+      taskTitle: "Drink Water",
+      evidenceText: "Finished my cup!",
+    },
+  });
+
+  assert.equal(res.verified, true);
+  const state = harness.getFirestoreState();
+  assert.equal(state.transactionCalls, 1);
+  assert.equal(state.txGetCalls.length, 1, "omitted-hero cooldown must read only callerLimitRef via tx.get");
+  assert.equal(state.txGetCalls[0], "subagent_rate_limits/chore_hh_FAM_NO_HERO");
+  assert.equal(state.txGetAllCalls.length, 0, "omitted-hero cooldown must not call tx.getAll");
+  assert.equal(state.batchCalls, 0, "omitted-hero submission must skip post-AI WriteBatch");
+  assert.equal(state.batchCommits, 0);
+});
+
+test("batches both reserve and rollback reads with tx.getAll on Gemini failure and WriteBatch failure", async () => {
+  // 1. Gemini failure rollback
+  harness.reset();
+  harness.seedOwnedHero("hero_rollback_ai");
+  harness.setNextGenerateContent(async () => {
+    throw new Error("Gemini 503");
+  });
+
+  const aiFailRes = await subagentsMod.verifyChoreSubmission.run({
+    auth: AUTH_PARENT,
+    data: {
+      heroId: "hero_rollback_ai",
+      taskTitle: "Make Bed",
+      evidenceText: "Done!",
+    },
+  });
+
+  assert.equal(aiFailRes.verified, false);
+  let state = harness.getFirestoreState();
+  assert.equal(state.transactionCalls, 2, "Gemini error rollback runs reserve + release transactions");
+  assert.equal(state.txGetAllCalls.length, 2, "both reserve and release must batch reads with tx.getAll");
+  assert.equal(state.txGetCalls.length, 0);
+  assert.equal(state.batchCommits, 0, "Gemini failure must not commit post-AI WriteBatch");
+  // 2 tx.getAll + 2 tx commits = 4 transaction/batch RPCs (down from 6)
+  assert.equal(state.dataRpcs, 4);
+
+  // 2. Post-AI WriteBatch commit failure rollback (e.g. out-of-band hero delete or Firestore outage)
+  harness.reset();
+  harness.seedOwnedHero("hero_rollback_batch");
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+  harness.failNextBatchCommit(new Error("NOT_FOUND: heroes/hero_rollback_batch"));
+
+  await assert.rejects(
+    () =>
+      subagentsMod.verifyChoreSubmission.run({
+        auth: AUTH_PARENT,
+        data: {
+          heroId: "hero_rollback_batch",
+          taskTitle: "Tidy Desk",
+          evidenceText: "All clean!",
+        },
+      }),
+    (err) => {
+      assert.equal(err?.code, "unavailable");
+      return true;
+    }
+  );
+
+  state = harness.getFirestoreState();
+  assert.equal(state.transactionCalls, 2, "batch failure runs reserve + release transactions");
+  assert.equal(state.txGetAllCalls.length, 2, "reserve and release both batch reads via tx.getAll");
+  assert.equal(state.txGetCalls.length, 0);
+  assert.equal(state.batchCommits, 1, "post-AI persistence attempted one WriteBatch commit");
+  // 1 reserve getAll + 1 reserve commit + 1 failed batch commit + 1 release getAll + 1 release commit = 5 RPCs (down from 8)
+  assert.equal(state.dataRpcs, 5);
+  const heroDoc = state.docs.get("heroes/hero_rollback_batch");
+  assert.equal(heroDoc.xp, 0, "failed WriteBatch must leave hero XP unchanged");
+  assert.equal(heroDoc.pendingReservationToken, undefined, "rollback must clear pendingReservationToken");
 });

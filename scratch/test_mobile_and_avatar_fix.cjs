@@ -76,9 +76,15 @@ async function run() {
   assert(bedtimeHtml.includes('id="step-goto-customizer-btn"'), 'Step 3 button must use dedicated ID for smooth scrolling');
   console.log('  ✅ PASS: Step 3 button uses step-goto-customizer-btn');
 
-  // Check Realm cards use responsive 2x2 grid on mobile
-  assert(bedtimeHtml.includes('grid grid-cols-2 lg:grid-cols-4'), 'Realm selection uses 2x2 grid on mobile');
-  console.log('  ✅ PASS: Realm selection uses responsive 2x2 mobile grid');
+  // Check Realm cards use 2 columns on mobile and 5 on desktop
+  assert(bedtimeHtml.includes('grid grid-cols-2 lg:grid-cols-5'), 'Realm selection uses 2 columns on mobile');
+  console.log('  ✅ PASS: Realm selection uses 2 columns on mobile');
+  const { ALL_BEDTIME_REALMS } = await import('../src/data/bedtimeStoryData.js');
+  assert(ALL_BEDTIME_REALMS.length === 10, 'There are ten story places');
+  for (const realm of ALL_BEDTIME_REALMS) {
+    assert(bedtimeHtml.includes(`data-select-realm="${realm.id}"`), `Kids can pick ${realm.name}`);
+  }
+  console.log('  ✅ PASS: Kids can pick all ten story places');
 
   console.log('\n--- 3. Testing TopHeader Responsiveness & Anti-Squash ---');
   store.completeOnboarding({ save: false });

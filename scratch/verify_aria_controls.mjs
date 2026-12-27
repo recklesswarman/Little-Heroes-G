@@ -16,7 +16,10 @@ import {
 import { store } from '../src/state/store.js';
 import { Sound } from '../src/audio/sfx.js';
 import { renderBottomNav } from '../src/components/BottomNav.js';
-import { renderTopHeader } from '../src/components/TopHeader.js';
+import {
+  renderTopHeader,
+  renderParentTopHeader
+} from '../src/components/TopHeader.js';
 import { renderPetLockerModal, attachPetLockerModalListeners } from '../src/components/PetLockerModal.js';
 import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
 import { scanAriaControlsSource } from '../scripts/check_aria_controls.mjs';
@@ -242,8 +245,8 @@ check('BottomNav renders aria-label="Primary navigation" and aria-current="page"
   assert.match(html, /data-nav-id="shop" aria-current="page"/);
 });
 
-check('TopHeader #header-sound-btn exposes role="switch" and aria-checked', () => {
-  const html = renderTopHeader();
+check('Parent header #header-sound-btn exposes role="switch" and aria-checked', () => {
+  const html = renderParentTopHeader();
   assert.match(html, /id="header-sound-btn"[^>]*role="switch" aria-checked="(true|false)"/);
 });
 

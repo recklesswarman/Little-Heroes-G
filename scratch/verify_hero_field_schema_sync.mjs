@@ -5,12 +5,15 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import {
   store,
+  STORAGE_KEY,
   PER_HERO_SYNC_FIELD_SCHEMA,
   DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
   HERO_STAMPED_FIELDS,
   getDefaultSelectedHeroKeys
 } from '../src/state/store.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
+
+store.bedtime = { ...store.bedtime, enabled: false }; // games open at whatever hour the test runs
 
 let failures = 0;
 async function test(name, fn) {
@@ -50,7 +53,7 @@ store.state.selectedHero.hasCompletedOnboarding = true;
 store.state.selectedHero.onboardingStage = 'completed';
 store.editHero(heroA.id, { name: 'Leo', gameDifficulty: 'medium' });
 
-await test('1. Canonical schema covers all 15 screen-time, arcade, wardrobe, and hero card fields', () => {
+await test('1. Canonical schema covers all 17 screen-time, arcade, wardrobe, hero card, and companion turn fields', () => {
   const expectedFields = [
     // 8 screen-time fields
     'screenTimeMinutes',
@@ -69,11 +72,14 @@ await test('1. Canonical schema covers all 15 screen-time, arcade, wardrobe, and
     // 3 wardrobe & hero card fields
     'equippedPetGearMap',
     'customGearDyesMap',
-    'savedHeroCards'
+    'savedHeroCards',
+    // 2 companion chat turn fields
+    'companionTurnsToday',
+    'companionTurnsDate'
   ];
 
   const schemaKeys = Object.keys(PER_HERO_SYNC_FIELD_SCHEMA).sort();
-  assert.deepEqual(schemaKeys, [...expectedFields].sort(), 'Schema must declare all 15 per-hero fields');
+  assert.deepEqual(schemaKeys, [...expectedFields].sort(), 'Schema must declare all 17 per-hero fields');
 
   const defaultHeroKeys = new Set(getDefaultSelectedHeroKeys());
   for (const key of expectedFields) {
@@ -90,7 +96,7 @@ await test('1. Canonical schema covers all 15 screen-time, arcade, wardrobe, and
   assert.deepEqual(mirroredKeys, ['customGearDyesMap', 'equippedPetGearMap', 'savedHeroCards']);
 });
 
-await test('2. addHero initializes all 15 per-hero fields with safe defaults without inheriting outgoing sibling values', () => {
+await test('2. addHero initializes all 17 per-hero fields with safe defaults without inheriting outgoing sibling values', () => {
   store.switchHero(heroA.id);
   Object.assign(store.state.selectedHero, {
     screenTimeMinutes: 5,
@@ -101,6 +107,8 @@ await test('2. addHero initializes all 15 per-hero fields with safe defaults wit
     screenTimeRate: 5,
     isScreenTimePaused: true,
     screenTimeLockMessage: 'Leo bedtime!',
+    companionTurnsToday: 5,
+    companionTurnsDate: todayDateStr,
     arcadeHighScores: { color_dash: [900, 800] },
     arcadeSessionHistory: [{ gameId: 'color_dash', score: 900, difficulty: 'medium', cleared: true, strongRound: true, timestamp: Date.now() }],
     arcadeCoinsEarnedToday: 50,
@@ -130,6 +138,8 @@ await test('2. addHero initializes all 15 per-hero fields with safe defaults wit
   assert.equal(store.state.selectedHero.bedtimeCurfew, '20:00');
   assert.equal(store.state.selectedHero.screenTimeRate, 2);
   assert.equal(store.state.selectedHero.screenTimeLockMessage, DEFAULT_SCREEN_TIME_LOCK_MESSAGE);
+  assert.equal(store.state.selectedHero.companionTurnsToday, 0);
+  assert.equal(store.state.selectedHero.companionTurnsDate, '');
   assert.deepEqual(store.state.selectedHero.arcadeHighScores, {});
   assert.deepEqual(store.state.selectedHero.arcadeSessionHistory, []);
   assert.equal(store.state.selectedHero.arcadeCoinsEarnedToday, 0);
@@ -147,6 +157,8 @@ await test('2. addHero initializes all 15 per-hero fields with safe defaults wit
   const storedLeo = store.state.heroes.find((h) => h.id === heroA.id);
   assert.equal(storedLeo.isScreenTimePaused, true);
   assert.equal(storedLeo.screenTimeLockMessage, 'Leo bedtime!');
+  assert.equal(storedLeo.companionTurnsToday, 5);
+  assert.equal(storedLeo.companionTurnsDate, todayDateStr);
   assert.deepEqual(storedLeo.arcadeHighScores, { color_dash: [900, 800] });
   assert.deepEqual(storedLeo.equippedPetGearMap, { '1': { masks: 'visor_leo', head: 'visor_leo' } });
   assert.deepEqual(storedLeo.savedHeroCards, [{ id: 'card_leo', title: 'Leo Card' }]);
@@ -185,14 +197,14 @@ await test('3. Screen-time locks (paused, daily_cap, bank_empty, curfew) evaluat
   assert.equal(store.getScreenTimeLockReason(null, noon), 'paused');
   assert.equal(store.getScreenTimeLockMessage(), 'Maya: homework first!');
   const pausedDashboardHtml = renderDashboardView();
-  assert.ok(pausedDashboardHtml.includes('Screen Time Curfew / Lock Active'), 'Dashboard shows lock banner for paused child');
+  assert.ok(pausedDashboardHtml.includes('Screen Time Break'), 'Dashboard shows lock banner for paused child');
   assert.ok(pausedDashboardHtml.includes('Maya: homework first!'), 'Dashboard shows incoming child custom lock message');
 
   // Switch back to unpaused Leo -> lock clears immediately and Dashboard banner disappears
   store.switchHero(heroA.id);
   assert.equal(store.getScreenTimeLockReason(null, noon), null);
   const unpausedDashboardHtml = renderDashboardView();
-  assert.ok(!unpausedDashboardHtml.includes('Screen Time Curfew / Lock Active'), 'Dashboard clears outgoing lock banner after switching to unpaused sibling');
+  assert.ok(!unpausedDashboardHtml.includes('Screen Time Break'), 'Dashboard clears outgoing lock banner after switching to unpaused sibling');
 
   // Case B: Maya (B) hits daily_cap
   Object.assign(store.state.heroes.find((h) => h.id === heroB.id), {
@@ -219,21 +231,21 @@ await test('3. Screen-time locks (paused, daily_cap, bank_empty, curfew) evaluat
   store.switchHero(heroB.id);
   assert.equal(store.getScreenTimeLockReason(null, noon), 'bank_empty');
 
-  // Case D: Maya (B) is under bedtime curfew at 21:00
-  store.switchHero(heroA.id);
-  Object.assign(store.state.heroes.find((h) => h.id === heroB.id), {
-    isScreenTimePaused: false,
-    screenTimeMinutes: 60,
-    screenTimeUsedToday: 0,
-    screenTimeUsageDate: todayDateStr,
-    dailyMaxScreenTime: 60,
-    bedtimeCurfew: '20:00'
-  });
-  store.switchHero(heroB.id);
-  assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), 'curfew');
-  // Switch back to Leo (no curfew) at 21:00 -> unlocked
-  store.switchHero(heroA.id);
-  assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), null);
+  // Case D: bedtime is the household's, so it follows both kids
+  store.bedtime.enabled = true;
+  for (const id of [heroA.id, heroB.id]) {
+    store.switchHero(id);
+    Object.assign(store.state.selectedHero, {
+      isScreenTimePaused: false,
+      screenTimeMinutes: 60,
+      screenTimeUsedToday: 0,
+      screenTimeUsageDate: todayDateStr,
+      dailyMaxScreenTime: 60
+    });
+    assert.equal(store.getScreenTimeLockReason(null, atTime(20, 59)), null);
+    assert.equal(store.getScreenTimeLockReason(null, atTime(21, 0)), 'curfew');
+  }
+  store.bedtime.enabled = false;
 });
 
 await test('4. recordArcadeResult uses incoming sibling daily coin cap, high scores, and adaptive difficulty history', () => {
@@ -387,7 +399,7 @@ await test('6. Completeness check: every per-hero key in defaultState.selectedHe
 });
 
 await test('7. Preserves 78-key store.state invariant (no new mirror keys), selectedHero reference identity, and HERO_STAMPED_FIELDS behavior', () => {
-  // Confirm none of the 15 schema fields were added as new top-level keys beyond the 3 existing mirrors
+  // Confirm none of the 17 schema fields were added as new top-level keys beyond the 3 existing mirrors
   const currentKeys = Object.keys(store.getState());
   const nonMirroredSchemaKeys = Object.entries(PER_HERO_SYNC_FIELD_SCHEMA)
     .filter(([, spec]) => !spec.mirrorToTopLevelState)
@@ -400,7 +412,7 @@ await test('7. Preserves 78-key store.state invariant (no new mirror keys), sele
   assert.equal(Object.keys(store.getState()).length, keyCountBeforeMirrorSync, 'syncActiveHeroMirrorsToState must not add keys');
   assert.equal(store.state.selectedHero, initialHeroRef, 'selectedHero reference identity must remain intact');
 
-  // Switching to an unchanged sibling should not spuriously stamp screen-time fields
+  // Switching to an unchanged sibling should not spuriously stamp screen-time or companion turn fields
   store.saveState();
   const storedLeoBefore = store.state.heroes.find((h) => h.id === heroA.id);
   const stampsBefore = { ...(storedLeoBefore.fieldStamps || {}) };
@@ -409,14 +421,69 @@ await test('7. Preserves 78-key store.state invariant (no new mirror keys), sele
   const storedLeoAfter = store.state.heroes.find((h) => h.id === heroA.id);
   const stampsAfter = storedLeoAfter.fieldStamps || {};
 
-  const screenTimeStampedKeys = HERO_STAMPED_FIELDS.filter((f) => f.toLowerCase().includes('screentime') || f === 'bedtimeCurfew');
-  for (const f of screenTimeStampedKeys) {
+  const stampedCheckKeys = HERO_STAMPED_FIELDS.filter(
+    (f) => f.toLowerCase().includes('screentime') || f === 'bedtimeCurfew' || f === 'companionTurnsToday' || f === 'companionTurnsDate'
+  );
+  for (const f of stampedCheckKeys) {
     assert.equal(
       stampsAfter[f],
       stampsBefore[f],
       `Unchanged stamped field ${f} should not be spuriously re-stamped on switchHero`
     );
   }
+});
+
+await test('8. Companion turns isolate across switchHero and sanitize malformed/missing values on loadState', () => {
+  // Give Leo 4 turns today and ensure Maya has 0 turns
+  store.switchHero(heroA.id);
+  Object.assign(store.state.selectedHero, { companionTurnsToday: 0, companionTurnsDate: '' });
+  store.saveState();
+  for (let i = 0; i < 4; i++) store.countCompanionTurn(heroA.id);
+  assert.equal(store.state.selectedHero.companionTurnsToday, 4);
+  assert.equal(store.state.selectedHero.companionTurnsDate, todayDateStr);
+  assert.equal(store.getCompanionTurnsToday(heroA.id), 4);
+
+  // Switch to Maya -> selectedHero must reflect Maya's 0 turns, never Leo's 4
+  store.switchHero(heroB.id);
+  assert.equal(store.state.selectedHero.id, heroB.id);
+  assert.equal(store.state.selectedHero.companionTurnsToday, 0, 'Maya must not inherit Leo companionTurnsToday');
+  assert.equal(store.state.selectedHero.companionTurnsDate, '', 'Maya must not inherit Leo companionTurnsDate');
+  assert.equal(store.getCompanionTurnsToday(heroB.id), 0);
+
+  // Record 1 turn for Maya and switch back to Leo -> both retain their own counts
+  store.countCompanionTurn(heroB.id);
+  assert.equal(store.state.selectedHero.companionTurnsToday, 1);
+  assert.equal(store.getCompanionTurnsToday(heroB.id), 1);
+
+  store.switchHero(heroA.id);
+  assert.equal(store.state.selectedHero.companionTurnsToday, 4);
+  assert.equal(store.state.selectedHero.companionTurnsDate, todayDateStr);
+  assert.equal(store.getCompanionTurnsToday(heroA.id), 4);
+  assert.equal(store.getCompanionTurnsToday(heroB.id), 1);
+
+  // Malformed and legacy missing values in localStorage sanitize cleanly on loadState
+  const savedRaw = localStorage.getItem(STORAGE_KEY);
+  assert.ok(savedRaw, 'expected persisted state in localStorage');
+  const legacyPayload = JSON.parse(savedRaw);
+  const legacyLeo = legacyPayload.heroes.find((h) => h.id === heroA.id);
+  const legacyMaya = legacyPayload.heroes.find((h) => h.id === heroB.id);
+  delete legacyLeo.companionTurnsToday;
+  delete legacyLeo.companionTurnsDate;
+  legacyMaya.companionTurnsToday = -7;
+  legacyMaya.companionTurnsDate = 12345;
+  legacyPayload.selectedHero.companionTurnsToday = 'not-a-number';
+  legacyPayload.selectedHero.companionTurnsDate = null;
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(legacyPayload));
+
+  const hydrated = store.loadState();
+  const loadedLeo = hydrated.heroes.find((h) => h.id === heroA.id);
+  const loadedMaya = hydrated.heroes.find((h) => h.id === heroB.id);
+  assert.equal(loadedLeo.companionTurnsToday, 0, 'legacy missing companionTurnsToday defaults to 0');
+  assert.equal(loadedLeo.companionTurnsDate, '', 'legacy missing companionTurnsDate defaults to empty string');
+  assert.equal(loadedMaya.companionTurnsToday, 0, 'negative companionTurnsToday sanitizes to 0');
+  assert.equal(loadedMaya.companionTurnsDate, '', 'non-string companionTurnsDate sanitizes to empty string');
+  assert.equal(hydrated.selectedHero.companionTurnsToday, 0, 'non-numeric selectedHero.companionTurnsToday sanitizes to 0');
+  assert.equal(hydrated.selectedHero.companionTurnsDate, '', 'null selectedHero.companionTurnsDate sanitizes to empty string');
 });
 
 if (failures > 0) {

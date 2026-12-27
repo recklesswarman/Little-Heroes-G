@@ -13,7 +13,9 @@ import {
   getShellSyncStatus,
   setSyncStatusPopoverOpen,
   closeSyncStatusPopover,
-  isSyncStatusPopoverOpen
+  isSyncStatusPopoverOpen,
+  renderParentTopHeader,
+  attachParentTopHeaderListeners
 } from '../src/components/TopHeader.js';
 import {
   renderUpdateReadyPrompt,
@@ -169,21 +171,21 @@ await test('TopHeader unified status pill reflects offline, paused, error, recon
     setOnline(true);
     store.setSyncService({ getSyncHealth: () => ({ mode: 'ok' }) });
     assert.equal(getShellSyncStatus(), null, 'healthy online state should hide status pill');
-    const healthyHtml = renderTopHeader();
+    const healthyHtml = renderParentTopHeader();
     assert.ok(!healthyHtml.includes('id="header-sync-status-pill"'), 'healthy header must omit status pill');
 
     // 2. Offline
     setOnline(false);
     const offlineStatus = getShellSyncStatus();
     assert.equal(offlineStatus?.kind, 'offline');
-    const offlineHtml = renderTopHeader();
+    const offlineHtml = renderParentTopHeader();
     assert.ok(offlineHtml.includes('id="header-sync-status-pill"'), 'offline header must render status pill');
     assert.ok(offlineHtml.includes('Offline · Saved on device'), 'offline pill must show plain-language copy');
 
     // 3. Sync paused (quota)
     setOnline(true);
     store.setSyncService({ getSyncHealth: () => ({ mode: 'paused', error: 'quota', lastErrorCode: 'resource-exhausted' }) });
-    const pausedHtml = renderTopHeader();
+    const pausedHtml = renderParentTopHeader();
     assert.ok(pausedHtml.includes('Sync paused'), 'paused pill must show Sync paused');
     assert.ok(!pausedHtml.includes('resource-exhausted'), 'must not leak raw Firestore error codes');
 
@@ -195,12 +197,12 @@ await test('TopHeader unified status pill reflects offline, paused, error, recon
         lastErrorCode: 'permission-denied'
       })
     });
-    const errorHtml = renderTopHeader();
+    const errorHtml = renderParentTopHeader();
     assert.ok(errorHtml.includes('Saved on device'), 'error pill must show calm plain-language copy');
     assert.ok(!errorHtml.includes('permission-denied'), 'error pill must hide raw Firestore error codes');
 
     setSyncStatusPopoverOpen(true, { notify: false });
-    const popoverHtml = renderTopHeader();
+    const popoverHtml = renderParentTopHeader();
     assert.ok(popoverHtml.includes('id="shell-sync-status-popover"'), 'status popover must render when open');
     assert.ok(popoverHtml.includes('id="shell-sync-retry-btn"'), 'status popover must include Retry Sync button');
     assert.ok(popoverHtml.includes('Retry Sync'), 'Retry Sync label must be visible');
@@ -239,7 +241,7 @@ await test('Tapping Retry Sync in the status popover calls firestoreSync.syncNow
 
     setSyncStatusPopoverOpen(true, { notify: false });
     assert.equal(isSyncStatusPopoverOpen(), true);
-    assert.ok(renderTopHeader().includes('id="shell-sync-retry-btn"'));
+    assert.ok(renderParentTopHeader().includes('id="shell-sync-retry-btn"'));
 
     const clickHandlers = new Map();
     document.getElementById = (id) => ({
@@ -249,7 +251,7 @@ await test('Tapping Retry Sync in the status popover calls firestoreSync.syncNow
       }
     });
 
-    attachTopHeaderListeners();
+    attachParentTopHeaderListeners();
     const retryHandler = clickHandlers.get('shell-sync-retry-btn');
     assert.equal(typeof retryHandler, 'function', 'Retry Sync click handler must be attached');
 
@@ -257,7 +259,7 @@ await test('Tapping Retry Sync in the status popover calls firestoreSync.syncNow
     assert.equal(syncNowCalls, 1, 'Retry Sync must invoke syncService.syncNow()');
     assert.equal(isSyncStatusPopoverOpen(), false, 'popover must close once sync recovers');
     assert.equal(getShellSyncStatus(), null, 'shell status must clear once sync recovers');
-    assert.ok(!renderTopHeader().includes('id="header-sync-status-pill"'), 'warning pill must clear on recovery');
+    assert.ok(!renderParentTopHeader().includes('id="header-sync-status-pill"'), 'warning pill must clear on recovery');
   } finally {
     document.getElementById = origGetElementById;
     store.setSyncService(origSyncService);

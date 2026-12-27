@@ -46,6 +46,52 @@ await check('the daily chat turn limit counts per kid and blocks after the limit
   expect(safety.admitCompanionTurn({ heroId: other.id, now: at(12) }).ok, 'second kid blocked by first kid\'s turns');
 });
 
+await check('switching siblings after hitting daily_turns emits no leaked profilePatchesFromState patch and admits incoming sibling', async () => {
+  const { walletService } = await import('../src/services/walletService.js');
+  const { profilePatchesFromState } = await import('../src/services/ledgerShadow.js');
+
+  // Reset to hero_1 and add a fresh sibling without switching yet
+  store.switchHero(heroId);
+  reset({ maxDailyTurns: 3 });
+  Object.assign(store.state.selectedHero, { companionTurnsToday: 0, companionTurnsDate: '' });
+  store.saveState();
+  const incoming = store.addHero({ name: 'Aria', switchToHero: false });
+
+  // Exhaust hero_1's daily chat turns while hero_1 is selectedHero
+  for (let i = 0; i < 3; i++) expect(safety.admitCompanionTurn({ heroId, now: at(12) }).ok, `hero_1 turn ${i + 1} blocked`);
+  const blocked = safety.checkCompanionRules({ heroId, now: at(12) });
+  expect(!blocked.ok && blocked.reason === 'daily_turns', `expected hero_1 blocked, got ${JSON.stringify(blocked)}`);
+  expect(store.state.selectedHero.companionTurnsToday === 3, `selectedHero count=${store.state.selectedHero.companionTurnsToday}`);
+
+  // Switch to incoming sibling and verify selectedHero & profilePatchesFromState have zero leak
+  store.switchHero(incoming.id);
+  expect(store.state.selectedHero.id === incoming.id, `selectedHero.id=${store.state.selectedHero.id}`);
+  expect(store.state.selectedHero.companionTurnsToday === 0, `leaked companionTurnsToday=${store.state.selectedHero.companionTurnsToday}`);
+  expect(store.state.selectedHero.companionTurnsDate === '', `leaked companionTurnsDate=${store.state.selectedHero.companionTurnsDate}`);
+
+  const realGetHeroProfile = walletService.getHeroProfile;
+  try {
+    walletService.getHeroProfile = (id) => (
+      id === incoming.id
+        ? { id: incoming.id, companionTurnsToday: 0, companionTurnsDate: '' }
+        : null
+    );
+    const patches = profilePatchesFromState(store);
+    const incomingPatch = patches[incoming.id] || {};
+    expect(!('companionTurnsToday' in incomingPatch), `leaked companionTurnsToday patch: ${JSON.stringify(incomingPatch)}`);
+    expect(!('companionTurnsDate' in incomingPatch), `leaked companionTurnsDate patch: ${JSON.stringify(incomingPatch)}`);
+  } finally {
+    walletService.getHeroProfile = realGetHeroProfile;
+  }
+
+  // Incoming sibling is admitted by checkCompanionRules and admitCompanionTurn
+  const gate = safety.checkCompanionRules({ heroId: incoming.id, now: at(12) });
+  expect(gate.ok, `incoming sibling blocked: ${JSON.stringify(gate)}`);
+  const admitted = safety.admitCompanionTurn({ heroId: incoming.id, now: at(12) });
+  expect(admitted.ok, `incoming sibling admit failed: ${JSON.stringify(admitted)}`);
+  expect(store.getCompanionTurnsToday(incoming.id) === 1, `incoming count=${store.getCompanionTurnsToday(incoming.id)}`);
+});
+
 await check('an unlimited limit (999) never blocks', async () => {
   reset({ maxDailyTurns: 999 });
   for (let i = 0; i < 40; i++) expect(safety.admitCompanionTurn({ heroId, now: at(12) }).ok, `turn ${i + 1} blocked`);
