@@ -559,8 +559,8 @@ export function renderDinoWorkoutView() {
           ${rewards.paidToday ? `
           <span class="text-xs font-black text-amber-300">Earned today. More coins tomorrow!</span>
           ` : `
-          <span class="text-xs font-black text-emerald-400">+${rewards.sparks} Sparks ✨</span>
-          <span class="text-xs font-black text-cyan-300">+${rewards.xp} XP ⚡</span>
+          <span class="text-xs font-black text-emerald-400">+${rewards.sparks} Sparks ⚡</span>
+          <span class="text-xs font-black text-cyan-300">+${rewards.xp} XP ✨</span>
           <span class="text-xs font-black text-amber-300">+${rewards.coins} Coins 🪙</span>
           `}
           <span class="text-xs font-black text-amber-400">Joy 100% 💖</span>

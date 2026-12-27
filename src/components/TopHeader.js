@@ -60,12 +60,24 @@ export function getBuildLabel(raw = (typeof window !== 'undefined' ? window.__LI
 /**
  * Gold Points balance text for a hero, read from the wallet ledger (or the legacy
  * hero.points field when the legacy ledger is active). Shared by the header Points
- * pill and the phone-only Points chip on the dashboard so both always agree.
+ * pill and kid views so every screen always agrees.
  */
 export function getGoldPointsDisplay(hero) {
   return walletService.isLegacyLedger()
     ? String(hero?.points || 0)
     : walletService.formatBalance(hero?.id, CURRENCIES.GOLD_POINTS, null, hero);
+}
+
+/**
+ * Habit Coins balance text for a hero, read from the wallet ledger (or the legacy
+ * hero.coins field when the legacy ledger is active). Returns '…' while cloud
+ * ledger balances are still loading.
+ */
+export function getHabitCoinsDisplay(hero) {
+  const coinsVal = walletService.isLegacyLedger()
+    ? (Number(hero?.coins) || 0)
+    : walletService.balanceOf(hero?.id, CURRENCIES.HABIT_TOKENS, null, hero);
+  return coinsVal === null ? '…' : coinsVal.toLocaleString();
 }
 
 /**
@@ -390,10 +402,7 @@ export function renderTopHeader({ viewportWidth } = {}) {
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const pointsDisplay = getGoldPointsDisplay(hero);
-  const coinsVal = walletService.isLegacyLedger()
-    ? (Number(hero.coins) || 0)
-    : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
-  const coinsDisplay = coinsVal === null ? '…' : coinsVal.toLocaleString();
+  const coinsDisplay = getHabitCoinsDisplay(hero);
 
   const activeNavTarget = getActiveNavTarget(state.activeView);
   const activeHeaderId = activeNavTarget?.region === 'header' ? activeNavTarget.id : null;

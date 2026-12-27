@@ -1962,7 +1962,7 @@ export function attachPetSanctuaryListeners() {
 
         const lines = [
           `${petName} returned from ${biomeName}!`,
-          `🪙 +${coinsAwarded} Habit Coins • ⭐ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
+          `🪙 +${coinsAwarded} Habit Coins • ✨ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
         ];
         if (rewards.artifactDropped) {
           const rarity = rewards.artifactDropped.rarity ? ` (${rewards.artifactDropped.rarity})` : '';
