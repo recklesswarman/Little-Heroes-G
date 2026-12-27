@@ -20,7 +20,7 @@
  */
 
 import { Sound } from '../audio/sfx.js';
-import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
+import { SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
@@ -700,16 +700,8 @@ class HanaBattle3DService {
       if (options.weaponMultiplier !== undefined) this.weaponMultiplier = options.weaponMultiplier;
     }
 
-    // Preload boss illustrations and all 7 high-res hazard attack textures
+    // Preload the hazard attack textures. setBoss() loads the chosen boss's four pictures.
     try {
-      if (Array.isArray(HYGIENE_BOSSES)) {
-        HYGIENE_BOSSES.forEach(b => {
-          if (b.image) this.loadImage(b.image);
-          if (b.cleansedImage) this.loadImage(b.cleansedImage);
-          if (b.damageImage1) this.loadImage(b.damageImage1);
-          if (b.damageImage2) this.loadImage(b.damageImage2);
-        });
-      }
       const hazardAssets = [
         '/assets/hazards/cookies.jpg',
         '/assets/hazards/lava_cake.jpg',
