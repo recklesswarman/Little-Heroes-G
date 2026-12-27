@@ -89,6 +89,13 @@ when it is used up (error 4006) every fallback fails too.
 Measured cost per picture: klein 4B about 108 neurons (about 92 pictures a day if nothing else is drawn), schnell
 about 250 (about 40), klein 9B about 1,364 (about 7). Use klein 4B or schnell for batches; keep klein 9B for one-offs.
 
+## 🔍 Pull request previews
+
+Cloudflare Workers Builds deploys a preview of each pull request with `npx wrangler preview`. The empty `[previews]`
+block in `wrangler.toml` is required for that. Previews get no bindings, so `/health` answers `503` "degraded" and
+picture requests return an error. That is deliberate: preview URLs are public, and drawing there would spend the daily
+allowance story pictures share.
+
 ## ✏️ Edit, cutout and Phoenix (3D Studio)
 
 `GET /health` lists `features` (`reference-images`, `edit`, `cutout`, `phoenix`). The app hides the

@@ -56,6 +56,12 @@ internal class HouseholdFamily(documents: Documents, account: StateFlow<Account>
     }
 }
 
+private const val RECENT_MESSAGES = 10L
+private const val MAX_MESSAGE_WINDOW = 300L
+
+internal fun messageWindowLimit(kidCount: Int): Long =
+    ((kidCount.coerceAtLeast(1) + 1) * RECENT_MESSAGES).coerceAtMost(MAX_MESSAGE_WINDOW)
+
 internal class HouseholdInbox(
     documents: Documents,
     private val account: StateFlow<Account>,
@@ -71,9 +77,16 @@ internal class HouseholdInbox(
         }.known().map { all -> all.sortedBy { it.createdAt } }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     override val messages = account.live { home ->
-        documents.watchAll("households/${home.householdCode}/kid_messages")
-            .list { docs -> docs.mapNotNull { it.toMessage(now()) }.sortedByDescending { it.sentAt } }
+        val path = "households/${home.householdCode}"
+        documents.kids(path)
+            .map { kids -> messageWindowLimit(kids.size) }
+            .distinctUntilChanged()
+            .flatMapLatest { limit ->
+                documents.watchAll("$path/kid_messages", orderBy = "sentAt" to true, limit = limit)
+                    .list { docs -> docs.mapNotNull { it.toMessage(now()) }.sortedByDescending { it.sentAt } }
+            }
     }
 
     override suspend fun approve(request: ApprovalRequest, more: Int) = when (request.kind) {
@@ -163,13 +176,17 @@ internal class HouseholdRewards(
 
     override suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>) {
         val home = "households/${account.ready().householdCode}"
+        val reward = savedReward(home, rewardId) ?: throw HeroException(Reason.NoLongerThere)
         val chosen = chosenKids(home, heroIds)
+        saveInCatalog(
+            WaitingTask(ParentTask.ChangeReward, reward.title), "reward", rewardId,
+            "title" to reward.title, "costPoints" to reward.costPoints.coerceAtLeast(1), "active" to true,
+            "heroIds" to chosen.sorted(),
+        )
         var found = false
-        session.withParent(WaitingTask(ParentTask.ChangeReward, savedReward(home, rewardId)?.title)) {
-            heroErrors {
-                documents.edit(home, REWARDS) { saved ->
-                    withRewardHeroes(saved, rewardId, chosen).also { list -> found = list.any { it.hasId(rewardId) } }
-                }
+        heroErrors {
+            documents.edit(home, REWARDS) { saved ->
+                withRewardHeroes(saved, rewardId, chosen).also { list -> found = list.any { it.hasId(rewardId) } }
             }
         }
         if (!found) throw HeroException(Reason.NoLongerThere)

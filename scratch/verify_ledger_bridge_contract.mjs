@@ -88,6 +88,7 @@ async function run() {
     });
 
     const wallet = async (heroId = 'hero_a') => (await hRef.collection('wallets').doc(heroId).get()).data();
+    const walletRef = hRef.collection('wallets').doc('hero_a');
     const syncSnapshot = async () => {
       const w = await wallet();
       const approvals = (await hRef.collection('approval_requests').get()).docs.map((d) => ({ id: d.id, ...d.data() }));
@@ -263,6 +264,67 @@ async function run() {
     assert.equal((await wallet()).balances.GOLD_POINTS, pts0 - 50, 'approved reward spends the points');
     console.log('  ✅ reward request / approve / reject from the app reach the server');
 
+    // Reward heroIds targeting: web edits sync to catalog, server enforces eligibility,
+    // price-only updates preserve targeting, and clearing writes [] so all kids can redeem again.
+    {
+      await parent('openWallet', { heroId: 'hero_b', name: 'Hero B', starting: { points: 100, coins: 0, level: 1 } });
+      const prevHeroes = store.state.heroes;
+      store.state.heroes = [heroA, { ...heroA, id: 'hero_b', name: 'Hero B', points: 100 }];
+      store.state.realLifeRewards = [
+        ...(store.state.realLifeRewards || []).filter((r) => r.id !== 'screen_time_30'),
+        { id: 'screen_time_30', title: '30 Mins Screen Time', costPoints: 50, category: 'Privilege' }
+      ];
+
+      assert.equal(await op(() => store.setRealLifeRewardHeroIds('screen_time_30', ['hero_b'])), true);
+      const restrictedCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.deepEqual(restrictedCat.heroIds, ['hero_b'], 'setRealLifeRewardHeroIds persists heroIds to ledger catalog');
+
+      // Ineligible hero_a is refused server-side with no hold or approval request.
+      const heldBefore = (await wallet('hero_a')).held.GOLD_POINTS;
+      await assert.rejects(
+        dispatchLedgerAction(db, TABLET, {
+          action: 'requestReward',
+          code: CODE,
+          args: { heroId: 'hero_a', rewardId: 'screen_time_30', requestId: 'rw_ineligible_hero_a' }
+        }),
+        /not available for this hero/,
+        'server rejects requestReward for ineligible hero'
+      );
+      assert.equal((await wallet('hero_a')).held.GOLD_POINTS, heldBefore, 'rejected ineligible request holds no points');
+      assert.equal((await hRef.collection('approval_requests').doc('rw_ineligible_hero_a').get()).exists, false, 'rejected ineligible request creates no approval');
+
+      // Price-only update omits heroIds and preserves saved targeting.
+      await op(() => store.updateRealLifeRewardPrice('screen_time_30', 55));
+      const afterPriceCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.equal(afterPriceCat.costPoints, 55, 'price update updates costPoints');
+      assert.deepEqual(afterPriceCat.heroIds, ['hero_b'], 'price-only update preserves saved heroIds');
+
+      // Eligible hero_b can request the targeted reward.
+      await dispatchLedgerAction(db, TABLET, {
+        action: 'requestReward',
+        code: CODE,
+        args: { heroId: 'hero_b', rewardId: 'screen_time_30', requestId: 'rw_eligible_hero_b' }
+      });
+      assert.equal((await wallet('hero_b')).held.GOLD_POINTS, 55, 'eligible hero_b places hold on targeted reward');
+      await parent('rejectReward', { requestId: 'rw_eligible_hero_b' });
+
+      // Clearing targeting writes [] so { merge: true } removes old restrictions.
+      assert.equal(await op(() => store.setRealLifeRewardHeroIds('screen_time_30', [])), true);
+      const clearedCat = (await hRef.collection('catalog').doc('reward:screen_time_30').get()).data();
+      assert.deepEqual(clearedCat.heroIds, [], 'clearing targeting persists empty heroIds array');
+
+      // Previously ineligible hero_a can now request the reward.
+      await dispatchLedgerAction(db, TABLET, {
+        action: 'requestReward',
+        code: CODE,
+        args: { heroId: 'hero_a', rewardId: 'screen_time_30', requestId: 'rw_cleared_hero_a' }
+      });
+      await parent('rejectReward', { requestId: 'rw_cleared_hero_a' });
+
+      store.state.heroes = prevHeroes;
+      console.log('  ✅ reward heroIds targeting syncs to catalog, enforces eligibility, survives price edits, and clears cleanly');
+    }
+
     // Parent edit: adjust to new balances and level.
     await syncSnapshot();
     if (typeof store.editHero === 'function') {
@@ -294,24 +356,42 @@ async function run() {
           petXp: (b.pets['1']?.PET_XP || 0) - (a.pets['1']?.PET_XP || 0)
         };
       };
-      for (const [game, coins] of [['treat_catcher', 70], ['memory_match', 25], ['color_dash', 45], ['echo_match', 44], ['disco_challenge', 30], ['disco_confetti', 5]]) {
+      // A new day: nothing earned from games yet, here or on the server.
+      const freshDay = async () => {
+        await walletRef.update({ 'activityCounts.game_coins': null });
+        for (const h of [store.state.selectedHero, ...store.state.heroes]) h.arcadeCoinsEarnedToday = 0;
+      };
+      for (const [game, coins] of [['treat_catcher', 50], ['memory_match', 25], ['color_dash', 45], ['echo_match', 44], ['disco_challenge', 30], ['disco_confetti', 5]]) {
+        await freshDay();
         assert.equal((await gained(() => store.awardDancePartyRewards(coins, game))).coins, coins, `${game} coins are kept`);
       }
-      assert.equal((await gained(() => store.awardDancePartyRewards(9999, 'memory_match'))).coins, 25, 'a game never pays more than its most');
+      await freshDay();
+      assert.equal((await gained(() => store.awardDancePartyRewards(40, 'memory_match'))).coins, 25, 'a game never pays more than its most');
       const quiz = await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'));
       assert.deepEqual([quiz.coins, quiz.xp], [25, 20], 'map quiz coins and XP are kept');
       assert.deepEqual(await gained(() => store.addXP(17)), { coins: 0, xp: 17, sparks: 0, petXp: 0 }, 'XP is saved as XP, not coins');
 
-      // Big arcade games: up to 15 coins a round and 50 a day, plus the pet's Sparks.
-      let arcade = 0;
+      // Quick games and big arcade games share 50 coins a day; arcade rounds also pay the pet's Sparks.
+      await freshDay();
+      let arcade = (await gained(() => store.awardDancePartyRewards(30, 'disco_challenge'))).coins;
       store.isScreenTimeLocked = () => false; // whatever time the test runs
-      for (let i = 0; i < 5; i += 1) {
+      for (let i = 0; i < 3; i += 1) {
         let shown;
         const got = await gained(() => { shown = store.recordArcadeResult('dino_run', 1000); });
         assert.deepEqual([got.coins, got.sparks], [shown.coinsWon, shown.sparksWon], 'an arcade round keeps what it shows');
         arcade += got.coins;
       }
-      assert.equal(arcade, 50, 'the arcade stops at 50 coins a day');
+      assert.equal(arcade, 50, 'all games together stop at 50 coins a day');
+      assert.equal(store.getGameCoinsLeft(), 0, 'the app knows there are none left');
+      assert.equal((await gained(() => store.awardDancePartyRewards(25, 'memory_match'), 0)).coins, 0, 'a quick game after that pays nothing');
+      // A tablet that has not heard yet asks anyway: no error, and no coins.
+      const late = await dispatchLedgerAction(db, TABLET, { action: 'recordActivity', code: CODE, args: { heroId: 'hero_a', activityType: 'dance_party', activityId: 'memory_match', cycleId: 'late', requestedTokens: 25 } });
+      assert.equal(late.alreadyPaidToday, true, 'the server says today is paid');
+      // Coins earned on another tablet count here too.
+      for (const h of [store.state.selectedHero, ...store.state.heroes]) h.arcadeCoinsEarnedToday = 0;
+      await syncSnapshot();
+      await op(() => store.addXP(1));
+      assert.equal(store.getGameCoinsLeft(), 0, "the app picks up today's game coins from the server");
       const pushy = await dispatchLedgerAction(db, TABLET, { action: 'recordActivity', code: CODE, args: { heroId: 'hero_a', activityType: 'arcade', activityId: 'dino_run', cycleId: 'pushy', requestedTokens: 15 } });
       assert.equal(pushy.txnDoc?.delta?.HABIT_TOKENS ?? 0, 0, 'and the server holds that limit itself');
 
@@ -325,10 +405,13 @@ async function run() {
       store.state.taskCompletionLogs = logs;
       assert.equal((await gained(() => recordWorkoutCompletion(store, 'circuit_full', 480, 400, 120), 7)).coins, 350, 'the circuit pays for the other seven');
 
-      // After a game's last paid round of the day, playing on is fine and pays nothing.
-      for (let i = 0; i < 19; i += 1) await gained(() => store.awardDancePartyRewards(5, 'disco_confetti'));
-      assert.equal((await gained(() => store.awardDancePartyRewards(5, 'disco_confetti'))).coins, 0, 'the 21st round pays nothing');
+      // After the day's last paid quiz, playing on is fine and pays nothing.
+      const { day } = (await wallet()).activityCounts.world_map;
+      await walletRef.update({ 'activityCounts.world_map': { day, count: 20 } });
+      assert.equal((await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'))).coins, 0, 'the 21st quiz pays nothing');
       assert.equal(walletService.balanceOf('hero_a', 'HABIT_TOKENS'), (await wallet()).balances.HABIT_TOKENS, 'and the app does not show coins that were not paid');
+
+      await walletRef.update({ 'activityCounts.world_map': null });
 
       // A parent's own rule wins, and one that is off stays off.
       await parent('upsertRewardRules', { activityType: 'world_map', tokens: 3, xp: 0 });

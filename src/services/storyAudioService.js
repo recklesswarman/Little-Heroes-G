@@ -161,6 +161,34 @@ export function speakStoryChapter(text, petId, onEnded, options = {}) {
   return 'voice';
 }
 
+let previewRun = 0;
+
+/**
+ * Plays a short sample in the voice that would read a story for this pet. Waits briefly for the
+ * Pi's Kokoro voice (it keeps rendering for the next tap), else uses the usual voice.
+ * Resolves to 'kokoro', 'voice' or 'stopped'. `onEnded` runs when the sample ends by itself.
+ */
+export async function previewStoryVoice(text, petId, { onEnded = null, waitMs = 4000 } = {}) {
+  stopStoryVoicePreview();
+  const run = previewRun;
+  let timer = null;
+  await Promise.race([
+    prepareStoryAudio(text, { petId, pollMs: 1500, pollForMs: 20000 }),
+    new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })
+  ]);
+  clearTimeout(timer);
+  if (run !== previewRun) return 'stopped';
+  return speakStoryChapter(text, petId, () => {
+    if (run === previewRun) onEnded?.();
+  });
+}
+
+export function stopStoryVoicePreview() {
+  previewRun += 1;
+  stopStoryAudio();
+  stopCompanionAudio();
+}
+
 /** For tests. */
 export function _resetStoryAudio() {
   client.reset();

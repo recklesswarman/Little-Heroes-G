@@ -1307,7 +1307,7 @@ const scenarios = [
 
       // 2. Collect all 8 boss + 13 hazard asset paths from source data
       const { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } = await import('../src/data/hygieneBossesData.js');
-      assert.strictEqual(HYGIENE_BOSSES.length, 8, 'S7: HYGIENE_BOSSES must have 8 bosses');
+      assert.strictEqual(HYGIENE_BOSSES.length, 14, 'S7: HYGIENE_BOSSES must have 14 bosses');
       assert.strictEqual(SUGAR_ATTACK_HAZARDS.length, 13, 'S7: SUGAR_ATTACK_HAZARDS must have 13 hazards');
       const assetRelPaths = [
         ...HYGIENE_BOSSES.flatMap(b => [b.image, b.cleansedImage]),

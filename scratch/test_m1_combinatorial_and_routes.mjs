@@ -43,7 +43,7 @@ async function run() {
     assert.ok(extendedIds.includes('starlight_cove'), 'includes starlight_cove');
     assert.ok(extendedIds.includes('cloud_kingdom'), 'includes cloud_kingdom');
     assert.ok(extendedIds.includes('crystal_caverns'), 'includes crystal_caverns');
-    assert.ok(extendedIds.includes('coral_sanctuary'), 'includes coral_sanctuary');
+    assert.ok(extendedIds.includes('coral_garden'), 'includes coral_garden');
   });
 
   check('getBedtimeRealm resolves canonical and extended realms including aliases', () => {

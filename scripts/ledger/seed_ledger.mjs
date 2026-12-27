@@ -254,7 +254,10 @@ export function buildCatalog(householdData) {
   const rewards = [...(Array.isArray(s.realLifeRewards) ? s.realLifeRewards : []), ...(Array.isArray(s.rewards) ? s.rewards : [])];
   for (const r of rewards) {
     if (!r?.id) continue;
-    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }));
+    const heroIds = Array.isArray(r.heroIds)
+      ? [...new Set(r.heroIds.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))].slice(0, 20)
+      : [];
+    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }, heroIds.length > 0 ? { heroIds } : {}));
   }
   return [...out.values()];
 }

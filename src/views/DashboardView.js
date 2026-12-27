@@ -11,7 +11,6 @@ import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
 import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
 import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
-import { getLastCalendarPlan } from '../services/familyCalendarService.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList, disclosureTriggerAttrs } from '../utils/ariaControls.js';
@@ -257,23 +256,14 @@ function cancelPendingProactiveCheckin() {
   }
 }
 
-function resolveProactiveCurfewMinutes(heroObj = {}, state = {}) {
-  const rawCurfew = typeof heroObj?.bedtimeCurfew === 'string' ? heroObj.bedtimeCurfew.trim() : '';
-  const match = rawCurfew.match(/^(\d{1,2}):(\d{2})$/);
-  if (match) {
-    const h = Number(match[1]);
-    const m = Number(match[2]);
-    if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      return h * 60 + m;
-    }
-  }
+// Rex checks in until the household's bedtime or Rex's own, whichever comes first in the evening.
+function resolveProactiveCurfewMinutes(state = {}) {
   const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
-  const rawHour = state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20;
-  const hour = Number(rawHour);
-  if (Number.isFinite(hour) && hour >= 0 && hour <= 23) {
-    return Math.trunc(hour) * 60;
-  }
-  return 20 * 60;
+  const hour = Number(state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20);
+  const rexMinutes = (Number.isFinite(hour) && hour >= 0 && hour <= 23 ? Math.trunc(hour) : 20) * 60;
+  const { enabled, start } = store.bedtime;
+  const [h, m] = start.split(':').map(Number);
+  return enabled && h >= 12 ? Math.min(rexMinutes, h * 60 + m) : rexMinutes;
 }
 
 export function selectProactiveTriggerType(state = store.getState(), now = new Date()) {
@@ -284,7 +274,7 @@ export function selectProactiveTriggerType(state = store.getState(), now = new D
   const brushedEveningToday = lastBrushedEvening === todayStr;
 
   const nowMinutes = d.getHours() * 60 + d.getMinutes();
-  const curfewMinutes = resolveProactiveCurfewMinutes(heroObj, state);
+  const curfewMinutes = resolveProactiveCurfewMinutes(state);
   const morningStart = 6 * 60;
   const morningEnd = 11 * 60;
   const bedtimeStart = Math.max(morningEnd, curfewMinutes - 120);
@@ -432,7 +422,7 @@ function buildDashboardNoticeQueue(state) {
       'curfew',
       'bg-linear-to-r from-amber-500/20 via-orange-500/15 to-transparent border-amber-500/50',
       `<div class="relative shrink-0"><div class="${ALERT_ICON_BOX} bg-amber-500/20 text-amber-300 border-amber-500/40 overflow-hidden">${petBadgeHtml}</div><span aria-hidden="true" class="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-amber-400 text-slate-950 flex items-center justify-center border border-surface-container">${renderIcon('bedtime', { filled: true, className: 'text-xs' })}</span></div>`,
-      `<span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1"><span>Screen Time Curfew / Lock Active</span>${renderIcon('bedtime', { className: 'text-xs' })}</span>`,
+      `<span class="font-headline text-[11px] font-black text-amber-300 uppercase tracking-wide flex items-center gap-1"><span>Screen Time Break</span>${renderIcon('bedtime', { className: 'text-xs' })}</span>`,
       `<p class="text-xs font-bold text-inverse-surface leading-snug line-clamp-2">${escapeHtml(hero.screenTimeLockMessage || `${companion.shortName} says: Great job today! Time to play outside or get cozy for bedtime! ${companion.emoji}🌙`)}</p>`
     );
   }
@@ -503,7 +493,7 @@ export function renderDashboardView() {
   // Calendar "get ready" chores only show for their kids, on their evening, and
   // "school days only" chores rest on no-school days (the Pi's newest school calendar).
   const todayKey = dayKey(Date.now());
-  const choreOpts = { hero, schoolCalendar: getLastCalendarPlan()?.schoolCalendar || BUNDLED_SCHOOL_CALENDAR };
+  const choreOpts = { hero, schoolCalendar: store.getActiveSchoolCalendar?.() || BUNDLED_SCHOOL_CALENDAR };
   const habitIslands = (state.habitIslands || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const taskForest = (state.taskForest || []).filter((t) => isChoreForHeroToday(t, hero?.id, todayKey, choreOpts));
   const effectiveFocusHabits = resolveEffectiveFocusHabits(hero, state.parentSettings);
@@ -1043,7 +1033,11 @@ export async function requestAiSparkQuests({
     const res = await cloudFunctionsService.generateDailyMicroQuests(payload);
     if (Array.isArray(res?.quests) && res.quests.length > 0) {
       source = res.source || 'cloud';
-      quests = res.quests.map((q) => ({ ...q, source: q.source || source }));
+      quests = res.quests.map((q) => ({
+        ...q,
+        source: q.source || source,
+        ...(hero?.id ? { heroId: hero.id } : {})
+      }));
     }
   } catch (err) {
     console.warn('Failed to generate AI quests:', err);
