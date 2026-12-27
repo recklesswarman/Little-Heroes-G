@@ -6,6 +6,7 @@
     <string name="settings_problem_many">Too many tries. Wait a few minutes, then try again.</string>
     <string name="settings_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
     <string name="settings_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
+    <string name="settings_problem_full">The list is full. Remove something first.</string>
     <string name="settings_problem_gone">That isn\'t there any more.</string>
     <string name="settings_problem_unknown">Something went wrong. Try again.</string>
 
