@@ -141,6 +141,20 @@ interface SecurityRepository {
     suspend fun removePasskey(id: String)
 }
 
+data class RemoteConfigFlags(
+    val minVersionCode: Long = 1L,
+    val kidModeEnabled: Boolean = false,
+    val pushEnabled: Boolean = true,
+    val passkeyEnabled: Boolean = false,
+)
+
+interface RemoteConfigRepository {
+    val flags: StateFlow<RemoteConfigFlags>
+
+    /** Fetches and activates the latest template, returning true if new values were activated. */
+    suspend fun refresh(): Boolean
+}
+
 /** Everything the parent screens need. */
 interface HeroServices {
     val account: AccountRepository
@@ -149,4 +163,11 @@ interface HeroServices {
     val inbox: InboxRepository
     val rewards: RewardsRepository
     val security: SecurityRepository
+    val remoteConfig: RemoteConfigRepository
+        get() = StaticRemoteConfigRepository
+}
+
+private object StaticRemoteConfigRepository : RemoteConfigRepository {
+    override val flags = kotlinx.coroutines.flow.MutableStateFlow(RemoteConfigFlags())
+    override suspend fun refresh(): Boolean = false
 }

@@ -22,13 +22,15 @@ private const val FIREBASE_APPLICATION_ID = "1:592754457115:web:ba8b65d9f22a6ab7
 fun createHeroServices(context: Context): HeroServices {
     val app = context.applicationContext
     val firebase = firebaseApp(app)
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     return FirebaseHeroServices(
         signIn = FirebaseSignIn(FirebaseAuth.getInstance(firebase)),
         documents = FirestoreDocuments { FirebaseFirestore.getInstance(firebase) },
         transport = FunctionsTransport(FirebaseFunctions.getInstance(firebase, "us-central1")),
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
+        remoteConfig = FirebaseRemoteConfigStore.from(firebase, scope),
     )
 }
 
@@ -42,6 +44,10 @@ class FirebaseHeroServices internal constructor(
     scope: CoroutineScope,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
+    override val remoteConfig: RemoteConfigRepository = object : RemoteConfigRepository {
+        override val flags = kotlinx.coroutines.flow.MutableStateFlow(RemoteConfigFlags())
+        override suspend fun refresh() = false
+    },
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)

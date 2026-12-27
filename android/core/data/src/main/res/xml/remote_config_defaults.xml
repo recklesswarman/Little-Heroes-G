@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<defaultsMap>
+    <entry>
+        <key>min_android_version_code</key>
+        <value>1</value>
+    </entry>
+    <entry>
+        <key>android_kid_mode_enabled</key>
+        <value>false</value>
+    </entry>
+    <entry>
+        <key>android_push_enabled</key>
+        <value>true</value>
+    </entry>
+    <entry>
+        <key>android_passkey_enabled</key>
+        <value>false</value>
+    </entry>
+</defaultsMap>
