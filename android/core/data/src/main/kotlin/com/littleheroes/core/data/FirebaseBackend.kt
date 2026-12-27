@@ -50,12 +50,29 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         else -> only.associateWith { get(FieldPath.of(it)) }
     }
 
-    override fun watchAll(path: String, where: Pair<String, Any>?): Flow<Seen<List<Doc>>> = callbackFlow {
-        val all = db.collection(path)
-        val query: Query = if (where == null) all else all.whereEqualTo(where.first, where.second)
+    override fun watchAll(
+        path: String,
+        where: Pair<String, Any>?,
+        orderBy: Pair<String, Boolean>?,
+        limit: Long?,
+    ): Flow<Seen<List<Doc>>> = callbackFlow {
+        var query: Query = db.collection(path)
+        if (where != null) query = query.whereEqualTo(where.first, where.second)
+        if (orderBy != null) {
+            val direction = if (orderBy.second) Query.Direction.DESCENDING else Query.Direction.ASCENDING
+            query = query.orderBy(orderBy.first, direction)
+        }
+        if (limit != null) query = query.limit(limit)
+        val cache = SnapshotCache()
         val listener = query.addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (snapshot != null) {
-                trySend(Seen(snapshot.documents.map { Doc(it.id, it.data.orEmpty()) }, snapshot.metadata.isFromCache))
+                val seen = cache.read(
+                    hasDocumentChanges = snapshot.documentChanges.isNotEmpty(),
+                    fromCache = snapshot.metadata.isFromCache,
+                ) {
+                    snapshot.documents.map { Doc(it.id, it.data.orEmpty()) }
+                }
+                trySend(seen)
             } else {
                 close(error)
             }
@@ -89,6 +106,24 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         } finally {
             db = open()
         }
+    }
+}
+
+/**
+ * Caches the last mapped document list for a collection listener so metadata-only snapshots
+ * (such as cache-to-server confirmation with [MetadataChanges.INCLUDE]) reuse it instead of
+ * remapping every document.
+ */
+internal class SnapshotCache {
+    private var last: List<Doc>? = null
+
+    fun read(hasDocumentChanges: Boolean, fromCache: Boolean, mapDocuments: () -> List<Doc>): Seen<List<Doc>> {
+        val docs = if (!hasDocumentChanges && last != null) {
+            last!!
+        } else {
+            mapDocuments().also { last = it }
+        }
+        return Seen(docs, fromCache)
     }
 }
 

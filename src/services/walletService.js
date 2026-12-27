@@ -17,6 +17,7 @@
  */
 
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { catalogDocId } from '../../shared/ledger/ids.js';
 import { readLegacyBalance } from './ledgerFacade.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
@@ -100,6 +101,7 @@ const _walletsById = new Map();       // heroId -> wallet doc
 const _pendingApprovals = new Map();  // approvalId -> approval doc
 const _optimisticApprovals = new Map(); // txnId -> { txnId, approval, createdAt }
 const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
+const _petCatalogById = new Map();    // `pet:${petId}` -> catalog doc
 const _heroesById = new Map();        // heroId -> hero profile doc
 let _householdConfig = null;          // ledger_config/household doc (bedtime, time zone)
 const _membersByUid = new Map();      // uid -> member doc
@@ -481,6 +483,23 @@ export function heroOwnsItem(heroId, kind, itemId) {
   return (Number(doc.qty ?? doc.quantity) || 0) > 0;
 }
 
+export function getPetPrice(petId) {
+  if (!isAuthoritativeLedger()) return null;
+  if (petId === undefined || petId === null || String(petId).trim() === '') return null;
+  let docId;
+  try {
+    docId = catalogDocId('pet', String(petId));
+  } catch (err) {
+    ignoreExpectedError('invalid_pet_id_for_catalog', err);
+    return null;
+  }
+  const doc = _petCatalogById.get(docId);
+  if (!doc || doc.active === false) return null;
+  const cost = Number(doc.costCoins);
+  if (!Number.isFinite(cost) || cost <= 0) return null;
+  return Math.trunc(cost);
+}
+
 export function hasPendingLock(heroId, lockKey) {
   if (!heroId || !lockKey) return false;
   for (const req of _pendingApprovals.values()) {
@@ -829,6 +848,27 @@ function _attachKidMessagesListener(normalized, token) {
   return true;
 }
 
+function _attachCatalogListener(normalized, token) {
+  if (_attachedStreams.has('catalog')) return true;
+  const activeDb = _firestoreOverride || (_firebaseCfg?.isFirebaseAvailable ? _firebaseCfg.db : null);
+  const fsApi = _fs();
+  if (!activeDb || !fsApi || typeof fsApi.collection !== 'function' || typeof fsApi.query !== 'function' || typeof fsApi.where !== 'function') {
+    return false;
+  }
+  const catalogQ = fsApi.query(
+    fsApi.collection(activeDb, 'households', normalized, 'catalog'),
+    fsApi.where('kind', '==', 'pet')
+  );
+  const spec = _buildMapStreamSpec('catalog', normalized, token, {
+    ref: catalogQ,
+    map: _petCatalogById,
+    idKey: 'docId'
+  });
+  if (!spec) return false;
+  _registerHandle('catalog', _getStreamMonitor().superviseSnapshot('catalog', spec));
+  return true;
+}
+
 export function ensureInventory() {
   _requestedStreams.add('inventory');
   if (!_householdCode || _attachedStreams.has('inventory')) return _attachedStreams.has('inventory');
@@ -845,6 +885,12 @@ export function ensureKidMessages() {
   _requestedStreams.add('kid_messages');
   if (!_householdCode || _attachedStreams.has('kid_messages')) return _attachedStreams.has('kid_messages');
   return _attachKidMessagesListener(_householdCode, _startToken);
+}
+
+export function ensureCatalog() {
+  _requestedStreams.add('catalog');
+  if (!_householdCode || _attachedStreams.has('catalog')) return _attachedStreams.has('catalog');
+  return _attachCatalogListener(_householdCode, _startToken);
 }
 
 export function isStreamAttached(name) {
@@ -979,7 +1025,7 @@ function _attachListeners(normalized, token) {
     }));
   }
 
-  // 4, 5 & 6. Inventory, Members, and Kid Messages are demand-gated; attach immediately only if already requested.
+  // 4, 5, 6 & 7. Inventory, Members, Kid Messages, and Pet Catalog are demand-gated; attach immediately only if already requested.
   if (_requestedStreams.has('inventory')) {
     _attachInventoryListener(normalized, token);
   }
@@ -988,6 +1034,9 @@ function _attachListeners(normalized, token) {
   }
   if (_requestedStreams.has('kid_messages')) {
     _attachKidMessagesListener(normalized, token);
+  }
+  if (_requestedStreams.has('catalog')) {
+    _attachCatalogListener(normalized, token);
   }
 
   _notify();
@@ -1056,6 +1105,7 @@ export function stop() {
   _pendingApprovals.clear();
   _optimisticApprovals.clear();
   _inventoryByKey.clear();
+  _petCatalogById.clear();
   _heroesById.clear();
   _membersByUid.clear();
   _kidMessagesById.clear();
@@ -1076,6 +1126,7 @@ export function _injectSnapshotForTest({
   wallets = null,
   approvals = null,
   inventory = null,
+  catalog = null,
   heroes = null,
   members = null,
   kidMessages = null,
@@ -1109,6 +1160,15 @@ export function _injectSnapshotForTest({
       _inventoryByKey.set(key, { docId: key, ...item });
     }
     if (!fromCache) _hasServerInventorySnapshot = true;
+  }
+  if (catalog) {
+    _petCatalogById.clear();
+    for (const item of catalog) {
+      const docId = item.docId || (item.kind && item.itemId ? catalogDocId(item.kind, item.itemId) : null);
+      if (docId) {
+        _petCatalogById.set(docId, { docId, ...item });
+      }
+    }
   }
   if (heroes) {
     _heroesById.clear();
@@ -1171,6 +1231,7 @@ export const walletService = {
   clearOptimisticMessageReply,
   getInventoryForHero,
   heroOwnsItem,
+  getPetPrice,
   hasPendingLock,
   needsRedo,
   applyOptimistic,
@@ -1182,6 +1243,7 @@ export const walletService = {
   ensureInventory,
   ensureMembers,
   ensureKidMessages,
+  ensureCatalog,
   isStreamAttached,
   start,
   stop,

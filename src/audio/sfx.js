@@ -48,6 +48,32 @@ const BATTLE_MUSIC_TRACKS = {
   }
 };
 
+// Notes on a soft, muffled horn, `step` seconds apart, each `dur` seconds long.
+function playBattleHorn(name, notes, step, dur) {
+  if (isMuted || !canDebounceSfx(name, 200)) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, ctx.currentTime);
+    filter.connect(getBusDestination(ctx, 'battleSfxGain'));
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(start);
+      osc.stop(start + dur);
+    });
+  } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
+}
+
 function setBattleMusicTrack(trackId) {
   activeBattleMusicTrack = BATTLE_MUSIC_TRACKS[trackId] ? trackId : 'cosmic_pulse';
 }
@@ -876,113 +902,30 @@ export const Sound = {
     }
   },
 
-  // 6c2. QUADPACER ZONE CHIME (Gentle distinct chime on 30-second toothbrush zone switches)
+  // Battle sounds use low, soft horns and pops: no bells or chimes in the
+  // Toothbrush Battle (families asked for that).
+  battleCheer() {
+    playBattleHorn('battleCheer', [262, 330, 392, 523], 0.11, 0.3);
+  },
+
+  // 6c2. QUADPACER ZONE CUE (30-second toothbrush zone switches)
   zoneChime() {
-    if (isMuted) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [659.25, 987.77, 1318.51]; // E5 -> B5 -> E6
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.055;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.14, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.28);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('zoneChime', [196, 294], 0.1, 0.24);
   },
 
-  // 6c3. STREAK TICK (Bright ascending ping at brush-streak milestones, e.g. every +5 combo)
+  // 6c3. STREAK TICK (short pop at brush-streak milestones, e.g. every +5 combo)
   streakTick() {
-    if (isMuted) return;
-    if (!canDebounceSfx('streakTick', 300)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'battleSfxGain');
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.1);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(dest);
-      osc.start(now);
-      osc.stop(now + 0.18);
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('streakTick', [330], 0, 0.1);
   },
 
-  // 6c4. MINI-CHALLENGE START (Quick two-note alert cueing a timed mini-challenge)
+  // 6c4. MINI-CHALLENGE START (two-note cue for a timed mini-challenge)
   miniChallengeStart() {
-    if (isMuted) return;
-    if (!canDebounceSfx('miniChallengeStart', 200)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [740, 988];
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.08;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.1, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.12);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('miniChallengeStart', [247, 330], 0.08, 0.14);
   },
 
-  // 6c5. MINI-CHALLENGE COMPLETE (Triumphant short fanfare on win)
+  // 6c5. MINI-CHALLENGE COMPLETE (short horn call on a win)
   miniChallengeComplete() {
-    if (isMuted) return;
-    if (!canDebounceSfx('miniChallengeComplete', 200)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.05;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.16, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.22);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('miniChallengeComplete', [262, 330, 392], 0.07, 0.22);
   },
 
   // 6d. EVOLUTION ASCENT (Epic rising harmonic sweep and major chord for evolution ceremony)
@@ -1565,12 +1508,12 @@ export const Sound = {
         bass.start(now);
         bass.stop(now + 0.12);
 
-        // Chiptune lead sparkle on upbeat
+        // Lead tune on the upbeat, an octave down so it does not ring like a bell
         if (step % 2 === 1) {
           const lead = ctx.createOscillator();
           const leadGain = ctx.createGain();
           lead.type = leadOscType;
-          lead.frequency.setValueAtTime(leadNotes[step % leadNotes.length], now);
+          lead.frequency.setValueAtTime(leadNotes[step % leadNotes.length] / 2, now);
           leadGain.gain.setValueAtTime(MIX_DEFAULTS.rhythmGains.lead, now);
           leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
           lead.connect(leadGain);
@@ -1712,10 +1655,9 @@ export const Sound = {
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(580, now);
-      osc.frequency.exponentialRampToValueAtTime(1180, now + 0.06);
-      osc.frequency.exponentialRampToValueAtTime(740, now + 0.15);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.15);
       gain.gain.setValueAtTime(MIX_DEFAULTS.battleSfxGains.shieldDeflect, now);
       gain.gain.exponentialRampToValueAtTime(0.005, now + 0.16);
       osc.connect(gain);
