@@ -112,6 +112,23 @@ assert.deepEqual(
   "a tablet that still has the old log can't bring it back"
 );
 
+// --- A kid's tablet adds to the log, and never reads it ---
+const log = (events, { nowMs = NOW + 1000, auth = KID, heroId = 'set_a' } = {}) => call(auth, 'logStorySafety', { heroId, events }, nowMs);
+const book = { kind: 'library-book-filtered', reason: 'avoid-topic' };
+const kinds = async () => (await settings()).storySafetyLog.map((e) => `${e.kind} ${e.heroId} ${e.reason}`);
+await rejects(log([book], { auth: { ...KID, uid: 'set_stranger' } }), 'permission-denied');
+assert.deepEqual(await log([{ kind: 'wish-blocked', reason: 'Scary: the whole wish' }, book]), { logged: true });
+await log([book], { nowMs: NOW + 3600_000 });
+await log([book], { heroId: 'set_b', nowMs: NOW + 3600_000 });
+assert.deepEqual(await kinds(), [
+  'library-book-filtered set_b avoid-topic', 'library-book-filtered set_a avoid-topic', 'wish-blocked set_a scary'
+]);
+await log([book], { nowMs: NOW + 25 * 3600_000 });
+assert.equal((await kinds()).length, 4, 'the next day counts again');
+assert.equal((await settings()).storySafetyLogClearedAt, now.storySafetyLogClearedAt, 'other settings stay');
+for (const events of [[], Array(11).fill(book), [{ kind: 'made-up' }], [{ ...book, t: 1 }], 'x']) await rejects(log(events), 'invalid-argument');
+await rejects(log([book], { heroId: 'nobody' }), 'not-found');
+
 // --- A kid's learning level: the same reading, story age and books the website sets ---
 await hRef.collection('heroes').doc('set_a').set({
   coins: 12, pictureBookLibrary: { savedSlugs: ['a-book'], preferredLevel: '2' }, profileFieldStamps: { readingLevel: future }

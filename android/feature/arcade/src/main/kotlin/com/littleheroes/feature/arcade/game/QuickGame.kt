@@ -72,7 +72,8 @@ class BerryGame(level: LearningLevel, random: Random = Random.Default) : QuickGa
         LearningLevel.Medium -> Triple(20, 5, 10)
         LearningLevel.Hard -> Triple(15, 7, 15)
     }
-    val clock = Countdown(rules.first)
+    val roundSeconds = rules.first
+    val clock = Countdown(roundSeconds)
     var score by mutableIntStateOf(0)
         private set
     var popped by mutableIntStateOf(0)

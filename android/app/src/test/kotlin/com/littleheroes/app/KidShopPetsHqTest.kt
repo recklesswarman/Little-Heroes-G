@@ -63,6 +63,19 @@ class KidShopPetsHqTest {
         tab("Dress up").assertIsSelected()
     }
 
+    @Test
+    fun aMoveStartsRightAwayAndEndsAtTheMoves() {
+        tab("Pets").performClick()
+        tab("Moves").performClick()
+        compose.onNodeWithText("Start").performClick()
+        compose.onNodeWithText("Dino Workout").assertIsDisplayed()
+        compose.onAllNodesWithText("Quests").assertCountEquals(0)
+        compose.onRoot().savePicture("kid-moves-started")
+        compose.waitForIdle()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        tab("Moves").assertIsSelected()
+    }
+
     /** The brushing battle isn't in the app yet, so nothing may lead to it. */
     @Test
     fun villainsCanBeSeenButNotFoughtYet() {

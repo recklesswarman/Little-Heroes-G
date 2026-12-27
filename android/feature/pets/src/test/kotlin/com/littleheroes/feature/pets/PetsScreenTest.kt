@@ -68,14 +68,14 @@ class PetsScreenTest {
     private val spoken = mutableListOf<String>()
     private val started = mutableListOf<Pair<String?, Int>>()
 
-    private fun open(services: HeroServices = this.services, hasMoves: Boolean = true) {
+    private fun open(services: HeroServices = this.services) {
         compose.activityRule.scenario.onActivity {
             it.setContent {
                 LittleHeroesTheme {
                     Surface(Modifier.fillMaxSize()) {
                         PetsScreen(
-                            services, "hero_1", { text -> spoken += text }, Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                            if (hasMoves) { move, seconds -> started += move to seconds } else null, clock = { this.services.now },
+                            services, "hero_1", { text -> spoken += text }, { move, seconds -> started += move to seconds },
+                            Modifier.padding(horizontal = 24.dp, vertical = 12.dp), clock = { this.services.now },
                         )
                     }
                 }
@@ -266,14 +266,6 @@ class PetsScreenTest {
         assertGone("80 XP")
         press("Do it again")
         assertEquals(listOf("trex_run" to 60, null to 60, "spinosaurus_stretch" to 60), started)
-    }
-
-    @Test
-    fun movesWithoutTheirPageCanBeLookedAt() {
-        open(hasMoves = false)
-        press("Moves")
-        assertShown("The coaches are warming up. Come back soon.")
-        assertGone("Start")
     }
 
     @Test

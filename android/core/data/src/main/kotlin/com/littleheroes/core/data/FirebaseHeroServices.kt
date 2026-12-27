@@ -76,7 +76,7 @@ class FirebaseHeroServices internal constructor(
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), outbox, online, disk)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), outbox, online, disk, server)
     }
 }
 
