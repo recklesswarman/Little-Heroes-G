@@ -807,6 +807,13 @@ export function getDailyRotatingPetCoach() {
   return PETS_DATABASE[petIdx] || PETS_DATABASE[0];
 }
 
+/** Dino Workout: how long each move lasts, and what one move pays. */
+export const DURATION_TIERS = {
+  toddler: { duration: 30, label: '30s Toddler Hop', xp: 45, coins: 40, sparks: 10 },
+  junior: { duration: 45, label: '45s Junior Ranger', xp: 60, coins: 50, sparks: 15 },
+  titan: { duration: 60, label: '60s Titan Champion', xp: 80, coins: 70, sparks: 20 }
+};
+
 export const DINO_WORKOUTS = [
   {
     stepNumber: 1,

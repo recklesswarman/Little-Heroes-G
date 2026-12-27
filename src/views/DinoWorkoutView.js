@@ -25,7 +25,7 @@
 import { store } from '../state/store.js';
 import { getUnpaidWorkoutShare } from '../state/workflows/workoutWorkflow.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
-import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
+import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS, DURATION_TIERS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
 import { coachSay, hushCoach, isCoachTalking, prepareCoach } from '../services/workoutCoach.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
@@ -64,11 +64,7 @@ let isVoiceEnabled = true;
 let spokenTimelineSet = new Set();
 let lastAnnouncedPhase = '';
 
-export const DURATION_TIERS = {
-  toddler: { duration: 30, label: '30s Toddler Hop', xp: 45, coins: 40, sparks: 10 },
-  junior: { duration: 45, label: '45s Junior Ranger', xp: 60, coins: 50, sparks: 15 },
-  titan: { duration: 60, label: '60s Titan Champion', xp: 80, coins: 70, sparks: 20 }
-};
+export { DURATION_TIERS };
 
 const DIFFICULTY_TO_TIER = {
   easy: 'toddler',

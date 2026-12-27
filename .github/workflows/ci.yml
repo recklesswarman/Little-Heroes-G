@@ -161,7 +161,7 @@ jobs:
 
             # The Android build reads the web's data, shared rules and colors.
             case "${file}" in
-              android/*|scripts/android/*|shared/*|src/data/*|src/constants/*|src/routing/*|src/utils/*|src/styles/theme.css|\
+              android/*|scripts/android/*|shared/*|src/data/*|src/constants/*|src/routing/*|src/utils/*|public/assets/*|src/styles/theme.css|\
               src/state/storeCatalogs.js|src/services/telemetryService.js|src/services/serverApi.js)
                 android=true
                 ;;
