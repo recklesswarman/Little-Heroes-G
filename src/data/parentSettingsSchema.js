@@ -136,8 +136,8 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
   },
   {
     key: 'battleVideoEnabled', section: 'routines', type: 'toggle', default: true,
-    label: 'Brushing Song Video (YouTube PiP)',
-    hint: 'Shows a kid brushing song video before and during battle. YouTube embeds may show external ads; turn this off to play only the equipped battle track.',
+    label: 'Brushing Song Video (YouTube)',
+    hint: 'Shows a brushing song video before and during battle. YouTube may show ads; turn this off to play only the equipped battle track.',
     ui: { id: 'admin-battle-video-enabled-toggle', on: '✓ On', off: 'Off' }
   },
   {
@@ -159,7 +159,7 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
 export const OTHER_PARENT_SETTING_KEYS = Object.freeze([
   'pin', 'pinLockEnabled', 'toothbrushBattlePoints', 'toothbrushBattleTokens',
   'storyControls', 'storySafetyLog', 'companionPhrases', 'restrictedTopics',
-  'hygieneReminderDates', 'bedtimeNarratorPetId', 'bedtimeNarratorPetIdByHero', 'fieldStamps'
+  'hygieneReminderDates', 'battleVideos', 'bedtimeNarratorPetId', 'bedtimeNarratorPetIdByHero', 'fieldStamps'
 ]);
 
 const BY_KEY = new Map(PARENT_SETTINGS_SCHEMA.map((e) => [e.key, e]));

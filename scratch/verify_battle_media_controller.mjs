@@ -203,8 +203,8 @@ test('YouTube API 4-second timeout removes PiP and falls back to procedural rhyt
   battleMediaController.teardown();
 });
 
-// 5. Exhausting all 4 BATTLE_VIDEO_IDS removes PiP and falls back to procedural rhythm
-test('Exhausting all 4 BATTLE_VIDEO_IDS destroys PiP and falls back to procedural rhythm', () => {
+// 5. Exhausting every BATTLE_VIDEO_IDS entry removes PiP and falls back to procedural rhythm
+test('Exhausting every BATTLE_VIDEO_IDS entry destroys PiP and falls back to procedural rhythm', () => {
   resetSpies();
   const createdPlayers = [];
   window.YT = {
@@ -225,7 +225,7 @@ test('Exhausting all 4 BATTLE_VIDEO_IDS destroys PiP and falls back to procedura
   battleMediaController.onBattleStart();
 
   assert.equal(createdPlayers.length, 1, 'First video player created');
-  // Fail all 4 video IDs one by one
+  // Fail every video ID one by one
   for (let i = 0; i < BATTLE_VIDEO_IDS.length; i++) {
     createdPlayers[createdPlayers.length - 1].cfg.events.onError({ data: 150 });
   }
