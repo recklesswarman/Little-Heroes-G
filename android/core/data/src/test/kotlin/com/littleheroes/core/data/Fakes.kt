@@ -131,7 +131,14 @@ internal class FakeDocuments : Documents {
 
     override suspend fun merge(path: String, fields: Fields) {
         merged += path
-        saved.update { it + (path to it[path].orEmpty() + fields) }
+        saved.update { it + (path to it[path].orEmpty().mergedWith(fields)) }
+    }
+
+    /** Firestore merges maps inside maps too. */
+    private fun Fields.mergedWith(changes: Fields): Fields = this + changes.mapValues { (key, value) ->
+        val before = this[key].asFields()
+        val after = value.asFields()
+        if (before != null && after != null) before.mergedWith(after) else value
     }
 
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {

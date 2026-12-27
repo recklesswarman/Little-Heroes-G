@@ -61,6 +61,7 @@ class FirebaseHeroServices internal constructor(
     override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

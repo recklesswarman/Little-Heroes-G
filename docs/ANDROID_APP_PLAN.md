@@ -248,6 +248,15 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
+**Milestone 5 progress**
+
+The kids' shop, pets and Hero HQ are being built in their own modules. They stay out of the app until the kids' frame is ready.
+
+- Done: the shop (`:feature:shop`). Family treats ask a parent and set the points aside; digital items are bought right away at the price in the server's catalog. Snacks can be bought again. An item's bonus, group and use follow the web's rules. Checked with automatic tests only.
+- Different from the web on purpose: buying something doesn't put it on by itself, and hero gear isn't also put on the pet. The kid presses a button for that.
+- The web's own pictures are copied into the app at build time (`:core:pictures`), so they show without a connection. Add a folder in its `build.gradle.kts` when a screen needs more.
+- Next: pets, then Hero HQ.
+
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 
 ## 9. Family now, Play later
