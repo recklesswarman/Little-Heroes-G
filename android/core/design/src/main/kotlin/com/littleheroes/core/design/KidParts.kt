@@ -15,11 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -32,7 +29,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -58,68 +54,8 @@ object KidType {
     val title @Composable get() = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.ExtraBold)
     val section @Composable get() = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold)
     val card @Composable get() = MaterialTheme.typography.titleLarge.copy(fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.ExtraBold)
-    val button @Composable get() = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, lineHeight = 26.sp, fontWeight = FontWeight.ExtraBold)
     val number @Composable get() = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, lineHeight = 28.sp, fontWeight = FontWeight.ExtraBold)
     val body @Composable get() = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 23.sp, letterSpacing = 0.sp, fontWeight = FontWeight.SemiBold)
-}
-
-/** What a big button does: green finishes, blue starts something, gold needs a photo or points, quiet is everything else. */
-enum class KidTone { Green, Blue, Gold, Quiet }
-
-private val KidTone.colors: Triple<Color, Color, Color>
-    @Composable get() {
-        val theme = MaterialTheme.colorScheme
-        return when (this) {
-            KidTone.Green -> Triple(theme.primary, theme.onPrimary, Color(0xFF1C8F4D))
-            KidTone.Blue -> Triple(theme.tertiaryContainer, theme.onTertiary, Color(0xFF1F6FA8))
-            KidTone.Gold -> Triple(theme.secondary, theme.onSecondary, Color(0xFFA86A12))
-            KidTone.Quiet -> Triple(theme.surfaceContainerHighest, theme.onSurface, theme.surfaceContainerHighest)
-        }
-    }
-
-/** A big button with a thick lower edge. While [busy] it can't be pressed again. [spoken] says more to TalkBack. */
-@Composable
-fun KidButton(
-    text: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    tone: KidTone = KidTone.Green,
-    icon: ImageVector? = null,
-    enabled: Boolean = true,
-    busy: Boolean = false,
-    spoken: String = text,
-) {
-    val (face, ink, edge) = tone.colors
-    val sounds = LocalKidSounds.current
-    val shape = MaterialTheme.shapes.medium
-    val working = stringResource(R.string.design_working)
-    Box(
-        modifier
-            .alpha(if (enabled || busy) 1f else 0.5f)
-            .clip(shape)
-            .background(edge)
-            .clickable(enabled = enabled && !busy, role = Role.Button) {
-                sounds.play(KidSound.Tap)
-                onClick()
-            }
-            .semantics {
-                if (busy) contentDescription = working else if (spoken != text) contentDescription = spoken
-            }
-            .padding(bottom = 4.dp),
-        propagateMinConstraints = true,
-    ) {
-        Row(
-            Modifier.clip(shape).background(face).heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                busy -> CircularProgressIndicator(Modifier.size(24.dp), color = ink, strokeWidth = 3.dp)
-                icon != null -> Icon(icon, null, Modifier.size(24.dp), tint = ink)
-            }
-            Text(text, color = ink, style = KidType.button, textAlign = TextAlign.Center)
-        }
-    }
 }
 
 /** A round button with only a picture. [label] is what TalkBack says. */
@@ -146,7 +82,7 @@ fun KidIconButton(
 
 /** Reads [text] aloud, and stops when it is pressed again. */
 @Composable
-fun SpeakButton(text: String, modifier: Modifier = Modifier, label: String = stringResource(R.string.design_hear, text)) {
+fun ReadAloudButton(text: String, modifier: Modifier = Modifier, label: String = stringResource(R.string.design_hear, text)) {
     val voice = LocalReadAloud.current
     val speaking = voice.speaking == text
     val colors = MaterialTheme.colorScheme
@@ -198,32 +134,7 @@ fun KidCard(
     }
 }
 
-/** Two or three choices side by side, of which one is on. */
-@Composable
-fun <T> KidSwitch(options: List<T>, selected: T, onSelect: (T) -> Unit, modifier: Modifier = Modifier, label: @Composable (T) -> String) {
-    val colors = MaterialTheme.colorScheme
-    val sounds = LocalKidSounds.current
-    Row(
-        modifier.clip(MaterialTheme.shapes.large).background(colors.surfaceContainerLowest).padding(4.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        options.forEach { option ->
-            val on = option == selected
-            Box(
-                Modifier.widthIn(min = 140.dp).heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium)
-                    .background(if (on) colors.primary else Color.Transparent)
-                    .selectable(on, role = Role.Tab) {
-                        sounds.play(KidSound.Tap)
-                        onSelect(option)
-                    }
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
-            ) { Text(label(option), color = if (on) colors.onPrimary else colors.onSurfaceVariant, style = KidType.card, maxLines = 1) }
-        }
-    }
-}
-
-/** A question or result over the screen. Put [KidButton]s in [buttons]. */
+/** A question or result over the screen. Put the answers in [buttons]. */
 @Composable
 fun KidDialog(
     title: String,

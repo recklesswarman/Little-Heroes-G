@@ -34,7 +34,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImage
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.PlayTime
@@ -43,6 +42,7 @@ import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.PointsAndCoins
+import com.littleheroes.core.pictures.WebPicture
 
 /** A page with a Back button, its title and the kid's points and coins. It keeps the same edges everywhere. */
 @Composable
@@ -151,6 +151,6 @@ fun KidAvatar(kid: KidProfile, modifier: Modifier = Modifier, size: Dp = 60.dp) 
     val colors = MaterialTheme.colorScheme
     Box(modifier.size(size).clip(CircleShape).background(colors.tertiary).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         Text(kid.name.take(1).uppercase(), color = colors.surface, style = KidType.title.copy(fontSize = (size.value * 0.46f).sp, lineHeight = size.value.sp))
-        if (kid.avatarUrl != null) AsyncImage(kid.avatarUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        kid.avatarUrl?.let { WebPicture(it, null, Modifier.fillMaxSize(), ContentScale.Crop) }
     }
 }

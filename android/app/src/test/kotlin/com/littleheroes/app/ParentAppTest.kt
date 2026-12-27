@@ -111,8 +111,7 @@ class ParentAppTest {
     @Test
     fun moreOpensTheWebApp() {
         tab("More").performClick()
-        // Built, but the server can't check the parent for it yet.
-        compose.onNodeWithText("Learning level").performScrollTo().performClick()
+        compose.onNodeWithText("Tasks and routines").performScrollTo().performClick()
         val opened = shadowOf(compose.activity).nextStartedActivity
         assertTrue(opened.dataString!!.endsWith("/parent-portal"))
     }

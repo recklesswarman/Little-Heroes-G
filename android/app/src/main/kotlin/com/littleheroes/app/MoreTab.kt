@@ -59,7 +59,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-internal enum class MorePage { LearningLevel, BrushingSongs, StoryControls }
+private enum class MorePage { LearningLevel, BrushingSongs, StoryControls }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
 
@@ -84,32 +84,16 @@ private val SECTIONS = listOf(
     ),
 )
 
-/**
- * Pages that are built but can't save yet, because the server has no action for them that checks
- * the parent session. Until it does, their rows open the web like the rest.
- */
-private val NOT_READY = setOf(MorePage.LearningLevel, MorePage.BrushingSongs, MorePage.StoryControls)
-
 /** Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back. */
 @Composable
-fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modifier: Modifier = Modifier) =
-    MorePages(services, email, NOT_READY, modifier, onOpenKids)
-
-@Composable
-internal fun MorePages(
-    services: HeroServices,
-    email: String?,
-    notReady: Set<MorePage>,
-    modifier: Modifier = Modifier,
-    onOpenKids: () -> Unit = {},
-) {
+fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modifier: Modifier = Modifier) {
     var page by rememberSaveable { mutableStateOf<MorePage?>(null) }
     // Outside the pages, so the list is where the parent left it.
     val scroll = rememberScrollState()
     val home = { page = null }
     BackHandler(enabled = page != null, onBack = home)
     when (page) {
-        null -> MoreList(services, email, notReady, scroll, { page = it }, onOpenKids, modifier)
+        null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
@@ -120,7 +104,6 @@ internal fun MorePages(
 private fun MoreList(
     services: HeroServices,
     email: String?,
-    notReady: Set<MorePage>,
     scroll: ScrollState,
     onOpen: (MorePage) -> Unit,
     onOpenKids: () -> Unit,
@@ -137,8 +120,7 @@ private fun MoreList(
         }
     }
     ScrollingPage(modifier.fillMaxSize(), scroll) {
-        val allOnWeb = MorePage.entries.all { it in notReady }
-        PageHeader(stringResource(R.string.tab_more), detail = stringResource(if (allOnWeb) R.string.more_all_on_web else R.string.more_some_on_web))
+        PageHeader(stringResource(R.string.tab_more), detail = stringResource(R.string.more_some_on_web))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             SECTIONS.forEach { (title, rows) ->
                 SectionTitle(title)
@@ -146,8 +128,7 @@ private fun MoreList(
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
                         rows.forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
-                            val here = row.page?.takeIf { it !in notReady }
-                            RowButton(row, isHere = here != null) { if (here != null) onOpen(here) else openWeb() }
+                            RowButton(row) { if (row.page != null) onOpen(row.page) else openWeb() }
                         }
                     }
                 }
@@ -162,7 +143,8 @@ private fun MoreList(
 }
 
 @Composable
-private fun RowButton(row: MoreRow, isHere: Boolean, onClick: () -> Unit) {
+private fun RowButton(row: MoreRow, onClick: () -> Unit) {
+    val isHere = row.page != null
     val colors = MaterialTheme.colorScheme
     val onWeb = stringResource(R.string.more_on_web)
     Row(

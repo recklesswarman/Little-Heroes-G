@@ -24,8 +24,7 @@ android {
 dependencies {
     api(project(":core:data"))
     api(project(":core:design"))
+    api(project(":core:pictures"))
     api(libs.androidx.navigation3.runtime)
     implementation(libs.androidx.lifecycle.runtime.compose)
-    implementation(libs.coil.compose)
-    implementation(libs.coil.network)
 }

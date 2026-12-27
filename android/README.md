@@ -8,6 +8,7 @@ Native Kotlin and Jetpack Compose, one app for kids and parents. The plan is in 
 | `:core:contract` | Data and rules read from the web app at build time |
 | `:core:data` | What screens may use (`Repositories.kt`, `KidRepositories.kt`) and the only code that knows Firebase |
 | `:core:design` | Theme and shared parts. Kids' parts are in `KidParts.kt`, `KidIcons.kt` and `SoundAndVoice.kt` |
+| `:core:pictures` | The web's pictures, and kids' buttons, tabs and prices |
 | `:core:kid` | How an area plugs into the kids' side, and its page headers |
 | `:core:testing` | A made-up family, `FakeHeroServices` |
 | `:feature:*` | One module for each group of screens |
@@ -37,7 +38,8 @@ val shopEntry = KidEntry(ready = true) { scope, detail ->
 - Amounts and lists come from the web: add a line to `DATASETS` in `scripts/android/export-contract.mjs` and read it with `WebData.load`.
 
 **Parts**
-- `KidButton`, `KidIconButton`, `KidCard`, `KidSwitch`, `KidDialog`, `KidEmpty`, `SpeakButton`, and `KidType` for text sizes.
+- From `:core:pictures`: `KidButton`, `KidQuietButton`, `KidTabs`, `KidPill`, `Price` and `WebPicture`.
+- From `:core:design`: `KidIconButton`, `KidCard`, `KidDialog`, `KidEmpty`, `ReadAloudButton`, and `KidType` for text sizes.
 - `kidIcon("M5 4l10 10")` makes an icon from a sketch's path data.
 - `LocalReadAloud.current.speak(text)` reads aloud and `LocalKidSounds.current.play(KidSound.Place)` plays a click. Both are silent in tests. No bells or chimes.
 - `rememberReducedMotion()` is true when nothing should move by itself.

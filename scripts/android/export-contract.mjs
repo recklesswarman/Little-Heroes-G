@@ -33,7 +33,12 @@ export const DATASETS = Object.freeze({
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
   game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
   game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
-  starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS']
+  starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
+  profile_themes: ['src/data/profileThemesData.js', 'PROFILE_THEMES'],
+  reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
+  game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
+  emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
+  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
@@ -57,7 +62,8 @@ export function assertPlainJson(value, where) {
 export async function buildData() {
   const out = {};
   for (const [name, [file, key]] of Object.entries(DATASETS)) {
-    const value = (await load(file))[key];
+    const exported = (await load(file))[key];
+    const value = exported instanceof Set ? [...exported] : exported;
     if (value === undefined) throw new Error(`${file} no longer exports ${key}`);
     assertPlainJson(value, name);
     out[name] = value;

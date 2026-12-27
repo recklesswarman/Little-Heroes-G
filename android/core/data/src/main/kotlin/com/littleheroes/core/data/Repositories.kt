@@ -150,7 +150,7 @@ interface SecurityRepository {
     suspend fun removePasskey(id: String)
 }
 
-/** Everything the screens need. Kids' screens use only [kid]. */
+/** Everything the screens need. */
 interface HeroServices {
     val account: AccountRepository
     val unlock: ParentUnlock
@@ -158,6 +158,7 @@ interface HeroServices {
     val inbox: InboxRepository
     val rewards: RewardsRepository
     val security: SecurityRepository
+    val kidShop: KidShopRepository
     val settings: SettingsRepository
     val storyControls: StoryControlsRepository
     val storyReading: StoryReadingRepository

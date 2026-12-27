@@ -1,0 +1,81 @@
+<resources>
+    <string name="shop_family_treats">Family treats</string>
+    <string name="shop_digital_items">Digital items</string>
+    <plurals name="shop_count">
+        <item quantity="one">%d to choose from</item>
+        <item quantity="other">%d to choose from</item>
+    </plurals>
+
+    <string name="shop_filter_all">All</string>
+    <string name="shop_filter_battle">Battle</string>
+    <string name="shop_filter_hero_and_pet">Hero and pet</string>
+    <string name="shop_filter_snacks">Snacks</string>
+    <string name="shop_filter_collectibles">Trophies and stickers</string>
+    <string name="shop_filter_looks">Looks</string>
+
+    <string name="shop_new">New</string>
+    <string name="shop_yours">Yours</string>
+    <string name="shop_waiting">Waiting</string>
+    <plurals name="shop_snacks_left">
+        <item quantity="one">%d left</item>
+        <item quantity="other">%d left</item>
+    </plurals>
+    <string name="shop_hear">Hear about %s</string>
+    <string name="shop_made_by">Made by %s</string>
+
+    <string name="shop_ask">Ask a parent</string>
+    <string name="shop_get">Get it</string>
+    <string name="shop_get_more">Get more</string>
+    <plurals name="shop_points_after">
+        <item quantity="one">You will have %d point left.</item>
+        <item quantity="other">You will have %d points left.</item>
+    </plurals>
+    <plurals name="shop_coins_after">
+        <item quantity="one">You will have %d coin left.</item>
+        <item quantity="other">You will have %d coins left.</item>
+    </plurals>
+    <plurals name="shop_points_short">
+        <item quantity="one">%d more point to go</item>
+        <item quantity="other">%d more points to go</item>
+    </plurals>
+    <plurals name="shop_coins_short">
+        <item quantity="one">%d more coin to go</item>
+        <item quantity="other">%d more coins to go</item>
+    </plurals>
+    <plurals name="shop_sparks_short">
+        <item quantity="one">%d more pet spark to go</item>
+        <item quantity="other">%d more pet sparks to go</item>
+    </plurals>
+
+    <string name="shop_points_back">You get your points back if the answer is no.</string>
+    <string name="shop_waiting_for_yes">Waiting for a yes</string>
+    <string name="shop_is_yours">It\'s yours!</string>
+
+    <string name="shop_use_battle">Use it</string>
+    <string name="shop_using_battle">Ready for battle</string>
+    <string name="shop_using_shield">Working in every battle</string>
+    <string name="shop_use_music">Play it</string>
+    <string name="shop_using_music">Playing in battles</string>
+    <string name="shop_use_pet">Put it on %s</string>
+    <string name="shop_using_pet">%s is wearing it</string>
+    <string name="shop_use_hero">Wear it</string>
+    <string name="shop_using_hero">Wearing it</string>
+    <string name="shop_use_look">Use this look</string>
+    <string name="shop_using_look">Your new look</string>
+    <string name="shop_feed">Feed %s</string>
+    <string name="shop_toy">It\'s in your pets\' playground.</string>
+
+    <string name="shop_fed">%s loved it!</string>
+    <string name="shop_no_connection">No internet right now. Try again in a bit.</string>
+    <string name="shop_problem_treat">That didn\'t work. Your points are still here.</string>
+    <string name="shop_problem_item">That didn\'t work. Your coins are still here.</string>
+    <string name="shop_problem_use">That didn\'t work. Try again.</string>
+
+    <string name="shop_loading">Opening the shop</string>
+    <string name="shop_cant_open">The shop can\'t open right now.</string>
+    <string name="shop_try_again">Try again</string>
+    <string name="shop_no_treats">No family treats yet</string>
+    <string name="shop_no_treats_detail">Ask a parent to add some.</string>
+    <string name="shop_no_items">Nothing here yet</string>
+    <string name="shop_no_items_detail">Look in another group.</string>
+</resources>

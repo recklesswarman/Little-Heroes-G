@@ -1,0 +1,206 @@
+package com.littleheroes.core.pictures
+
+import androidx.annotation.DrawableRes
+import androidx.annotation.PluralsRes
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+/*
+ * Parts the shop, the pets and Hero HQ share. Sizes and colors are from the approved sketches.
+ */
+
+object KidColors {
+    /** Behind a picture of an item. */
+    val pictureBack = Color(0xFF1B3144)
+    val spark = Color(0xFFE6B3FF)
+    internal val buttonEdge = Color(0xFF1C8F4D)
+}
+
+/** Names, prices and buttons. */
+@Composable
+fun kidTitle(size: TextUnit): TextStyle =
+    MaterialTheme.typography.titleLarge.copy(fontSize = size, lineHeight = size * 1.22f, letterSpacing = 0.sp)
+
+/** Everything a kid reads or has read to them. */
+@Composable
+fun kidText(size: TextUnit): TextStyle =
+    MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.38f, letterSpacing = 0.sp)
+
+/** The one big green button. While [busy] it can't be pressed again. */
+@Composable
+fun KidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true) {
+    val shape = RoundedCornerShape(20.dp)
+    val press = remember { MutableInteractionSource() }
+    val isPressed by press.collectIsPressedAsState()
+    val down by animateFloatAsState(if (isPressed) 4f else 0f, label = "press")
+    Box(modifier.fillMaxWidth().padding(bottom = 5.dp)) {
+        Box(Modifier.matchParentSize().offset(y = 5.dp).background(KidColors.buttonEdge, shape))
+        Surface(
+            onClick = onClick,
+            modifier = Modifier.fillMaxWidth().offset { IntOffset(0, down.dp.roundToPx()) },
+            enabled = enabled && !busy,
+            shape = shape,
+            color = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            interactionSource = press,
+        ) { ButtonFace(text, busy) }
+    }
+}
+
+/** A second choice, or one that is already made. */
+@Composable
+fun KidQuietButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false,
+    @DrawableRes icon: Int? = null,
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.fillMaxWidth(),
+        enabled = enabled && !busy,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) { ButtonFace(text, busy, icon) }
+}
+
+@Composable
+private fun ButtonFace(text: String, busy: Boolean, @DrawableRes icon: Int? = null) {
+    Row(
+        Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = LocalContentColor.current, strokeWidth = 3.dp)
+        if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
+        Text(text, style = kidTitle(22.sp), textAlign = TextAlign.Center)
+    }
+}
+
+data class KidTab<T>(val value: T, val text: String, @param:DrawableRes val icon: Int? = null)
+
+/** Two or more halves of a page, all in sight. */
+@Composable
+fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp).selectableGroup(),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        for (tab in tabs) {
+            val isOn = tab.value == chosen
+            val ink = if (isOn) colors.onPrimary else colors.onSurfaceVariant
+            Row(
+                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                    .background(if (isOn) colors.primary else Color.Transparent)
+                    .selectable(isOn, role = Role.Tab) { onChoose(tab.value) }
+                    .heightIn(min = 48.dp).padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
+                Text(tab.text, color = ink, style = kidTitle(18.sp), textAlign = TextAlign.Center)
+            }
+        }
+    }
+}
+
+/** A small filter. */
+@Composable
+fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        selected = isOn,
+        onClick = onClick,
+        modifier = modifier,
+        shape = RoundedCornerShape(24.dp),
+        color = colors.surfaceContainer,
+        contentColor = colors.onSurface,
+        border = BorderStroke(2.dp, if (isOn) colors.primary else Color.Transparent),
+    ) {
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+            Text(text, style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp))
+        }
+    }
+}
+
+/** Reads something aloud. [description] says what. */
+@Composable
+fun SpeakButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.size(48.dp).semantics { contentDescription = description },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHighest,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+    ) {
+        Box(contentAlignment = Alignment.Center) { Icon(painterResource(R.drawable.kid_speaker), null, Modifier.size(24.dp)) }
+    }
+}
+
+enum class Money(@param:DrawableRes internal val icon: Int, @param:PluralsRes internal val words: Int) {
+    Points(R.drawable.kid_star, R.plurals.kid_points),
+    Coins(R.drawable.kid_coin, R.plurals.kid_coins),
+    Sparks(R.drawable.kid_spark, R.plurals.kid_sparks),
+    ;
+
+    val color: Color
+        @Composable get() = when (this) {
+            Points -> MaterialTheme.colorScheme.secondary
+            Coins -> MaterialTheme.colorScheme.tertiary
+            Sparks -> KidColors.spark
+        }
+}
+
+/** "50" with its picture. TalkBack says "50 coins". */
+@Composable
+fun Price(amount: Long, money: Money, size: TextUnit, modifier: Modifier = Modifier) {
+    val spoken = pluralStringResource(money.words, amount.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), amount.toString())
+    Row(
+        modifier.clearAndSetSemantics { contentDescription = spoken },
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(money.icon), null, Modifier.size((size.value * 1.1f).dp), tint = money.color)
+        Text(amount.toString(), color = money.color, style = kidTitle(size))
+    }
+}

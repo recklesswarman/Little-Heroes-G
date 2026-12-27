@@ -30,13 +30,11 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.Player
-import com.littleheroes.core.design.KidButton
 import com.littleheroes.core.design.KidEmpty
-import com.littleheroes.core.design.KidIcons
-import com.littleheroes.core.design.KidTone
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.SoundAndVoice
 import com.littleheroes.core.kid.KidAvatar
+import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.feature.signin.KidJoinFlow
 import kotlinx.coroutines.launch
 
@@ -102,7 +100,7 @@ private fun WhoIsPlaying(kids: List<KidProfile>, onPick: (kidId: String) -> Unit
                 kids.forEach { kid -> KidChoice(kid) { onPick(kid.id) } }
             }
         }
-        KidButton(stringResource(R.string.who_parents), openParents, tone = KidTone.Quiet, icon = KidIcons.Lock)
+        KidQuietButton(stringResource(R.string.who_parents), openParents, Modifier.widthIn(max = 280.dp))
     }
 }
 
