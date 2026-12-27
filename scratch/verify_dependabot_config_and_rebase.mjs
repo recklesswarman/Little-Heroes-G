@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Verifies:
- * 1. `.github/dependabot.yml` defines `groups:` across all seven ecosystems and
+ * 1. `.github/dependabot.yml` defines `groups:` across all eight ecosystems and
  *    targeted `ignore:` rules for `@dicebear/core` and ESLint v10 major bumps
  *    without suppressing security updates.
  * 2. `.github/workflows/dependabot-rebase.yml` uses least-privilege permissions,
@@ -46,7 +46,7 @@ function testDependabotConfig() {
 
   // Split into update entries (each starts with `  - package-ecosystem:`)
   const entries = content.split(/\n(?=  - package-ecosystem:)/).slice(1);
-  assert.equal(entries.length, 7, `Expected 7 ecosystem entries, found ${entries.length}`);
+  assert.equal(entries.length, 8, `Expected 8 ecosystem entries, found ${entries.length}`);
 
   const byKey = new Map();
   for (const entry of entries) {

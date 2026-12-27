@@ -1,3 +1,4 @@
+import { formatStatBonusName } from './gearBonus.js';
 // Pet Gear Studio & Runway Catalog Data
 // Defines equippable companion gear items across 4 categories:
 // Masks, Capes, Armor, Boots (with head/back/chest/feet aliases for compatibility).
@@ -415,19 +416,7 @@ export function getGearHaloStyle(level = 1) {
   }
 }
 
-export function formatStatBonusName(type) {
-  switch (type) {
-    case 'damage_boost': return 'AR Boss Damage';
-    case 'coin_boost': return 'Habit Coins';
-    case 'xp_boost': return 'Quest XP';
-    case 'speed_boost': return 'Runway & Habit Speed';
-    case 'defense_boost': return 'Pet Defense & Vitality';
-    case 'expedition_speed': return '3D Expedition Speed';
-    case 'expedition_fuel': return 'Starlight Fuel Saver';
-    case 'shield_deflect': return 'Boss Shield Deflect';
-    default: return 'Hero Power';
-  }
-}
+export { formatStatBonusName };
 
 export function calculateActiveGearBuffs(equippedMap = {}) {
   const result = {

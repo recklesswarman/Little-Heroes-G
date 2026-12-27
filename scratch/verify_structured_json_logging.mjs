@@ -178,7 +178,7 @@ await test('Express logger redacts PINs, authorization headers, passkeys, and ch
   writeLog('INFO', 'audit check', {
     event: 'security_check',
     pin: '9876',
-    newPin: '4321',
+    newPin: '4821',
     authorization: 'Bearer super-secret-jwt-token',
     passkey: 'webauthn-secret-blob',
     childMessage: 'My secret diary message from Leo',
@@ -189,7 +189,7 @@ await test('Express logger redacts PINs, authorization headers, passkeys, and ch
   assert.equal(lines.length, 1);
   const raw = lines[0];
   assert.equal(raw.trim().includes('\n'), false, 'must be single-line JSON');
-  for (const secret of ['9876', '4321', 'super-secret-jwt-token', 'webauthn-secret-blob', 'secret diary message', 'spoken child audio']) {
+  for (const secret of ['9876', '4821', 'super-secret-jwt-token', 'webauthn-secret-blob', 'secret diary message', 'spoken child audio']) {
     assert.ok(!raw.includes(secret), `Secret leaked in Express JSON log: ${secret}`);
   }
   const parsed = JSON.parse(raw);

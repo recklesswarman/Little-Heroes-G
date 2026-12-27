@@ -11,7 +11,7 @@ This repository enforces local parity with GitHub Actions CI (`.github/workflows
   ```bash
   python -m pip install --quiet -r scratch/requirements-test.txt
   ```
-- **Java 21 (Temurin / OpenJDK 21)** (required for the Firebase Firestore emulator suite)
+- **Java 25 (Temurin / OpenJDK 25)** (required for the Firebase Firestore emulator suite)
 
 ## Pre-Commit Hooks (Husky + lint-staged)
 
@@ -57,7 +57,7 @@ All root and Cloudflare Worker linting is configured in the shared ESLint flat c
 
 ## Local CI Verification Commands
 
-All pull requests targeting `main` run `.github/workflows/ci.yml` without branch-name exclusions (no job skips on `github.head_ref`, and `test` uses `if: always()`), executing `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `terraform-monitoring`, `ledger-emulator`, and `agy-service` in parallel and aggregating all of them (including path-filtered `worker`, `terraform-monitoring`, and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
+All pull requests targeting `main` run `.github/workflows/ci.yml` without branch-name exclusions (no job skips on `github.head_ref`, and `test` uses `if: always()`), executing `workflow-lint`, `root-tests`, `root-lint-build`, `functions`, `worker`, `terraform-monitoring`, `android`, `ledger-emulator`, and `agy-service` in parallel and aggregating all of them (including path-filtered `worker`, `terraform-monitoring`, `android`, and `ledger-emulator`) under `test`, the single required status check enforced by the `main` branch ruleset (`.github/rulesets/main-merge-queue.json`), so a failure in any executed job blocks the merge without deadlocking unrelated pull requests. Pull requests that modify `functions/`, `functions-ledger/`, or `little-heroes-agy-service/` also set `root=true`, executing `root-lint-build` (including `scripts/check_silent_catches.mjs`) and `root-tests` (including cross-package contract tests in `scratch/`) in parallel with the sub-package job — run root `npm run lint` and `npm test` locally alongside the sub-package checks below. Live GitHub ruleset parity is checked daily and on `main` ruleset pushes by `.github/workflows/verify-main-ruleset.yml` (read-only `contents: read`, alerting via `.github/actions/notify-ntfy` on drift); verify locally with `GITHUB_TOKEN="$(gh auth token)" node scripts/verify-main-branch-ruleset.mjs` (offline unit tests: `node scratch/verify_main_branch_ruleset.mjs`) and apply updates with repository admin credentials via `./scripts/apply-main-merge-queue-ruleset.sh recklesswarman/Little-Heroes-G`.
 
 Run the equivalent checks locally from the repository root before opening or updating a pull request:
 
@@ -116,7 +116,7 @@ Pull requests editing `functions/` also run `root-lint-build` and `root-tests` i
 
 `npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
-### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 21)
+### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 25)
 Pull requests editing `functions-ledger/`, `shared/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `scripts/ledger/`, Admin SDK readers (`server/householdReader.js`, `server/adminFirestore.js`), client ledger services (`src/services/walletService.js`, `src/services/ledgerClient.js`, `src/services/domainSyncService.js`, `src/state/store.js`), `src/data/worldMapData.js`, `scratch/setup_mock_env.js`, or any module transitively imported by the emulator test suite trigger `ledger-emulator` in `.github/workflows/ci.yml` (enforced by `scratch/verify_ci_path_filters.mjs`) and require running the local emulator suite below before pushing.
 
 The `ledger-emulator` job first installs, lints, builds, and unit-tests `functions-ledger` (pull requests editing `functions-ledger/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally):
@@ -220,6 +220,16 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ```
 
 *(Note: Pull requests run Worker lint, the dry-run build, and Worker unit checks without secrets in `.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`; CI validates the `CLOUDFLARE_API_TOKEN` secret in the `cloudflare-production` environment against the Cloudflare API in the `main`-only `deploy` job of `.github/workflows/deploy-worker.yml` before deploying, so that check is CI-only and does not need to be run locally.)*
+
+### 7. Android App (`android`, `android/`, requires Java 21 and Node)
+```bash
+cd android && ./gradlew test lintDebug assembleDebug assembleRelease
+```
+- Set `ANDROID_HOME` to an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`. The plan is in `docs/ANDROID_APP_PLAN.md`.
+- The build runs `scripts/android/export-contract.mjs` to read web data, shared rules and `src/styles/theme.css` colors. Edit those on the web side only; nothing generated is committed. Edits to them also run the `android` job.
+- `shared/ledger/ids.js` and `shared/ledger/curves.js` have Kotlin ports in `android/core/contract`. Change both together: the Kotlin tests compare every function with the web's own results, and the export stops if a function is added without a test case.
+- Tests run on Robolectric (Android 16 and 17), with no Android emulator. `WelcomeScreenTest` also saves pictures to `android/app/build/screenshots/`.
+- Release builds are unsigned in CI. Never commit a signing key or `google-services.json`.
 
 ## Pull Request Previews (opt-in)
 

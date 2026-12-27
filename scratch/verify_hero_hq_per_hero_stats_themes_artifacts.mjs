@@ -19,6 +19,7 @@ import {
   attachHeroHQListeners,
   teardownHeroHQView
 } from '../src/views/HeroHQView.js';
+import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
 
 registerCatalog('heroHQ', heroHQMod);
 registerCatalog('petExpeditions', petExpeditionsMod);
@@ -228,6 +229,15 @@ check('Earning 3 and 5 stars in hero.gameMasteryMap unlocks learning_streak_3, l
   const unlocked5 = store.checkHQMilestoneUnlocks().map((i) => i.milestoneRequirement);
   assert.ok(unlocked5.includes('learning_streak_5'), '5 stars unlocks learning_streak_5');
   assert.ok(unlocked5.includes('learning_math_1'), 'number_galaxy mastery unlocks learning_math_1');
+
+  // Cleaning up the Cavity Knight (a villain kids can battle) unlocks the Skyline Signal Spotlight
+  assert.ok(HYGIENE_BOSSES.some((b) => b.id === 'cavity_knight'), 'cavity_knight is a current villain');
+  assert.equal(unlocked5.includes('boss_cavity_knight'), false, 'spotlight stays locked before the battle');
+  activeScholar.colosseumBossesDefeated = ['cavity_knight'];
+  assert.ok(
+    store.checkHQMilestoneUnlocks().some((i) => i.id === 'superhero_signal_beacon'),
+    'cavity_knight unlocks superhero_signal_beacon'
+  );
 
   // Sibling stays unaffected
   store.switchHero(sibling.id);

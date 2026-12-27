@@ -35,6 +35,11 @@ class_name = "DailyImageCounter"
 tag = "v1"
 new_sqlite_classes = ["DailyImageCounter"]
 
+# Pull request previews (Cloudflare Workers Builds runs `npx wrangler preview`, which needs this block).
+# Left empty on purpose: previews inherit no bindings, and their URLs are public by default. Without the AI and Images
+# bindings a preview cannot draw, so it cannot spend the daily allowance story pictures share (/health says "degraded").
+[previews]
+
 # Workers Logs (the Worker writes one JSON line per event: image_generated, model_failed, edit_failed, request_failed)
 # and traces. The top-level setting alone does not turn traces on.
 [observability]

@@ -237,10 +237,11 @@ export function pushDomains(state, options = {}) {
     const code = _code;
     const dbRef = _db;
     const fsApi = _fs;
+    const BATCH_OP_LIMIT = 450;
+    const MAX_CONCURRENT_BATCHES = 3;
     let written = 0;
     let deleted = 0;
     const ops = [];
-    const after = [];
     const processedDomains = [];
     const stamp = new Date().toISOString();
     for (const sub of requested) {
@@ -248,24 +249,76 @@ export function pushDomains(state, options = {}) {
       processedDomains.push(sub);
       const plan = domainSyncService.planDomainWrites(sub, state?.[DOMAIN_STATE_KEYS[sub]], { synced: _synced[sub], syncedSort: _syncedSort[sub] });
       for (const u of plan.upserts) {
-        ops.push((batch) => batch.set(fsApi.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }));
-        after.push(() => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); });
+        ops.push({
+          domain: sub,
+          apply: (batch) => batch.set(fsApi.doc(dbRef, 'households', code, sub, u.id), { ...u.data, id: u.id, [STAMP_FIELD]: stamp }),
+          afterCommit: () => { _synced[sub].set(u.id, u.key); if (ORDERED_DOMAINS.has(sub)) _syncedSort[sub].set(u.id, u.sort); }
+        });
         written++;
       }
       for (const id of plan.deletes) {
-        ops.push((batch) => batch.delete(fsApi.doc(dbRef, 'households', code, sub, id)));
-        after.push(() => { _synced[sub].delete(id); _syncedSort[sub].delete(id); });
+        ops.push({
+          domain: sub,
+          apply: (batch) => batch.delete(fsApi.doc(dbRef, 'households', code, sub, id)),
+          afterCommit: () => { _synced[sub].delete(id); _syncedSort[sub].delete(id); }
+        });
         deleted++;
       }
     }
-    for (let i = 0; i < ops.length; i += 450) {
-      const batch = fsApi.writeBatch(dbRef);
-      ops.slice(i, i + 450).forEach((op) => op(batch));
-      await batch.commit();
+
+    const chunks = [];
+    for (let i = 0; i < ops.length; i += BATCH_OP_LIMIT) {
+      const entries = ops.slice(i, i + BATCH_OP_LIMIT);
+      const domains = new Set(entries.map((entry) => entry.domain));
+      chunks.push({ entries, domains });
     }
+
+    const chunkResults = new Array(chunks.length);
+    if (chunks.length > 0) {
+      let nextChunkIndex = 0;
+      const workerCount = Math.min(MAX_CONCURRENT_BATCHES, chunks.length);
+      const workers = Array.from({ length: workerCount }, async () => {
+        while (nextChunkIndex < chunks.length) {
+          const idx = nextChunkIndex++;
+          const chunk = chunks[idx];
+          try {
+            const batch = fsApi.writeBatch(dbRef);
+            for (const entry of chunk.entries) entry.apply(batch);
+            await batch.commit();
+            chunkResults[idx] = { status: 'fulfilled', chunk };
+          } catch (reason) {
+            chunkResults[idx] = { status: 'rejected', chunk, reason };
+          }
+        }
+      });
+      await Promise.allSettled(workers);
+    }
+
+    const failedDomains = new Set();
+    const failures = [];
+    for (const res of chunkResults) {
+      if (!res) continue;
+      if (res.status === 'fulfilled') {
+        if (_code === code) {
+          for (const entry of res.chunk.entries) entry.afterCommit();
+        }
+      } else {
+        failures.push(res.reason);
+        for (const d of res.chunk.domains) failedDomains.add(d);
+      }
+    }
+
     if (_code === code) {
-      after.forEach((fn) => fn());
-      if (onCommitted && processedDomains.length > 0) onCommitted(processedDomains);
+      const committedDomains = processedDomains.filter((d) => !failedDomains.has(d));
+      if (onCommitted && committedDomains.length > 0) onCommitted(committedDomains);
+    }
+
+    if (failures.length > 0) {
+      const quotaErr = failures.find((err) => {
+        const msg = String(err?.message || '').toLowerCase();
+        return err?.code === 'resource-exhausted' || msg.includes('quota');
+      });
+      throw quotaErr || failures[0];
     }
     return { written, deleted };
   };
@@ -284,7 +337,9 @@ const STORY_VIEWS = new Set([
   'storybook', 'story_library', 'picture_books'
 ]);
 const LOG_VIEWS = new Set([
-  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile'
+  'parent_portal', 'hero_hq', 'hero_forge', 'hero-forge', 'profile',
+  // Each exercise pays once a day, counted from the logs of every device.
+  'dino_workout'
 ]);
 
 export function ensureViewDataListeners(activeView) {

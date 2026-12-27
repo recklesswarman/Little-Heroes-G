@@ -156,58 +156,66 @@ function pass(msg) {
 
   let stopSyncCalls = 0;
   let startSyncCalls = 0;
+  let getDocCalls = 0;
   firestoreSync._ensureAuthReady = async () => ({ uid: 'test_uid' });
   firestoreSync._doc = (_db, col, id) => ({ col, id });
   firestoreSync._updateDoc = async () => {};
+  firestoreSync._getDoc = async () => {
+    getDocCalls++;
+    throw new Error('_getDoc must not be called during single-pass joinHousehold');
+  };
   setCallableForTest(async () => ({ joined: true, alreadyMember: false, role: 'member' }));
   firestoreSync.stopSync = () => { stopSyncCalls++; };
-  firestoreSync.startSync = (code, cb) => {
-    startSyncCalls++;
-    if (cb) {
-      cb({
-        exists: () => true,
-        data: () => ({ householdName: `Family ${code}`, household: { name: `Family ${code}` } })
-      });
-    }
-  };
 
   try {
     const state = store.getState();
     state.household.syncCode = 'HERO-EXISTING';
 
     // 2a. Nonexistent document
-    firestoreSync._getDoc = async () => ({ exists: () => false, data: () => null });
+    firestoreSync.startSync = (_code, cb) => {
+      startSyncCalls++;
+      if (cb) cb({ exists: () => false, data: () => null }, null);
+    };
     const missingRes = await firestoreSync.joinHousehold('HERO-TYPO9999');
     assert.strictEqual(missingRes.success, false, 'Missing Firestore doc must fail join');
     assert.strictEqual(missingRes.notFound, true, 'Missing Firestore doc must set notFound: true');
     assert(missingRes.error && missingRes.error.includes('HERO-TYPO9999'), 'Error message should mention attempted code');
     assert.strictEqual(state.household.syncCode, 'HERO-EXISTING', 'syncCode must NOT mutate on missing doc');
-    assert.strictEqual(stopSyncCalls, 0, 'stopSync() must NOT be called on missing doc');
-    assert.strictEqual(startSyncCalls, 0, 'startSync() must NOT be called on missing doc');
-    pass('firestoreSync.joinHousehold() rejects nonexistent document without mutating state or stopping sync');
+    assert.strictEqual(getDocCalls, 0, '_getDoc must not be called');
+    pass('firestoreSync.joinHousehold() rejects nonexistent document without mutating state');
 
-    // 2b. Timeout during getDoc
+    // 2b. Timeout waiting for first snapshot
     firestoreSync._joinLookupTimeoutMs = 40;
-    firestoreSync._getDoc = () => new Promise(() => {});
+    firestoreSync.startSync = () => {
+      startSyncCalls++;
+    };
     const timeoutRes = await firestoreSync.joinHousehold('HERO-SLOW1234');
     assert.strictEqual(timeoutRes.success, false, 'Timed out lookup must return success: false');
     assert(timeoutRes.error && /timed out/i.test(timeoutRes.error), 'Timeout must return explicit error message');
     assert.strictEqual(state.household.syncCode, 'HERO-EXISTING', 'syncCode must NOT mutate on timeout');
-    assert.strictEqual(stopSyncCalls, 0, 'stopSync() must NOT be called on timeout');
+    assert.strictEqual(getDocCalls, 0, '_getDoc must not be called on timeout');
     pass('firestoreSync.joinHousehold() returns explicit error on lookup timeout without mutating state');
 
     // 2c. Valid 13-char code succeeds and mutates state only after verification
     firestoreSync._joinLookupTimeoutMs = 5000;
-    firestoreSync._getDoc = async () => ({
-      exists: () => true,
-      data: () => ({ householdName: 'The Star Family' })
-    });
+    stopSyncCalls = 0;
+    startSyncCalls = 0;
+    firestoreSync.startSync = (code, cb) => {
+      startSyncCalls++;
+      if (cb) {
+        cb({
+          exists: () => true,
+          data: () => ({ householdName: code === 'HERO-ABCD2345' ? 'The Star Family' : `Family ${code}` })
+        }, null);
+      }
+    };
     const ok13 = await firestoreSync.joinHousehold('HERO-ABCD2345');
     assert.strictEqual(ok13.success, true, 'Existing 13-char household must succeed');
     assert.strictEqual(ok13.isNew, false, 'Existing household must report isNew: false');
     assert.strictEqual(state.household.syncCode, 'HERO-ABCD2345', 'syncCode must update after doc existence is confirmed');
     assert.strictEqual(stopSyncCalls, 1, 'stopSync() should run once before subscribing');
-    assert.strictEqual(startSyncCalls, 1, 'startSync() should subscribe after doc existence is confirmed');
+    assert.strictEqual(startSyncCalls, 1, 'startSync() should subscribe once');
+    assert.strictEqual(getDocCalls, 0, '_getDoc must not be called on valid join');
     pass('firestoreSync.joinHousehold() accepts verified 13-character HERO-ABCD2345 code');
 
     // 2d. Legacy 4-digit code still succeeds when doc exists

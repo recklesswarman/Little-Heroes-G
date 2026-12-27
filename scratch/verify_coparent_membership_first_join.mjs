@@ -272,32 +272,30 @@ async function testMembershipFirstJoinAndStrictReads() {
     firestoreSync._doc = (_db, col, id) => ({ path: `${col}/${id}` });
     firestoreSync._updateDoc = async () => {};
     firestoreSync.stopSync = () => {};
-    firestoreSync.startSync = (code, cb) => {
-      cb({ exists: () => true, data: () => ({ householdName: 'Strict Family', strictMemberReads: true }) });
+    firestoreSync._fetchHouseholdDoc = async () => {
+      throw new Error('_fetchHouseholdDoc must not be called during single-pass joinHousehold');
     };
-    firestoreSync._fetchHouseholdDoc = async (code) => {
-      events.push(`firestore:fetchHouseholdDoc:${code}`);
+    firestoreSync.startSync = (code, cb) => {
+      events.push(`firestore:startSync:${code}`);
       if (!serverMemberCreated) {
         const err = new Error('Missing or insufficient permissions');
         err.code = 'permission-denied';
-        throw err;
+        cb(null, err);
+        return;
       }
-      return {
-        exists: () => true,
-        data: () => ({ householdName: 'Strict Family', strictMemberReads: true })
-      };
+      cb({ exists: () => true, data: () => ({ householdName: 'Strict Family', strictMemberReads: true }) }, null);
     };
 
-    // 2a. Direct firestoreSync.joinHousehold creates membership BEFORE fetching household doc
+    // 2a. Direct firestoreSync.joinHousehold creates membership BEFORE subscribing via startSync
     const res = await firestoreSync.joinHousehold('HERO-STR1CT01', { requireExisting: true });
     assert.equal(res.success, true, 'strictMemberReads household join must succeed on first attempt');
     assert.deepEqual(
       events,
-      ['ledger:joinHousehold:HERO-STR1CT01', 'firestore:fetchHouseholdDoc:HERO-STR1CT01'],
-      'ledgerClient.joinHouseholdOnStart must complete before _fetchHouseholdDoc'
+      ['ledger:joinHousehold:HERO-STR1CT01', 'firestore:startSync:HERO-STR1CT01'],
+      'ledgerClient.joinHouseholdOnStart must complete before startSync'
     );
 
-    // 2b. store.joinExistingHousehold also creates membership before fetching household doc (and only calls once)
+    // 2b. store.joinExistingHousehold also creates membership before startSync (and only calls once)
     events.length = 0;
     serverMemberCreated = false;
     store.setSyncService(firestoreSync);
@@ -305,8 +303,8 @@ async function testMembershipFirstJoinAndStrictReads() {
     assert.equal(manualRes.success, true, 'store.joinExistingHousehold must succeed on first attempt under strictMemberReads');
     assert.deepEqual(
       events,
-      ['ledger:joinHousehold:HERO-STR1CT02', 'firestore:fetchHouseholdDoc:HERO-STR1CT02'],
-      'store.joinExistingHousehold must call joinHouseholdOnStart once before _fetchHouseholdDoc'
+      ['ledger:joinHousehold:HERO-STR1CT02', 'firestore:startSync:HERO-STR1CT02'],
+      'store.joinExistingHousehold must call joinHouseholdOnStart once before startSync'
     );
   } finally {
     ledgerClient._resetForTest();

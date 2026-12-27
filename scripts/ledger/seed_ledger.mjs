@@ -224,7 +224,10 @@ export function buildCatalog(householdData) {
   for (const list of Object.values(PET_GEAR_CATALOG)) {
     for (const g of Array.isArray(list) ? list : []) {
       if (!g?.id) continue;
-      const coins = typeof g.costCoins === 'number' ? g.costCoins : Math.max(50, n(g.level, 1) * 50);
+      // Gear the Shop also sells costs the Shop's price (store.getGearPrice).
+      const shop = [...listOr(s.digitalGear), ...DIGITAL_REWARDS_CATALOG].find((d) => d?.id === g.id && d.category === 'Pet Gear');
+      const price = shop?.costCoins ?? g.costCoins;
+      const coins = typeof price === 'number' ? price : Math.max(50, n(g.level, 1) * 50);
       put(cat('pet_gear', g.id, g.name, { coins }));
     }
   }
