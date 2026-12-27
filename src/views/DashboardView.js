@@ -17,7 +17,6 @@ import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { renderIcon } from '../utils/icon.js';
 import { announceStatus, buildLabelInName, renderTabList, renderTabPanel, bindTabList } from '../utils/ariaControls.js';
 import { renderDockedCompanion } from '../components/liveRexShell.js';
-import { getGoldPointsDisplay } from '../components/TopHeader.js';
 import { resolveQuestCardStatus, renderDashboardQuestCard } from '../components/dashboardQuestCard.js';
 import { reportError } from '../services/telemetryService.js';
 
@@ -123,11 +122,6 @@ function renderStarterDashboardView({ hero, starterQuests }) {
           <div class="min-w-0">
             <h1 class="font-headline text-base sm:text-lg font-black text-inverse-surface leading-tight truncate">${escapeHtml(hero.name)}</h1>
             <p class="text-xs font-bold text-on-surface-variant truncate">Level ${safeNumber(hero.level, 1) || 1} • ${escapeHtml(hero.title || 'Brave Adventurer')}</p>
-            <!-- Phone-only Gold Points chip: TopHeader hides its Points pill below sm to prevent overflow -->
-            <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden inline-flex items-center gap-1 mt-1.5 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-              ${renderIcon('star', { className: 'text-xs', filled: true })}
-              <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
-            </span>
           </div>
         </div>
 
@@ -254,23 +248,14 @@ function cancelPendingProactiveCheckin() {
   }
 }
 
-function resolveProactiveCurfewMinutes(heroObj = {}, state = {}) {
-  const rawCurfew = typeof heroObj?.bedtimeCurfew === 'string' ? heroObj.bedtimeCurfew.trim() : '';
-  const match = rawCurfew.match(/^(\d{1,2}):(\d{2})$/);
-  if (match) {
-    const h = Number(match[1]);
-    const m = Number(match[2]);
-    if (Number.isInteger(h) && Number.isInteger(m) && h >= 0 && h <= 23 && m >= 0 && m <= 59) {
-      return h * 60 + m;
-    }
-  }
+// Rex checks in until the household's bedtime or Rex's own, whichever comes first in the evening.
+function resolveProactiveCurfewMinutes(state = {}) {
   const rules = typeof store.getCompanionRules === 'function' ? store.getCompanionRules() : null;
-  const rawHour = state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20;
-  const hour = Number(rawHour);
-  if (Number.isFinite(hour) && hour >= 0 && hour <= 23) {
-    return Math.trunc(hour) * 60;
-  }
-  return 20 * 60;
+  const hour = Number(state?.parentSettings?.bedtimeHour ?? rules?.bedtimeHour ?? 20);
+  const rexMinutes = (Number.isFinite(hour) && hour >= 0 && hour <= 23 ? Math.trunc(hour) : 20) * 60;
+  const { enabled, start } = store.bedtime;
+  const [h, m] = start.split(':').map(Number);
+  return enabled && h >= 12 ? Math.min(rexMinutes, h * 60 + m) : rexMinutes;
 }
 
 export function selectProactiveTriggerType(state = store.getState(), now = new Date()) {
@@ -281,7 +266,7 @@ export function selectProactiveTriggerType(state = store.getState(), now = new D
   const brushedEveningToday = lastBrushedEvening === todayStr;
 
   const nowMinutes = d.getHours() * 60 + d.getMinutes();
-  const curfewMinutes = resolveProactiveCurfewMinutes(heroObj, state);
+  const curfewMinutes = resolveProactiveCurfewMinutes(state);
   const morningStart = 6 * 60;
   const morningEnd = 11 * 60;
   const bedtimeStart = Math.max(morningEnd, curfewMinutes - 120);
@@ -818,11 +803,6 @@ export function renderDashboardView() {
                 ${renderIcon(hero.isScreenTimePaused ? 'pause_circle' : 'schedule', { className: 'text-xs' })}
                 <span>Screen Time: <strong>${safeNumber(hero.screenTimeMinutes)}m</strong></span>
                 ${hero.isScreenTimePaused ? '<span class="text-[9px] bg-amber-400 text-slate-900 uppercase px-1 rounded font-black">Locked</span>' : ''}
-              </span>
-              <!-- Phone-only Gold Points chip: the header hides its Points pill below sm to fit -->
-              <span id="dash-mobile-points" title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" class="sm:hidden flex items-center gap-1 text-[11px] font-bold text-tertiary bg-tertiary/15 border border-tertiary/30 px-2.5 py-0.5 rounded-full whitespace-nowrap">
-                ${renderIcon('star', { className: 'text-xs', filled: true })}
-                <span>Gold Points: <strong>${escapeHtml(getGoldPointsDisplay(hero))}</strong></span>
               </span>
               ${pendingCount > 0 ? `<span class="text-tertiary text-[10px] font-black bg-tertiary/15 px-2 py-0.5 rounded-full border border-tertiary/30 whitespace-nowrap">⭐ ${pendingCount} Pending</span>` : ''}
             </div>

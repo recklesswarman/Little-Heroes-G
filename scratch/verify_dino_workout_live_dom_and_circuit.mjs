@@ -385,6 +385,12 @@ try {
   // 3. Verify 45s and 60s Circuit reward totals match banner and helper
   // -------------------------------------------------------------------------
   console.log('\n--- 3. Tier-scaled Circuit rewards across 30s, 45s, and 60s ---');
+  mountView();
+  assert(
+    currentHtml.includes('Earned today. More coins tomorrow!') && !currentHtml.includes('+320 Coins'),
+    'After the circuit is claimed, the banner says it pays again tomorrow'
+  );
+  store.state.taskCompletionLogs = []; // a new day
   for (const [tierKey, expected] of [
     ['toddler', { sparks: 80, xp: 360, coins: 320, durationSeconds: 240 }],
     ['junior', { sparks: 120, xp: 480, coins: 400, durationSeconds: 360 }],

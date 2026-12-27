@@ -497,6 +497,7 @@ service cloud.firestore {
       match /catalog/{id}                { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /reward_rules/{id}           { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /ledger_config/{id}          { allow read: if isHouseholdMember(householdCode); allow write: if false; }
+      match /kid_messages/{id}           { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /ledger_reports/{id}         { allow read: if isHouseholdMember(householdCode); allow write: if false; }
 
       // Pi/fridge summary: member-only reads (Pi/server uses Admin SDK)
