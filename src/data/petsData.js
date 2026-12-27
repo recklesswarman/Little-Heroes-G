@@ -823,18 +823,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 138,
     targetMuscles: 'Speed, Quick Feet & Agility',
     cadenceTimeline: [
-      { at: 60, cue: "Lightning Raptor ready! Up on your tiptoes, pump those arms, and run in place as fast as you can!" },
-      { at: 50, cue: "Quick feet, quick feet! Tap-tap-tap-tap! Feel that lightning speed!" },
-      { at: 40, cue: "Look at those legs fly! Fast like a Velociraptor hunting through the prehistoric jungle!" },
-      { at: 30, cue: "Halfway through, little hero! Don't slow down now, keep those feet moving fast, fast, fast!" },
-      { at: 20, cue: "Super turbo speed! Pumping your arms helps your feet go even faster!" },
-      { at: 10, cue: "Final 10 seconds! Give it everything you've got! Lightning sprint to the finish!" },
-      { at: 3, cue: "3, 2, 1... WHOOSH! Victory! What incredible speed!" }
+      { at: 60, cue: "Quick feet, quick feet! Tap, tap, tap, tap!" },
+      { at: 50, cue: "Look at those legs fly! Fast like a raptor!" },
+      { at: 40, cue: "Swing your arms! They help your feet go faster!" },
+      { at: 30, cue: "Halfway! Don't slow down now! Fast, fast, fast!" },
+      { at: 20, cue: "Super turbo speed! Keep those feet dancing!" },
+      { at: 10, cue: "Ten seconds left! Run to the finish!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Lightning Raptor ready! Up on your tiptoes, pump your arms, and sprint like the wind!",
-      halfway: "So fast! You're a supersonic raptor! Keep those quick feet dancing!",
-      finalCheer: "3, 2, 1... WHOOSH! Lightning sprint victory! You're unstoppable!"
+      intro: "Coach Raptor here! Up on your tiptoes, pump your arms, and run on the spot!",
+      halfway: "Halfway! Don't slow down now! Fast, fast, fast!",
+      finalCheer: "You did it! What amazing speed!"
     },
     icon: 'speed',
     color: '#e74c3c',
@@ -856,18 +856,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 92,
     targetMuscles: 'Shoulders, Core & Heavy Stomp Power',
     cadenceTimeline: [
-      { at: 60, cue: "Coach Stego reporting! Down on your hands and feet, hips high in the air! Walk 4 steps forward and 4 steps back, and stomp as loudly as you can!" },
-      { at: 50, cue: "1, 2, 3, 4 forward! Heavy stomp! Now 1, 2, 3, 4 back! Shake the ground!" },
-      { at: 40, cue: "Keep those hips high! Back legs longer than front legs! Big heavy stegosaurus armor!" },
-      { at: 30, cue: "30 seconds done! Stomp, stomp, stomp, stomp! You sound like a real dinosaur walking through the forest!" },
-      { at: 20, cue: "Forward 4 steps... stomp! Backward 4 steps... stomp! Mighty core, strong shoulders!" },
-      { at: 10, cue: "Last 10 seconds! Make your loudest, heaviest stomps of all!" },
-      { at: 3, cue: "3, 2, 1... BOOM! Ground-shaking Stegosaurus power! Unbreakable!" }
+      { at: 60, cue: "One, two, three, four, forward! Now one, two, three, four, back!" },
+      { at: 50, cue: "Hips up high! You are a big, heavy stegosaurus!" },
+      { at: 40, cue: "Stomp, stomp, stomp! Shake the ground!" },
+      { at: 30, cue: "Halfway! You sound like a real dinosaur!" },
+      { at: 20, cue: "Strong arms! Four steps forward, four steps back!" },
+      { at: 10, cue: "Ten seconds left! Your loudest stomps of all!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Coach Stego reporting! Hands and feet on the floor, hips up high! Stomp forward and back like heavy armor!",
-      halfway: "Strong shoulders, mighty core! Feel those solar plates glowing! Keep stomping sturdy!",
-      finalCheer: "3, 2, 1... STOMP! Mighty Stegosaurus walks complete! Unbreakable hero!"
+      intro: "Coach Stego here! Hands and feet on the floor, hips up high! Walk forward, then back!",
+      halfway: "Halfway! You sound like a real dinosaur!",
+      finalCheer: "Boom! That was mighty stomping!"
     },
     icon: 'pets',
     color: '#f1c40f',
@@ -889,18 +889,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 112,
     targetMuscles: 'Wings, Vertical Leap & Balance',
     cadenceTimeline: [
-      { at: 60, cue: "Sky Captain Pterry! Spread your arms wide like giant wings! Move them in quick circles, then jump up and down as high as you can to take off!" },
-      { at: 50, cue: "Circle those wings! Wind them up... now JUMP! Jump into the sky!" },
-      { at: 40, cue: "Circle, circle, circle... and LAUNCH! Spring off your toes and reach for the clouds!" },
-      { at: 30, cue: "Halfway there, flying hero! Flap those wings in fast circles and hop high! You're catching the updraft!" },
-      { at: 20, cue: "Can you jump even higher this time? 1, 2, 3... BLAST OFF!" },
-      { at: 10, cue: "Final 10 seconds of flight! Big circles, highest jumps of the day!" },
-      { at: 3, cue: "3, 2, 1... TOUCHDOWN! Majestic flight! You soared like a real Pterodactyl!" }
+      { at: 60, cue: "Circle, circle, circle, and jump!" },
+      { at: 50, cue: "Wind up those wings! Now fly!" },
+      { at: 40, cue: "Reach for the clouds! Land softly on your toes!" },
+      { at: 30, cue: "Halfway there, flying hero! Flap and hop!" },
+      { at: 20, cue: "Can you jump even higher? One, two, three, jump!" },
+      { at: 10, cue: "Ten seconds left! Big circles, big jumps!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Sky Captain Pterry! Spread those wings wide in big wind-up circles, and launch into the clouds with high hops!",
-      halfway: "Look at you soar! Higher and higher! Flap those wings and jump for the sky!",
-      finalCheer: "3, 2, 1... TOUCHDOWN! Sky Launcher mastered! You flew like a champion!"
+      intro: "Captain Pterry here! Spread your wings, make big circles, and jump up high!",
+      halfway: "Halfway there, flying hero! Flap and hop!",
+      finalCheer: "Touchdown! You flew like a champion!"
     },
     icon: 'flight',
     color: '#00d2ff',
@@ -922,18 +922,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 122,
     targetMuscles: 'Leg Power, Core Drive & Big Stomps',
     cadenceTimeline: [
-      { at: 60, cue: "Coach Rex here! High knees time! Bend your arms and tuck your elbows right into your armpits like short T-Rex arms! Now run or march in place, lifting your knees as high as you can!" },
-      { at: 50, cue: "Knees up, knees up! Try to tap those knees right up to your hands! Stomp, stomp, stomp!" },
-      { at: 40, cue: "Keep those elbows tucked in tight! You're the King of the Dinosaurs! Mighty high knees!" },
-      { at: 30, cue: "Halfway mark, little hero! The ground is trembling with every knee lift! Keep that rhythm going!" },
-      { at: 20, cue: "March or run, lift them HIGH! Up to your chest! Show me that Rex power!" },
-      { at: 10, cue: "Last 10 seconds! High knees as fast and high as you can! 1, 2, 1, 2!" },
-      { at: 3, cue: "3, 2, 1... ROAR! Tremendous T-Rex Run! You are an Apex Champion!" }
+      { at: 60, cue: "Knees up, knees up! Stomp, stomp, stomp!" },
+      { at: 50, cue: "Elbows in tight! You are the king of the dinosaurs!" },
+      { at: 40, cue: "Try to touch your knees to your hands!" },
+      { at: 30, cue: "Halfway! The ground is shaking! Keep going!" },
+      { at: 20, cue: "Lift them high! Show me that Rex power!" },
+      { at: 10, cue: "Ten seconds left! One, two, one, two!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Coach Rex here! Put your elbows right into your armpits and lift those knees high! Stomp, stomp, stomp!",
-      halfway: "Ground-shaking power, little hero! Rex is super proud! Keep those high knees marching!",
-      finalCheer: "3, 2, 1... ROAR! Incredible T-Rex stomps! You crushed it!"
+      intro: "Coach Rex here! Tuck in your elbows like tiny T-Rex arms, and lift your knees up high!",
+      halfway: "Halfway! The ground is shaking! Keep going!",
+      finalCheer: "Roar! You are a champion!"
     },
     icon: 'directions_run',
     color: '#2ecc71',
@@ -955,18 +955,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 126,
     targetMuscles: 'Rhythm, Lateral Agility & Hip Balance',
     cadenceTimeline: [
-      { at: 60, cue: "Tiny Chomper's groove time! Legs hip-width, knees bent! Jump to the left, cross your right leg behind! Jump to the right, cross your left leg behind! Prance like a speedy Compsognathus!" },
-      { at: 50, cue: "Hop left... cross behind! Hop right... cross behind! Springy and light on your feet!" },
-      { at: 40, cue: "Look at that agile balance! Quick and bouncy, ready to pounce!" },
-      { at: 30, cue: "30 seconds down! Side to side, find the groove! Swing your arms to help you balance!" },
-      { at: 20, cue: "Prance, leap, cross! Prance, leap, cross! Smooth and fast like a prehistoric dancer!" },
-      { at: 10, cue: "Final 10 seconds! Big springy bounds from side to side!" },
-      { at: 3, cue: "3, 2, 1... TA-DA! Perfect Compsognathus Prance! Super agility and balance!" }
+      { at: 60, cue: "Hop, and cross! Hop, and cross!" },
+      { at: 50, cue: "Light and bouncy! Bend those knees!" },
+      { at: 40, cue: "Swing your arms! They help you balance!" },
+      { at: 30, cue: "Halfway! Side to side! Feel the beat!" },
+      { at: 20, cue: "You are dancing like a real dinosaur!" },
+      { at: 10, cue: "Ten seconds left! Big, bouncy hops!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Tiny Chomper's groove time! Hop to the left, cross behind! Hop to the right! Feel that dancing beat!",
-      halfway: "Look at that rhythm and balance! Groovy little hero! Side to side, don't stop now!",
-      finalCheer: "3, 2, 1... TA-DA! Perfect Beat Prance! You've got rhythm superpowers!"
+      intro: "Tiny Chomper here! Hop to one side, and cross your foot behind! Then hop to the other side!",
+      halfway: "Halfway! Side to side! Feel the beat!",
+      finalCheer: "Ta da! What a great dancer!"
     },
     icon: 'music_note',
     color: '#1abc9c',
@@ -988,18 +988,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 78,
     targetMuscles: 'Spine Elongation, Calves & Balance',
     cadenceTimeline: [
-      { at: 60, cue: "Gentle Brachio here! Stand up straight with your feet together! Lift both arms straight over your head and stretch up tall onto your tiptoes! How far can you reach?" },
-      { at: 50, cue: "Reach up to the tallest tree canopy! Reach for the stars! Keep your balance on your tiptoes!" },
-      { at: 40, cue: "Deep breath in... and reach two inches higher! Stretch your fingertips toward the ceiling!" },
-      { at: 30, cue: "Halfway through! Hold that magnificent tall pose! Long straight spine, just like Brachio's long neck!" },
-      { at: 20, cue: "If you wobble, that's okay! Reset on your tiptoes and reach, reach, reach!" },
-      { at: 10, cue: "Final 10 seconds! Tallest giant in the world! Reach as high as you possibly can!" },
-      { at: 3, cue: "3, 2, 1... AAH! Majestic Brachiosaurus Stretch! You stood tall like a legend!" }
+      { at: 60, cue: "Reach up, up, up, to the tallest tree." },
+      { at: 50, cue: "Take a deep breath in. Now reach a little higher." },
+      { at: 40, cue: "If you wobble, that's okay. Just try again." },
+      { at: 30, cue: "Halfway. So tall! Hold that lovely stretch." },
+      { at: 20, cue: "Long neck, straight back. Beautiful." },
+      { at: 10, cue: "Ten seconds left. Reach as high as you can!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Gentle Brachio here! Stand up tall, climb up onto your tiptoes, and reach both hands all the way to the stars!",
-      halfway: "So tall! You're reaching right through the tree branches! Hold that majestic stretch!",
-      finalCheer: "3, 2, 1... AAH! Star Reach complete! You stand tall like a prehistoric giant!"
+      intro: "Gentle Brachio here. Stand up tall, go up on your tiptoes, and reach for the stars.",
+      halfway: "Halfway. So tall! Hold that lovely stretch.",
+      finalCheer: "Wonderful! You stood tall like a giant."
     },
     icon: 'accessibility_new',
     color: '#34495e',
@@ -1022,18 +1022,18 @@ export const DINO_WORKOUTS = [
     targetMuscles: 'Core Stability, Spine Balance & Coordination',
     hasHalfwaySideSwitch: true,
     cadenceTimeline: [
-      { at: 60, cue: "Balance Master Dippy! Start on your hands and knees! Stretch your right arm forward like a long neck, and your left leg straight behind like a tail! Now gently wag your tail leg up, down, left, and right!" },
-      { at: 50, cue: "Wag that tail! Up, down, side to side! Keep your belly strong and steady like a bridge!" },
-      { at: 40, cue: "Look straight down at your hands for balance! Reaching long with your arm and leg!" },
-      { at: 30, cue: "HALFWAY! Switch sides now! Stretch your left arm forward, and your right leg straight back! Wag that tail!" },
-      { at: 20, cue: "Up, down, left, right! Whip that tail! Rock-solid balance on the new side!" },
-      { at: 10, cue: "Last 10 seconds! Steady as a rock, reaching long and wagging strong!" },
-      { at: 3, cue: "3, 2, 1... YES! Unshakeable Diplodocus balance! Masterful stability!" }
+      { at: 60, cue: "Long neck, long tail! Hold it steady!" },
+      { at: 50, cue: "Wag your tail! Up and down, side to side!" },
+      { at: 40, cue: "Look down at your hands. It helps you balance." },
+      { at: 30, cue: "Halfway! Switch sides! Left arm forward, right leg back!" },
+      { at: 20, cue: "Lovely! Wag that tail on the new side!" },
+      { at: 10, cue: "Ten seconds left! Steady as a rock!" },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Balance Master Dippy! Down on hands and knees! Reach right arm forward and left leg back! Rock solid balance!",
-      halfway: "HALFWAY! Switch sides now! Left arm forward, right leg back! Wag that tail!",
-      finalCheer: "3, 2, 1... YES! Unshakeable Diplodocus balance! Masterful stability!"
+      intro: "Coach Dippy here! Hands and knees on the floor. Right arm forward, left leg back!",
+      halfway: "Halfway! Switch sides! Left arm forward, right leg back!",
+      finalCheer: "Yes! What super balance!"
     },
     icon: 'sports_gymnastics',
     color: '#e67e22',
@@ -1055,18 +1055,18 @@ export const DINO_WORKOUTS = [
     tempoBpm: 64,
     targetMuscles: 'Spine Flexibility, Breath Wave & Full-Body Cool Down',
     cadenceTimeline: [
-      { at: 60, cue: "Cool-down King Spino! Down on your hands and knees for our calming cat-cow stretch! Draw your belly to your spine and round your back toward the ceiling, just like the giant sail on a Spinosaurus' back!" },
-      { at: 50, cue: "Tuck your chin and arch your back high! Now gently sink your belly down, lift your chest, and look forward!" },
-      { at: 40, cue: "Deep breath in... round your back up like a Spino sail! Breathe out... gently sink down and look forward!" },
-      { at: 30, cue: "30 seconds of peaceful stretching! Feel your back loosen up and relax. Arch up... and release down." },
-      { at: 20, cue: "Slow and gentle waves along your spine. Inhale into that high curved sail, exhale as you soften." },
-      { at: 10, cue: "Final 10 seconds! One more glorious arch up to the sky... and soft release." },
-      { at: 3, cue: "3, 2, 1... PEACEFUL! All 8 prehistoric workouts complete! You are a true Dinosaur Hero!" }
+      { at: 60, cue: "Breathe in, and round your back up." },
+      { at: 50, cue: "Now breathe out, and gently sink down." },
+      { at: 40, cue: "Slow and easy, like waves on the water." },
+      { at: 30, cue: "Halfway. Up like a sail, and softly down." },
+      { at: 20, cue: "Tuck in your chin. Feel your back stretch." },
+      { at: 10, cue: "Ten seconds left. One more big, tall sail." },
+      { at: 3, cue: "Three! Two! One!" }
     ],
     audioCues: {
-      intro: "Cool-down King Spino! Tuck your chin, pull your belly in, and round your back upward like a magnificent sail fin! Deep calm breath in...",
-      halfway: "Slow, soothing breaths. Arch and release. Feel all that hero muscle energy relax and restore.",
-      finalCheer: "3, 2, 1... PEACEFUL! Sail Fin Arch complete! Perfectly cooled down, hero!"
+      intro: "Coach Spino here. Hands and knees on the floor. Round your back up high, like a sail.",
+      halfway: "Halfway. Up like a sail, and softly down.",
+      finalCheer: "So calm. You did beautifully, hero."
     },
     icon: 'self_improvement',
     color: '#c0392b',
