@@ -105,7 +105,7 @@ internal class HouseholdKidPets(
     private fun movesOf(path: String, heroId: String, saved: Flow<Pair<Fields, String?>>): Flow<PetMoves> =
         saved.flatMapLatest { (profile, timeZone) ->
             // The server pays each move once a day, by the family's clock.
-            val day = LocalDate.ofInstant(now(), familyZone(timeZone)).toString()
+            val day = now().atZone(familyZone(timeZone)).toLocalDate().toString()
             val paid = builtInMoves.map { move ->
                 val txn = LedgerIds.activityTxnId(heroId, "dino_workout", move.text("id").orEmpty(), day)
                 documents.watch("$path/ledger_transactions/$txn").map { it.value != null }
@@ -114,7 +114,7 @@ internal class HouseholdKidPets(
         }.distinctUntilChanged()
 
     private fun movesFor(streak: Fields, done: Array<Boolean>): PetMoves {
-        val today = LocalDate.ofInstant(now(), zone())
+        val today = now().atZone(zone()).toLocalDate()
         val last = try {
             streak.text("lastDate")?.let(LocalDate::parse)
         } catch (_: DateTimeException) {
