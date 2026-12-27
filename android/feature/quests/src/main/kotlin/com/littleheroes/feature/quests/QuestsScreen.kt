@@ -86,6 +86,9 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
     LaunchedEffect(model.moment) { if (model.moment is Moment.Finished) sounds.play(KidSound.Place) }
 
     val photographed = quests?.find { it.id == model.photoOf }
+    // A parent took the quest off the list: its photo goes too.
+    val isGone = quests != null && model.photoOf != null && photographed == null
+    LaunchedEffect(isGone) { if (isGone) model.closePhoto() }
     if (photographed != null) {
         PhotoPage(scope, photographed, model, camera ?: remember { TabletCamera(context) })
         return

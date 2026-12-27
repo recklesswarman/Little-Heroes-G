@@ -3,6 +3,10 @@ package com.littleheroes.feature.quests
 import android.Manifest
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +39,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.unit.dp
+import androidx.core.app.ActivityOptionsCompat
 import com.littleheroes.core.camera.CameraState
 import com.littleheroes.core.camera.PhotoCamera
 import com.littleheroes.core.data.HeroException
@@ -103,6 +108,17 @@ class QuestsScreenTest {
         @Composable
         override fun Viewfinder(modifier: Modifier) = Box(modifier.background(Color(0xFF33414D)))
         override suspend fun takePhoto() = photo ?: throw IOException()
+    }
+
+    /** Refuses whatever the screen asks Android for. */
+    private val asked = mutableListOf<Any?>()
+    private val android = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(requestCode: Int, contract: ActivityResultContract<I, O>, input: I, options: ActivityOptionsCompat?) {
+                asked += input
+                dispatchResult(requestCode, false)
+            }
+        }
     }
 
     private fun allowCamera() = shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA)
@@ -174,6 +190,29 @@ class QuestsScreenTest {
     }
 
     @Test
+    fun aRefusedCameraLeavesPickingAPhoto() {
+        openPhoto("photo-ask")
+        press("Use the camera")
+        savePicture("photo-refused")
+        assertEquals(listOf<Any?>(Manifest.permission.CAMERA), asked)
+        compose.onNodeWithText("A parent can turn it on", substring = true).assertIsDisplayed()
+        compose.onNodeWithText("Pick a photo").assertIsDisplayed()
+        compose.onAllNodesWithText("Use the camera").assertCountEquals(0)
+    }
+
+    @Test
+    fun aQuestThatIsGoneClosesItsPhoto() {
+        allowCamera()
+        openPhoto("photo-camera-wide")
+        press("Take the photo")
+        quests.today.update { all -> all.filter { it.id != "clean_toys" } }
+        compose.onNodeWithText("Set the table").assertIsDisplayed()
+        quests.today.update { it + quests.quest("clean_toys", "Tidy the playroom", 20) }
+        compose.waitForIdle()
+        compose.onAllNodesWithContentDescription("Your photo").assertCountEquals(0)
+    }
+
+    @Test
     fun aBrokenCameraOrPhotoIsSaid() {
         allowCamera()
         camera.photo = null
@@ -189,7 +228,7 @@ class QuestsScreenTest {
     private fun show() {
         compose.setContent {
             LittleHeroesTheme {
-                CompositionLocalProvider(LocalReadAloud provides voice) {
+                CompositionLocalProvider(LocalReadAloud provides voice, LocalActivityResultRegistryOwner provides android) {
                     Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), camera) }
                 }
             }

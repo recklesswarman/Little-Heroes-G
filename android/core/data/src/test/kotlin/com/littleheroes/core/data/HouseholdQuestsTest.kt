@@ -157,6 +157,21 @@ class HouseholdQuestsTest {
     }
 
     @Test
+    fun `another kid, or nobody, gets no quest from a photo that was on its way`() = runTest {
+        for (change in listOf<Setup.() -> Unit>({ services.kid.players.choose("hero_2") }, { signIn.signOut() })) {
+            val setup = plays(family().apply { put("$HOME/heroes/hero_2", "id" to "hero_2", "name" to "Otis") })
+            setup.photos.answer = {
+                setup.change()
+                runCurrent()
+                null
+            }
+            val quests = setup.services.kid.quests
+            assertEquals(Reason.NotAllowed, reasonOf { quests.finishWithPhoto(quests.today.first().last(), jpeg) })
+            assertTrue("recordActivity" !in setup.server.actions())
+        }
+    }
+
+    @Test
     fun `habits count once a day, other chores can be done again`() {
         fun quest(id: String, isHabit: Boolean) = Quest(id, id, "", isHabit, 0, 0, false, QuestState.Done)
         assertFalse(quest("drink_water", true).canFinish)
