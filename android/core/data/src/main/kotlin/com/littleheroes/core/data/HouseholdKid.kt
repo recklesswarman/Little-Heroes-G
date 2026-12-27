@@ -376,6 +376,7 @@ internal class HouseholdKid(
     override val quests: QuestRepository = HouseholdQuests(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
+    override val learning: LearningRepository = HouseholdLearning(home, activities)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

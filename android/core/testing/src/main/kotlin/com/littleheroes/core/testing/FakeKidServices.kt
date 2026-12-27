@@ -131,6 +131,7 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
     override val arcade = FakeArcade(this, record)
+    override val learning = FakeLearning(this, record)
 
     override val online = MutableStateFlow(true)
     override val pictureBooks = FakePictureBooks(record)

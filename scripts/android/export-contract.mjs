@@ -30,6 +30,8 @@ export const DATASETS = Object.freeze({
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
+  learning_games: ['src/data/learningGamesData.js', 'ADVENTURE_GAMES'],
+  letter_sounds: ['shared/phonics.js', 'LETTER_SOUNDS'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
   game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
   message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
@@ -87,7 +89,28 @@ export async function buildData() {
   }
   out.story_voices = await buildStoryVoices();
   assertPlainJson(out.story_voices, 'story_voices');
+  out.quiz_safety = await buildQuizSafety();
+  assertPlainJson(out.quiz_safety, 'quiz_safety');
   return out;
+}
+
+const BROAD_TOPICS = ['dinosaur', 'dinosaurs', 'dino', 'dragon', 'dragons', 'bug', 'bugs', 'animal', 'animals'];
+
+/** What a parent's blocked topic also covers in quizzes, and the questions for when it leaves none. */
+async function buildQuizSafety() {
+  const { expandBlockedTopics, getNeutralFallbackChallenges } = await load('src/services/offlinePersonalization.js');
+  const covers = Object.fromEntries(BROAD_TOPICS.map((topic) => [topic, expandBlockedTopics([topic])]));
+  for (const [topic, words] of Object.entries(covers)) {
+    if (words.length < 3) throw new Error(`Blocking "${topic}" no longer covers related words`);
+  }
+  const byLevel = (options) => Object.fromEntries(
+    ['easy', 'medium', 'hard'].map((tier) => [tier, getNeutralFallbackChallenges({ ...options, tier })])
+  );
+  return {
+    covers,
+    neutral: Object.fromEntries(['math', 'reading', 'general'].map((domain) => [domain, byLevel({ domain })])),
+    neutralReadAlong: byLevel({ mode: 'read-along' })
+  };
 }
 
 const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', 'aquatic', 'mech', 'robot'];

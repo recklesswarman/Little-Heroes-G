@@ -139,6 +139,25 @@ class RoundTest : ArcadeTest() {
     }
 
     @Test
+    fun eachConfettiPaysFiveUntilTodaysCoinsAreGone() {
+        kid.playTime.playTime.update { it.copy(gameCoinsLeft = 8) }
+        open(ArcadeGame.Disco)
+        press("Confetti +5 coins")
+        press("Confetti +3 coins")
+        press("Confetti")
+        assertEquals(listOf("finishQuickGame disco_confetti 5 0", "finishQuickGame disco_confetti 3 0"), services.calls.filter { "confetti" in it })
+        assertEquals(0L, kid.playTime.playTime.value.gameCoinsLeft)
+    }
+
+    @Test
+    fun confettiThatCouldNotBePaidLeavesTheRoundAlone() {
+        val model = open(ArcadeGame.Disco)
+        services.failWith = Reason.Refused
+        press("Confetti +5 coins")
+        assertTrue(model.phase is Phase.On)
+    }
+
+    @Test
     fun everyGameClosesWhenPlayIsLocked() {
         ArcadeGame.entries.forEach { game ->
             lock(null)

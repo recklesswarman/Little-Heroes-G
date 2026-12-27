@@ -1,0 +1,280 @@
+package com.littleheroes.feature.learning
+
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasStateDescription
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import com.littleheroes.core.contract.LearningLevel
+import com.littleheroes.core.data.Earned
+import com.littleheroes.core.data.Learner
+import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.SkillArea
+import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.ReadAloud
+import com.littleheroes.core.kid.KidArea
+import com.littleheroes.core.kid.KidNavigator
+import com.littleheroes.core.kid.KidPlace
+import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.feature.learning.quiz.LearningGame
+import com.littleheroes.feature.learning.quiz.Quiz
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import kotlin.random.Random
+
+private const val WIDE = "w1280dp-h800dp-land-mdpi"
+private const val TALL = "w800dp-h1280dp-port-mdpi"
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = WIDE)
+class LearningScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val services = FakeHeroServices()
+    private val kid = services.kid
+    private val spoken = mutableListOf<String>()
+    private val went = mutableListOf<String?>()
+    private val scope = KidScope(services, kid.juniper, object : KidNavigator {
+        override fun open(place: KidPlace) {
+            went += place.detail
+        }
+        override fun back() {
+            went += "back"
+        }
+        override fun isReady(area: KidArea) = true
+        override fun openParents() = Unit
+    })
+    private val voice = object : ReadAloud {
+        override val speaking: String? = null
+        override fun speak(text: String) {
+            spoken += text
+        }
+        override fun stop() = Unit
+    }
+    private val pet = LearningPet.of("1")
+
+    private fun show(content: @Composable () -> Unit) {
+        compose.activityRule.scenario.onActivity {
+            it.setContent { LittleHeroesTheme { CompositionLocalProvider(LocalReadAloud provides voice) { Surface(Modifier.fillMaxSize(), content = content) } } }
+        }
+        idle()
+    }
+
+    private fun idle(millis: Long = 0) {
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis))
+        compose.waitForIdle()
+    }
+
+    private fun press(text: String) {
+        compose.onAllNodes((hasText(text) or hasContentDescription(text)) and hasClickAction()).onFirst().performClick()
+        idle()
+    }
+
+    private lateinit var quiz: Quiz
+
+    private fun openQuiz(id: String, count: Int = 4, level: LearningLevel = LearningLevel.Medium): QuizViewModel {
+        val game = LearningGame.of(id)!!
+        val learner = Learner(SkillArea.entries.associateWith { level })
+        val model = QuizViewModel(game, pet.name, kid) { Quiz(game, learner, pet.name, Instant.EPOCH, count, Random(5)).also { quiz = it } }
+        idle()
+        show { QuizPage(scope, game, pet, model) { went += it.id } }
+        return model
+    }
+
+    private fun QuizViewModel.right() {
+        answer(quiz.now.question.right)
+        idle(QuizViewModel.CHEER_MS)
+    }
+
+    private fun QuizViewModel.wrong() {
+        answer(quiz.now.question.answers.indices.first { it != quiz.now.question.right })
+        idle()
+    }
+
+    private fun QuizViewModel.finish() = repeat(quiz.queue.size - quiz.at) { right() }
+
+    private fun savePicture(name: String) {
+        repeat(6) {
+            Thread.sleep(50)
+            idle(100)
+        }
+        val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
+        val bitmap = compose.onNode(isRoot()).captureToImage().asAndroidBitmap()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun aRoundFromTheFirstQuestionToTheStars() {
+        val model = openQuiz("rex_math_mountain")
+        compose.onNodeWithText("You can do this, Juniper! Take your time.").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Question 1 of 4").assertIsDisplayed()
+        press("Hear it")
+        assertEquals(listOf(quiz.now.question.text), spoken)
+        press(quiz.now.question.answers[quiz.now.question.right])
+        compose.onNodeWithText("Yes! Great thinking!").assertIsDisplayed()
+        idle(QuizViewModel.CHEER_MS)
+        compose.onNodeWithContentDescription("Question 2 of 4").assertIsDisplayed()
+        model.finish()
+        compose.onNodeWithText("Three stars, Juniper! Amazing!").assertIsDisplayed()
+        compose.onNodeWithContentDescription("3 of 3 stars").assertIsDisplayed()
+        compose.onNodeWithText("+25").assertIsDisplayed()
+        assertEquals("finish world_quiz_rex_math_mountain 4 of 4", services.calls.last())
+        press("Next: Rex's Word Wall")
+        press("Back to the map")
+        assertEquals(listOf<String?>("rex_word_wall", "back"), went)
+        press("Play again")
+        compose.onNodeWithContentDescription("Question 1 of 4").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMissGivesTheHintAndCountsOnce() {
+        val model = openQuiz("rex_reading_rocket")
+        val asked = quiz.now
+        model.wrong()
+        compose.onNodeWithText(asked.question.hint).assertIsDisplayed()
+        compose.onNode(hasStateDescription("Not this one")).assertExists()
+        assertEquals(listOf("answered ${asked.skill} false"), services.calls)
+        model.answer(asked.question.right)
+        idle()
+        compose.onNodeWithText("You got it! Way to keep trying.").assertIsDisplayed()
+        assertEquals("the second try adds nothing", 1, services.calls.size)
+    }
+
+    @Test
+    fun threeInARowMoveTheLevel() {
+        val model = openQuiz("rex_number_dash")
+        repeat(3) { model.right() }
+        assertTrue("levelMoved Math Hard" in services.calls)
+        compose.onNodeWithText("Super challenge: 3 in a row!").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRefusedPaymentCanBeTriedAgain() {
+        val model = openQuiz("shape_kingdom", count = 1)
+        model.answer(quiz.now.question.right)
+        services.failWith = Reason.Refused
+        idle(QuizViewModel.CHEER_MS)
+        compose.onNodeWithText("Your coins aren't here yet").assertIsDisplayed()
+        services.failWith = null
+        press("Try again")
+        compose.onNodeWithText("You finished it!").assertIsDisplayed()
+    }
+
+    @Test
+    fun withoutInternetTheCoinsAreOnTheirWay() {
+        kid.online.value = false
+        openQuiz("shape_kingdom", count = 1).finish()
+        compose.onNodeWithText("Your coins are on their way", substring = true).assertIsDisplayed()
+        compose.onAllNodesWithText("+0").assertCountEquals(0)
+    }
+
+    @Test
+    fun afterTheLastPaidRoundItSaysSo() {
+        kid.learning.pay = Earned()
+        openQuiz("shape_kingdom", count = 1).finish()
+        compose.onNodeWithText("You have all of today's learning coins", substring = true).assertIsDisplayed()
+    }
+
+    @Test
+    fun lettersSpeakAndTheCheckTeaches() {
+        show { learningEntry.content(scope, "letters") }
+        compose.onNodeWithText("Tap a letter, Juniper! You know 14 of 26.").assertIsDisplayed()
+        press("Z, zebra")
+        assertEquals("Z. Z says zzz, like zebra.", spoken.last())
+        compose.onNodeWithText("Tap a letter, Juniper! You know 15 of 26.").assertIsDisplayed()
+        compose.onNodeWithText("Which letter says “ah”, like apple?").assertIsDisplayed()
+        press("H h")
+        compose.onNodeWithText("Apple starts with A. Try again!").assertIsDisplayed()
+        press("A a")
+        compose.onNodeWithText("Yes! Apple starts with A.").assertIsDisplayed()
+        press("Next sound")
+        compose.onNodeWithText("Find the letter B b for ball!").assertIsDisplayed()
+        assertEquals(listOf("heardLetter Z", "answered RF.K.3.a false"), services.calls)
+        press("Quiz me!")
+        assertEquals(listOf<String?>("rex_word_wall"), went)
+    }
+
+    @Test
+    fun buttonsAreBigEnough() {
+        openQuiz("rex_math_mountain")
+        compose.onNode(hasText("Hear it") and hasClickAction()).assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithContentDescription("Back").assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    fun everyGameOpensByItsName() {
+        quizzes.forEach { game ->
+            assertTrue(game.next() in quizzes)
+            assertTrue(game.scene != 0)
+        }
+        assertEquals(11, quizzes.size)
+        show { learningEntry.content(scope, "rex_number_dash") }
+        compose.onNodeWithText("Rex's Number Dash").assertIsDisplayed()
+    }
+
+    private fun pictures(shape: String) {
+        openQuiz("rex_math_mountain")
+        savePicture("quiz-$shape")
+        openQuiz("rex_number_dash")
+        savePicture("quiz-picture-$shape")
+        openQuiz("rex_number_dash", level = LearningLevel.Hard)
+        savePicture("quiz-line-$shape")
+        openQuiz("rex_reading_rocket").wrong()
+        savePicture("quiz-hint-$shape")
+        openQuiz("emotion_safari", count = 20)
+        savePicture("quiz-long-$shape")
+        openQuiz("phonics_forest").finish()
+        savePicture("quiz-done-$shape")
+        show { learningEntry.content(scope, "letters") }
+        savePicture("letters-$shape")
+        press("H h")
+        press("A a")
+        savePicture("letters-check-$shape")
+    }
+
+    @Test
+    fun picturesWide() = pictures("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun picturesTall() = pictures("tall")
+
+    @Test
+    @Config(qualifiers = "w500dp-h800dp-port-mdpi", fontScale = 1.3f)
+    fun picturesOfASmallWindow() = pictures("small")
+}

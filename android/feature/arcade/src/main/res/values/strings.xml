@@ -279,6 +279,7 @@
     <string name="disco_play_music">Play music</string>
     <string name="disco_stop_music">Stop the music</string>
     <string name="disco_confetti">Confetti</string>
+    <string name="disco_confetti_pays">Confetti +%1$d coins</string>
     <string name="color_round">Round %1$d of %2$d</string>
     <string name="color_find">Find %1$s</string>
     <string name="color_hint">Find it fast!</string>

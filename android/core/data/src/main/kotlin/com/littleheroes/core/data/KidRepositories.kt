@@ -176,6 +176,7 @@ interface KidServices {
     val workouts: WorkoutRepository
     val quests: QuestRepository
     val arcade: ArcadeRepository
+    val learning: LearningRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
 }

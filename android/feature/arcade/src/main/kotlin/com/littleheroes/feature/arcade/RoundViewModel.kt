@@ -24,6 +24,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import kotlin.math.ceil
 
+private const val CONFETTI_COINS = 5
+
 /** One round of anything in the arcade. */
 internal sealed interface Round {
     class Big(val game: BigGame) : Round
@@ -260,6 +262,22 @@ internal class RoundViewModel(
             is Round.Moves -> {
                 val dance = (playing as Playing.Dancing).dance
                 Phase.Done(services.arcade.finishDance(dance.key, dance.pay.title, roundId), won = true)
+            }
+        }
+    }
+
+    /** What one blast of confetti on the Disco Floor pays now. */
+    val confettiCoins: Int get() = minOf(CONFETTI_COINS.toLong(), time?.gameCoinsLeft ?: gameCoinsADay).toInt()
+
+    /** Each blast pays by itself, out of the same coins a day as the games. */
+    fun confetti() {
+        val coins = confettiCoins
+        if (phase !is Phase.On || coins <= 0) return
+        viewModelScope.launch {
+            try {
+                services.arcade.finishQuickGame("disco_confetti", UUID.randomUUID().toString(), coins, petXp = 0)
+            } catch (_: HeroException) {
+                // It is a small extra. The round goes on.
             }
         }
     }

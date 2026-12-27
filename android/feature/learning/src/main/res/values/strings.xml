@@ -1,0 +1,60 @@
+<resources>
+    <string name="learning_loading">Getting ready</string>
+    <string name="learning_step">%1$d of %2$d</string>
+    <string name="learning_question_spoken">Question %1$d of %2$d</string>
+    <string name="learning_hear">Hear it</string>
+    <string name="learning_start_say">You can do this, %1$s! Take your time.</string>
+    <string name="learning_yes_1">Yes! Great thinking!</string>
+    <string name="learning_yes_2">That is right!</string>
+    <string name="learning_yes_3">Roar! You did it!</string>
+    <string name="learning_yes_after">You got it! Way to keep trying.</string>
+    <string name="learning_not_this">Not this one</string>
+    <string name="learning_right">Right</string>
+    <string name="learning_again">Try this one again</string>
+    <string name="learning_warm_up">Warm-up</string>
+    <string name="learning_challenge">Super challenge: 3 in a row!</string>
+    <string name="learning_frame">Dots: %1$d, then %2$d</string>
+    <string name="learning_frame_minus">Dots: %1$d. Crossed out: %2$d</string>
+    <plurals name="learning_frame_only">
+        <item quantity="one">%1$d dot</item>
+        <item quantity="other">%1$d dots</item>
+    </plurals>
+    <string name="learning_line_up">Number line. Start: %1$d. Jump up: %2$d</string>
+    <string name="learning_line_down">Number line. Start: %1$d. Jump back: %2$d</string>
+    <string name="learning_blocks">Blocks. Tens: %1$d. Ones: %2$d</string>
+
+    <string name="learning_paying">Counting your coins</string>
+    <string name="learning_not_paid">Your coins aren\'t here yet</string>
+    <string name="learning_not_paid_text">Check the internet, then try again. Nothing is lost while this page is open.</string>
+    <string name="learning_try_again">Try again</string>
+    <string name="learning_stars">%1$d of 3 stars</string>
+    <string name="learning_cheer_3">Three stars, %1$s! Amazing!</string>
+    <string name="learning_cheer_2">So good, %1$s! You are getting stronger.</string>
+    <string name="learning_cheer_1">You finished it, %1$s! Let\'s practice it again soon.</string>
+    <string name="learning_finished">You finished it!</string>
+    <string name="learning_first_try">Right on the first try: %1$d of %2$d</string>
+    <string name="learning_coins">coins</string>
+    <string name="learning_xp">hero XP</string>
+    <string name="learning_on_its_way">Your coins are on their way. They come when the internet is back.</string>
+    <string name="learning_used_up">You have all of today\'s learning coins. You can still play for fun.</string>
+    <string name="learning_play_again">Play again</string>
+    <string name="learning_to_map">Back to the map</string>
+    <string name="learning_next">Next: %1$s</string>
+
+    <string name="letters_title">Letter Sounds</string>
+    <string name="letters_tap">Tap a letter, %1$s! You know %2$s.</string>
+    <string name="letters_count">%1$d of 26</string>
+    <string name="letters_quiz">Quiz me!</string>
+    <string name="letters_card">%1$s, %2$s</string>
+    <string name="letters_known">you know this one</string>
+    <string name="letters_says">%1$s says %2$s, like %3$s</string>
+    <string name="letters_speech">%1$s. %1$s says %2$s, like %3$s.</string>
+    <string name="letters_hear">Hear the sound</string>
+    <string name="letters_which">Which letter says “%1$s”, like %2$s?</string>
+    <string name="letters_find">Find the letter %1$s for %2$s!</string>
+    <string name="letters_clue">Hear the clue</string>
+    <string name="letters_clue_speech">%1$s, like %2$s.</string>
+    <string name="letters_yes">Yes! %1$s starts with %2$s.</string>
+    <string name="letters_no">%1$s starts with %2$s. Try again!</string>
+    <string name="letters_next">Next sound</string>
+</resources>
