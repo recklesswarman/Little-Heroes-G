@@ -21,6 +21,7 @@ import { reportError, ignoreExpectedError } from "./telemetryService.js";
 import { sendThrottledOpsAlert } from "./parentNotifyService.js";
 import { streamLifecycleMonitor } from "./streamLifecycleMonitor.js";
 import { usableHouseholdCode, isRetiredSharedHouseholdCode } from "../utils/householdHeuristics.js";
+import { createVisibilityInterval } from "../utils/visibilityInterval.js";
 
 // Every path that can receive a cloud snapshot goes through this service, so the
 // hydration workflow ships with it: a snapshot is never dropped for want of a chunk.
@@ -539,10 +540,7 @@ class FirestoreSyncService {
     // 60-second backoff for writes rather than locking out sync for 24h
     markQuotaExhaustedGlobal(cooldownMs);
     this._scheduleQuotaRetry(cooldownMs);
-    if (this.presenceInterval) {
-      clearInterval(this.presenceInterval);
-      this.presenceInterval = null;
-    }
+    this.stopPresenceHeartbeat();
     // CRITICAL: We deliberately do NOT call this.stopSync().
     // The Firestore onSnapshot read stream operates under a separate 50,000 daily read quota
     // and must remain connected so all devices continue to receive live updates.
@@ -575,18 +573,30 @@ class FirestoreSyncService {
     }
   }
 
+  stopPresenceHeartbeat() {
+    if (this.presenceInterval) {
+      this.presenceInterval.stop();
+      this.presenceInterval = null;
+    }
+  }
+
   startPresenceHeartbeat() {
     if (typeof window === 'undefined') return;
-    if (this.presenceInterval) {
-      clearInterval(this.presenceInterval);
-    }
+    this.stopPresenceHeartbeat();
 
-    // Ping device presence at relaxed 5-minute intervals to conserve write quota
-    this.presenceInterval = setInterval(() => {
-      if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
-        this.pingDevicePresence(this.currentCode);
-      }
-    }, PRESENCE_HEARTBEAT_INTERVAL_MS);
+    // Ping device presence at relaxed 5-minute intervals while visible to conserve write quota.
+    // Resume catch-up is disabled because cloudBootstrap.js already calls syncNow() on visibilitychange.
+    this.presenceInterval = createVisibilityInterval({
+      callback: () => {
+        if (this.currentCode && this.unsubscribe && isFirebaseAvailable && db && !this.isQuotaExhausted()) {
+          this.pingDevicePresence(this.currentCode);
+        }
+      },
+      intervalMs: PRESENCE_HEARTBEAT_INTERVAL_MS,
+      catchUpOnResume: false,
+      now: () => this._now()
+    });
+    this.presenceInterval.start();
   }
 
   /**
