@@ -7,6 +7,8 @@ export default [
     ignores: [
       "lib/**",
       "eslint.config.*",
+      // Copies of website files, linted where they come from (scripts/sync-ledger-core.mjs).
+      "src/webRules/**",
     ],
   },
   js.configs.recommended,

@@ -158,7 +158,7 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
 // parentSettings keys that are hand-built (not a simple control above).
 export const OTHER_PARENT_SETTING_KEYS = Object.freeze([
   'pin', 'pinLockEnabled', 'toothbrushBattlePoints', 'toothbrushBattleTokens',
-  'storyControls', 'storySafetyLog', 'companionPhrases', 'restrictedTopics',
+  'storyControls', 'storySafetyLog', 'storySafetyLogClearedAt', 'companionPhrases', 'restrictedTopics',
   'hygieneReminderDates', 'battleVideos', 'bedtimeNarratorPetId', 'bedtimeNarratorPetIdByHero', 'fieldStamps'
 ]);
 

@@ -111,9 +111,10 @@ function cleanEvent(raw) {
   };
 }
 
-export function normalizeSafetyLog(raw) {
+/** `clearedAt`: when a parent last cleared the log. Older events stay gone, whichever device still has them. */
+export function normalizeSafetyLog(raw, clearedAt = 0) {
   return (Array.isArray(raw) ? raw : [])
-    .map(cleanEvent).filter(Boolean)
+    .map(cleanEvent).filter((e) => e && !(e.t <= (Number(clearedAt) || 0)))
     .sort((a, b) => b.t - a.t)
     .slice(0, SAFETY_LOG_MAX);
 }
@@ -128,10 +129,10 @@ export function appendSafetyEvent(log, event, { now = Date.now() } = {}) {
 }
 
 /** Union of two logs (two devices), newest first, capped. */
-export function mergeSafetyLogs(a, b) {
+export function mergeSafetyLogs(a, b, clearedAt = 0) {
   const seen = new Set();
   const out = [];
-  for (const e of normalizeSafetyLog([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])])) {
+  for (const e of normalizeSafetyLog([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])], clearedAt)) {
     const key = `${e.t}|${e.kind}|${e.heroId}|${e.reason}`;
     if (!seen.has(key)) { seen.add(key); out.push(e); }
   }

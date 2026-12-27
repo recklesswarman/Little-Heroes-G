@@ -69,9 +69,9 @@ const _sortLogsByTimestampDesc = (iterable, getRawTimestamp, limit = 300) => {
 };
 const mergeMealPlans = (a, b) =>
   getCatalog('mealPlan')?.mergeMealPlans?.(a, b) || (b && typeof b === 'object' ? b : a);
-const mergeSafetyLogs = (a, b) => {
+const mergeSafetyLogs = (a, b, clearedAt) => {
   const fn = getCatalog('storyControls')?.mergeSafetyLogs;
-  return fn ? fn(a, b) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
+  return fn ? fn(a, b, clearedAt) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
 };
 
 const DAILY_JOURNEY_MAX_DAYS = 7;
@@ -2036,7 +2036,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
     }
     merged.storyControls = normalizeStoryControls(merged.storyControls);
     // The safety log is history: two devices' events are unioned, never overwritten.
-    merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog);
+    merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog, merged.storySafetyLogClearedAt);
     if (!Array.isArray(merged.companionPhrases) || merged.companionPhrases.length === 0) {
       merged.companionPhrases = Array.isArray(localPS.companionPhrases) && localPS.companionPhrases.length > 0
         ? localPS.companionPhrases
