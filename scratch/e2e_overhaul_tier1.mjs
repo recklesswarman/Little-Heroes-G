@@ -436,8 +436,8 @@ addTest('F3', 'F3.5 Unavailable SpeechRecognition silently falls back to brushin
 // ===========================================================================
 // F4: Tartar Tyrant Boss & Speed Scrub (5 tests)
 // ===========================================================================
-addTest('F4', 'F4.1 Tartar Tyrant is 8th boss in HYGIENE_BOSSES alongside intact Tartar Titan', async () => {
-  assert.strictEqual(bossesDataMod.HYGIENE_BOSSES.length, 8, `HYGIENE_BOSSES must contain 8 bosses (got ${bossesDataMod.HYGIENE_BOSSES.length})`);
+addTest('F4', 'F4.1 Tartar Tyrant is a boss in HYGIENE_BOSSES alongside intact Tartar Titan', async () => {
+  assert.strictEqual(bossesDataMod.HYGIENE_BOSSES.length, 14, `HYGIENE_BOSSES must contain 14 bosses (got ${bossesDataMod.HYGIENE_BOSSES.length})`);
   const titan = bossesDataMod.HYGIENE_BOSSES.find(b => b.id === 'tartar_titan');
   const tyrant = bossesDataMod.HYGIENE_BOSSES.find(b => b.id === 'tartar_tyrant');
   assert.ok(titan, 'tartar_titan must remain intact');
