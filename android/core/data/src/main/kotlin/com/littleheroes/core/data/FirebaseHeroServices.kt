@@ -18,8 +18,8 @@ import java.time.Instant
 import java.util.Base64
 import kotlin.coroutines.CoroutineContext
 
-/** The web app's ID, until the Android app is registered in Firebase and has its own. */
-private const val FIREBASE_APPLICATION_ID = "1:592754457115:web:ba8b65d9f22a6ab78e16be"
+/** The Android app's registered Firebase App ID. */
+private const val FIREBASE_APPLICATION_ID = "1:592754457115:android:e98a94428f126cbb8e16be"
 
 /** Call once, when the app starts, and keep the result for as long as the app runs. */
 fun createHeroServices(context: Context): HeroServices {
