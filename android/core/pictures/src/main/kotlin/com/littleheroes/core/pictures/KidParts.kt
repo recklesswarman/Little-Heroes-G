@@ -9,8 +9,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -40,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -122,23 +125,24 @@ data class KidTab<T>(val value: T, val text: String, @param:DrawableRes val icon
 @Composable
 fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
-    Row(
-        modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp).selectableGroup(),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        for (tab in tabs) {
-            val isOn = tab.value == chosen
-            val ink = if (isOn) colors.onPrimary else colors.onSurfaceVariant
-            Row(
-                Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
-                    .background(if (isOn) colors.primary else Color.Transparent)
-                    .selectable(isOn, role = Role.Tab) { onChoose(tab.value) }
-                    .heightIn(min = 48.dp).padding(horizontal = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
-                Text(tab.text, color = ink, style = kidTitle(18.sp), textAlign = TextAlign.Center)
+    BoxWithConstraints(modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp)) {
+        // In a small window the words need the room more than the signs do.
+        val hasIcons = maxWidth / tabs.size >= 120.dp
+        Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
+            for (tab in tabs) {
+                val isOn = tab.value == chosen
+                val ink = if (isOn) colors.onPrimary else colors.onSurfaceVariant
+                Row(
+                    Modifier.weight(1f).clip(RoundedCornerShape(16.dp))
+                        .background(if (isOn) colors.primary else Color.Transparent)
+                        .selectable(isOn, role = Role.Tab) { onChoose(tab.value) }
+                        .heightIn(min = 48.dp).padding(horizontal = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (tab.icon != null && hasIcons) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
+                    Text(tab.text, color = ink, style = kidTitle(18.sp), textAlign = TextAlign.Center)
+                }
             }
         }
     }
@@ -203,4 +207,21 @@ fun Price(amount: Long, money: Money, size: TextUnit, modifier: Modifier = Modif
         Icon(painterResource(money.icon), null, Modifier.size((size.value * 1.1f).dp), tint = money.color)
         Text(amount.toString(), color = money.color, style = kidTitle(size))
     }
+}
+
+/** How far along the kid is with saving up. The [words] say it too. */
+@Composable
+fun KidSaving(have: Long, cost: Long, words: String, color: Color) {
+    KidBar((have.toFloat() / cost).coerceIn(0.04f, 1f), color, 20.dp)
+    Text(words, style = kidTitle(20.sp))
+}
+
+/** A bar that is [part] full. It says nothing to TalkBack, so put words beside it. */
+@Composable
+fun KidBar(part: Float, color: Color, height: Dp, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier.fillMaxWidth().height(height).clip(shape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest).clearAndSetSemantics {},
+    ) { Box(Modifier.fillMaxWidth(part.coerceIn(0f, 1f)).height(height).background(color, shape)) }
 }

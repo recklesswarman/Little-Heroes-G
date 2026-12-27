@@ -36,7 +36,15 @@ export const DATASETS = Object.freeze({
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
   game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
   emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
-  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS']
+  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
+  starter_pets: ['src/data/petsData.js', 'STARTER_COMPANION_IDS'],
+  pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
+  pet_toys: ['src/data/penToys.js', 'STARTER_PEN_TOYS'],
+  pet_moves: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
+  trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
+  trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
+  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);

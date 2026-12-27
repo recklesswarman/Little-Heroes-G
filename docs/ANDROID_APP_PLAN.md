@@ -256,7 +256,11 @@ The kids' shop, pets and Hero HQ are being built in their own modules. They stay
 - Done: the shop (`:feature:shop`). Family treats ask a parent and set the points aside; digital items are bought right away at the price in the server's catalog. Snacks can be bought again. An item's bonus, group and use follow the web's rules. Checked with automatic tests only.
 - Different from the web on purpose: buying something doesn't put it on by itself, and hero gear isn't also put on the pet. The kid presses a button for that.
 - The web's own pictures are copied into the app at build time (`:core:pictures`), so they show without a connection. Add a folder in its `build.gradle.kts` when a screen needs more.
-- Next: pets, then Hero HQ.
+- Done: pets (`:feature:pets`): care, dress up, trips, moves and all pets. The page shows what the server really pays for a trip, which can be less than the web's preview: the extra is capped, and a pet's own XP doesn't grow with a longer trip. Checked with automatic tests only.
+- Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
+- The Moves tab only leads to the exercises. Those pages are not built yet, and what a move pays is not shown until its table is in `src/data/`.
+- Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
+- Next: Hero HQ.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 

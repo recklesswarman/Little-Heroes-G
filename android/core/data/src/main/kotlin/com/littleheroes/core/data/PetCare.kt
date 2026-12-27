@@ -23,7 +23,7 @@ data class PetNeeds(val tummy: Int, val clean: Int, val happy: Int, val energy: 
 }
 
 /** Before a pet was ever cared for. */
-private val untended = PetNeeds(tummy = 70, clean = 80, happy = 80, energy = 80)
+private val untended = PetNeeds(tummy = 75, clean = 80, happy = 85, energy = 90)
 
 /** What the web starts every kid with (createDefaultPetSanctuaryState). It expects all of these to be there. */
 internal val newSanctuary: Fields = mapOf(
@@ -46,11 +46,23 @@ internal val newSanctuary: Fields = mapOf(
 
 private fun bond(level: Long, xp: Long): Fields = mapOf("level" to level, "xp" to xp, "pearlyGleamUntil" to 0L)
 
-internal fun savedNeeds(sanctuary: Any?, petId: String): PetNeeds {
-    val saved = (sanctuary.asFields() ?: newSanctuary)["petNeedsMap"].asFields()?.get(petId).asFields() ?: return untended
+private fun savedNeeds(sanctuary: Fields, petId: String): PetNeeds {
+    val saved = sanctuary["petNeedsMap"].asFields()?.get(petId).asFields() ?: return untended
     fun need(key: String, whenMissing: Int) = (saved.number(key) ?: whenMissing.toLong()).coerceIn(0, 100).toInt()
     return PetNeeds(need("hunger", untended.tummy), need("hygiene", untended.clean), need("joy", untended.happy), need("energy", untended.energy))
 }
+
+/** Pets slowly get hungry and tired, but never feel really bad. Port of getPetNeedsWithDecay in src/state/store.js. */
+internal fun needsAt(sanctuary: Any?, petId: String, now: Instant): PetNeeds {
+    val fields = sanctuary.asFields() ?: newSanctuary
+    val saved = savedNeeds(fields, petId)
+    val tendedAt = fields["needsLastTendedAt"].asFields()?.number(petId)?.takeIf { it > 0 } ?: return saved
+    val hours = ((now.toEpochMilli() - tendedAt) / 3_600_000.0).coerceAtLeast(0.0)
+    fun left(need: Int, perHour: Double) = Math.round(need - perHour * hours).coerceAtLeast(LOWEST_NEED).toInt()
+    return PetNeeds(left(saved.tummy, 1.5), left(saved.clean, 0.5), left(saved.happy, 0.75), left(saved.energy, 1.0))
+}
+
+private const val LOWEST_NEED = 35L
 
 /** The sanctuary after a pet was cared for at [now]. Everything else in it stays as it was. */
 internal fun withNeeds(sanctuary: Any?, petId: String, needs: PetNeeds, now: Instant): Fields {
@@ -59,4 +71,34 @@ internal fun withNeeds(sanctuary: Any?, petId: String, needs: PetNeeds, now: Ins
     return before +
         ("petNeedsMap" to with("petNeedsMap", needs.toFields())) +
         ("needsLastTendedAt" to with("needsLastTendedAt", now.toEpochMilli()))
+}
+
+internal class Friendship(val level: Int, val xp: Long, val sparklesUntil: Long) {
+    val needed: Long get() = level * 100L
+    val part: Float get() = if (level >= BEST_FRIENDS) 1f else (xp.toFloat() / needed).coerceIn(0f, 1f)
+}
+
+private const val BEST_FRIENDS = 10
+
+internal fun friendship(sanctuary: Any?, petId: String): Friendship {
+    val saved = (sanctuary.asFields() ?: newSanctuary)["petBondMap"].asFields()?.get(petId).asFields().orEmpty()
+    return Friendship(
+        (saved.number("level") ?: 1).coerceIn(1, BEST_FRIENDS.toLong()).toInt(),
+        (saved.number("xp") ?: 0).coerceAtLeast(0),
+        saved.number("pearlyGleamUntil") ?: 0,
+    )
+}
+
+/** The web goes up one level at a time and keeps what is left over. */
+internal fun withFriendship(sanctuary: Any?, petId: String, more: Long): Fields {
+    val before = sanctuary.asFields() ?: newSanctuary
+    val was = friendship(before, petId)
+    val xp = was.xp + more
+    val isUp = xp >= was.needed && was.level < BEST_FRIENDS
+    val now = mapOf(
+        "level" to (if (isUp) was.level + 1 else was.level).toLong(),
+        "xp" to if (isUp) xp - was.needed else xp,
+        "pearlyGleamUntil" to was.sparklesUntil,
+    )
+    return before + ("petBondMap" to before["petBondMap"].asFields().orEmpty() + (petId to now))
 }
