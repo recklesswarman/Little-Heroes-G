@@ -113,8 +113,9 @@ function cleanEvent(raw) {
 
 /** `clearedAt`: when a parent last cleared the log. Older events stay gone, whichever device still has them. */
 export function normalizeSafetyLog(raw, clearedAt = 0) {
+  const cleared = Number(clearedAt) || 0; // 0 when never cleared: an event with no date stays then
   return (Array.isArray(raw) ? raw : [])
-    .map(cleanEvent).filter((e) => e && !(e.t <= (Number(clearedAt) || 0)))
+    .map(cleanEvent).filter((e) => e && (!cleared || e.t > cleared))
     .sort((a, b) => b.t - a.t)
     .slice(0, SAFETY_LOG_MAX);
 }

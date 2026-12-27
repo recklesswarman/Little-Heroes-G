@@ -107,7 +107,8 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
       changed.restrictedTopics = topics;
     } else if (op.list === "parentIdeas") {
       const idea = checkParentIdea(op.value);
-      if (!idea.ok) throw invalid(idea.reason);
+      // An idea saved before the word list grew can still be taken off.
+      if (!idea.ok && op.op !== "remove") throw invalid(idea.reason);
       changed.storyControls = {
         ...controls(),
         parentIdeas: editList(controls().parentIdeas, op.op, idea.text, same, IDEAS_MAX, "The idea list")

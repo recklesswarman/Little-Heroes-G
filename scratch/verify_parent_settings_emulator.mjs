@@ -84,6 +84,7 @@ assert.equal((await settings()).restrictedTopics.length, 3, 'a full list changes
 
 await save(edit('parentIdeas', 'add', 'a Dragon who collects lullabies'));
 assert.deepEqual((await settings()).storyControls.parentIdeas, ['A dragon who collects lullabies.']);
+await save(edit('parentIdeas', 'remove', 'See http://x.com 123')); // no longer allowed, but never stuck
 await save(edit('parentIdeas', 'remove', 'A dragon who collects lullabies.'));
 assert.deepEqual((await settings()).storyControls.parentIdeas, []);
 
