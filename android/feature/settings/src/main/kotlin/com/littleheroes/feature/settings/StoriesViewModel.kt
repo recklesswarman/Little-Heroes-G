@@ -13,6 +13,7 @@ import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StoryControlsRepository
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryProfileChange
+import com.littleheroes.core.data.isListFull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +60,7 @@ internal class StoriesViewModel(private val services: HeroServices) : ViewModel(
 
     fun forget(kid: Kid, friend: StoryFriend) = save { forgetFriend(kid, friend) }
     fun clearMemory(kid: Kid) = save { clearMemory(kid) }
+    fun setVoice(kid: Kid, petId: String?) = save { setVoice(kid, petId) }
     fun unblock(topic: String) = save { unblockTopic(topic) }
     fun setFreshIdeas(on: Boolean) = save { setFreshIdeas(on) }
     fun removeIdea(idea: String) = save { removeIdea(idea) }
@@ -103,7 +105,7 @@ internal class StoriesViewModel(private val services: HeroServices) : ViewModel(
                 services.storyControls.send()
                 _state.update { it.done().copy(busy = false) }
             } catch (e: HeroException) {
-                val note = if (e.reason == Reason.Refused && refused != null) problem(refused) else e.toNote()
+                val note = if (refused != null && e.reason == Reason.Refused && !e.isListFull) problem(refused) else e.toNote()
                 _state.update { it.copy(busy = false, note = note) }
             }
         }

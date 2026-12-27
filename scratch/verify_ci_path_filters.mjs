@@ -482,7 +482,7 @@ const extractEventPaths = (workflow, eventName) => {
     'ci.yml: changes job exposes android output',
     /outputs:[\s\S]*?\n\s+android:\s*\$\{\{\s*steps\.filter\.outputs\.android\s*\}\}/.test(changesJob)
   );
-  for (const filePath of ['android/app/build.gradle.kts', 'src/styles/theme.css']) {
+  for (const filePath of ['android/app/build.gradle.kts', 'src/styles/theme.css', 'public/assets/workout/coach.webm']) {
     check(`ci.yml: android=true case matches "${filePath}"`, matchesAndroid(filePath));
   }
   // Every web file the Android export really loads must run the Android job.

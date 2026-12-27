@@ -44,6 +44,7 @@ export const DATASETS = Object.freeze({
   pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
   pet_toys: ['src/data/penToys.js', 'STARTER_PEN_TOYS'],
   pet_moves: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  move_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
   trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
   trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
   trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
@@ -77,7 +78,32 @@ export async function buildData() {
     assertPlainJson(value, name);
     out[name] = value;
   }
+  out.story_voices = await buildStoryVoices();
+  assertPlainJson(out.story_voices, 'story_voices');
   return out;
+}
+
+const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', 'aquatic', 'mech', 'robot'];
+
+/** Who can read a bedtime story: the family Pi's voice name, and the pitch and speed for a device's own voice. */
+async function buildStoryVoices() {
+  const { PETS_DATABASE } = await load('src/data/petsData.js');
+  const { PET_VOICE_PROFILE_DATA, PET_KOKORO_VOICES } = await load('src/data/petVoices.js');
+  const { getCustomPetVoiceKey } = await load('src/data/petKinds.js');
+  const voice = (key) => {
+    const profile = PET_VOICE_PROFILE_DATA.find((p) => p.key === key);
+    if (!profile || !PET_KOKORO_VOICES[key]) throw new Error(`No story voice for ${key}`);
+    return { recorded: PET_KOKORO_VOICES[key], pitch: profile.pitch, rate: profile.rate };
+  };
+  return {
+    pets: PETS_DATABASE.map((pet) => ({
+      id: String(pet.id), name: pet.shortName || pet.name, kind: pet.archetype, picture: pet.avatar,
+      ...voice(PET_VOICE_PROFILE_DATA.find((p) => p.id === String(pet.id))?.key)
+    })),
+    // A pet made in the Parent Studio sounds like its kind.
+    byKind: Object.fromEntries(PET_KINDS.map((kind) => [kind, voice(getCustomPetVoiceKey({ archetype: kind }))])),
+    otherKinds: voice(getCustomPetVoiceKey({}))
+  };
 }
 
 const LONG_ID = 'x'.repeat(200);

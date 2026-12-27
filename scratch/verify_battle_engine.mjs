@@ -105,17 +105,24 @@ test('the villain weakens with the clock and is never finished early', () => {
 
 test('no brushing seen: the shooting stops, and goes on again after', () => {
   const e = start();
+  // Count the shots, not the hits: a slime wall soaks hits up, and a splat resets that count.
+  let fired = 0;
+  const volley = e.volley.bind(e);
+  e.volley = () => {
+    fired++;
+    volley();
+  };
   const shots = () => {
-    const before = e.g.combo;
+    const before = fired;
     step(e, 3);
-    return e.g.combo - before;
+    return fired - before;
   };
   assert.ok(shots() > 0);
   e.setBrushing(false);
   step(e, 2);
-  const waiting = shots();
+  assert.equal(shots(), 0);
   e.setBrushing(true);
-  assert.ok(shots() > waiting);
+  assert.ok(shots() > 0);
 });
 
 test('blast and shield only work when they are charged', () => {

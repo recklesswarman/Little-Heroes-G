@@ -24,8 +24,12 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.voice.NoVoiceException
+import com.littleheroes.core.voice.StorySpeaker
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -45,10 +49,21 @@ class StoryPagesTest {
 
     private val family = FakeHeroServices()
 
+    /** Keeps talking until it is stopped. */
+    private val speaker = object : StorySpeaker {
+        val heard = mutableListOf<String>()
+        var broken = false
+        override suspend fun read(text: String, voice: StoryVoice) {
+            heard += "${voice.recorded}: $text"
+            if (broken) throw NoVoiceException()
+            awaitCancellation()
+        }
+    }
+
     private fun show() = compose.setContent {
         LittleHeroesTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                StoryControlsPage(family, {}, now = { family.now })
+                StoryControlsPages(family, {}, { speaker }, { family.now })
             }
         }
     }
@@ -117,6 +132,47 @@ class StoryPagesTest {
     }
 
     @Test
+    fun hearingAVoiceDoesNotPickIt() {
+        show()
+        compose.onNodeWithText("Matches the pet they have out").assertIsDisplayed()
+        tap("Who reads aloud")
+        compose.onNodeWithText("The usual choice").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Hear Brachio").performClick()
+        compose.onNodeWithContentDescription("Stop Brachio").assertIsDisplayed()
+        picture("stories-voice")
+        compose.onNodeWithContentDescription("Hear Rex").performClick()
+        compose.onNodeWithContentDescription("Stop Brachio").assertDoesNotExist()
+        compose.onNodeWithContentDescription("Stop Rex").performClick()
+        compose.onNodeWithContentDescription("Hear Rex").assertIsDisplayed()
+        assertEquals("bm_george: Hi, I'm Brachio! Once upon a time, a little hero looked up at the stars.", speaker.heard.first())
+        assertEquals(emptyList<String>(), family.calls)
+        compose.onNode(hasText("Pterry") and isSelectable()).performClick()
+        compose.onNode(hasText("Pterry") and isSelectable()).assertIsSelected()
+        assertEquals(listOf("setVoice hero_1 4"), family.calls)
+        back()
+        compose.onNodeWithText("Pterry").assertIsDisplayed()
+    }
+
+    @Test
+    fun homemadePetsReadOnlyToTheirKid() {
+        show()
+        tap("Who reads aloud")
+        compose.onNodeWithContentDescription("Hear Biscuit").performScrollTo().assertIsDisplayed()
+        choice("Kid", "Otis").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Hear Biscuit").assertDoesNotExist()
+    }
+
+    @Test
+    fun aDeviceWithoutAVoiceSaysSo() {
+        speaker.broken = true
+        show()
+        tap("Who reads aloud")
+        compose.onNodeWithContentDescription("Hear Rex").performClick()
+        compose.onNodeWithText("No voice could be played.", substring = true).assertIsDisplayed()
+        compose.onNodeWithContentDescription("Hear Rex").assertExists()
+    }
+
+    @Test
     fun removingAFriendAsksFirst() {
         show()
         tap("Story friends")
@@ -182,6 +238,10 @@ class StoryPagesTest {
         tap("Pronouns")
         picture("stories-pronouns-small-large-text")
         compose.onNodeWithText("Done").performScrollTo().performClick()
+        tap("Who reads aloud")
+        compose.onNodeWithContentDescription("Hear Rex").performScrollTo()
+        picture("stories-voice-small-large-text")
+        back()
         tap("Story friends")
         compose.onNodeWithContentDescription("Remove Pip").performScrollTo().performClick()
         picture("stories-friends-small-large-text")

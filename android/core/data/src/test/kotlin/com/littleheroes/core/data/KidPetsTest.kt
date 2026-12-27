@@ -304,6 +304,8 @@ class KidPetsTest {
         setup.documents.put("$HOME/ledger_transactions/act_hero_1_dino_workout_trex_run_2026-12-25", "heroId" to "hero_1")
         val moves = setup.services.kidPets.moves("hero_1").first()
         assertEquals(9, moves.daysInARow)
+        assertEquals(listOf(30, 45, 60), moves.lengths.map { it.seconds })
+        assertTrue(moves.lengths.all { it.coins > 0 && it.sparks > 0 && it.xp > 0 })
         assertEquals(DayOfWeek.FRIDAY, moves.today)
         assertEquals(setOf(DayOfWeek.SUNDAY, DayOfWeek.MONDAY, DayOfWeek.TUESDAY, DayOfWeek.WEDNESDAY, DayOfWeek.THURSDAY), moves.days)
         assertEquals((1..8).map { "$it" }, moves.moves.map { it.coach.id })

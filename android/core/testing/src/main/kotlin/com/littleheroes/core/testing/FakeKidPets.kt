@@ -5,6 +5,7 @@ import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidPets
 import com.littleheroes.core.data.KidPetsRepository
 import com.littleheroes.core.data.MagicEgg
+import com.littleheroes.core.data.MoveLength
 import com.littleheroes.core.data.Pet
 import com.littleheroes.core.data.PetGear
 import com.littleheroes.core.data.PetKind
@@ -98,6 +99,7 @@ class FakeKidPets(private val now: () -> Instant, private val record: (String) -
                 move("brachiosaurus_stretch", coach("6", "Brachio")), move("diplodocus", coach("7", "Dippy")),
                 move("spinosaurus_stretch", coach("8", "Spino")).copy(isDoneToday = true),
             ),
+            listOf(MoveLength(30, 40, 10, 45), MoveLength(45, 50, 15, 60), MoveLength(60, 70, 20, 80)),
         ),
     )
 

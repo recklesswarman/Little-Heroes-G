@@ -162,7 +162,14 @@ data class PetMoves(
     val days: Set<DayOfWeek>,
     val today: DayOfWeek,
     val moves: List<PetMove>,
+    /** How long a move can take, and what each length pays. */
+    val lengths: List<MoveLength>,
 )
+
+data class MoveLength(val seconds: Int, val coins: Long, val sparks: Long, val xp: Long) {
+    /** Today's coach gives the pet a quarter more XP. */
+    fun xpWith(move: PetMove): Long = if (move.isTodaysCoach) Math.round(xp * 1.25) else xp
+}
 
 data class PetMove(val id: String, val coach: Pet, val isTodaysCoach: Boolean, val isDoneToday: Boolean)
 

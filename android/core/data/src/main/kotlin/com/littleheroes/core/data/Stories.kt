@@ -17,6 +17,16 @@ data class KidStories(
     val hasMemory: Boolean = false,
 )
 
+/** A pet a parent made in the web's Parent Studio. */
+data class HomemadePet(
+    val id: String,
+    val name: String,
+    val kind: String? = null,
+    val pictureUrl: String? = null,
+    /** Null when it is for every kid. */
+    val heroId: String? = null,
+)
+
 /** Story settings that hold for every kid. */
 data class FamilyStories(
     /** Also kept from Rex and the picture books. */
@@ -26,6 +36,9 @@ data class FamilyStories(
     val freshIdeas: Boolean = true,
     /** Newest first. */
     val safetyLog: List<SafetyEvent> = emptyList(),
+    /** By kid ID, the pet whose voice reads to them. A kid without one hears the pet they have out. */
+    val voices: Map<String, String> = emptyMap(),
+    val homemadePets: List<HomemadePet> = emptyList(),
 )
 
 /** What to change. Null leaves it alone: naming a reading level also moves the kid's books to it. */
@@ -57,4 +70,7 @@ interface StoryControlsRepository {
     suspend fun addIdea(idea: String)
     suspend fun removeIdea(idea: String)
     suspend fun clearSafetyLog()
+
+    /** [petId] null is the pet they have out. */
+    suspend fun setVoice(kid: Kid, petId: String?)
 }

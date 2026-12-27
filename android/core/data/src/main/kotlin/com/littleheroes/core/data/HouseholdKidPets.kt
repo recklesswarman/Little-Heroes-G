@@ -28,6 +28,11 @@ private fun webList(name: String): List<Fields> = (fromJson(WebData.load(name)) 
 private val builtInTreats by lazy { webList("pet_treats") }
 private val builtInToys by lazy { webList("pet_toys") }
 private val builtInMoves by lazy { webList("pet_moves") }
+private val moveLengths by lazy {
+    fromJson(WebData.load("move_lengths")).asFields().orEmpty().values.mapNotNull { it.asFields() }.map {
+        MoveLength((it.number("duration") ?: 0).toInt(), it.number("coins") ?: 0, it.number("sparks") ?: 0, it.number("xp") ?: 0)
+    }
+}
 private val builtInLands by lazy { webList("trip_lands") }
 private val treasures by lazy { webList("trip_treasures").associateBy { it.text("biomeId") } }
 private val postcards by lazy { webList("trip_postcards").associateBy { it.text("biomeId") } }
@@ -132,6 +137,7 @@ internal class HouseholdKidPets(
                 val petId = move.text("coachId").orEmpty()
                 PetMove(move.text("id").orEmpty(), petFrom(builtInPets.getValue(petId)), petId == coach, done[i])
             }.sortedBy { it.coach.id.toInt() },
+            lengths = moveLengths,
         )
     }
 

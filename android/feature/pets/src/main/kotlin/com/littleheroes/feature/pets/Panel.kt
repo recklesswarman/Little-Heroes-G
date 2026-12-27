@@ -51,7 +51,7 @@ import java.time.Duration
 import java.time.Instant
 
 /** A short fact with a color of its own, such as "+25 tummy". Coins have their own look. */
-internal data class Chip(val words: String, val color: Color, val icon: Int? = null, val coins: Long? = null)
+internal data class Chip(val words: String, val color: Color, val icon: Int? = null, val coins: Long? = null, val sparks: Long? = null)
 
 internal class Press(val words: String, val onClick: () -> Unit)
 
@@ -239,10 +239,17 @@ private fun moveDetail(state: PetsUiState.Open, startMoves: ((String?, Int) -> U
     val move = state.move ?: return null
     val isAllDone = state.moves?.moves?.all { it.isDoneToday } == true
     val seconds = state.choices.seconds
+    val colors = MaterialTheme.colorScheme
+    // A move pays once a day.
+    val pay = state.moves?.lengths?.find { it.seconds == seconds }?.takeIf { !move.isDoneToday }
     return Detail(
         move.coach.art(),
         if (move.isTodaysCoach) stringResource(R.string.pets_todays_coach) else stringResource(R.string.pets_coach, move.coach.name),
         moveNames[move.id]?.let { stringResource(it) } ?: move.id, about(move.id, ""),
+        chips = if (pay == null) emptyList() else listOf(
+            Chip("", colors.tertiary, coins = pay.coins), Chip("", KidColors.spark, sparks = pay.sparks),
+            Chip(stringResource(R.string.pets_xp, pay.xpWith(move).toInt()), colors.primary, R.drawable.pets_up),
+        ),
         done = if (!move.isDoneToday) null else stringResource(if (isAllDone) R.string.pets_all_done else R.string.pets_done_until_tomorrow),
         small = if (startMoves == null) stringResource(R.string.pets_moves_soon) else "",
         action = startMoves?.let { start -> Press(stringResource(if (move.isDoneToday) R.string.pets_do_again else R.string.pets_start)) { start(move.id, seconds) } },
@@ -350,6 +357,7 @@ private fun About(detail: Detail, speak: (String) -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             for (chip in detail.chips) {
                 if (chip.coins != null) Price(chip.coins, Money.Coins, 18.sp)
+                else if (chip.sparks != null) Price(chip.sparks, Money.Sparks, 18.sp)
                 else Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (chip.icon != null) Icon(painterResource(chip.icon), null, Modifier.size(19.dp), tint = chip.color)
                     Text(chip.words, color = chip.color, style = kidTitle(18.sp))

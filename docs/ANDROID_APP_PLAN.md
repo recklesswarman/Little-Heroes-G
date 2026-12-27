@@ -246,7 +246,7 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - How the lock works: lists stay visible, and only actions ask for the PIN. The app always starts locked, locks again after 10 minutes without a touch, and waits 1, 5 and then 15 minutes after the fifth, sixth and later wrong PINs. The server doesn't limit wrong PINs for a signed-in parent account, so that wait is only in the app.
 - Before the kids' screens ship: going from a kid's screen to the parent's must ask for the PIN, and reward assignment and gear bonuses need a server action that requires a parent session (today any member of the household may write them, as on the web).
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
-- Built but hidden: Learning level, Brushing songs and Story controls (without the reading voice). They wait for server actions that check the parent session before saving. Until then their rows under More open the web, like the other sections.
+- Built but hidden: Learning level, Brushing songs and Story controls. They wait for server actions that check the parent session before saving. Until then their rows under More open the web, like the other sections.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
 **Milestone 5 progress**
@@ -258,7 +258,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules. They stay
 - The web's own pictures are copied into the app at build time (`:core:pictures`), so they show without a connection. Add a folder in its `build.gradle.kts` when a screen needs more.
 - Done: pets (`:feature:pets`): care, dress up, trips, moves and all pets. The page shows what the server really pays for a trip, which can be less than the web's preview: the extra is capped, and a pet's own XP doesn't grow with a longer trip. Checked with automatic tests only.
 - Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
-- The Moves tab only leads to the exercises. Those pages are not built yet, and what a move pays is not shown until its table is in `src/data/`.
+- The Moves tab only leads to the exercises. Those pages are not built yet.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
 - Done: Hero HQ (`:feature:hq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
 - Next: put the shop, pets and Hero HQ in the kids' frame.

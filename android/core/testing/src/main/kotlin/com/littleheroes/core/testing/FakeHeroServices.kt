@@ -8,6 +8,7 @@ import com.littleheroes.core.contract.SafetyKind
 import com.littleheroes.core.contract.StoryAge
 import com.littleheroes.core.contract.StoryMood
 import com.littleheroes.core.contract.StoryProfile
+import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
@@ -19,6 +20,7 @@ import com.littleheroes.core.data.FamilyStories
 import com.littleheroes.core.data.GearBonus
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
@@ -40,10 +42,12 @@ import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.data.StoryControlsRepository
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryProfileChange
+import com.littleheroes.core.data.StoryReadingRepository
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import java.time.Instant
 import java.time.LocalTime
+import kotlin.time.Duration
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -298,6 +302,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             FamilyStories(
                 blockedTopics = listOf("spiders", "thunder", "monsters", "being lost", "needles"),
                 ideas = listOf("A dragon who collects lullabies.", "A picnic on the moon with soup.", "A lighthouse that is afraid of the dark."),
+                homemadePets = listOf(HomemadePet("custom_1", "Biscuit", "beast", heroId = "hero_1")),
                 safetyLog = listOf(
                     event(15, SafetyKind.ChapterFallback, "hero_1", "blocked-term"),
                     event(60 * 23, SafetyKind.WishBlocked, "hero_2", "wish-filtered"),
@@ -352,9 +357,17 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("removeIdea $idea")
             family.update { it.copy(ideas = it.ideas - idea) }
         }
+        override suspend fun setVoice(kid: Kid, petId: String?) {
+            record("setVoice ${kid.id} $petId")
+            family.update { it.copy(voices = if (petId == null) it.voices - kid.id else it.voices + (kid.id to petId)) }
+        }
         override suspend fun clearSafetyLog() {
             record("clearSafetyLog")
             family.update { it.copy(safetyLog = emptyList()) }
         }
+    }
+
+    override val storyReading = object : StoryReadingRepository {
+        override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
     }
 }
