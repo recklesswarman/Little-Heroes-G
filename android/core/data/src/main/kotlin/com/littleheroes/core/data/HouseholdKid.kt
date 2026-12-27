@@ -365,6 +365,7 @@ internal class HouseholdKid(
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
+    server: HomeServer,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -377,7 +378,9 @@ internal class HouseholdKid(
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+    override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
     override val quests: QuestRepository = HouseholdQuests(home, activities, photos)
+    override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 

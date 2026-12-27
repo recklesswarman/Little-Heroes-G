@@ -18,6 +18,8 @@ import com.littleheroes.core.data.QuestRepository
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.UnsentActivity
+import com.littleheroes.core.data.WorkoutDay
+import com.littleheroes.core.data.WorkoutRepository
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import java.time.Instant
@@ -81,6 +83,17 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
 
+    override val workouts = Workouts()
+
+    inner class Workouts : WorkoutRepository {
+        val today = MutableStateFlow(WorkoutDay(daysInARow = 3, level = "medium"))
+        override fun today(moves: List<String>) = today
+        override suspend fun moved() {
+            record("moved")
+            today.update { it.copy(daysInARow = it.daysInARow + 1) }
+        }
+    }
+
     override val quests = Quests()
 
     inner class Quests : QuestRepository {
@@ -130,4 +143,5 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
     override val arcade = FakeArcade(this, record)
 
     override val online = MutableStateFlow(true)
+    override val pictureBooks = FakePictureBooks(record)
 }

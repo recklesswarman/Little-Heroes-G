@@ -29,7 +29,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
-import { handleSaveKidLearning, handleSaveParentSettings } from "./settings";
+import { handleLogStorySafety, handleSaveKidLearning, handleSaveParentSettings } from "./settings";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -439,7 +439,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -659,6 +659,9 @@ async function dispatchLedgerActionInner(
   }
   if (action === "saveKidLearning") {
     return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "logStorySafety") {
+    return handleLogStorySafety(db, code, auth, args, nowMs);
   }
   if (action === "sendKidMessage") {
     return handleSendKidMessage(db, code, auth, args, nowMs);

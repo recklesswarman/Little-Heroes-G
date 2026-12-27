@@ -75,10 +75,11 @@ class FirebaseHeroServices internal constructor(
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
+    override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), photos, outbox, online, disk)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), photos, outbox, online, disk, server)
     }
 }
 

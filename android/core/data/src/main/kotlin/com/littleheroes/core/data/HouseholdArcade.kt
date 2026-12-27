@@ -67,7 +67,7 @@ internal class HouseholdArcade(private val home: KidHome, private val activities
     private fun cheerUp() {
         val saved = home.playingKid().fields["petSanctuary"]
         val pet = petId()
-        val needs = savedNeeds(saved, pet).plus(happy = 25, energy = 20)
+        val needs = needsAt(saved, pet, home.now()).plus(happy = 25, energy = 20)
         val sanctuary = if (saved.asFields() == null) {
             mapOf("petSanctuary" to withNeeds(null, pet, needs, home.now()))
         } else {
