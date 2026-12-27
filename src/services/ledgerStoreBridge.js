@@ -13,6 +13,7 @@
  */
 
 import { walletService, isLegacyLedger, getLedgerMode } from './walletService.js';
+import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
@@ -472,7 +473,10 @@ export function attachLedgerBridge(store) {
   // Last server profile seen per kid: a field that still equals it has no unsaved
   // edit on this device, so a change made on another device must win.
   const _lastSeenProfiles = new Map();
+  loadCachedBedtime(store);
   walletService.subscribe(() => {
+    const config = walletService.getHouseholdConfig?.();
+    if (config) applyBedtime(store, config.bedtime);
     if (_notifyingFromWallet || isLegacyLedger()) return;
     _notifyingFromWallet = true;
     try {
@@ -603,9 +607,32 @@ export function attachLedgerBridge(store) {
         return _origHydrate.apply(this, args);
       }
       let notifyRequested = false;
+      let notifyWildcard = false;
+      const collectedSlices = new Set();
       const origNotify = this.notify;
-      this.notify = () => {
+      this.notify = (slices = null) => {
         notifyRequested = true;
+        if (slices == null || slices === '*') {
+          notifyWildcard = true;
+          return;
+        }
+        if (typeof slices === 'string') {
+          const trimmed = slices.trim();
+          if (!trimmed || trimmed === '*') notifyWildcard = true;
+          else collectedSlices.add(trimmed);
+          return;
+        }
+        if (typeof slices[Symbol.iterator] === 'function') {
+          for (const s of slices) {
+            if (s === '*') {
+              notifyWildcard = true;
+              return;
+            }
+            if (typeof s === 'string' && s.trim()) {
+              collectedSlices.add(s.trim());
+            }
+          }
+        }
       };
       let res;
       try {
@@ -621,7 +648,7 @@ export function attachLedgerBridge(store) {
         });
       }
       if (notifyRequested && typeof this.notify === 'function') {
-        this.notify();
+        this.notify(notifyWildcard || collectedSlices.size === 0 ? undefined : Array.from(collectedSlices));
       }
       return res;
     };
@@ -1210,6 +1237,7 @@ export function attachLedgerBridge(store) {
     // but never send a purchase for it.
     if (!_charged(shadow, heroId)) return null;
     const clientTxnId = _nextNonce(`buy_pet_${petId}`);
+    const price = typeof this.getPetPrice === 'function' ? this.getPetPrice(petId) : 150;
     return ledgerClient.run('purchase', {
       heroId,
       kind: 'pet',
@@ -1217,7 +1245,7 @@ export function attachLedgerBridge(store) {
       clientUuid: clientTxnId
     }, {
       idemId: clientTxnId,
-      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -150 } }
+      optimistic: { heroId, txnId: clientTxnId, deltas: { [CURRENCIES.HABIT_TOKENS]: -price } }
     });
   });
 
@@ -1722,6 +1750,22 @@ export function attachLedgerBridge(store) {
       announce: true,
       ...(reward.heroIds ? { heroIds: reward.heroIds } : {})
     }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.addNewRealLifeReward' }));
+    return res;
+  });
+
+  _wrap(store, 'setRealLifeRewardHeroIds', function (orig, rewardId, heroIds) {
+    const res = orig.call(this, rewardId, heroIds);
+    if (!res) return res;
+    const reward = (this.state.realLifeRewards || []).find((r) => r && r.id === rewardId);
+    if (!reward) return res;
+    this.__lastLedgerOp = ledgerClient.run('upsertCatalog', {
+      kind: 'reward',
+      itemId: String(reward.id),
+      title: reward.title,
+      costPoints: Math.max(1, Math.trunc(Number(reward.costPoints) || 50)),
+      active: true,
+      heroIds: Array.isArray(reward.heroIds) ? reward.heroIds : []
+    }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertCatalog.setRealLifeRewardHeroIds' }));
     return res;
   });
 

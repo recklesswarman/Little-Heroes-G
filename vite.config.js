@@ -740,7 +740,7 @@ export default defineConfig({
                 if (/[\\/]index\.html$/.test(id)) {
                   return false;
                 }
-                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/](?:memberAuthClient|familyCalendarService)\.js$|utils[\\/]visibilityInterval\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
                 if (/[\\/]shared[\\/](?:petPersonas\.js|heroContextPayload\.js)$/.test(id)) {

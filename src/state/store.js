@@ -283,8 +283,6 @@ function closeInteractiveCelebration() {
 }
 
 const getHygieneBoss = (id) => getCatalog('hygieneBosses')?.getHygieneBoss?.(id) || null;
-const getExpeditionBiome = (id) => getCatalog('petExpeditions')?.getExpeditionBiome?.(id) || null;
-const calculateExpeditionAffinity = (...args) => getCatalog('petExpeditions')?.calculateExpeditionAffinity?.(...args) || { multiplier: 1, label: 'Ready' };
 
 const defaultMealPlan = () =>
   getCatalog('mealPlan')?.defaultMealPlan?.() || {
@@ -471,108 +469,49 @@ function deepCloneHeroFieldValue(val) {
   return out;
 }
 
-// Canonical schema for per-hero screen-time, arcade, pet wardrobe, and hero card fields
+const cloneHeroNum = (fallback, nonNegative = false) => (val) => {
+  if (nonNegative && typeof val !== 'number' && typeof val !== 'string') return fallback;
+  const n = Number(val);
+  return val !== null && val !== '' && Number.isFinite(n) && (!nonNegative || n >= 0) ? n : fallback;
+};
+const cloneHeroStr = (fallback = '') => (val) => (typeof val === 'string' ? val : fallback);
+const cloneHeroObj = (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {});
+const cloneHeroArr = (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : []);
+const heroSyncField = (category, defaultValue, clone, extra) => Object.freeze({ category, ...extra, defaultValue, clone });
+
+// Canonical schema for per-hero screen-time, arcade, companion turn, pet wardrobe, and hero card fields
 // derived from defaultState.selectedHero. Every hero switch, hero sync, mirror update,
 // and addHero call derives defaults and deep-clone semantics from this single spec.
 export const PER_HERO_SYNC_FIELD_SCHEMA = Object.freeze({
   // Screen-time governance (8 fields)
-  screenTimeMinutes: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 45,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 45;
-    }
-  }),
-  screenTimeUsedToday: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 0,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
-    }
-  }),
-  screenTimeUsageDate: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => '',
-    clone: (val) => (typeof val === 'string' ? val : '')
-  }),
-  dailyMaxScreenTime: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 60,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 60;
-    }
-  }),
-  bedtimeCurfew: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => '20:00',
-    clone: (val) => (typeof val === 'string' ? val : '20:00')
-  }),
-  screenTimeRate: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => 2,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 2;
-    }
-  }),
-  isScreenTimePaused: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => false,
-    clone: (val) => Boolean(val)
-  }),
-  screenTimeLockMessage: Object.freeze({
-    category: 'screenTime',
-    defaultValue: () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
-    clone: (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
-  }),
+  screenTimeMinutes: heroSyncField('screenTime', () => 45, cloneHeroNum(45)),
+  screenTimeUsedToday: heroSyncField('screenTime', () => 0, cloneHeroNum(0)),
+  screenTimeUsageDate: heroSyncField('screenTime', () => '', cloneHeroStr()),
+  dailyMaxScreenTime: heroSyncField('screenTime', () => 60, cloneHeroNum(60)),
+  // No longer read: every kid shares store.bedtime. Kept so older open copies of the app still sync.
+  bedtimeCurfew: heroSyncField('screenTime', () => '20:00', cloneHeroStr('20:00')),
+  screenTimeRate: heroSyncField('screenTime', () => 2, cloneHeroNum(2)),
+  isScreenTimePaused: heroSyncField('screenTime', () => false, Boolean),
+  screenTimeLockMessage: heroSyncField(
+    'screenTime',
+    () => DEFAULT_SCREEN_TIME_LOCK_MESSAGE,
+    (val) => (typeof val === 'string' && val.length > 0 ? val : DEFAULT_SCREEN_TIME_LOCK_MESSAGE)
+  ),
 
   // Arcade progression (4 fields)
-  arcadeHighScores: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  arcadeSessionHistory: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => [],
-    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
-  }),
-  arcadeCoinsEarnedToday: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => 0,
-    clone: (val) => {
-      const n = Number(val);
-      return val !== null && val !== '' && Number.isFinite(n) ? n : 0;
-    }
-  }),
-  arcadeCoinsLastDate: Object.freeze({
-    category: 'arcade',
-    defaultValue: () => '',
-    clone: (val) => (typeof val === 'string' ? val : '')
-  }),
+  arcadeHighScores: heroSyncField('arcade', () => ({}), cloneHeroObj),
+  arcadeSessionHistory: heroSyncField('arcade', () => [], cloneHeroArr),
+  arcadeCoinsEarnedToday: heroSyncField('arcade', () => 0, cloneHeroNum(0)),
+  arcadeCoinsLastDate: heroSyncField('arcade', () => '', cloneHeroStr()),
 
   // Pet wardrobe & hero cards (3 fields; also mirrored onto existing top-level store.state keys)
-  equippedPetGearMap: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  customGearDyesMap: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => ({}),
-    clone: (val) => (val && typeof val === 'object' && !Array.isArray(val) ? deepCloneHeroFieldValue(val) : {})
-  }),
-  savedHeroCards: Object.freeze({
-    category: 'wardrobe',
-    mirrorToTopLevelState: true,
-    defaultValue: () => [],
-    clone: (val) => (Array.isArray(val) ? deepCloneHeroFieldValue(val) : [])
-  })
+  equippedPetGearMap: heroSyncField('wardrobe', () => ({}), cloneHeroObj, { mirrorToTopLevelState: true }),
+  customGearDyesMap: heroSyncField('wardrobe', () => ({}), cloneHeroObj, { mirrorToTopLevelState: true }),
+  savedHeroCards: heroSyncField('wardrobe', () => [], cloneHeroArr, { mirrorToTopLevelState: true }),
+
+  // Companion daily chat turns (2 fields)
+  companionTurnsToday: heroSyncField('companion', () => 0, cloneHeroNum(0, true)),
+  companionTurnsDate: heroSyncField('companion', () => '', cloneHeroStr())
 });
 
 export function createDefaultPerHeroSyncFields() {
@@ -601,6 +540,41 @@ function syncPerHeroTopLevelMirrors(stateObj, hero) {
     const raw = hero?.[key] !== undefined ? hero[key] : spec.defaultValue();
     stateObj[key] = spec.clone(raw);
   }
+}
+
+function normalizeLoadedHeroSyncFields(h) {
+  if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
+  if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
+  ALL_24_PET_IDS.forEach((pId) => {
+    if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
+    if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
+  });
+  // Screen Time Bank, Companion Turns, Arcade, and Wardrobe Migration
+  if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
+  if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
+  if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
+  if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
+  if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
+  if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
+  if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
+  if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
+  h.companionTurnsToday = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsToday.clone(h.companionTurnsToday);
+  h.companionTurnsDate = PER_HERO_SYNC_FIELD_SCHEMA.companionTurnsDate.clone(h.companionTurnsDate);
+  // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
+  h.storyMemory = normalizeStoryMemory(h.storyMemory);
+  // Per-child story profile (reading level, tone, pronouns). Always reconciled.
+  h.storyProfile = normalizeStoryProfile(h.storyProfile);
+  // Per-child Picture Book Library preferences, bookmarks, and recent reads.
+  if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
+    h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
+  }
+  if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
+  if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
+  if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
+  if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
+  if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
+  if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
+  if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
 }
 
 function createDefaultPetSanctuaryState() {
@@ -1072,6 +1046,8 @@ class Store {
     this._previewSignUpPrompt = null;
     this.syncService = null;
     this._cloudBootstrapHandler = null;
+    // The household's one bedtime; householdBedtime.js keeps it current.
+    this.bedtime = { enabled: true, start: '21:00', end: '07:00' };
     this._dirtyDomains = new Map();
     this._dirtyDomainSeq = 0;
     this._domainPersistScheduled = false;
@@ -1348,36 +1324,7 @@ class Store {
                 hasCustomHeroName
               );
             }
-            if (!h.petLevelMap) h.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-            if (!h.petXpMap) h.petXpMap = { ...DEFAULT_PET_XP_MAP };
-            ALL_24_PET_IDS.forEach((pId) => {
-              if (!h.petLevelMap[pId]) h.petLevelMap[pId] = 1;
-              if (h.petXpMap[pId] === undefined) h.petXpMap[pId] = 0;
-            });
-            // Screen Time Bank, Arcade, and Wardrobe Migration
-            if (h.screenTimeMinutes === undefined) h.screenTimeMinutes = 45;
-            if (h.screenTimeUsedToday === undefined) h.screenTimeUsedToday = 0;
-            if (h.screenTimeUsageDate === undefined) h.screenTimeUsageDate = '';
-            if (h.dailyMaxScreenTime === undefined) h.dailyMaxScreenTime = 60;
-            if (h.bedtimeCurfew === undefined) h.bedtimeCurfew = '20:00';
-            if (h.screenTimeRate === undefined) h.screenTimeRate = 2;
-            if (h.isScreenTimePaused === undefined) h.isScreenTimePaused = false;
-            if (!h.screenTimeLockMessage) h.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-            // Per-child story memory (plot ledger + friends met). Always reconciled, never behind a one-time flag.
-            h.storyMemory = normalizeStoryMemory(h.storyMemory);
-            // Per-child story profile (reading level, tone, pronouns). Always reconciled.
-            h.storyProfile = normalizeStoryProfile(h.storyProfile);
-            // Per-child Picture Book Library preferences, bookmarks, and recent reads.
-            if (h.pictureBookLibrary && typeof h.pictureBookLibrary === 'object') {
-              h.pictureBookLibrary = normalizeStoredPictureBookLibrary(h.pictureBookLibrary);
-            }
-            if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object' || Array.isArray(h.arcadeHighScores)) h.arcadeHighScores = {};
-            if (!Array.isArray(h.arcadeSessionHistory)) h.arcadeSessionHistory = [];
-            if (h.arcadeCoinsEarnedToday === undefined) h.arcadeCoinsEarnedToday = 0;
-            if (!h.arcadeCoinsLastDate) h.arcadeCoinsLastDate = '';
-            if (!h.equippedPetGearMap || typeof h.equippedPetGearMap !== 'object' || Array.isArray(h.equippedPetGearMap)) h.equippedPetGearMap = {};
-            if (!h.customGearDyesMap || typeof h.customGearDyesMap !== 'object' || Array.isArray(h.customGearDyesMap)) h.customGearDyesMap = {};
-            if (!Array.isArray(h.savedHeroCards)) h.savedHeroCards = [];
+            normalizeLoadedHeroSyncFields(h);
           });
         }
 
@@ -1418,32 +1365,7 @@ class Store {
               hasCustomHeroName
             );
           }
-          if (!parsed.selectedHero.petLevelMap) parsed.selectedHero.petLevelMap = { ...DEFAULT_PET_LEVEL_MAP };
-          if (!parsed.selectedHero.petXpMap) parsed.selectedHero.petXpMap = { ...DEFAULT_PET_XP_MAP };
-          ALL_24_PET_IDS.forEach((pId) => {
-            if (!parsed.selectedHero.petLevelMap[pId]) parsed.selectedHero.petLevelMap[pId] = 1;
-            if (parsed.selectedHero.petXpMap[pId] === undefined) parsed.selectedHero.petXpMap[pId] = 0;
-          });
-          if (parsed.selectedHero.screenTimeMinutes === undefined) parsed.selectedHero.screenTimeMinutes = 45;
-          if (parsed.selectedHero.screenTimeUsedToday === undefined) parsed.selectedHero.screenTimeUsedToday = 0;
-          if (parsed.selectedHero.screenTimeUsageDate === undefined) parsed.selectedHero.screenTimeUsageDate = '';
-          if (parsed.selectedHero.dailyMaxScreenTime === undefined) parsed.selectedHero.dailyMaxScreenTime = 60;
-          if (parsed.selectedHero.bedtimeCurfew === undefined) parsed.selectedHero.bedtimeCurfew = '20:00';
-          if (parsed.selectedHero.screenTimeRate === undefined) parsed.selectedHero.screenTimeRate = 2;
-          if (parsed.selectedHero.isScreenTimePaused === undefined) parsed.selectedHero.isScreenTimePaused = false;
-          if (!parsed.selectedHero.screenTimeLockMessage) parsed.selectedHero.screenTimeLockMessage = DEFAULT_SCREEN_TIME_LOCK_MESSAGE;
-          parsed.selectedHero.storyMemory = normalizeStoryMemory(parsed.selectedHero.storyMemory);
-          parsed.selectedHero.storyProfile = normalizeStoryProfile(parsed.selectedHero.storyProfile);
-          if (parsed.selectedHero.pictureBookLibrary && typeof parsed.selectedHero.pictureBookLibrary === 'object') {
-            parsed.selectedHero.pictureBookLibrary = normalizeStoredPictureBookLibrary(parsed.selectedHero.pictureBookLibrary);
-          }
-          if (!parsed.selectedHero.arcadeHighScores || typeof parsed.selectedHero.arcadeHighScores !== 'object' || Array.isArray(parsed.selectedHero.arcadeHighScores)) parsed.selectedHero.arcadeHighScores = {};
-          if (!Array.isArray(parsed.selectedHero.arcadeSessionHistory)) parsed.selectedHero.arcadeSessionHistory = [];
-          if (parsed.selectedHero.arcadeCoinsEarnedToday === undefined) parsed.selectedHero.arcadeCoinsEarnedToday = 0;
-          if (!parsed.selectedHero.arcadeCoinsLastDate) parsed.selectedHero.arcadeCoinsLastDate = '';
-          if (!parsed.selectedHero.equippedPetGearMap || typeof parsed.selectedHero.equippedPetGearMap !== 'object' || Array.isArray(parsed.selectedHero.equippedPetGearMap)) parsed.selectedHero.equippedPetGearMap = {};
-          if (!parsed.selectedHero.customGearDyesMap || typeof parsed.selectedHero.customGearDyesMap !== 'object' || Array.isArray(parsed.selectedHero.customGearDyesMap)) parsed.selectedHero.customGearDyesMap = {};
-          if (!Array.isArray(parsed.selectedHero.savedHeroCards)) parsed.selectedHero.savedHeroCards = [];
+          normalizeLoadedHeroSyncFields(parsed.selectedHero);
         }
 
         // Overlay lightweight view-navigation state persisted by navigate()
@@ -1473,25 +1395,28 @@ class Store {
         if (!parsed.expeditionHistory || !Array.isArray(parsed.expeditionHistory)) {
           parsed.expeditionHistory = [];
         }
-        if (!parsed.aiQuests || !Array.isArray(parsed.aiQuests)) {
-          parsed.aiQuests = [];
+        if (!Array.isArray(parsed.aiQuests)) parsed.aiQuests = [];
+        if (!parsed.heroAiQuestsMap || typeof parsed.heroAiQuestsMap !== 'object') parsed.heroAiQuestsMap = {};
+        const scopeQuests = (list, id) => {
+          const seen = new Set();
+          return (Array.isArray(list) ? list : [])
+            .filter((q) => q?.id && (!q.heroId || q.heroId === id) && !seen.has(q.id) && seen.add(q.id))
+            .map((q) => ({ ...q, heroId: id }));
+        };
+        const qMap = parsed.heroAiQuestsMap;
+        Object.keys(qMap).forEach((id) => { qMap[id] = scopeQuests(qMap[id], id); });
+        const loadedHeroes = parsed.heroes || [];
+        loadedHeroes.forEach((h) => {
+          if (h?.id && !qMap[h.id]?.length && h.aiQuests?.length) qMap[h.id] = scopeQuests(h.aiQuests, h.id);
+        });
+        if (!Object.values(qMap).some((l) => l.length) && loadedHeroes.length <= 1 && parsed.aiQuests.length) {
+          const pId = loadedHeroes[0]?.id || parsed.selectedHero?.id;
+          if (pId) qMap[pId] = scopeQuests(parsed.aiQuests, pId);
         }
-        if (!parsed.heroAiQuestsMap || typeof parsed.heroAiQuestsMap !== 'object') {
-          parsed.heroAiQuestsMap = {};
-        }
-        if (parsed.selectedHero) {
-          const sHeroId = parsed.selectedHero.id;
-          if (!parsed.selectedHero.aiQuests || !Array.isArray(parsed.selectedHero.aiQuests) || parsed.selectedHero.aiQuests.length === 0) {
-            parsed.selectedHero.aiQuests = parsed.heroAiQuestsMap?.[sHeroId] || parsed.aiQuests || [];
-          }
-        }
-        if (parsed.heroes && parsed.heroes.length > 0) {
-          parsed.heroes.forEach((h) => {
-            if (!h.aiQuests || !Array.isArray(h.aiQuests) || h.aiQuests.length === 0) {
-              h.aiQuests = parsed.heroAiQuestsMap?.[h.id] || [];
-            }
-          });
-        }
+        loadedHeroes.forEach((h) => { if (h?.id) h.aiQuests = qMap[h.id] || []; });
+        const selQuests = (parsed.selectedHero?.id && qMap[parsed.selectedHero.id]) || [];
+        if (parsed.selectedHero) parsed.selectedHero.aiQuests = selQuests;
+        parsed.aiQuests = selQuests;
         if (!parsed.heroHQ || typeof parsed.heroHQ !== 'object') {
           parsed.heroHQ = JSON.parse(JSON.stringify(defaultState.heroHQ));
         } else {
@@ -2786,7 +2711,7 @@ class Store {
       ...extractPerHeroSyncFields(sHero, listHero),
       inventory: Array.isArray(sHero.inventory) ? [...sHero.inventory] : [],
       consumables: Array.isArray(sHero.consumables) ? [...sHero.consumables] : { ...(sHero.consumables || {}) },
-      aiQuests: [...(sHero.aiQuests || this.state.heroAiQuestsMap?.[heroId] || this.state.aiQuests || [])],
+      aiQuests: [...this.getAiQuests(heroId)],
       // Per-kid pet progress (training level/XP, hunger/hygiene/joy/energy,
       // bond levels, sanctuary drawer/eggs). Without flushing these back into
       // the heroes[] record here, switching to another kid on a shared
@@ -3988,6 +3913,10 @@ class Store {
     return true;
   }
 
+  getPetPrice(petId) {
+    return walletService.getPetPrice(petId) ?? PET_PRICE_COINS;
+  }
+
   // Pet Economy: purchase an individual companion with Habit Coins.
   buyPet(petId) {
     const id = String(petId);
@@ -3999,38 +3928,36 @@ class Store {
       return true;
     }
     // Parent Studio pets are gifts (instant or in a magic egg), never sold for coins.
-    // Checked against the full pet list too, so a Studio pet that only an older
-    // save kept inside state.pets is never sold either.
-    if (findCustomPet(this.state.customPets, id) || findCustomPet(this.getAllPets(), id)) {
+    // Only a built-in catalog pet, by its exact id, can be bought.
+    if (
+      findCustomPet(this.state.customPets, id) ||
+      findCustomPet(this.getAllPets(), id) ||
+      !getPetsDatabase().some((p) => String(p.id) === id)
+    ) {
       Sound.hit();
       return false;
     }
-    // Only a built-in catalog pet, by its exact id, can be bought: an unknown id
-    // would otherwise be charged for and then resolve to Rex.
-    if (!getPetsDatabase().some((p) => String(p.id) === id)) {
+    const price = this.getPetPrice(id);
+    const currentCoins = this.state.selectedHero.coins || 0;
+    if (currentCoins < price) {
       Sound.hit();
-      return false;
-    }
-    if ((this.state.selectedHero.coins || 0) < PET_PRICE_COINS) {
-      Sound.hit();
-      const currentCoins = this.state.selectedHero.coins || 0;
       this.showNotice({
         title: 'Need More Habit Coins!',
-        message: `You need ${PET_PRICE_COINS} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
+        message: `You need ${price} Habit Coins to unlock this companion. Keep completing habits to earn more!`,
         tone: 'warning',
         icon: 'generating_tokens',
-        pill: `You have ${currentCoins} · Need ${PET_PRICE_COINS} Habit Coins`
+        pill: `You have ${currentCoins} · Need ${price} Habit Coins`
       });
       return false;
     }
     const pet = resolvePet(this.getAllPets(), id);
-    this.state.selectedHero.coins -= PET_PRICE_COINS;
+    this.state.selectedHero.coins -= price;
     hero.coins = this.state.selectedHero.coins;
     hero.unlockedPetIds.push(id);
     this.state.selectedHero.unlockedPetIds = [...hero.unlockedPetIds];
     Sound.fanfare();
     confetti({ particleCount: 100, spread: 90, origin: { y: 0.5 } });
-    this.logAction(`${hero.name} unlocked ${pet.name}!`, `-${PET_PRICE_COINS} Habit Coins 🪙`);
+    this.logAction(`${hero.name} unlocked ${pet.name}!`, `-${price} Habit Coins 🪙`);
     this.showReward(
       'New Companion Unlocked! 🎉',
       `${pet.name} has joined your sanctuary!`,
@@ -5620,66 +5547,9 @@ class Store {
   }
 
   startPetExpedition(petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
-    const hero = this.getSelectedHero();
-    this._ensureHeroJourneyFields(hero);
-    const rawPetId = petId || (hero && hero.activePetId) || '1';
-    const durationMs = durationMinutes * 60 * 1000;
-    const now = Date.now();
-
-    const activeList = hero.activeExpeditions;
-    const heroLevel = hero?.level || 1;
-    const maxSlots = heroLevel >= 3 ? 2 : 1;
-
-    const pId = Number(rawPetId) || rawPetId;
-    const isAlreadyExploring = activeList.some(e => String(e.petId) === String(pId));
-    if (!isAlreadyExploring && activeList.length < maxSlots) {
-      const builtInPets = getPetsDatabase();
-      const pet = this.state.pets.find(p => String(p.id) === String(pId)) || builtInPets.find(p => String(p.id) === String(pId)) || this.state.pets[0] || builtInPets[0];
-      const biome = getExpeditionBiome(biomeId);
-      const affinity = calculateExpeditionAffinity(pet, biomeId);
-
-      // If snack packed, deduct small treat tokens (free if insufficient)
-      if (snackPacked && (hero.coins || 0) >= 5) {
-        hero.coins -= 5;
-      }
-
-      const expeditionRecord = {
-        id: 'exp_' + now + '_' + secureRandomHex(2),
-        petId: pId,
-        petName: pet.name,
-        petAvatar: pet.avatar,
-        biomeId: biome.id,
-        biomeName: biome.name,
-        biomeEmoji: biome.emoji,
-        durationMinutes: durationMinutes,
-        startTime: now,
-        endTime: now + durationMs,
-        snackPacked: snackPacked,
-        affinityBonus: affinity.hasAffinity
-      };
-
-      activeList.push(expeditionRecord);
-
-      this.logAction(
-        `${pet.name} departed for ${biome.name}! 🎒🗺️`,
-        `${durationMinutes}-min expedition • ${affinity.hasAffinity ? '+35% Affinity Bonus 🌟' : 'Perimeter Exploration'}`
-      );
-    }
-
-    const sanct = this._syncSanctuaryExpeditionForHero(hero);
-    this.syncActiveHeroMirrorsToState();
-
-    Sound.tap();
-    if (this.state.expeditionModal) {
-      this.state.expeditionModal.activeTab = 'active';
-    }
-
-    this.saveState();
-
-    return {
-      success: true,
-      expedition: sanct.expedition
-    };
+    const mod = getCatalog('petSanctuaryWorkflow');
+    if (mod?.startPetExpedition) return mod.startPetExpedition(this, petId, biomeId, durationMinutes, snackPacked);
+    return this._reportMissingWorkflow('petSanctuaryWorkflow', 'startPetExpedition', { success: false, expedition: null });
   }
 
   applyChoreTurboBoost(minutes = 15, sourceTaskTitle = 'Chore Completion', skipSave = false) {
@@ -5735,9 +5605,11 @@ class Store {
   // AI SPARK AUTONOMOUS MICRO-QUESTS
   // ---------------------------------------------------------
   setAiQuests(quests, heroId = null) {
-    const questList = Array.isArray(quests) ? quests : [];
     const currentHero = this.state.selectedHero;
     const hId = heroId || currentHero?.id || 'hero_1';
+    const questList = (Array.isArray(quests) ? quests : [])
+      .filter((q) => q && typeof q === 'object')
+      .map((q) => ({ ...q, heroId: hId }));
     // Quests that arrive after the kid switched heroes belong to the hero they were
     // asked for, never to whoever is selected now.
     const isForSelectedHero = !currentHero || !currentHero.id || currentHero.id === hId;
@@ -5761,37 +5633,17 @@ class Store {
 
   getAiQuests(heroId = null) {
     const hId = heroId || this.state.selectedHero?.id;
-    const heroMapQuests = (hId && this.state.heroAiQuestsMap?.[hId]) || [];
-    const selectedHeroQuests = (hId && this.state.selectedHero?.id === hId && this.state.selectedHero?.aiQuests) || [];
-    const globalQuests = this.state.aiQuests || [];
-
-    const all = [...heroMapQuests];
-    const seen = new Set(all.map((q) => q.id));
-
-    selectedHeroQuests.forEach((q) => {
-      if (q && q.id && !seen.has(q.id)) {
-        seen.add(q.id);
-        all.push(q);
-      }
-    });
-
-    if (!hId || (this.state.selectedHero && this.state.selectedHero.id === hId)) {
-      globalQuests.forEach((q) => {
-        if (q && q.id && !seen.has(q.id)) {
-          seen.add(q.id);
-          all.push(q);
-        }
-      });
-    }
-
-    return all;
+    const list = hId && this.state.heroAiQuestsMap?.[hId];
+    if (!Array.isArray(list) || !list.length) return [];
+    const seen = new Set();
+    return list.filter((q) => q?.id && (!q.heroId || q.heroId === hId) && !seen.has(q.id) && seen.add(q.id));
   }
 
   completeAiQuest(questId, verifiedResult = null) {
     const currentHero = this.state.selectedHero;
     const heroId = currentHero?.id || 'hero_1';
     const quests = this.getAiQuests(heroId);
-    const quest = (this.state.aiQuests || []).find((q) => q.id === questId) || quests.find((q) => q.id === questId);
+    const quest = quests.find((q) => q.id === questId);
     if (!quest) return;
 
     const coins = verifiedResult?.coinsEarned ?? quest.coinReward ?? 25;
@@ -5832,10 +5684,11 @@ class Store {
     this.markDomainDirty('task_logs');
 
     quest.completed = true;
-    if (this.state.heroAiQuestsMap?.[heroId]) {
-      const qInMap = this.state.heroAiQuestsMap[heroId].find((q) => q.id === questId);
-      if (qInMap) qInMap.completed = true;
-    }
+    const updatedHeroQuests = this.getAiQuests(heroId);
+    if (currentHero) currentHero.aiQuests = updatedHeroQuests;
+    this.state.aiQuests = updatedHeroQuests;
+    const completedHero = (this.state.heroes || []).find((h) => h.id === heroId);
+    if (completedHero) completedHero.aiQuests = updatedHeroQuests;
 
     currentHero.coins += coins;
     this.addXP(xp);
@@ -8386,15 +8239,11 @@ class Store {
 
   // Clean a Screen Time policy from the Parent Panel form. Anything invalid
   // falls back to the safe default, so stored rules are always usable.
-  normalizeScreenTimePolicy({ dailyMaxScreenTime, bedtimeCurfew, screenTimeRate, screenTimeLockMessage } = {}) {
+  normalizeScreenTimePolicy({ dailyMaxScreenTime, screenTimeRate, screenTimeLockMessage } = {}) {
     const out = {};
     if (dailyMaxScreenTime !== undefined) {
       const cap = Number(dailyMaxScreenTime);
       out.dailyMaxScreenTime = Number.isInteger(cap) && cap >= 0 && cap <= SCREEN_TIME_MAX_CAP ? cap : 60;
-    }
-    if (bedtimeCurfew !== undefined) {
-      const c = String(bedtimeCurfew ?? '').trim();
-      out.bedtimeCurfew = c === '' ? '' : (/^([01]\d|2[0-3]):[0-5]\d$/.test(c) ? c : '20:00');
     }
     if (screenTimeRate !== undefined) {
       const r = Number(screenTimeRate);
@@ -8419,7 +8268,6 @@ class Store {
       if (this.state.selectedHero && this.state.selectedHero.id === h.id) {
         Object.assign(this.state.selectedHero, {
           dailyMaxScreenTime: h.dailyMaxScreenTime,
-          bedtimeCurfew: h.bedtimeCurfew,
           screenTimeRate: h.screenTimeRate,
           screenTimeLockMessage: h.screenTimeLockMessage
         });
@@ -8427,7 +8275,7 @@ class Store {
     });
 
     const anyKid = targets.find(Boolean) || {};
-    this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m, Curfew: ${anyKid.bedtimeCurfew || 'none'}`);
+    this.logAction('Parent updated Screen Time governance rules', `Rate: ${anyKid.screenTimeRate ?? 2}m/pt, Cap: ${anyKid.dailyMaxScreenTime ?? 60}m`);
     this.saveState(false, false, ['parentSettings', 'heroes', 'parent_portal']);
     return clean;
   }
@@ -8470,18 +8318,14 @@ class Store {
     const cap = src.dailyMaxScreenTime !== undefined && src.dailyMaxScreenTime !== null && Number.isFinite(capNum) ? capNum : 60;
     if ((Number(src.screenTimeUsedToday) || 0) >= cap) return 'daily_cap';
     if (typeof src.screenTimeMinutes === 'number' && src.screenTimeMinutes <= 0) return 'bank_empty';
-    return this.isBedtime(src, now) ? 'curfew' : null;
+    return this.isBedtime(now) ? 'curfew' : null;
   }
 
   // Bedtime alone, whatever minutes are left: every arcade and quick game sleeps.
-  isBedtime(h = this.state.selectedHero, now = new Date()) {
-    const at = String(h?.bedtimeCurfew || '');
-    if (!/^\d{1,2}:\d{2}$/.test(at)) return false;
-    const [ch, cm] = at.split(':').map(Number);
-    const curfew = ch * 60 + cm;
-    const cur = now.getHours() * 60 + now.getMinutes();
-    const WAKE = 360; // curfew lasts until 6:00 AM
-    return curfew >= WAKE ? (cur >= curfew || cur < WAKE) : (cur >= curfew && cur < WAKE);
+  isBedtime(now = new Date()) {
+    const { enabled, start, end } = this.bedtime;
+    const at = now.toTimeString().slice(0, 5);
+    return enabled && (start < end ? at >= start && at < end : at >= start || at < end);
   }
 
   isScreenTimeLocked(hero = null, now = new Date()) {
@@ -9273,7 +9117,9 @@ class Store {
       this.state.equippedPetGear = this.state.selectedHero.equippedPetGear;
 
       // Restore hero-specific AI Spark Quests, Sanctuary Expedition, Bedtime Session & Journey/Hygiene Mirrors
-      this.state.aiQuests = this.getAiQuests(hero.id);
+      const incomingAiQuests = this.getAiQuests(hero.id);
+      this.state.selectedHero.aiQuests = incomingAiQuests;
+      this.state.aiQuests = incomingAiQuests;
       this._syncSanctuaryExpeditionForHero(this.state.selectedHero);
       this.state.bedtimeSanctuaryState = this.getBedtimeSanctuaryState(hero.id);
       this._persistBedtimeSessions();
@@ -11063,8 +10909,8 @@ class Store {
         case 'boss_defeat_3':
           qualifies = bossDefeatCount >= 3;
           break;
-        case 'boss_cavity_king':
-          qualifies = stats.hasDefeatedCavityKing;
+        case 'boss_cavity_knight':
+          qualifies = stats.hasDefeatedCavityKnight;
           break;
         default:
           break;
@@ -12716,7 +12562,10 @@ class Store {
     if (!this.state.bedtimeStoryLibrary) return false;
     const story = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
     if (!story) return false;
+    const now = Date.now();
     story.isFavorite = !story.isFavorite;
+    story.favoriteUpdatedAt = now;
+    story.updatedAt = now;
     this.markDomainDirty('bedtime_stories');
     this.saveState();
     return story.isFavorite;
@@ -12726,7 +12575,9 @@ class Store {
     if (!this.state.bedtimeStoryLibrary) {
       this.state.bedtimeStoryLibrary = [];
     }
-    const storyId = storyData.id || `story_${Date.now()}`;
+    const now = Date.now();
+    const storyId = storyData.id || `story_${now}`;
+    const existingStory = this.state.bedtimeStoryLibrary.find(s => s.id === storyId);
 
     // Resolve target child identity for sibling bookshelf isolation
     const targetHeroId = heroId || storyData.heroId || this.state.selectedHero?.id || 'hero_1';
@@ -12749,7 +12600,8 @@ class Store {
       heroName: targetHeroName,
       constellationStickerId: stickerId,
       isFavorite: Boolean(storyData.isFavorite),
-      savedAt: storyData.savedAt || Date.now()
+      savedAt: storyData.savedAt || existingStory?.savedAt || now,
+      updatedAt: storyData.updatedAt ?? now
     };
 
     const idx = this.state.bedtimeStoryLibrary.findIndex(s => s.id === storyId);

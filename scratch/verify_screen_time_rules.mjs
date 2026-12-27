@@ -8,7 +8,8 @@ const hero = () => store.getState().heroes[0];
 const at = (hh, mm) => { const d = new Date(); d.setHours(hh, mm, 0, 0); return d; };
 const noon = at(12, 0);
 function reset(over = {}) {
-  Object.assign(hero(), { isScreenTimePaused: false, screenTimeMinutes: 500, screenTimeUsedToday: 0, screenTimeUsageDate: new Date().toDateString(), dailyMaxScreenTime: 60, bedtimeCurfew: '', screenTimeRate: 2 }, over);
+  Object.assign(hero(), { isScreenTimePaused: false, screenTimeMinutes: 500, screenTimeUsedToday: 0, screenTimeUsageDate: new Date().toDateString(), dailyMaxScreenTime: 60, screenTimeRate: 2 }, over);
+  store.bedtime = { enabled: false, start: '21:00', end: '07:00' };
 }
 
 await check('new kids start the day with zero minutes used', async () => {
@@ -46,34 +47,29 @@ await check('paused screen time locks', async () => {
   expect(store.getScreenTimeLockReason(hero(), noon) === 'paused', 'not paused');
 });
 
-await check('curfew 20:00 locks from 20:00 until 6:00 AM', async () => {
-  reset({ bedtimeCurfew: '20:00' });
-  const cases = [[19, 59, false], [20, 0, true], [23, 30, true], [5, 59, true], [6, 0, false], [12, 0, false]];
+await check('the household bedtime locks from 21:00 until 7:00 AM', async () => {
+  reset();
+  store.bedtime.enabled = true;
+  const cases = [[20, 59, false], [21, 0, true], [23, 30, true], [6, 59, true], [7, 0, false], [12, 0, false]];
   for (const [h, m, want] of cases) expect(store.isScreenTimeLocked(hero(), at(h, m)) === want, `${h}:${m} locked=${!want}`);
 });
 
-await check('an after-midnight curfew (00:30) only locks 00:30 to 6:00', async () => {
-  reset({ bedtimeCurfew: '00:30' });
-  const cases = [[12, 0, false], [0, 29, false], [0, 31, true], [5, 0, true], [6, 0, false], [21, 0, false]];
-  for (const [h, m, want] of cases) expect(store.isScreenTimeLocked(hero(), at(h, m)) === want, `${h}:${m} locked=${!want}`);
-});
-
-await check('no curfew never locks', async () => {
-  reset({ bedtimeCurfew: '' });
+await check('no bedtime never locks', async () => {
+  reset();
   for (const [h, m] of [[0, 0], [3, 0], [22, 0]]) expect(!store.isScreenTimeLocked(hero(), at(h, m)), `${h}:${m} locked`);
 });
 
 await check('the Screen Time form saves cleaned values', async () => {
   reset();
-  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: '90', bedtimeCurfew: '21:15', screenTimeRate: '3', screenTimeLockMessage: '  Go read a book!  ' });
+  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: '90', screenTimeRate: '3', screenTimeLockMessage: '  Go read a book!  ' });
   const h = hero();
-  expect(h.dailyMaxScreenTime === 90 && h.bedtimeCurfew === '21:15' && h.screenTimeRate === 3 && h.screenTimeLockMessage === 'Go read a book!',
-    JSON.stringify({ cap: h.dailyMaxScreenTime, curfew: h.bedtimeCurfew, rate: h.screenTimeRate, msg: h.screenTimeLockMessage }));
-  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: '9999', bedtimeCurfew: '25:99', screenTimeRate: '7', screenTimeLockMessage: '   ' });
-  expect(h.dailyMaxScreenTime === 60 && h.bedtimeCurfew === '20:00' && h.screenTimeRate === 2 && h.screenTimeLockMessage.length > 0,
-    `invalid input not reset: ${JSON.stringify({ cap: h.dailyMaxScreenTime, curfew: h.bedtimeCurfew, rate: h.screenTimeRate })}`);
-  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: 0, bedtimeCurfew: '' });
-  expect(h.dailyMaxScreenTime === 0 && h.bedtimeCurfew === '', `cap 0 / no curfew not saved: ${h.dailyMaxScreenTime} "${h.bedtimeCurfew}"`);
+  expect(h.dailyMaxScreenTime === 90 && h.screenTimeRate === 3 && h.screenTimeLockMessage === 'Go read a book!',
+    JSON.stringify({ cap: h.dailyMaxScreenTime, rate: h.screenTimeRate, msg: h.screenTimeLockMessage }));
+  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: '9999', screenTimeRate: '7', screenTimeLockMessage: '   ' });
+  expect(h.dailyMaxScreenTime === 60 && h.screenTimeRate === 2 && h.screenTimeLockMessage.length > 0,
+    `invalid input not reset: ${JSON.stringify({ cap: h.dailyMaxScreenTime, rate: h.screenTimeRate })}`);
+  store.updateScreenTimeSettings(hero().id, { dailyMaxScreenTime: 0 });
+  expect(h.dailyMaxScreenTime === 0, `cap 0 not saved: ${h.dailyMaxScreenTime}`);
 });
 
 await check('screen time usage is a stamped (synced) hero field', async () => {
