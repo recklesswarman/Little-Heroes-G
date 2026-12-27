@@ -557,7 +557,7 @@ function pwaPlugin(basePath) {
         {
           // 3D models, sounds and images under public/ -- cache-first so the
           // bathroom / bedtime screens work offline after one online visit.
-          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.(?:splinecode|glb|gltf|hdr|mp3|wav|ogg|png|jpg|jpeg|webp|svg|gif)$/i.test(url.pathname),
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.(?:splinecode|glb|gltf|hdr|mp3|webm|wav|ogg|png|jpg|jpeg|webp|svg|gif)$/i.test(url.pathname),
           handler: 'CacheFirst',
           options: {
             cacheName: 'lh-media',
@@ -740,7 +740,7 @@ export default defineConfig({
                 if (/[\\/]index\.html$/.test(id)) {
                   return false;
                 }
-                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/](?:memberAuthClient|familyCalendarService)\.js$|utils[\\/]visibilityInterval\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
                 if (/[\\/]shared[\\/](?:petPersonas\.js|heroContextPayload\.js)$/.test(id)) {

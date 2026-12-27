@@ -377,8 +377,8 @@ export const FURNITURE_ITEMS = [
     icon: '🔦',
     emoji: '🚨',
     costCoins: 190,
-    milestoneRequirement: 'boss_cavity_king',
-    reqLabel: 'Defeat Cavity King Sugarfang',
+    milestoneRequirement: 'boss_cavity_knight',
+    reqLabel: 'Defeat the Cavity Knight',
     interactiveType: 'nightlight_toggle',
     actionPrompt: 'Cast Hero Skyline Signal',
     themeId: 'superhero_neon'
@@ -456,19 +456,21 @@ export const FURNITURE_ITEMS = [
   },
   // --- REAL 3D MODELS (CC0, Kenney) added 2026-11. Appended at the end: some screens fall back to FURNITURE_ITEMS[15] / [20]. ---
   ...[
-    ['classic_bunk_bed', 'bed', 'Cozy Bunk Bed', 'A sturdy bunk bed with room for sleepovers and big dreams.', '🛏️', 90, 'sleep', 'Take a Hero Snooze', 'furniture/bedBunk'],
-    ['relax_lounge_chair', 'petLounge', 'Relaxing Lounge Chair', 'A comfy chair where your companion can kick back and rest.', '🪑', 70, 'pet_nap', 'Relax Together', 'furniture/loungeChairRelax'],
-    ['cuddle_teddy_corner', 'petLounge', 'Cuddle Teddy Corner', 'A soft teddy bear that every companion loves to snuggle.', '🧸', 60, 'pet_nap', 'Snuggle the Teddy', 'furniture/bear'],
-    ['study_desk_classic', 'desk', 'Study Desk', 'A tidy desk for drawing, reading and planning the next quest.', '🖥️', 60, 'hologram_spin', 'Plan a Quest', 'furniture/desk'],
-    ['reading_lamp_floor', 'decor', 'Reading Lamp', 'A warm floor lamp that makes story time extra cozy.', '💡', 60, 'nightlight_toggle', 'Toggle Reading Light', 'furniture/lampRoundFloor'],
-    ['story_bookcase', 'decor', 'Story Bookcase', 'Open shelves stacked with adventure books.', '📚', 90, 'nightlight_toggle', 'Browse the Books', 'furniture/bookcaseOpen'],
-    ['leafy_plant_pot', 'decor', 'Leafy Plant', 'A friendly green plant that makes the room feel alive.', '🪴', 50, 'nightlight_toggle', 'Water the Plant', 'furniture/pottedPlant'],
-    ['round_play_rug', 'rug', 'Round Play Rug', 'A big round rug for building, playing and cuddling.', '🟠', 60, 'rug', 'Roll on the Rug', 'furniture/rugRound']
+    ['classic_bunk_bed', 'bed', 'Cozy Bunk Bed', 'A sturdy bunk bed with room for sleepovers and big dreams.', '🛏️', 90, 'sleep', 'Take a Hero Snooze', 'kenney/furniture/bedBunk'],
+    ['relax_lounge_chair', 'petLounge', 'Relaxing Lounge Chair', 'A comfy chair where your companion can kick back and rest.', '🪑', 70, 'pet_nap', 'Relax Together', 'kenney/furniture/loungeChairRelax'],
+    ['cuddle_teddy_corner', 'petLounge', 'Cuddle Teddy Corner', 'A soft teddy bear that every companion loves to snuggle.', '🧸', 60, 'pet_nap', 'Snuggle the Teddy', 'littleheroes/teddy'],
+    ['study_desk_classic', 'desk', 'Study Desk', 'A tidy desk for drawing, reading and planning the next quest.', '🖥️', 60, 'hologram_spin', 'Plan a Quest', 'kenney/furniture/desk'],
+    ['reading_lamp_floor', 'decor', 'Reading Lamp', 'A warm floor lamp that makes story time extra cozy.', '💡', 60, 'nightlight_toggle', 'Toggle Reading Light', 'kenney/furniture/lampRoundFloor'],
+    ['story_bookcase', 'decor', 'Story Bookcase', 'Open shelves stacked with adventure books.', '📚', 90, 'nightlight_toggle', 'Browse the Books', 'kenney/furniture/bookcaseOpen'],
+    ['leafy_plant_pot', 'decor', 'Leafy Plant', 'A friendly green plant that makes the room feel alive.', '🪴', 50, 'nightlight_toggle', 'Water the Plant', 'kenney/furniture/pottedPlant'],
+    ['round_play_rug', 'rug', 'Round Play Rug', 'A big round rug for building, playing and cuddling.', '🟠', 60, 'rug', 'Roll on the Rug', 'kenney/furniture/rugRound']
   ].map(([id, slot, name, desc, emoji, costCoins, interactiveType, actionPrompt, file]) => ({
     id, name, slot, desc, icon: emoji, emoji, costCoins, interactiveType, actionPrompt, themeId: 'dino_treehouse',
-    modelUrl: resolvePublicAssetUrl(`models/kenney/${file}.glb`),
-    thumbnail: resolvePublicAssetUrl(`assets/rewards/seed/models/kenney/${file}.webp`),
-    credit: { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' }
+    modelUrl: resolvePublicAssetUrl(`models/${file}.glb`),
+    thumbnail: resolvePublicAssetUrl(`assets/rewards/seed/models/${file}.webp`),
+    credit: file.startsWith('kenney/')
+      ? { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' }
+      : { author: 'Little Heroes', license: 'own work' }
   }))
 ];
 
@@ -644,7 +646,7 @@ export function getTrophiesForDisplay(storeState = {}, progressionStats = null) 
       iconColor: 'from-teal-400 to-emerald-500',
       dateEarned: 'Boss Cleansed',
       lore: 'An ethereal mint-glowing lantern left behind when the Gummy Goo Ghost transformed into a friendly spirit!',
-      rexPraise: 'Spooky-clean brushing! The Gummy Goo Ghost is now a cheerful minty marshmallow buddy!'
+      rexPraise: 'Spooky-clean brushing! The Gummy Goo Ghost is now a cheerful minty jelly buddy!'
     });
   }
   if (hasDefeatedBoss('tartar_tyrant', 'trophy_tartar_tyrant')) {
@@ -657,6 +659,78 @@ export function getTrophiesForDisplay(storeState = {}, progressionStats = null) 
       dateEarned: 'Boss Cleansed',
       lore: 'Forged from polished pearl armor after shattering the Tartar Tyrant’s calcified rocky shell before it could recharge!',
       rexPraise: 'MEGA ROAR! You shattered the Tartar Tyrant’s toughest shell! You are a true Polished Pearl Paladin!'
+    });
+  }
+  if (hasDefeatedBoss('donut_dragon', 'trophy_donut_dragon')) {
+    trophies.push({
+      id: 'trophy_donut_dragon',
+      title: "Donut Dragon's Frosted Ring",
+      category: '3D Colosseum Arena',
+      emoji: '🍩',
+      iconColor: 'from-pink-400 to-rose-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A sparkling sugar-free ring earned by brushing away the Donut Dragon’s sticky strawberry glaze!',
+      rexPraise: 'ROAR! You scrubbed off every sprinkle! The Donut Dragon is now a fresh and friendly flyer!'
+    });
+  }
+  if (hasDefeatedBoss('popcorn_crab', 'trophy_popcorn_crab')) {
+    trophies.push({
+      id: 'trophy_popcorn_crab',
+      title: "Popcorn Crab's Golden Kernel",
+      category: '3D Colosseum Arena',
+      emoji: '🍿',
+      iconColor: 'from-red-400 to-amber-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A shiny golden kernel handed over once every hidden popcorn hull was swept from the gumline!',
+      rexPraise: 'Pop pop hooray! Not one kernel is hiding now! The Popcorn Crab gives you a big claw bump!'
+    });
+  }
+  if (hasDefeatedBoss('syrup_snail', 'trophy_syrup_snail')) {
+    trophies.push({
+      id: 'trophy_syrup_snail',
+      title: "Syrup Snail's Shiny Shell",
+      category: '3D Colosseum Arena',
+      emoji: '🐌',
+      iconColor: 'from-amber-400 to-lime-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A polished spiral shell won by brushing away every last drop of the Syrup Snail’s maple trail!',
+      rexPraise: 'Slow and steady brushing wins the race! The Syrup Snail is zooming around squeaky clean!'
+    });
+  }
+  if (hasDefeatedBoss('sour_scorpion', 'trophy_sour_scorpion')) {
+    trophies.push({
+      id: 'trophy_sour_scorpion',
+      title: "Sour Scorpion's Lemon Star",
+      category: '3D Colosseum Arena',
+      emoji: '🦂',
+      iconColor: 'from-lime-400 to-yellow-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A bright lemon star that appeared when gentle foam washed away the Sour Scorpion’s acid puddles!',
+      rexPraise: 'Zing! You washed all that sour away! The Sour Scorpion is smiling from claw to claw!'
+    });
+  }
+  if (hasDefeatedBoss('marshmallow_mammoth', 'trophy_marshmallow_mammoth')) {
+    trophies.push({
+      id: 'trophy_marshmallow_mammoth',
+      title: "Marshmallow Mammoth's Candy Cane Tusk",
+      category: '3D Colosseum Arena',
+      emoji: '🐘',
+      iconColor: 'from-sky-400 to-pink-400',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A candy-striped tusk charm given to heroes who scrubbed the tops of every single molar!',
+      rexPraise: 'Super stomping scrubbing! The Marshmallow Mammoth is fluffy, fresh and ready for hugs!'
+    });
+  }
+  if (hasDefeatedBoss('jawbreaker_bear', 'trophy_jawbreaker_bear')) {
+    trophies.push({
+      id: 'trophy_jawbreaker_bear',
+      title: "Jawbreaker Bear's Rainbow Medal",
+      category: '3D Colosseum Arena',
+      emoji: '🐻',
+      iconColor: 'from-blue-400 to-fuchsia-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A rainbow medal with one ring for every candy layer you brushed away!',
+      rexPraise: 'You brushed through every rainbow layer! The Jawbreaker Bear wants to be your brushing buddy!'
     });
   }
 

@@ -142,8 +142,11 @@ jobs:
     permissions:
       actions: write # dispatch and watch ci.yml
       contents: read
+    outputs:
+      run_id: ${{ steps.ci.outputs.run_id }}
     steps:
       - name: Run or watch CI on the fix branch
+        id: ci
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -170,6 +173,7 @@ jobs:
           done
           [ -n "$id" ] || { echo "::error::CI (${ci_event}) did not start"; exit 1; }
           echo "Watching CI (${ci_event}) run $id"
+          echo "run_id=$id" >> "$GITHUB_OUTPUT"
           timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
 
   merge:
@@ -181,6 +185,7 @@ jobs:
       actions: write # dispatch CI if rebased and cancel any pending pull_request runs before merging
       contents: write
       pull-requests: write
+      statuses: write # report the dispatched CI result as the required `test` check
     outputs:
       merge_sha: ${{ steps.merge.outputs.merge_sha }}
       changed_files: ${{ steps.merge.outputs.changed_files }}
@@ -213,12 +218,16 @@ jobs:
           HEAD_SHA: ${{ needs.remediate.outputs.head_sha }}
           REMEDIATE_USED_APP_TOKEN: ${{ needs.remediate.outputs.used_app_token }}
           MERGE_USED_APP_TOKEN: ${{ steps.app-token.outputs.used_app_token }}
+          CI_RUN_ID: ${{ needs.ci.outputs.run_id }}
         run: |
           set -euo pipefail
           tracked_shas=("$HEAD_SHA")
           used_app_token_for_all="true"
+          # The workflow_dispatch CI run that tested HEAD_SHA (empty when pull_request CI did).
+          dispatched_run=""
           if [ "$REMEDIATE_USED_APP_TOKEN" != "true" ]; then
             used_app_token_for_all="false"
+            dispatched_run="$CI_RUN_ID"
           fi
           pr_number=$(gh pr list --head "$FIX_BRANCH" --state open --json number -q '.[0].number')
           [ -n "$pr_number" ] || { echo "::error::No open PR found for $FIX_BRANCH"; exit 1; }
@@ -264,6 +273,10 @@ jobs:
             [ -n "$id" ] || { echo "::error::CI did not start for updated commit $HEAD_SHA"; exit 1; }
             echo "Watching refreshed CI run $id for $HEAD_SHA"
             timeout 28m gh run watch "$id" --exit-status --interval 30 > /dev/null
+            dispatched_run=""
+            if [ "$ci_event" = "workflow_dispatch" ]; then
+              dispatched_run="$id"
+            fi
           fi
           files=$(gh pr view "$pr_number" --json files -q '[.files[].path] | join(" ")')
           # Cancel any non-completed pull_request runs across every head SHA produced during
@@ -286,6 +299,19 @@ jobs:
               fi
             done <<< "$pending_runs"
           done
+          # The ruleset on main requires a `test` check, but GitHub does not count the jobs of a
+          # workflow_dispatch run towards a pull request. Report that run's own `test` result as
+          # a commit status, only after confirming it passed on exactly this commit.
+          if [ -n "$dispatched_run" ]; then
+            tested=$(gh run view "$dispatched_run" --json headSha,jobs \
+              -q '"\(.headSha) \([.jobs[] | select(.name == "test")] | first | .conclusion)"')
+            [ "$tested" = "$HEAD_SHA success" ] \
+              || { echo "::error::CI run $dispatched_run has no passing test job for $HEAD_SHA (got: $tested)"; exit 1; }
+            gh api --method POST "repos/${GITHUB_REPOSITORY}/statuses/${HEAD_SHA}" \
+              -f state=success -f context=test \
+              -f description="Passed in the dispatched CI run" \
+              -f target_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${dispatched_run}" >/dev/null
+          fi
           # --match-head-commit: refuse to merge anything other than the commit CI just tested.
           # Keep bot/nightly-security-fix as a rolling branch (omit --delete-branch).
           # Merge with github.token (GH_TOKEN): an App-token merge would fire the push deploy

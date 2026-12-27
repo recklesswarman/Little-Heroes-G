@@ -10,12 +10,13 @@ import { renderDecorativeIcon, buildLabelInName, syncLabelInName } from '../src/
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { renderDashboardView } from '../src/views/DashboardView.js';
 import {
+  attachBattleListeners,
   renderBattleView,
   startBattle,
   activateMintyShield,
   abandonBattleIfRunning
 } from '../src/views/BattleView.js';
-import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
+import { patchBattleHud } from '../src/battle/battleHud.js';
 import { renderHeroHQView, attachHeroHQListeners } from '../src/views/HeroHQView.js';
 import { renderDancePartyView, setArcadeSegment } from '../src/views/DancePartyView.js';
 import { renderGiftCrateWidget, renderGiftCrateModal } from '../src/components/GiftCrateModal.js';
@@ -624,84 +625,29 @@ check('PetSanctuaryView: all 6 pet care toolbar buttons and unhatched #magic-egg
   }
 });
 
-check('BattleView: ready and active shield states keep deflect, blast, and live shield countdown labels in name', () => {
-  const readyHtml = renderBattleView();
-  const readyButtons = auditButtonsLabelInName(readyHtml, 'BattleView (Ready)');
-
-  const deflectBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'battle-deflect-sweep-btn');
-  assert.ok(deflectBtn, 'missing #battle-deflect-sweep-btn');
-  const deflectVisible = inspectButtonFragment(deflectBtn.innerHtml).visibleText;
-  const deflectAria = extractAttr(deflectBtn.openTag, 'aria-label');
-  assert.equal(deflectVisible, 'DEFLECT & SWEEP');
-  assert.ok(
-    deflectAria && normalizeLabel(deflectAria).startsWith(normalizeLabel(deflectVisible)),
-    `#battle-deflect-sweep-btn aria-label "${deflectAria}" must start with "${deflectVisible}"`
-  );
-
-  const blastBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'supernova-blast-btn');
-  assert.ok(blastBtn, 'missing #supernova-blast-btn');
-  const blastVisible = inspectButtonFragment(blastBtn.innerHtml).visibleText;
-  const blastAria = extractAttr(blastBtn.openTag, 'aria-label');
-  assert.equal(blastVisible, 'BLAST!');
-  assert.ok(
-    blastAria && normalizeLabel(blastAria).startsWith(normalizeLabel(blastVisible)),
-    `#supernova-blast-btn aria-label "${blastAria}" must start with "${blastVisible}"`
-  );
-
-  const readyShieldBtn = readyButtons.find((b) => extractAttr(b.openTag, 'id') === 'minty-shield-btn');
-  assert.ok(readyShieldBtn, 'missing #minty-shield-btn in ready state');
-  assert.equal(extractAttr(readyShieldBtn.openTag, 'aria-live'), null, '#minty-shield-btn must not set aria-live');
-  assert.ok(
-    readyShieldBtn.innerHtml.includes('aria-hidden="true"') && readyShieldBtn.innerHtml.includes('❄️'),
-    '#minty-shield-btn decorative snowflake must be aria-hidden="true"'
-  );
-  const readyShieldVisible = inspectButtonFragment(readyShieldBtn.innerHtml).visibleText;
-  const readyShieldAria = extractAttr(readyShieldBtn.openTag, 'aria-label');
-  assert.equal(readyShieldVisible, 'SHIELD');
-  assert.ok(
-    readyShieldAria && normalizeLabel(readyShieldAria).startsWith('shield'),
-    `#minty-shield-btn ready aria-label "${readyShieldAria}" must start with "SHIELD"`
-  );
-
-  // Active shield state + live DOM sync via activateMintyShield -> syncCockpitHUD -> syncLabelInName
-  const prevShieldState = hanaBattle3DService.mintyShieldState;
+check('BattleView: every button says what it shows, also while the shield counts down', () => {
   const host = document.createElement('div');
-  host.setMockHtml(
-    '<div><button id="minty-shield-btn" aria-label="SHIELD, Minty Shield"><span id="minty-shield-label">SHIELD</span></button><div id="minty-shield-charge-bar"></div></div>'
-  );
   try {
-    startBattle({ manualMode: true, simulate: true });
-    hanaBattle3DService.mintyShieldState = { active: true, remainingSec: 4, integrity: 3 };
-    const activated = activateMintyShield('button');
-    assert.equal(activated, true, 'expected activateMintyShield to activate in brush phase');
-
-    const liveShieldBtn = document.getElementById('minty-shield-btn');
-    const liveShieldLabel = document.getElementById('minty-shield-label');
-    assert.ok(liveShieldBtn && liveShieldLabel, 'missing live #minty-shield-btn or #minty-shield-label');
-    const liveText = liveShieldLabel.textContent;
-    const liveAria = liveShieldBtn.getAttribute('aria-label');
-    assert.match(liveText, /^\d+s$/, `expected countdown text like "5s", got "${liveText}"`);
-    assert.ok(
-      liveAria && normalizeLabel(liveAria).startsWith(normalizeLabel(liveText)),
-      `live #minty-shield-btn aria-label "${liveAria}" must start with "${liveText}"`
-    );
-    assert.equal(liveShieldBtn.getAttribute('aria-live'), null, 'live #minty-shield-btn must not set aria-live');
-
-    const activeHtml = renderBattleView();
-    const activeButtons = auditButtonsLabelInName(activeHtml, 'BattleView (Active Shield)');
-    const activeShieldBtn = activeButtons.find((b) => extractAttr(b.openTag, 'id') === 'minty-shield-btn');
-    assert.ok(activeShieldBtn, 'missing #minty-shield-btn in active state');
-    assert.equal(extractAttr(activeShieldBtn.openTag, 'aria-live'), null, 'active #minty-shield-btn must not set aria-live');
-    const activeVisible = inspectButtonFragment(activeShieldBtn.innerHtml).visibleText;
-    const activeAria = extractAttr(activeShieldBtn.openTag, 'aria-label');
-    assert.match(activeVisible, /^\d+s$/, `expected active visible countdown text, got "${activeVisible}"`);
-    assert.ok(
-      activeAria && normalizeLabel(activeAria).startsWith(normalizeLabel(activeVisible)),
-      `active #minty-shield-btn aria-label "${activeAria}" must start with "${activeVisible}"`
-    );
+    host.setMockHtml(renderBattleView());
+    attachBattleListeners();
+    auditButtonsLabelInName(renderBattleView(), 'BattleView (Start)');
+    startBattle({ manualMode: true });
+    auditButtonsLabelInName(renderBattleView(), 'BattleView (Battle)');
+    assert.ok(activateMintyShield(), 'the first shield is ready');
+    const model = {
+      screen: 'play', phase: 'brush', villain: { name: 'Fizz Serpent' }, sec: 60, total: 120, hp: 0.5,
+      brushing: true, combo: 0, star: 0, starGot: 0, blast: 100, shield: 0, shieldUp: 4.2, shieldFor: 5
+    };
+    patchBattleHud(model);
+    const shield = document.getElementById('minty-shield-btn');
+    assert.equal(document.getElementById('battle-shield-t').textContent, '5');
+    assert.match(shield.getAttribute('aria-label'), /5/);
+    assert.equal(shield.getAttribute('aria-live'), null, 'the countdown is not read out every second');
+    patchBattleHud({ ...model, shieldUp: 0, shield: 60 });
+    assert.equal(shield.getAttribute('aria-label'), 'Shield');
+    assert.equal(document.getElementById('supernova-blast-btn').getAttribute('aria-label'), 'Blast');
   } finally {
     abandonBattleIfRunning();
-    hanaBattle3DService.mintyShieldState = prevShieldState;
     host.setMockHtml('');
   }
 });

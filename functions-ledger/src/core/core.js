@@ -7,6 +7,7 @@ import {
   COUNTER_ACCOUNTS,
   TRANSACTION_TYPES,
   ONE_TIME_INVENTORY_KINDS,
+  servingsPerBuy,
   PARENT_GRANT_REASONS,
   MEMBER_GRANT_REASONS,
   MEMBER_GRANT_KINDS,
@@ -727,6 +728,9 @@ function planRequestReward(inputs) {
   if (!requestId) return fail("requestId is required");
 
   const w = cloneWallet(wallet);
+  if (Array.isArray(catalogItem.heroIds) && catalogItem.heroIds.length > 0 && !catalogItem.heroIds.includes(w.heroId)) {
+    return fail("reward is not available for this hero");
+  }
   const cost = assertNonNegInt(catalogItem.costPoints ?? 0, "catalogItem.costPoints");
   if (cost <= 0) return fail("reward costPoints must be > 0");
 
@@ -943,7 +947,8 @@ function planPurchase(inputs) {
     return fail("purchase requires positive costCoins or costSparks (use grantItem for free items)");
   }
 
-  if (ONE_TIME_INVENTORY_KINDS.has(catalogItem.kind) && existingInventory && (existingInventory.qty ?? 0) > 0) {
+  const servingsPerPurchase = assertNonNegInt(servingsPerBuy(catalogItem.itemId, catalogItem), "servingsPerPurchase");
+  if (ONE_TIME_INVENTORY_KINDS.has(catalogItem.kind) && servingsPerPurchase === 0 && existingInventory && (existingInventory.qty ?? 0) > 0) {
     return fail(`already owns one-time item: ${catalogItem.itemId}`);
   }
   if (catalogItem.kind === "pet") {
@@ -986,7 +991,6 @@ function planPurchase(inputs) {
   const extraWrites = [];
   if (catalogItem.kind !== "fee") {
     const prevQty = assertNonNegInt(existingInventory?.qty ?? 0, "existingInventory.qty");
-    const servingsPerPurchase = assertNonNegInt(catalogItem.servingsPerPurchase ?? 0, "servingsPerPurchase");
     const invData = {
       ownerId: w.heroId,
       itemId: catalogItem.itemId,
@@ -1069,7 +1073,8 @@ function planGrantItem(inputs) {
       return fail("member grantItem cannot grant paid catalog items");
     }
   }
-  if (ONE_TIME_INVENTORY_KINDS.has(kind) && existingInventory && (existingInventory.qty ?? 0) > 0) {
+  const servings = assertNonNegInt(servingsPerBuy(itemId, catalogItem), "servingsPerPurchase");
+  if (ONE_TIME_INVENTORY_KINDS.has(kind) && servings === 0 && existingInventory && (existingInventory.qty ?? 0) > 0) {
     return fail(`already owns one-time item: ${itemId}`);
   }
   if (kind === "pet" && !isParentReason && reason !== "starter_pet") {
@@ -1102,9 +1107,9 @@ function planGrantItem(inputs) {
     lastTxnId: txnId,
     updatedAt: now
   };
-  if (catalogItem?.servingsPerPurchase) {
+  if (servings > 0) {
     const prevServings = assertNonNegInt(existingInventory?.servingsRemaining ?? 0, "servingsRemaining");
-    invData.servingsRemaining = prevServings + assertNonNegInt(catalogItem.servingsPerPurchase, "servingsPerPurchase");
+    invData.servingsRemaining = prevServings + servings;
   }
 
   const extraWrites = [

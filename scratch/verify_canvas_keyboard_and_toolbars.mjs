@@ -472,13 +472,9 @@ check('ArcadeModal: Maze D-pad has ARIA group/labels, aria-hidden emojis, dedupl
   }
 });
 
-check('BattleView: exposes accessible #battle-webgl-canvas and docked Deflect & Sweep button', () => {
+check('BattleView: exposes accessible #battle-webgl-canvas', () => {
   const html = renderBattleView();
   assert.match(html, /id="battle-webgl-canvas"\s+tabindex="0"\s+role="application"\s+aria-label="[^"]+"/);
-  const src = fs.readFileSync(path.join(process.cwd(), 'src/views/BattleView.js'), 'utf8');
-  assert.ok(src.includes('id="battle-deflect-sweep-btn"'), 'BattleView must render #battle-deflect-sweep-btn');
-  assert.ok(src.includes('performAccessibleDeflectAndSweep'), 'BattleView must wire accessible deflect & sweep');
-  assert.ok(src.includes('battleCanvasKeydownCleanup'), 'BattleView must track and clean up canvas keydown listener');
 });
 
 check('InteractiveCelebrationOverlay: accessible canvas, Pop Star button, Space pop, Escape close', () => {

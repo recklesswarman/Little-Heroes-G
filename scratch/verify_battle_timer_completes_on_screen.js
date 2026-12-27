@@ -26,7 +26,7 @@ startBattle();
 global.setInterval = realSetInterval;
 
 const oneSecondIntervals = registered.filter(r => r.delay === 1000);
-assert(oneSecondIntervals.length === 2, `Captured both 1Hz intervals (autoAssist + battle countdown) - got ${oneSecondIntervals.length}`);
+assert(oneSecondIntervals.length === 1, `Captured the one 1Hz clock - got ${oneSecondIntervals.length}`);
 const battleTick = oneSecondIntervals[oneSecondIntervals.length - 1].fn;
 
 let threw = null;
