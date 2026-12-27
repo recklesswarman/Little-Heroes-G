@@ -56,6 +56,14 @@ internal class WorkoutViewModel(
         session.choosePace(pace)
     }
 
+    fun begin(start: WorkoutStart) {
+        Pace.entries.find { it.seconds == start.seconds }?.let(::choosePace)
+        val index = moves.indexOfFirst { it.id == start.moveId }
+        session.toStart(maxOf(index, 0))
+        session.chooseAll(index < 0)
+        begin()
+    }
+
     /** From the first page, or the same move again. */
     fun begin() {
         earned = Earned()
