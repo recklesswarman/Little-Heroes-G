@@ -382,10 +382,11 @@ export function renderParentTopHeader() {
 
 export function renderTopHeader({ viewportWidth } = {}) {
   const narrow = isNarrowCompanionViewport(viewportWidth);
+  // The kids header has no sync popover; drop one left open in the Parent Portal.
+  syncStatusPopoverOpen = false;
+  syncRetryNotice = '';
   const state = store.getState();
   const hero = state.selectedHero;
-  const utilityState = getHeaderUtilityState();
-  const { shellStatus } = utilityState;
   const avatarUrl = safeImageUrl(hero.avatar, KID_AVATARS[0].url);
   const isFirstQuest = typeof store.isOnboardingFirstQuest === 'function' ? store.isOnboardingFirstQuest() : false;
   const pointsDisplay = getGoldPointsDisplay(hero);
@@ -393,7 +394,6 @@ export function renderTopHeader({ viewportWidth } = {}) {
     ? (Number(hero.coins) || 0)
     : walletService.balanceOf(hero.id, CURRENCIES.HABIT_TOKENS, null, hero);
   const coinsDisplay = coinsVal === null ? '…' : coinsVal.toLocaleString();
-  const { statusPillHtml, statusPopoverHtml } = renderSyncStatusControls(shellStatus);
 
   const activeNavTarget = getActiveNavTarget(state.activeView);
   const activeHeaderId = activeNavTarget?.region === 'header' ? activeNavTarget.id : null;
@@ -405,10 +405,11 @@ export function renderTopHeader({ viewportWidth } = {}) {
   return `
     <header class="app-top-header bg-surface/95 backdrop-blur-md font-headline docked sticky top-0 border-b-4 border-surface-container-highest shadow-chunky-sm flex justify-between items-center gap-1 sm:gap-2 px-safe-tight sm:px-safe-4 md:px-safe-8 pt-safe min-h-safe-16 sm:min-h-safe-18 md:min-h-safe-20 w-full z-40 max-w-full select-none overflow-hidden">
       <!-- Left: Hero Avatar, Compact Hero HQ, Bedtime Sanctuary and the docked companion.
-           The right group (coins, Calm Motion, sound, parent gear) never shrinks; this group is
-           its own horizontal scroller, so on the narrowest phones with a big coin total it
-           scrolls instead of painting over the coins and gear. The 5px padding (cancelled by the
-           negative top/bottom/left margin) keeps the 3px focus ring + 2px offset from being clipped. -->
+           The right group (points, coins, parent gear) never shrinks; this group is its own
+           horizontal scroller, so it can never paint over them. Sync status, Calm Motion and Sound
+           live in the Parent Portal header to keep this one uncluttered. The 5px padding (cancelled
+           by the negative top/bottom/left margin) keeps the 3px focus ring + 2px offset from being
+           clipped. -->
       <div id="header-left-group" class="flex items-center gap-1 sm:gap-2 md:gap-2.5 min-w-0 flex-1 overflow-x-auto overflow-y-hidden no-scrollbar p-[5px] -my-[5px] -ml-[5px]">
         <button id="header-profile-btn" type="button"${isProfileActive ? ' aria-current="page"' : ''} class="flex items-center gap-1 sm:gap-2 rounded-2xl p-1 sm:p-1.5 pr-1.5 sm:pr-3 border-2 chunky-btn-sm transition-all group active:scale-95 min-h-[44px] min-w-[46px] max-w-full ${
           isProfileActive
@@ -459,24 +460,20 @@ export function renderTopHeader({ viewportWidth } = {}) {
         ${renderHeaderCompanionDock(state, isFirstQuest, { narrow })}
       </div>
 
-      <!-- Right: Unified Sync Status Pill, Dual-Currency Pill (Points ⭐ on sm+ & Coins 🪙), Sound & Parent Gate -->
+      <!-- Right: Dual-Currency Pill (Points ⭐ & Coins 🪙, every width) and Parent Gate -->
       <div class="flex items-center gap-0.5 min-[375px]:gap-1 sm:gap-1.5 md:gap-2.5 shrink-0">
-        ${statusPillHtml}
-        <!-- Unified Dual-Currency Pill (Gold Points shown at sm+ here and in dashboard hero strip on phones) -->
+        <!-- Unified Dual-Currency Pill -->
         <div id="header-currency-pill" class="flex items-center bg-surface-container-high rounded-full px-1.5 min-[375px]:px-2 py-1 sm:px-2.5 sm:py-1.5 border-2 border-secondary-container/70 gap-1 sm:gap-2 shadow-xs shrink-0 min-h-[36px]">
-          <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" role="group" aria-label="Gold Points" class="hidden sm:flex items-center gap-1 shrink-0">
+          <div title="Gold Points: Used for Real-Life Rewards (Needs Parent Approval)" role="group" aria-label="Gold Points" class="flex items-center gap-1 shrink-0">
             ${renderIcon('star', { className: 'text-tertiary text-sm sm:text-base md:text-lg leading-none', filled: true })}
             <span id="header-points" class="font-headline text-xs sm:text-sm font-black text-tertiary leading-none">${escapeHtml(pointsDisplay)}</span>
           </div>
-          <span aria-hidden="true" class="hidden sm:inline-block w-px h-3.5 bg-outline-variant/60 shrink-0"></span>
+          <span aria-hidden="true" class="inline-block w-px h-3.5 bg-outline-variant/60 shrink-0"></span>
           <div title="Habit Coins: Earned from all in-app quests & games" role="group" aria-label="Habit Coins" class="flex items-center gap-1 shrink-0">
             ${renderIcon('monetization_on', { className: 'text-secondary animate-coin text-sm sm:text-base md:text-lg leading-none', filled: true })}
             <span id="header-coins" class="font-headline text-xs sm:text-sm font-black text-secondary leading-none">${escapeHtml(coinsDisplay)}</span>
           </div>
         </div>
-
-        <!-- Calm Motion (per device) & Sound Toggle Buttons -->
-        ${renderHeaderUtilityToggles({ variant: 'kid', state: utilityState })}
 
         <!-- Parent Gate Lock Button: icon-only gear. Its keyboard focus ring (3px outline) comes from
              the shared .chunky-btn-sm:focus-visible rule in src/styles/index.css. -->
@@ -492,7 +489,6 @@ export function renderTopHeader({ viewportWidth } = {}) {
       </div>
     </header>
     ${renderNarrowCompanionStrip(state, isFirstQuest, { narrow })}
-    ${statusPopoverHtml}
   `;
 }
 
@@ -662,7 +658,6 @@ export function attachTopHeaderListeners() {
     });
   }
 
-  attachSharedHeaderUtilityListeners();
 
   const lockBtn = document.getElementById('header-lock-btn');
   if (lockBtn) {

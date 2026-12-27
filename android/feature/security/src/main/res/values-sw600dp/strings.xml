@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same words for a parent who uses a tablet. -->
+<resources>
+    <string name="security_fingerprint_detail">The fast way in on this tablet</string>
+    <string name="security_this_device">This tablet</string>
+    <string name="security_fingerprint_no_place">This tablet has nowhere to save a passkey. Set up a screen lock and a password manager in Android\'s settings, then try again. Your PIN still works.</string>
+    <string name="security_fingerprint_already">This tablet can already use a passkey you made before, so fingerprint unlock should work here. To start again, remove it from the list on this page first.</string>
+    <string name="security_your_phone_lead">Your devices:</string>
+    <string name="security_your_phone">requests still go to your inbox. At %1$s you get one alert with the total.</string>
+    <string name="security_your_phone_off">you get an alert for each request, day and night.</string>
+</resources>

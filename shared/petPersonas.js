@@ -691,7 +691,7 @@ export function sanitizeCustomPetMetadata(customPet) {
   const backstory = sanitizeCustomPetString(raw.backstory, CUSTOM_PET_LIMITS.backstory);
 
   const rawHabitKey = typeof raw.assignedHabit === "string" ? raw.assignedHabit.trim().toLowerCase() : "";
-  const assignedHabit = Object.prototype.hasOwnProperty.call(CUSTOM_PET_HABIT_LABELS, rawHabitKey)
+  const assignedHabit = Object.hasOwn(CUSTOM_PET_HABIT_LABELS, rawHabitKey)
     ? CUSTOM_PET_HABIT_LABELS[rawHabitKey]
     : sanitizeCustomPetString(raw.assignedHabit, CUSTOM_PET_LIMITS.assignedHabit);
 
@@ -780,13 +780,13 @@ export function resolvePetPersona(petId, customPet = null) {
   if (!raw) {
     return PET_PERSONAS_BY_ID["1"];
   }
-  if (Object.prototype.hasOwnProperty.call(PET_PERSONAS_BY_ID, raw)) {
+  if (Object.hasOwn(PET_PERSONAS_BY_ID, raw)) {
     return PET_PERSONAS_BY_ID[raw];
   }
-  if (Object.prototype.hasOwnProperty.call(PET_PERSONAS_BY_KEY, raw)) {
+  if (Object.hasOwn(PET_PERSONAS_BY_KEY, raw)) {
     return PET_PERSONAS_BY_KEY[raw];
   }
-  if (Object.prototype.hasOwnProperty.call(LEGACY_PET_ALIASES, raw)) {
+  if (Object.hasOwn(LEGACY_PET_ALIASES, raw)) {
     return LEGACY_PET_ALIASES[raw];
   }
 

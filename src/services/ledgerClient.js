@@ -14,6 +14,8 @@ import { walletService } from './walletService.js';
 import { createCallableTracePayload } from './serverApi.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
+import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { activityTxnId } from '../../shared/ledger/ids.js';
 import {
   mergeHeroProfile,
   hasTransactionalProfileFields,
@@ -52,6 +54,7 @@ function _asUnavailable(err) {
 
 export const OUTBOX_STORAGE_KEY = 'ledger_outbox_v1';
 export const OUTBOX_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+export const DEFAULT_MAX_CONCURRENT_LEDGER_CALLS = 4;
 
 let _activeHouseholdCode = null;
 let _callableOverride = null;
@@ -61,6 +64,14 @@ let _runErrorHandler = null;
 let _initializedListeners = false;
 const _pendingProfileWrites = new Map();
 let _flushingProfileWrites = false;
+
+let _maxConcurrentCalls = DEFAULT_MAX_CONCURRENT_LEDGER_CALLS;
+let _inFlightCount = 0;
+let _schedulerGeneration = 0;
+const _activeHeroKeys = new Set();
+const _heroQueues = new Map();
+const _readyHeroKeys = [];
+const _idleWaiters = [];
 
 const NETWORK_ERROR_CODES = new Set([
   'unavailable',
@@ -81,6 +92,99 @@ export function getActiveHouseholdCode() {
 
 export function setCallableForTest(fn) {
   _callableOverride = fn;
+}
+
+export function setMaxConcurrentCallsForTest(limit) {
+  const parsed = Math.trunc(Number(limit));
+  _maxConcurrentCalls = Number.isFinite(parsed) && parsed >= 1
+    ? parsed
+    : DEFAULT_MAX_CONCURRENT_LEDGER_CALLS;
+  _drainScheduler();
+}
+
+export function getMaxConcurrentCalls() {
+  return _maxConcurrentCalls;
+}
+
+function _isSchedulerIdle() {
+  return _inFlightCount === 0 && _activeHeroKeys.size === 0 && _heroQueues.size === 0 && _readyHeroKeys.length === 0;
+}
+
+function _notifyIdleWaitersIfIdle() {
+  if (!_isSchedulerIdle() || _idleWaiters.length === 0) return;
+  const waiters = _idleWaiters.splice(0, _idleWaiters.length);
+  for (const resolve of waiters) resolve();
+}
+
+export function whenIdleForTest() {
+  if (_isSchedulerIdle()) return Promise.resolve();
+  return new Promise((resolve) => {
+    _idleWaiters.push(resolve);
+  });
+}
+
+function _resolveQueueKey(args = {}, opts = {}) {
+  if (opts?.queueKey === false) return null;
+  const raw = opts?.queueKey ?? args?.heroId ?? opts?.optimistic?.heroId ?? null;
+  if (raw == null) return null;
+  const key = String(raw).trim();
+  return key || null;
+}
+
+function _drainScheduler() {
+  while (_inFlightCount < _maxConcurrentCalls && _readyHeroKeys.length > 0) {
+    const key = _readyHeroKeys.shift();
+    if (_activeHeroKeys.has(key)) continue;
+    const queue = _heroQueues.get(key);
+    if (!queue || queue.length === 0) {
+      _heroQueues.delete(key);
+      continue;
+    }
+    const item = queue.shift();
+    if (queue.length === 0) {
+      _heroQueues.delete(key);
+    }
+    _activeHeroKeys.add(key);
+    _inFlightCount += 1;
+    const gen = _schedulerGeneration;
+
+    let taskPromise;
+    try {
+      taskPromise = Promise.resolve(item.task());
+    } catch (syncErr) {
+      taskPromise = Promise.reject(syncErr);
+    }
+
+    taskPromise.then(
+      (value) => item.resolve(value),
+      (err) => item.reject(err)
+    ).finally(() => {
+      if (gen !== _schedulerGeneration) return;
+      _activeHeroKeys.delete(key);
+      _inFlightCount = Math.max(0, _inFlightCount - 1);
+      const remaining = _heroQueues.get(key);
+      if (remaining && remaining.length > 0 && !_readyHeroKeys.includes(key)) {
+        _readyHeroKeys.push(key);
+      }
+      _drainScheduler();
+      _notifyIdleWaitersIfIdle();
+    });
+  }
+}
+
+function _enqueueScheduledCall(queueKey, task) {
+  return new Promise((resolve, reject) => {
+    let queue = _heroQueues.get(queueKey);
+    if (!queue) {
+      queue = [];
+      _heroQueues.set(queueKey, queue);
+    }
+    queue.push({ task, resolve, reject });
+    if (!_activeHeroKeys.has(queueKey) && !_readyHeroKeys.includes(queueKey)) {
+      _readyHeroKeys.push(queueKey);
+    }
+    _drainScheduler();
+  });
 }
 
 /** Called with { action, err } whenever the server refuses a call (not for queued network errors). */
@@ -206,6 +310,20 @@ async function _invokeCallable(payload, opts = {}) {
   }
 }
 
+// A game, quiz or exercise's winnings. The server pays up to its limit (shared/ledger/playRewards.js).
+function _runPlayReward(args) {
+  const play = { cycleId: String(Date.now()), requestedTokens: 0, requestedXp: 0, ...args };
+  const idemId = activityTxnId(play.heroId, play.activityType, play.activityId, play.cycleId);
+  return run('recordActivity', play, {
+    idemId,
+    optimistic: {
+      heroId: play.heroId,
+      txnId: idemId,
+      deltas: { [CURRENCIES.HABIT_TOKENS]: play.requestedTokens, [CURRENCIES.HERO_XP]: play.requestedXp }
+    }
+  });
+}
+
 /**
  * Execute a ledger Cloud Function action.
  *
@@ -215,11 +333,15 @@ async function _invokeCallable(payload, opts = {}) {
  * - queueOnNetworkError: boolean (default true when idemId is provided)
  * - optimistic: { heroId, deltas, txnId } (auto-applied before call, cleared on non-network rejection)
  * - timeoutMs: optional upper bound in milliseconds before rejecting with deadline-exceeded
+ * - queueKey: optional hero/lane serialization key (defaults to args.heroId or optimistic.heroId;
+ *   omitted/null for non-hero auth actions so they are not blocked by hero money queues)
  */
 export async function run(action, args = {}, opts = {}) {
+  if (action === 'play') return _runPlayReward(args);
   const code = String(opts.code || args.code || _activeHouseholdCode || '').trim().toUpperCase();
   const idemId = opts.idemId || args.activityId || args.clientTxnId || null;
   const queueOnNetworkError = opts.queueOnNetworkError !== undefined ? Boolean(opts.queueOnNetworkError) : Boolean(idemId);
+  const queueKey = _resolveQueueKey(args, opts);
 
   if (opts.optimistic && opts.optimistic.heroId && opts.optimistic.deltas) {
     walletService.applyOptimistic(
@@ -230,9 +352,16 @@ export async function run(action, args = {}, opts = {}) {
   }
 
   const payload = { action, code, args };
+  const invoke = () => _invokeCallable(payload, { timeoutMs: opts.timeoutMs });
 
   try {
-    const data = await _invokeCallable(payload, { timeoutMs: opts.timeoutMs });
+    const data = queueKey
+      ? await _enqueueScheduledCall(queueKey, invoke)
+      : await invoke();
+    // Nothing was added, so no wallet update will come to replace what the app showed.
+    if (data?.alreadyDone && opts.optimistic?.heroId) {
+      walletService.clearOptimistic(opts.optimistic.heroId, opts.optimistic.txnId || idemId);
+    }
     return data;
   } catch (err) {
     if (queueOnNetworkError && idemId && _isNetworkError(err)) {
@@ -313,6 +442,8 @@ export async function flushOutbox(nowMs = Date.now()) {
         _reportRunError(entry.action, err, { reported: !isBenignPurchaseRace });
       }
     }
+    // Keep anything queued while this flush was waiting on the server.
+    remaining.push(...readOutbox().filter((e) => !entries.some((x) => x.idemId === e.idemId && x.action === e.action)));
     _writeOutbox(remaining);
   } finally {
     _flushing = false;
@@ -597,6 +728,13 @@ export function _resetForTest() {
   _outboxExpiredHandler = null;
   _firebaseBundlePromise = null;
   _firebaseConfigLoader = () => import('../config/firebase.js');
+  _schedulerGeneration += 1;
+  _maxConcurrentCalls = DEFAULT_MAX_CONCURRENT_LEDGER_CALLS;
+  _inFlightCount = 0;
+  _activeHeroKeys.clear();
+  _heroQueues.clear();
+  _readyHeroKeys.length = 0;
+  _notifyIdleWaitersIfIdle();
   const storage = _getStorage();
   if (storage) storage.removeItem(OUTBOX_STORAGE_KEY);
 }
@@ -604,9 +742,13 @@ export function _resetForTest() {
 export const ledgerClient = {
   OUTBOX_STORAGE_KEY,
   OUTBOX_MAX_AGE_MS,
+  DEFAULT_MAX_CONCURRENT_LEDGER_CALLS,
   setActiveHouseholdCode,
   getActiveHouseholdCode,
   setCallableForTest,
+  setMaxConcurrentCallsForTest,
+  getMaxConcurrentCalls,
+  whenIdleForTest,
   onOutboxExpired,
   onRunError,
   readOutbox,

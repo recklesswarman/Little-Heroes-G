@@ -387,7 +387,7 @@ export async function fetchHouseholdWithAdmin(adminDb, code, opts = {}) {
   if (!/^[A-Z0-9_-]{4,32}$/.test(clean)) throw new Error(`Invalid household code "${code}"`);
   const includeWalletSummary = opts.includeWalletSummary !== false;
   const requestedSubcollections = Array.isArray(opts.subcollections)
-    ? [...new Set(opts.subcollections.filter((name) => Object.prototype.hasOwnProperty.call(SUBCOLLECTION_STATE_KEYS, name)))]
+    ? [...new Set(opts.subcollections.filter((name) => Object.hasOwn(SUBCOLLECTION_STATE_KEYS, name)))]
     : ALL_SUBCOLLECTIONS;
   const cutoffIso = normalizeTaskLogsSince(opts.taskLogsSince);
   const effectiveFieldMask = effectiveFieldMaskFor(opts.fieldMask, includeWalletSummary);

@@ -157,12 +157,12 @@ function matchesItemSnapshot(item, snap) {
   const { keys, vals, nested } = snap;
   let ownKeyCount = 0;
   for (const k in item) {
-    if (Object.prototype.hasOwnProperty.call(item, k)) ownKeyCount++;
+    if (Object.hasOwn(item, k)) ownKeyCount++;
   }
   if (ownKeyCount !== keys.length) return false;
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i];
-    if (!Object.prototype.hasOwnProperty.call(item, k)) return false;
+    if (!Object.hasOwn(item, k)) return false;
     const cur = item[k];
     const prev = vals[i];
     if (nested && nested[i]) {

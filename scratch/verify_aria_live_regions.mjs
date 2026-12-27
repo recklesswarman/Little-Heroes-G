@@ -691,8 +691,10 @@ await checkAsync('ParentPortalView exposes log/status live regions and announces
     polite.textContent = '';
     assertive.textContent = '';
     chatInput.value = 'Check daily screen time';
-    store.getState = () => {
-      throw new Error('Simulated chat failure');
+    // Only the chat's own read fails. The Portal's timers also read the state, and one may run meanwhile.
+    store.getState = (...args) => {
+      if (new Error().stack.includes('buildGroundedHouseholdContext')) throw new Error('Simulated chat failure');
+      return origGetState.apply(store, args);
     };
     chatForm.dispatchEvent({ type: 'submit', preventDefault: () => {} });
     await new Promise((r) => setTimeout(r, 10));

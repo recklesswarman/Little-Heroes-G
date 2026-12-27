@@ -1,4 +1,4 @@
-"""Stdlib-only Cloud Logging JSON formatter, request correlation middleware, and Uvicorn log config."""
+"""Stdlib-only Cloud Logging JSON formatter and Uvicorn log config."""
 
 from __future__ import annotations
 
@@ -8,9 +8,7 @@ import logging
 import logging.config
 import os
 import re
-import time
 import traceback
-import uuid
 from typing import Any
 
 SERVICE_NAME = os.environ.get("K_SERVICE") or "little-heroes-agy-service"
@@ -76,28 +74,6 @@ _SEVERITY_MAP = {
     "CRITICAL": "CRITICAL",
     "FATAL": "CRITICAL",
 }
-
-
-def sanitize_header_id(value: str | None, max_len: int = 128) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = re.sub(r"[\r\n\t\x00-\x1f]", "", value.strip())[:max_len]
-    return cleaned or None
-
-
-def format_cloud_trace(trace_context: str | None) -> str | None:
-    if not trace_context:
-        return None
-    trace_id = trace_context.split("/", 1)[0].strip()
-    if not trace_id:
-        return None
-    project = (
-        os.environ.get("GOOGLE_CLOUD_PROJECT")
-        or os.environ.get("GCLOUD_PROJECT")
-        or os.environ.get("GCP_PROJECT")
-        or ""
-    ).strip()
-    return f"projects/{project}/traces/{trace_id}" if project else trace_id
 
 
 def redact_fields(value: Any, depth: int = 0) -> Any:
@@ -229,62 +205,3 @@ def build_uvicorn_log_config(level: str | None = None) -> dict[str, Any]:
 
 def configure_logging(level: str | None = None) -> None:
     logging.config.dictConfig(build_uvicorn_log_config(level))
-
-
-def install_request_logging(app: Any, logger_name: str = "little_heroes.http") -> None:
-    """Attach HTTP middleware that correlates X-Request-Id and X-Cloud-Trace-Context and emits JSON request logs."""
-    http_logger = logging.getLogger(logger_name)
-
-    @app.middleware("http")
-    async def request_logging_middleware(request: Any, call_next: Any) -> Any:
-        request_id = sanitize_header_id(request.headers.get("x-request-id")) or str(
-            uuid.uuid4()
-        )
-        trace_context = sanitize_header_id(
-            request.headers.get("x-cloud-trace-context"), 256
-        )
-        trace = format_cloud_trace(trace_context)
-
-        req_token = request_id_var.set(request_id)
-        trace_token = trace_var.set(trace)
-        start = time.perf_counter()
-        status_code = 500
-        try:
-            response = await call_next(request)
-            status_code = int(getattr(response, "status_code", 200))
-            response.headers["X-Request-Id"] = request_id
-            latency_ms = round((time.perf_counter() - start) * 1000, 2)
-            msg = f"{request.method} {request.url.path} {status_code}"
-            extra = {
-                "event": "http_request",
-                "requestId": request_id,
-                "status": status_code,
-                "latencyMs": latency_ms,
-                "method": request.method,
-                "path": request.url.path,
-            }
-            if status_code >= 500:
-                http_logger.error(msg, extra=extra)
-            elif status_code >= 400:
-                http_logger.warning(msg, extra=extra)
-            else:
-                http_logger.info(msg, extra=extra)
-            return response
-        except Exception:
-            status_code = 500
-            http_logger.error(
-                f"{request.method} {request.url.path} 500",
-                exc_info=True,
-                extra={
-                    "event": "http_request",
-                    "requestId": request_id,
-                    "status": 500,
-                    "latencyMs": round((time.perf_counter() - start) * 1000, 2),
-                    "method": request.method,
-                    "path": request.url.path,
-                },
-            )
-            raise
-        finally:
-            request_id_var.reset(req_token)
-            trace_var.reset(trace_token)

@@ -97,6 +97,8 @@ function resetToFreshUnlinkedDevice(step = 'join') {
   const state = resetToFreshUnlinkedDevice('join');
   const origEnsureAuth = firestoreSync._ensureAuthReady;
   const origFetchDoc = firestoreSync._fetchHouseholdDoc;
+  const origStartSync = firestoreSync.startSync;
+  const origStopSync = firestoreSync.stopSync;
 
   let notifyCountDuringAuthHandler = 0;
   let trackingAuthNotify = false;
@@ -112,10 +114,15 @@ function resetToFreshUnlinkedDevice(step = 'join') {
       trackingAuthNotify = false;
       return anonUser;
     };
-    firestoreSync._fetchHouseholdDoc = async () => ({
-      exists: () => false,
-      data: () => null
-    });
+    firestoreSync._fetchHouseholdDoc = async () => {
+      throw new Error('_fetchHouseholdDoc must not be called during single-pass joinHousehold');
+    };
+    firestoreSync.stopSync = () => {};
+    firestoreSync.startSync = (_code, cb) => {
+      if (cb) {
+        cb({ exists: () => false, data: () => null }, null);
+      }
+    };
 
     document.body.setMockHtml(renderLandingAuthModal());
     attachLandingAuthModalListeners();
@@ -145,6 +152,8 @@ function resetToFreshUnlinkedDevice(step = 'join') {
     unsub();
     firestoreSync._ensureAuthReady = origEnsureAuth;
     firestoreSync._fetchHouseholdDoc = origFetchDoc;
+    firestoreSync.startSync = origStartSync;
+    firestoreSync.stopSync = origStopSync;
   }
 }
 

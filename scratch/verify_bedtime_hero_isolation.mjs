@@ -309,6 +309,73 @@ async function run() {
     assert.ok(!chipsB.some(c => c.label.includes('Lava Ridge')), 'active heroA expedition must not leak into heroB chips');
   });
 
+  // 6. Tonight's Story completion is strictly per-hero and never mutates or reads shared habitIslands/taskForest flags
+  await check('completeBedtimeStory isolates Step 3 completion per sibling and leaves shared catalogs unmarked', () => {
+    store.state.taskCompletionLogs = [];
+    store.state.pendingApprovals = [];
+    store.state.habitIslands = [
+      { id: 'sleep_on_time', title: 'Sleep on Time', completed: false, pointsApproved: false },
+      { id: 'night_bedtime', title: 'Bedtime Routine', completed: false, pointsApproved: false }
+    ];
+    store.state.taskForest = [
+      { id: 'night_bedtime', title: 'Night Bedtime', completed: false, pointsApproved: false },
+      { id: 'bedtime_story', title: 'Bedtime Story', completed: false, pointsApproved: false }
+    ];
+
+    store.switchHero(heroA.id);
+    const htmlABefore = renderBedtimeStoryView();
+    assert.ok(htmlABefore.includes('Choose Story Below'), 'Sibling A Step 3 starts uncompleted');
+    assert.ok(!htmlABefore.includes('Story Read'), 'Sibling A Step 3 does not show Story Read before completion');
+
+    const resA = store.completeBedtimeStory({
+      id: 'story_iso_a',
+      heroId: heroA.id,
+      title: "Milo's Starlight Voyage",
+      realmId: 'space',
+      moralId: 'brave_dark'
+    });
+    assert.strictEqual(resA.success, true, 'completeBedtimeStory succeeds for Sibling A');
+
+    // Shared household catalogs must remain unmarked
+    assert.strictEqual(store.state.habitIslands.some(h => h.completed), false, 'shared habitIslands must stay unmarked');
+    assert.strictEqual(store.state.taskForest.some(t => t.completed), false, 'shared taskForest must stay unmarked');
+
+    // Sibling A renders Step 3 completed
+    const htmlAAfter = renderBedtimeStoryView();
+    assert.ok(htmlAAfter.includes('Story Read'), 'Sibling A Step 3 renders Story Read after completion');
+    assert.ok(!htmlAAfter.includes('Choose Story Below'), 'Sibling A Step 3 no longer prompts Choose Story Below');
+
+    // Switch to Sibling B: Step 3 must remain uncompleted
+    store.switchHero(heroB.id);
+    const htmlB = renderBedtimeStoryView();
+    assert.ok(htmlB.includes('Choose Story Below'), 'Sibling B Step 3 must remain uncompleted');
+    assert.ok(!htmlB.includes('Story Read'), 'Sibling A completion must not leak into Sibling B Step 3');
+
+    // Pre-existing legacy .completed = true flags on shared catalogs must not mark Sibling B done
+    store.state.habitIslands.forEach(h => { h.completed = true; });
+    store.state.taskForest.forEach(t => { t.completed = true; });
+    const htmlBWithLegacyFlags = renderBedtimeStoryView();
+    assert.ok(htmlBWithLegacyFlags.includes('Choose Story Below'), 'legacy shared .completed flags must not mark Sibling B Step 3 done');
+    assert.ok(!htmlBWithLegacyFlags.includes('Story Read'), 'legacy shared .completed flags must not render Story Read for Sibling B');
+
+    // Completing a sleep_on_time alias (night_bedtime) for Sibling B marks Step 3 done for Sibling B only
+    store.state.taskCompletionLogs.unshift({
+      id: 'compl_alias_b',
+      taskId: 'night_bedtime',
+      heroId: heroB.id,
+      completedAt: new Date().toISOString(),
+      timestamp: Date.now(),
+      status: 'pending'
+    });
+    const htmlBAliasDone = renderBedtimeStoryView();
+    assert.ok(htmlBAliasDone.includes('Story Read'), 'sleep_on_time alias log marks Sibling B Step 3 done');
+
+    // Switch back to Sibling A: Sibling A stays completed
+    store.switchHero(heroA.id);
+    const htmlABack = renderBedtimeStoryView();
+    assert.ok(htmlABack.includes('Story Read'), 'Sibling A remains completed after switching back');
+  });
+
   console.log(`\n${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exitCode = 1;
   process.exit(process.exitCode || 0);

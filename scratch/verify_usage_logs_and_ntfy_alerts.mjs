@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { logGeminiUsage, extractGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
-import { checkPictureWithGemini } from '../shared/storyEngine/picturePose.js';
+import { checkPictureWithGemini } from '../shared/storyEngine/pictureQualityCheck.js';
 import { runRexAgentTurn } from '../server/rexAgentService.js';
 import { geminiKidFact } from '../server/fridgeExtrasService.js';
 import { geminiMeaning } from '../server/dictionaryService.js';

@@ -314,7 +314,7 @@ const READING_LEVEL_NOTES = {
 export function parentRulesPromptSuffix(rules) {
   if (!rules || typeof rules !== 'object') return '';
   const lines = [];
-  if (Object.prototype.hasOwnProperty.call(PARENT_TONES, rules.tone)) {
+  if (Object.hasOwn(PARENT_TONES, rules.tone)) {
     lines.push(`TONE (set by the child's parent): be ${PARENT_TONES[rules.tone]}.`);
   }
   const rawFocus = Array.isArray(rules.focusHabits) && rules.focusHabits.length > 0
@@ -327,7 +327,7 @@ export function parentRulesPromptSuffix(rules) {
     lines.push(`CHILD ADVENTURE INTERESTS (weave gently into themes): ${interests.join(', ')}.`);
   }
   const readingKey = typeof rules.readingLevel === 'string' ? rules.readingLevel.trim().toLowerCase() : '';
-  if (Object.prototype.hasOwnProperty.call(READING_LEVEL_NOTES, readingKey)) {
+  if (Object.hasOwn(READING_LEVEL_NOTES, readingKey)) {
     lines.push(`READING LEVEL: ${READING_LEVEL_NOTES[readingKey]}.`);
   }
   const avoidTopics = sanitizeAvoidTopics(rules.avoidTopics ?? rules.restrictedTopics);
