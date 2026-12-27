@@ -69,10 +69,9 @@ const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', '
 
 /** Who can read a bedtime story: the family Pi's voice name, and the pitch and speed for a device's own voice. */
 async function buildStoryVoices() {
-  const [{ PETS_DATABASE }, { PET_VOICE_PROFILE_DATA }, { PET_KOKORO_VOICES }, { getCustomPetVoiceKey }] = [
-    await load('src/data/petsData.js'), await load('src/services/voiceService.js'),
-    await load('src/services/storyAudioService.js'), await load('src/state/petProfileResolver.js')
-  ];
+  const { PETS_DATABASE } = await load('src/data/petsData.js');
+  const { PET_VOICE_PROFILE_DATA, PET_KOKORO_VOICES } = await load('src/data/petVoices.js');
+  const { getCustomPetVoiceKey } = await load('src/data/petKinds.js');
   const voice = (key) => {
     const profile = PET_VOICE_PROFILE_DATA.find((p) => p.key === key);
     if (!profile || !PET_KOKORO_VOICES[key]) throw new Error(`No story voice for ${key}`);
