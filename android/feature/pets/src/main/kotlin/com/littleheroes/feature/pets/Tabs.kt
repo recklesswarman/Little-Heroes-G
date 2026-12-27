@@ -59,6 +59,7 @@ import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.Money
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidText

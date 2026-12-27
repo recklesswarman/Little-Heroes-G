@@ -1,0 +1,302 @@
+package com.littleheroes.feature.hq
+
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isRoot
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.KidHq
+import com.littleheroes.core.data.KidHqRepository
+import com.littleheroes.core.data.Reason
+import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.testing.FakeHeroServices
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Duration
+
+/** The room Hero HQ gets beside or above the kids' bar on a 1280 by 800 tablet, on its side and upright. */
+private const val WIDE = "w1172dp-h800dp-land-mdpi"
+private const val TALL = "w800dp-h1180dp-port-mdpi"
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = WIDE)
+class HqScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val services = FakeHeroServices()
+    private val hq get() = services.kidHq.hq
+    private val spoken = mutableListOf<String>()
+    private val exits = mutableListOf<HqExit>()
+
+    private fun open(services: HeroServices = this.services) {
+        compose.activityRule.scenario.onActivity {
+            it.setContent {
+                LittleHeroesTheme {
+                    Surface(Modifier.fillMaxSize()) {
+                        HqScreen(services, "hero_1", { text -> spoken += text }, { exit -> exits += exit }, Modifier.padding(horizontal = 24.dp, vertical = 20.dp))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun press(text: String) = compose.onAllNodes(hasText(text) and hasClickAction()).onLast().performClick()
+    private fun touch(words: String) = compose.onNodeWithContentDescription(words).performClick()
+
+    private fun pick(title: String) {
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText(title))
+        compose.onAllNodesWithText(title).onFirst().performClick()
+    }
+
+    private fun assertShown(text: String) = compose.onAllNodesWithText(text).onFirst().assertIsDisplayed()
+    private fun assertGone(text: String) = compose.onAllNodesWithText(text).assertCountEquals(0)
+    private fun calls() = services.calls.map { it.split(" ") }
+
+    private fun savePicture(name: String, isWindow: Boolean = false) {
+        // Pictures load on another thread.
+        repeat(8) {
+            Thread.sleep(60)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60))
+            compose.waitForIdle()
+        }
+        val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
+        val bitmap = compose.onNode(if (isWindow) isDialog() else isRoot()).captureToImage().asAndroidBitmap()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun playingInTheRoom() {
+        open()
+        assertShown("Welcome to your Hero HQ, Juniper!")
+        savePicture("hq-home-wide")
+        touch("Dino Leaf Canopy Bed, take a nap")
+        assertShown("Zzz\u2026 power nap!")
+        assertShown("+17 XP")
+        savePicture("hq-nap-wide")
+        touch("Hug Rex")
+        assertShown("Hehehe, hugs! You are my best friend!")
+        assertGone("+17 XP")
+        assertEquals(listOf("rest", "hero_1", "1", "dino_leaf_canopy"), calls().single().take(4))
+    }
+
+    @Test
+    fun restingIsStillFunWhenItPaidEnough() {
+        services.kidHq.restPays = false
+        open()
+        touch("Cozy Superhero Beanbag, play with Rex")
+        assertShown("Ahh, so comfy!")
+        assertGone("+17 XP")
+    }
+
+    @Test
+    fun lightsAndMissions() {
+        open()
+        press("Night lights")
+        assertShown("Night night, Juniper!")
+        savePicture("hq-night-wide")
+        touch("Cosmic Starlight Projector, change the lights")
+        assertShown("Night lights")
+        touch("Hero Mission Desk, see my missions")
+        assertShown("Great work, Juniper! Every day makes you stronger.")
+        savePicture("hq-missions-wide")
+        touch("Close my missions")
+        assertGone("My missions")
+    }
+
+    @Test
+    fun decorating() {
+        open()
+        press("Decorate")
+        assertShown("or earn 3 learning stars")
+        savePicture("hq-decorate-wide")
+        press("Pearl Oyster Shell Bed")
+        press("Galactic Cryo-Pod")
+        press("Cozy Bunk Bed")
+        press("Get it")
+        assertEquals(listOf("place", "take", "buyFurniture"), calls().map { it.first() })
+        assertEquals(15L, hq.value.coins)
+        press("Pet spots")
+        press("Levitating Velvet Pillow")
+        assertShown("Win it for free: win 1 math game.")
+        assertShown("You need 125 more coins.")
+        savePicture("hq-buy-wide", isWindow = true)
+        press("Earn coins")
+        assertEquals(listOf<HqExit>(HqExit.Quests), exits)
+        press("Rooms")
+        savePicture("hq-rooms-wide")
+        press("Wizard Spire")
+        assertEquals("wizard_spire", hq.value.roomId)
+    }
+
+    @Test
+    fun aRefusalSaysSoAndCostsNothing() {
+        open()
+        press("Decorate")
+        press("Cozy Bunk Bed")
+        services.failWith = Reason.Refused
+        press("Get it")
+        assertShown("That didn't work. Your coins are still here.")
+        services.failWith = Reason.Offline
+        press("Get it")
+        assertShown("No internet right now. Try again in a bit.")
+        services.failWith = null
+        press("Get it")
+        val ids = calls().map { it.last() }
+        assertEquals("the same after no answer, and a new one after a no", listOf(false, true), listOf(ids[0] == ids[1], ids[1] == ids[2]))
+        assertEquals(15L, hq.value.coins)
+    }
+
+    @Test
+    fun puttingATrophyOnTheShelf() {
+        open()
+        touch("Put a trophy here")
+        assertShown("Pick a trophy for spot 4 on your shelf.")
+        savePicture("hq-trophies-wide")
+        press("Family Champion Shield")
+        assertShown("Welcome to your Hero HQ, Juniper!")
+        assertEquals("trophy_chore_shield", hq.value.shelf[3])
+        touch("Golden Candy Crown")
+        assertShown("You cleaned up the Sugar Bandit")
+        savePicture("hq-trophy-wide", isWindow = true)
+        touch("Hear what Rex says")
+        assertEquals(listOf("You washed away all that sticky caramel! Now the Sugar Bandit is a minty buddy!"), spoken)
+        touch("Shelf spot 1")
+        assertEquals(listOf("trophy_sugar_bandit", null, "trophy_habit_flame", "trophy_chore_shield"), hq.value.shelf)
+    }
+
+    @Test
+    fun treasuresBadgesAndVillains() {
+        open()
+        press("Trophy room")
+        assertShown("You brushed 4 days in a row")
+        press("Treasures")
+        assertShown("You found 1 of 4 treasures. Your pets bring them home from trips.")
+        savePicture("hq-treasures-wide")
+        press("Pet trips")
+        press("Badges")
+        assertShown("You did it")
+        savePicture("hq-badges-wide")
+        press("Villains")
+        assertShown("Cleaned twice, best 9.4 seconds")
+        savePicture("hq-villains-wide")
+        touch("Battle the Cavity Knight")
+        assertEquals(listOf(HqExit.PetTrips, HqExit.Battle("cavity_knight")), exits)
+        touch("Back to Hero HQ")
+        assertShown("Hero HQ")
+        touch("Back to quests")
+        assertEquals(HqExit.Quests, exits.last())
+    }
+
+    @Test
+    fun battleGear() {
+        open()
+        press("Battle gear")
+        assertShown("Ready for battle")
+        savePicture("hq-gear-wide")
+        touch("Hear about Turbo Hydro Blaster")
+        assertEquals(listOf("Turbo Hydro Blaster. It splashes the sugar bugs away."), spoken)
+        press("Turbo Hydro Blaster")
+        press("Get it")
+        assertEquals(listOf("buy", "use"), calls().map { it.first() })
+    }
+
+    @Test
+    fun theBackButtonGoesHomeFirst() {
+        open()
+        press("Decorate")
+        compose.waitForIdle()
+        compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+        assertShown("Hero HQ")
+        touch("Mask, Level 2")
+        assertEquals(listOf<HqExit>(HqExit.DressUp), exits)
+    }
+
+    @Test
+    fun aRoomThatCantOpenCanBeTriedAgain() {
+        var isDown = true
+        val repository = object : KidHqRepository by services.kidHq {
+            override fun hq(heroId: String): Flow<KidHq> = flow {
+                if (isDown) throw HeroException(Reason.Offline)
+                services.kidHq.hq.collect { emit(it) }
+            }
+        }
+        open(object : HeroServices by services {
+            override val kidHq = repository
+        })
+        assertShown("Your room can't open right now.")
+        isDown = false
+        press("Try again")
+        assertShown("Decorate")
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun theUprightTabletShowsTheSame() {
+        open()
+        savePicture("hq-home-tall")
+        press("Decorate")
+        savePicture("hq-decorate-tall")
+        touch("Back to Hero HQ")
+        press("Trophy room")
+        savePicture("hq-trophies-tall")
+        press("Villains")
+        savePicture("hq-villains-tall")
+        assertShown("Battle again")
+    }
+
+    @Test
+    @Config(qualifiers = TALL, fontScale = 1.5f)
+    fun largeTextStillFits() {
+        open()
+        savePicture("hq-home-tall-large-text")
+        assertShown("Trophy room")
+        press("Decorate")
+        savePicture("hq-decorate-tall-large-text")
+        press("Cozy Bunk Bed")
+        assertShown("Get it")
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h800dp-port-mdpi")
+    fun aSmallWindowStillWorks() {
+        open()
+        savePicture("hq-small-window")
+        assertShown("Trophy room")
+        assertTrue(compose.onAllNodesWithText("Rex, level 7").fetchSemanticsNodes().isNotEmpty())
+    }
+}

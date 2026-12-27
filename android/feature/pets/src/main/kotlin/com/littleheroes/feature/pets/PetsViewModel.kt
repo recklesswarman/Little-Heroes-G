@@ -18,6 +18,7 @@ import com.littleheroes.core.data.PetSnack
 import com.littleheroes.core.data.PetToy
 import com.littleheroes.core.data.PetTrip
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.Tries
 import com.littleheroes.core.data.TripLand
 import com.littleheroes.core.data.TripLength
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -38,7 +39,6 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
-import java.util.UUID
 
 internal enum class PetsTab { Care, Dress, Trips, Moves, All }
 
@@ -235,8 +235,7 @@ internal class PetsViewModel(
         }
     }
 
-    /** One ID per thing the kid is trying to do. It is kept while the server may already have it, so nothing is paid twice. */
-    private val tries = mutableMapOf<String, String>()
+    private val tries = Tries()
 
     private fun act(
         name: String, failed: PetsNote = PetsNote.Problem, isDone: (KidPets) -> Boolean = { true },
@@ -247,13 +246,11 @@ internal class PetsViewModel(
         choices.update { it.copy(isBusy = true, note = null, won = null) }
         viewModelScope.launch {
             try {
-                action(tries.getOrPut(name) { UUID.randomUUID().toString() })
-                tries.remove(name)
+                tries.run(name, action)
                 // Until the news is here, the button would offer the same thing again.
                 withTimeoutOrNull(5_000) { page.first { it?.getOrNull()?.let(isDone) == true } }
                 choices.update { then(it).copy(isBusy = false) }
             } catch (e: HeroException) {
-                if (e.reason != Reason.Offline && e.reason != Reason.Unknown) tries.remove(name)
                 // Only the daily limit has its own words. Any other trouble with prizes is said plainly.
                 val note = when {
                     e.reason == Reason.Offline -> PetsNote.NoConnection

@@ -4,7 +4,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
@@ -13,12 +12,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -28,6 +24,7 @@ import com.littleheroes.core.data.PetGear
 import com.littleheroes.core.data.PetSnack
 import com.littleheroes.core.data.PetToy
 import com.littleheroes.core.pictures.KidColors
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.WebPicture
 
 /** Behind a pet's picture, which has a dark edge of its own. */
@@ -70,25 +67,6 @@ internal fun ArtBox(art: Art, modifier: Modifier = Modifier, space: Dp = 10.dp) 
         is Art.Land -> Box(modifier.background(KidColors.pictureBack).clipToBounds()) {
             WebPicture(drawn(art.id), null, Modifier.fillMaxSize(), ContentScale.Crop)
         }
-    }
-}
-
-/** A pet without the corners of its picture, so it stands in the scene behind it. */
-@Composable
-internal fun PetPicture(picture: String, modifier: Modifier = Modifier) {
-    Box(modifier, Alignment.Center) {
-        WebPicture(
-            picture, null,
-            Modifier.aspectRatio(1f, matchHeightConstraintsFirst = true)
-                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                .drawWithContent {
-                    drawContent()
-                    drawRect(
-                        Brush.radialGradient(0.66f to Color.Black, 0.98f to Color.Transparent, center = center, radius = size.minDimension / 2),
-                        blendMode = BlendMode.DstIn,
-                    )
-                },
-        )
     }
 }
 
