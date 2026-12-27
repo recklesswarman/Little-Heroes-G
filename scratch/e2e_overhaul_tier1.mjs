@@ -1161,23 +1161,23 @@ addTest('F12', 'F12.5 DashboardView renders active Weekly Challenge card with pr
 // ===========================================================================
 // F13: Boss Rotation Fix (5 tests)
 // ===========================================================================
-addTest('F13', 'F13.1 BattleView ROTATING_VILLAINS exports all 8 HYGIENE_BOSSES IDs', () => {
+addTest('F13', 'F13.1 BattleView ROTATING_VILLAINS exports all 14 HYGIENE_BOSSES IDs', () => {
   const expectedIds = bossesDataMod.HYGIENE_BOSSES.map(b => b.id);
-  assert.strictEqual(battleViewMod.ROTATING_VILLAINS.length, 8, `ROTATING_VILLAINS must have 8 bosses (got ${battleViewMod.ROTATING_VILLAINS.length})`);
+  assert.strictEqual(battleViewMod.ROTATING_VILLAINS.length, 14, `ROTATING_VILLAINS must have 14 bosses (got ${battleViewMod.ROTATING_VILLAINS.length})`);
   for (const id of expectedIds) {
     assert.ok(battleViewMod.ROTATING_VILLAINS.includes(id), `ROTATING_VILLAINS missing ${id}`);
   }
 });
 
-addTest('F13', 'F13.2 drawNextHygieneBossId cycles through all 8 bosses without repeat in a bag', () => {
+addTest('F13', 'F13.2 drawNextHygieneBossId cycles through all 14 bosses without repeat in a bag', () => {
   resetStoreBaseline();
   assert.strictEqual(typeof store.drawNextHygieneBossId, 'function', 'store.drawNextHygieneBossId must exist');
   const hero = store.getSelectedHero();
   const drawn = new Set();
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 14; i++) {
     drawn.add(store.drawNextHygieneBossId(hero.id));
   }
-  assert.strictEqual(drawn.size, 8, `8 consecutive draws must visit all 8 bosses (visited ${drawn.size})`);
+  assert.strictEqual(drawn.size, 14, `14 consecutive draws must visit all 14 bosses (visited ${drawn.size})`);
 });
 
 addTest('F13', 'F13.3 drawNextHygieneBossId never repeats lastBossId across shuffle-bag boundaries', () => {
