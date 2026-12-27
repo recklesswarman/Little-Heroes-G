@@ -603,7 +603,7 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
   );
 
   // 8. Audio & Confetti Celebration
-  Sound.fanfare();
+  Sound.battleCheer();
   safeConfetti({
     particleCount: 160,
     spread: 110,

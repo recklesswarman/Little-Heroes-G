@@ -1,12 +1,15 @@
 import { Sound } from '../audio/sfx.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { STARTER_BATTLE_VIDEOS, pickBattleVideoId } from '../data/battleVideos.js';
 
-// Curated kid-brushing songs from other channels. These are standard YouTube
+// The starter brushing songs, used when the battle isn't given the household's
+// own list (parentSettings.battleVideos). These are standard YouTube
 // embeds, so ads always remain possible -- that's outside what this app can
 // control -- but using bare video IDs (no playlist/radio params) at least
 // keeps autoplay from wandering into an unrelated "Up Next" video.
-export const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
+export const BATTLE_VIDEO_IDS = STARTER_BATTLE_VIDEOS.map((v) => v.id);
+const LAST_VIDEO_KEY = 'littleheroes_last_battle_video';
 
 export const BATTLE_VIDEO_DUCK_VOLUME = 25;
 export const BATTLE_VIDEO_NORMAL_VOLUME = 100;
@@ -61,9 +64,13 @@ function clearYouTubeApiLoadTimeout() {
   }
 }
 
-function pickBattleVideoId() {
-  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
-  return pool[Math.floor(Math.random() * pool.length)];
+// Random, but not the song this device played last time (when there is another).
+function pickNextBattleVideoId() {
+  let lastId = null;
+  try { lastId = localStorage.getItem(LAST_VIDEO_KEY); } catch (err) { ignoreExpectedError('battleMediaController.readLastVideo', err); }
+  const id = pickBattleVideoId(battleVideoRemainingIds, lastId);
+  try { if (id) localStorage.setItem(LAST_VIDEO_KEY, id); } catch (err) { ignoreExpectedError('battleMediaController.saveLastVideo', err); }
+  return id;
 }
 
 function syncPipToggleIcon(playing) {
@@ -422,7 +429,7 @@ function retryBattleVideoWithNextId() {
     fallbackToProceduralRhythm();
     return;
   }
-  battleVideoCurrentId = pickBattleVideoId();
+  battleVideoCurrentId = pickNextBattleVideoId();
   createBattleVideoPlayer();
 }
 
@@ -518,12 +525,12 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
 }
 
 export const battleMediaController = {
-  mountPip({ onPosition, onFallback, onSkipIntro, introPending = false, introRemainingSec = 0 } = {}) {
+  mountPip({ onPosition, onFallback, onSkipIntro, introPending = false, introRemainingSec = 0, videoIds = BATTLE_VIDEO_IDS } = {}) {
     activeFallbackCallback = typeof onFallback === 'function' ? onFallback : null;
     activeSkipIntroCallback = typeof onSkipIntro === 'function' ? onSkipIntro : null;
     // Offline: the YouTube song can't load (it is never cached by the service
     // worker), so skip the PiP and go straight to the built-in rhythm.
-    if (isKnownOffline()) {
+    if (isKnownOffline() || !videoIds.length) {
       fallbackToProceduralRhythm();
       return;
     }
@@ -533,8 +540,8 @@ export const battleMediaController = {
     isPipPlaying = false;
     isPipLocalMuted = false;
     userPausedPip = !musicEnabled;
-    battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-    battleVideoCurrentId = pickBattleVideoId();
+    battleVideoRemainingIds = [...videoIds];
+    battleVideoCurrentId = pickNextBattleVideoId();
 
     const muted = isPipEffectivelyMuted();
     // Primary PiP playback controls (#battle-video-pip-toggle and #battle-video-pip-mute)

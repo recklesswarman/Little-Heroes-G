@@ -199,6 +199,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
   const householdCode = String(state.household?.syncCode || "").trim().toUpperCase();
   const appState = buildAppState(effectiveHeroId);
   const heroName = appState.hero.name || "Little Hero";
+  const configuredTone = appState.parentRules?.tone || 'energetic';
   const safetyCtx = { petName: activePet?.shortName || activePet?.name || 'Rex', childName: heroName, heroId: effectiveHeroId };
 
   // A message about a topic the parent asked to avoid never leaves the app: Rex redirects kindly.
@@ -217,7 +218,7 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     const checked = guardReplyText(agent.reply, safetyCtx);
     if (checked.blocked) return { reply: checked.text, emotion: 'calm', voiceTone: 'gentle' };
     const applied = applyRexActions(agent.actions);
-    return { reply: checked.text, emotion: agent.emotion || 'happy', voiceTone: agent.voiceTone || 'energetic', actions: applied, source: 'rex-agent' };
+    return { reply: checked.text, emotion: agent.emotion || 'happy', voiceTone: agent.voiceTone || configuredTone, actions: applied, source: 'rex-agent' };
   }
 
   // ── 1. AGY Rex microservice (primary) ──────────────────────────────────────
@@ -296,9 +297,9 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
     ignoreExpectedError('chatWithPet Cloud Function fallback unavailable; using local cheer', err);
   }
   return {
-    reply: `*Happy cheer!* Rawr! Great job, ${heroName}! Let's explore and have fun together! 🦖✨`,
+    reply: `*Happy cheer!* ${safetyCtx.petName} is cheering for you, ${heroName}! Let's explore and have fun together! ✨`,
     emotion: 'excited',
-    voiceTone: 'energetic',
+    voiceTone: configuredTone,
   };
 }
 
