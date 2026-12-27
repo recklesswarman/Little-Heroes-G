@@ -1,0 +1,231 @@
+package com.littleheroes.feature.quests
+
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.QuestNews
+import com.littleheroes.core.data.QuestState
+import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.ReadAloud
+import com.littleheroes.core.kid.KidArea
+import com.littleheroes.core.kid.KidNavigator
+import com.littleheroes.core.kid.KidPlace
+import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.testing.FakeHeroServices
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Instant
+
+/** The room inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
+private const val WIDE = "w1172dp-h776dp-land-mdpi"
+private const val TALL = "w800dp-h1160dp-port-mdpi"
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = WIDE)
+class QuestsScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val services = FakeHeroServices()
+    private val quests get() = services.kid.quests
+    private val opened = mutableListOf<KidPlace>()
+    private val spoken = mutableListOf<String>()
+
+    private val nav = object : KidNavigator {
+        override fun open(place: KidPlace) {
+            opened += place
+        }
+        override fun back() = Unit
+        override fun isReady(area: KidArea) = true
+        override fun openParents() = Unit
+    }
+    private val voice = object : ReadAloud {
+        override val speaking: String? = null
+        override fun speak(text: String) {
+            spoken += text
+        }
+        override fun stop() = Unit
+    }
+
+    private fun show() {
+        compose.setContent {
+            LittleHeroesTheme {
+                CompositionLocalProvider(LocalReadAloud provides voice) {
+                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav)) }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun news(kind: QuestNews.Kind, id: String = kind.name) = QuestNews(id, kind, "Tidy the playroom", 20, Instant.EPOCH)
+
+    private fun find(description: String) = compose.run {
+        onNode(hasScrollToNodeAction()).performScrollToNode(hasContentDescription(description))
+        onNodeWithContentDescription(description)
+    }
+
+    private fun savePicture(name: String) {
+        val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
+        file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun wideTablet() = assertDay("quests-wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun tallTablet() = assertDay("quests-tall")
+
+    private fun assertDay(picture: String) {
+        show()
+        savePicture(picture)
+        listOf("Great job today!", "5 days of brushing", "Make the bed", "Waiting for a yes").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+        listOf("Start the battle for Brush teeth", "Done with Set the table", "Answer with a hug", "Hear about Make the bed").forEach {
+            compose.onNodeWithContentDescription(it).assertIsDisplayed()
+        }
+        compose.onNodeWithContentDescription("Answer with a heart").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun tallTabletWithNews() {
+        quests.news.value = listOf(news(QuestNews.Kind.QuestAgain))
+        show()
+        savePicture("quests-tall-news")
+        compose.onNodeWithText("Tidy the playroom needs another look").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-mdpi", fontScale = 1.5f)
+    fun smallScreenWithLargeTextReachesEveryQuest() {
+        show()
+        savePicture("quests-small-large-text")
+        find("Done with Read a story").assertIsDisplayed()
+    }
+
+    @Test
+    fun finishingAQuestWaitsForAParent() {
+        show()
+        find("Done with Set the table").performClick()
+        compose.waitForIdle()
+        assertEquals(1, services.calls.count { "set_table" in it })
+        compose.onNodeWithText("Great job!").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Done with Set the table").assertCountEquals(0)
+        compose.onAllNodesWithText("Waiting for a yes").assertCountEquals(2)
+        compose.onNodeWithContentDescription("Okay").performClick()
+        compose.onAllNodesWithText("Great job!").assertCountEquals(0)
+    }
+
+    @Test
+    fun brushingOpensItsBattle() {
+        show()
+        find("Start the battle for Brush teeth").performClick()
+        assertEquals(listOf(KidPlace(KidArea.Brushing, "bedtime_brush")), opened)
+    }
+
+    @Test
+    fun eachStateSaysWhatToDo() {
+        quests.today.value = QuestState.entries.map { quests.quest("quest_$it", "Quest $it", 5, it, isHabit = it == QuestState.Done) } +
+            quests.quest("again", "Water plants", 5, QuestState.Done)
+        show()
+        savePicture("quests-states")
+        listOf("Try again", "Waiting to send", "Waiting for a yes", "Done today", "Do it again").forEach { compose.onNodeWithText(it).assertIsDisplayed() }
+    }
+
+    @Test
+    fun aParentsAnswersComeOneAtATime() {
+        quests.news.value = listOf(news(QuestNews.Kind.QuestYes), news(QuestNews.Kind.RewardNo))
+        show()
+        savePicture("quests-wide-news")
+        compose.onNodeWithText("Tidy the playroom, 20 gold points for you").assertIsDisplayed()
+        compose.onAllNodesWithText("Not this time").assertCountEquals(0)
+        compose.onNodeWithContentDescription("Okay").performClick()
+        compose.onNodeWithText("Not this time").assertIsDisplayed()
+        assertEquals(listOf("seen QuestYes"), services.calls)
+    }
+
+    @Test
+    fun aMessageTakesOneAnswer() {
+        show()
+        compose.onNodeWithContentDescription("Answer with a heart").performClick()
+        compose.onNodeWithText("Your parent will see it").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Answer with a heart").assertIsSelected()
+        compose.onNodeWithContentDescription("Answer with a hug").assertIsNotEnabled()
+        savePicture("quests-answered")
+        assertEquals(listOf("answer m1 heart"), services.calls)
+    }
+
+    @Test
+    fun questsAndMessagesAreReadAloud() {
+        show()
+        compose.onNodeWithContentDescription("Hear about Set the table").performClick()
+        compose.onNodeWithContentDescription("Hear the message from your parent").performClick()
+        assertEquals(listOf("Set the table. Set the table, please.", "Great job today!"), spoken)
+    }
+
+    @Test
+    fun aDayWithoutQuestsOrMessages() {
+        quests.today.value = emptyList()
+        quests.messages.update { emptyList() }
+        quests.brushingDays.value = 0
+        show()
+        savePicture("quests-empty")
+        compose.onNodeWithText("No quests today").assertIsDisplayed()
+        compose.onNodeWithText("Brush to start a streak").assertIsDisplayed()
+    }
+
+    @Test
+    fun picturesFollowTheWords() {
+        fun of(title: String, id: String = "custom_1") = QuestPicture.of(id, title)
+        assertEquals(QuestPicture.Bed, of("Make your hero bed"))
+        assertEquals(QuestPicture.Night, of("Bedtime story"))
+        assertEquals(QuestPicture.Brush, of("Zahnzeit", "bedtime_brush"))
+        assertEquals(QuestPicture.Pet, of("Feed the dog"))
+        assertEquals(QuestPicture.Star, of("Something else"))
+        QuestPicture.entries.forEach { assertTrue(it.image.root.iterator().hasNext()) }
+    }
+
+    @Test
+    fun allPictures() {
+        val titles = listOf("Brush", "Bed", "Dinner table", "Dog", "Toys", "Homework", "Star jumps", "Draw", "Drink water", "Snack", "Wash hands", "Be kind", "Go to sleep", "Get dressed", "Other")
+        quests.today.value = titles.map { quests.quest(it, it, 5) }
+        show()
+        savePicture("quests-pictures-1")
+        compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Other"))
+        savePicture("quests-pictures-2")
+    }
+}

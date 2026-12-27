@@ -32,8 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -66,24 +68,31 @@ fun kidTitle(size: TextUnit): TextStyle =
 fun kidText(size: TextUnit): TextStyle =
     MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.38f, letterSpacing = 0.sp)
 
-/** The one big green button. While [busy] it can't be pressed again. */
+/** Green is the usual one. Blue starts a battle. */
+enum class KidTone(internal val edge: Color) { Green(KidColors.buttonEdge), Blue(Color(0xFF1F6FA8)) }
+
+/** The one big button. While [busy] it can't be pressed again. [spoken] is for TalkBack, when many buttons say the same. */
 @Composable
-fun KidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true) {
+fun KidButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, busy: Boolean = false, enabled: Boolean = true,
+    tone: KidTone = KidTone.Green, icon: ImageVector? = null, spoken: String? = null,
+) {
+    val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(20.dp)
     val press = remember { MutableInteractionSource() }
     val isPressed by press.collectIsPressedAsState()
     val down by animateFloatAsState(if (isPressed) 4f else 0f, label = "press")
     Box(modifier.fillMaxWidth().padding(bottom = 5.dp)) {
-        Box(Modifier.matchParentSize().offset(y = 5.dp).background(KidColors.buttonEdge, shape))
+        Box(Modifier.matchParentSize().offset(y = 5.dp).background(tone.edge, shape))
         Surface(
             onClick = onClick,
             modifier = Modifier.fillMaxWidth().offset { IntOffset(0, down.dp.roundToPx()) },
             enabled = enabled && !busy,
             shape = shape,
-            color = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
+            color = if (tone == KidTone.Green) colors.primary else colors.tertiaryContainer,
+            contentColor = if (tone == KidTone.Green) colors.onPrimary else colors.onTertiary,
             interactionSource = press,
-        ) { ButtonFace(text, busy) }
+        ) { ButtonFace(text, busy, icon, spoken) }
     }
 }
 
@@ -91,7 +100,7 @@ fun KidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
 @Composable
 fun KidQuietButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, busy: Boolean = false,
-    @DrawableRes icon: Int? = null,
+    @DrawableRes icon: Int? = null, spoken: String? = null,
 ) {
     Surface(
         onClick = onClick,
@@ -100,19 +109,20 @@ fun KidQuietButton(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHighest,
         contentColor = MaterialTheme.colorScheme.onSurface,
-    ) { ButtonFace(text, busy, icon) }
+    ) { ButtonFace(text, busy, icon?.let { ImageVector.vectorResource(it) }, spoken) }
 }
 
 @Composable
-private fun ButtonFace(text: String, busy: Boolean, @DrawableRes icon: Int? = null) {
+private fun ButtonFace(text: String, busy: Boolean, icon: ImageVector?, spoken: String?) {
     Row(
         Modifier.heightIn(min = 64.dp).padding(horizontal = 16.dp, vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (busy) CircularProgressIndicator(Modifier.size(24.dp), color = LocalContentColor.current, strokeWidth = 3.dp)
-        if (icon != null) Icon(painterResource(icon), null, Modifier.size(24.dp))
-        Text(text, style = kidTitle(22.sp), textAlign = TextAlign.Center)
+        if (icon != null && !busy) Icon(icon, null, Modifier.size(24.dp))
+        val words = if (spoken == null) Modifier else Modifier.semantics { contentDescription = spoken }
+        Text(text, words, style = kidTitle(22.sp), textAlign = TextAlign.Center)
     }
 }
 

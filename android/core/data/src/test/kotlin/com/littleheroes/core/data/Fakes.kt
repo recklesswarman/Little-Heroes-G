@@ -213,6 +213,11 @@ internal class FakeDevice : DeviceStore {
     override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
     override var wrongPins = WrongPins()
     override var kidId: String? = null
+    private val seen = mutableMapOf<String, Instant>()
+    override fun newsSeen(kidId: String) = seen[kidId]
+    override fun setNewsSeen(kidId: String, until: Instant) {
+        seen[kidId] = until
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)

@@ -32,6 +32,8 @@ export const DATASETS = Object.freeze({
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
   game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
+  message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
+  school_calendar: ['shared/schoolCalendar.js', 'BUNDLED_SCHOOL_CALENDAR'],
   game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
   starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
   profile_themes: ['src/data/profileThemesData.js', 'PROFILE_THEMES'],
@@ -231,6 +233,29 @@ function runCases(module, cases, file) {
   }));
 }
 
+const CHORES = [
+  { id: 'morning_brush', title: 'Morning Toothbrush AR Battle' }, { id: 'make_bed', title: 'Make Your Hero Bed' },
+  { id: 'custom_1', title: 'Clean your ROOM' }, { id: 'custom_2', title: 'Wind-down time' }, { id: 'custom_3', title: 'Practice piano' },
+  { id: 'homework', title: '' }, { title: 'Eat a snack' }, { id: 'x', title: 'Feed the dog' }
+];
+const FOCUS_LISTS = [
+  [], ['brushing_teeth', 'cleaning_toys'], ['cleaning_toys', 'healthy_meals', 'bedtime_rest'], ['practice_piano'],
+  ['drinking_water', 'reading_homework']
+];
+const FOCUS_CASES = {
+  matchFocusHabit: CHORES.flatMap((chore) => FOCUS_LISTS.map((focus) => [chore, focus])),
+  resolveEffectiveFocusHabits: [
+    [{ focusHabits: ['brushing_teeth', ' Cleaning_Toys ', 'brushing_teeth', 'no good!', 7] }, null],
+    [{ focusHabits: [] }, { focusAreas: ['healthy_meals'] }], [{}, {}],
+    [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
+  ]
+};
+const SCHOOL_CASES = {
+  schoolDayInfo: ['2026-08-30', '2026-08-31', '2026-09-01', '2026-09-03', '2026-09-07', '2026-12-25', '2027-01-04', '2027-01-09', '2027-06-02',
+    '2027-06-17', '2027-06-21', '2027-08-31', '2027-09-01', 'nonsense']
+    .flatMap((day) => [{}, { age: 4 }, { age: 6 }, { age: 9, schoolGroup: 'prek_k' }].map((kid) => [day, kid]))
+};
+
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
   const fixtures = {
@@ -243,6 +268,9 @@ export async function buildFixtures() {
       .map(({ fn, args, result }) => ({ fn, args, result: fn === 'checkParentIdea' ? (result.ok ? result.text : null) : result })),
     story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
+    focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
+    school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,

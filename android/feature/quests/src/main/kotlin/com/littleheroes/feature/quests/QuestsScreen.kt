@@ -1,0 +1,245 @@
+package com.littleheroes.feature.quests
+
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.littleheroes.core.data.Quest
+import com.littleheroes.core.data.QuestState
+import com.littleheroes.core.design.KidEmpty
+import com.littleheroes.core.design.KidIcons
+import com.littleheroes.core.design.KidSound
+import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.LocalKidSounds
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.ReadAloudButton
+import com.littleheroes.core.kid.KidArea
+import com.littleheroes.core.kid.KidHomeHeader
+import com.littleheroes.core.kid.KidPlace
+import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.pictures.KidButton
+import com.littleheroes.core.pictures.KidQuietButton
+import com.littleheroes.core.pictures.KidTone
+import com.littleheroes.core.pictures.Money
+import com.littleheroes.core.pictures.Price
+import com.littleheroes.core.pictures.WebPicture
+
+/** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
+@Composable
+internal fun QuestsScreen(scope: KidScope) {
+    val model = viewModel { QuestsViewModel(scope.services.kid) }
+    val quests by model.quests.collectAsStateWithLifecycle(null)
+    val sounds = LocalKidSounds.current
+    LaunchedEffect(model.moment) { if (model.moment is Moment.Finished) sounds.play(KidSound.Place) }
+
+    Column(Modifier.fillMaxSize().padding(start = 24.dp, top = 24.dp, end = 24.dp), Arrangement.spacedBy(16.dp)) {
+        KidHomeHeader(scope)
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+            if (maxWidth >= 900.dp && maxHeight >= 560.dp) {
+                Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
+                        NewsStrip(model)
+                        QuestGrid(quests, model, scope, GridCells.Adaptive(230.dp), pictureHeight = 158)
+                    }
+                    Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
+                        PetPicture(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
+                        MessageCard(model, isWide = false)
+                        BrushingDays(model)
+                    }
+                }
+            } else {
+                val columns = if (maxWidth >= 520.dp) 2 else 1
+                QuestGrid(quests, model, scope, GridCells.Fixed(columns), pictureHeight = 120) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
+                                if (columns > 1) PetPicture(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
+                                Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
+                                    MessageCard(model, isWide = columns > 1)
+                                    BrushingDays(model)
+                                }
+                            }
+                            NewsStrip(model)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuestGrid(
+    quests: List<Quest>?,
+    model: QuestsViewModel,
+    scope: KidScope,
+    columns: GridCells,
+    pictureHeight: Int,
+    above: LazyGridScope.() -> Unit = {},
+) {
+    LazyVerticalGrid(
+        columns,
+        contentPadding = PaddingValues(bottom = 20.dp),
+        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        above()
+        when {
+            quests == null -> item(span = { GridItemSpan(maxLineSpan) }) {
+                val loading = stringResource(R.string.quests_loading)
+                Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(Modifier.semantics { contentDescription = loading })
+                }
+            }
+            quests.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
+                KidEmpty(stringResource(R.string.quests_none), stringResource(R.string.quests_none_detail), icon = KidIcons.Points)
+            }
+            else -> items(quests, key = { it.id }) { quest -> QuestCard(quest, quest.id in model.finishing, pictureHeight, model::finish, scope) }
+        }
+    }
+}
+
+@Composable
+private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, onFinish: (Quest) -> Unit, scope: KidScope) {
+    val colors = MaterialTheme.colorScheme
+    val voice = LocalReadAloud.current
+    val words = listOf(quest.title, quest.description).filter { it.isNotEmpty() }.joinToString(". ")
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(colors.surfaceContainer).padding(start = 10.dp, top = 10.dp, end = 10.dp, bottom = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        // Anywhere on the picture reads it aloud. TalkBack uses the button on it.
+        Box(Modifier.fillMaxWidth().height(pictureHeight.dp).clip(RoundedCornerShape(20.dp))) {
+            Image(
+                QuestPicture.of(quest.id, quest.title).image, null,
+                Modifier.fillMaxSize().clickable { voice.speak(words) }.clearAndSetSemantics {},
+                contentScale = ContentScale.Crop,
+            )
+            ReadAloudButton(words, Modifier.align(Alignment.BottomEnd).padding(6.dp), stringResource(R.string.quests_hear, quest.title))
+        }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+            Text(quest.title, Modifier.weight(1f).semantics { heading() }, style = KidType.card, maxLines = 2, minLines = 1, overflow = TextOverflow.Ellipsis)
+            if (quest.goldPoints > 0) Price(quest.goldPoints, Money.Points, 19.sp)
+        }
+        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) { QuestAction(quest, isFinishing, onFinish, scope) }
+    }
+}
+
+@Composable
+private fun QuestAction(quest: Quest, isFinishing: Boolean, onFinish: (Quest) -> Unit, scope: KidScope) {
+    val wide = Modifier.fillMaxWidth()
+    when {
+        quest.state == QuestState.Waiting -> QuestNote(stringResource(R.string.quests_waiting), KidIcons.Clock)
+        quest.state == QuestState.Sending -> QuestNote(stringResource(R.string.quests_sending), KidIcons.Message)
+        !quest.canFinish -> QuestNote(stringResource(R.string.quests_done_today), KidIcons.Check)
+        quest.isBrushing -> KidButton(
+            stringResource(R.string.quests_battle), { scope.nav.open(KidPlace(KidArea.Brushing, quest.id)) }, wide,
+            tone = KidTone.Blue, icon = KidIcons.Quests, spoken = stringResource(R.string.quests_battle_spoken, quest.title),
+        )
+        quest.state == QuestState.Done -> KidQuietButton(
+            stringResource(R.string.quests_again), { onFinish(quest) }, wide.padding(bottom = 5.dp),
+            busy = isFinishing, spoken = stringResource(R.string.quests_again_spoken, quest.title),
+        )
+        quest.state == QuestState.TryAgain -> KidButton(
+            stringResource(R.string.quests_try_again), { onFinish(quest) }, wide,
+            busy = isFinishing, icon = KidIcons.TryAgain, spoken = stringResource(R.string.quests_try_again_spoken, quest.title),
+        )
+        else -> KidButton(
+            stringResource(R.string.quests_finish), { onFinish(quest) }, wide,
+            busy = isFinishing, icon = KidIcons.Check, spoken = stringResource(R.string.quests_finish_spoken, quest.title),
+        )
+    }
+}
+
+@Composable
+private fun QuestNote(text: String, icon: ImageVector) {
+    Row(
+        Modifier.fillMaxWidth().padding(bottom = 5.dp).heightIn(min = 64.dp).clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(horizontal = 12.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(22.dp))
+        Text(text, style = KidType.card.copy(fontSize = KidType.body.fontSize))
+    }
+}
+
+/** The pet that comes along today. */
+@Composable
+private fun PetPicture(scope: KidScope, modifier: Modifier) {
+    val pet = petOf(scope.kid.activePetId)
+    val words = stringResource(R.string.quests_visit_pet, pet.name)
+    WebPicture(
+        "/${pet.picture}", words,
+        modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)
+            .clickable(role = Role.Button) { scope.nav.open(KidArea.Pets) },
+        ContentScale.Crop,
+    )
+}
+
+@Composable
+private fun BrushingDays(model: QuestsViewModel) {
+    val days by model.brushingDays.collectAsStateWithLifecycle(0)
+    val colors = MaterialTheme.colorScheme
+    // The boxes start over each week.
+    val filled = if (days == 0) 0 else (days - 1) % 7 + 1
+    val words = if (days == 0) stringResource(R.string.quests_brushing_start) else pluralStringResource(R.plurals.quests_brushing, days, days)
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.surfaceContainer).padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(words, style = KidType.card)
+        Row(Modifier.fillMaxWidth().clearAndSetSemantics {}, Arrangement.spacedBy(6.dp)) {
+            repeat(7) { box ->
+                Box(
+                    Modifier.weight(1f).height(26.dp).clip(RoundedCornerShape(9.dp)).background(if (box < filled) colors.primary else colors.surfaceContainerHighest),
+                    contentAlignment = Alignment.Center,
+                ) { if (box < filled) Icon(KidIcons.Check, null, Modifier.size(16.dp), tint = colors.onPrimary) }
+            }
+        }
+    }
+}

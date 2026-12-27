@@ -90,11 +90,15 @@ data class Activity(
     val sparks: Long? = null,
     val petXp: Long? = null,
     val photo: PhotoProof? = null,
+    /** What a parent's yes will bring, for the log that the web's reports read. The server knows by itself. */
+    val goldPoints: Long = 0,
 ) {
     companion object {
-        fun habit(id: String, title: String, photo: PhotoProof? = null) = Activity("habit", id, title, taskId = id, photo = photo)
+        fun habit(id: String, title: String, photo: PhotoProof? = null, goldPoints: Long = 0) =
+            Activity("habit", id, title, taskId = id, photo = photo, goldPoints = goldPoints)
 
-        fun chore(id: String, title: String, photo: PhotoProof? = null) = Activity("task", id, title, taskId = id, photo = photo)
+        fun chore(id: String, title: String, photo: PhotoProof? = null, goldPoints: Long = 0) =
+            Activity("task", id, title, taskId = id, photo = photo, goldPoints = goldPoints)
 
         /**
          * A finished game, quiz or exercise. The types and the most each can pay are in
@@ -166,5 +170,6 @@ interface KidServices {
     val wallet: Flow<KidWallet>
     val playTime: PlayTimeRepository
     val activities: ActivityRepository
+    val quests: QuestRepository
     val online: StateFlow<Boolean>
 }

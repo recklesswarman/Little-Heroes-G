@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="quests_loading">Getting your quests</string>
+    <string name="quests_none">No quests today</string>
+    <string name="quests_none_detail">Enjoy your free time! New quests show up here.</string>
+    <string name="quests_hear">Hear about %s</string>
+    <string name="quests_finish">Done</string>
+    <string name="quests_finish_spoken">Done with %s</string>
+    <string name="quests_try_again">Try again</string>
+    <string name="quests_try_again_spoken">Done with %s, one more try</string>
+    <string name="quests_again">Do it again</string>
+    <string name="quests_again_spoken">Done with %s again</string>
+    <string name="quests_battle">Battle</string>
+    <string name="quests_battle_spoken">Start the battle for %s</string>
+    <string name="quests_waiting">Waiting for a yes</string>
+    <string name="quests_sending">Waiting to send</string>
+    <string name="quests_done_today">Done today</string>
+    <string name="quests_visit_pet">Visit %s</string>
+    <string name="quests_brushing_start">Brush to start a streak</string>
+    <plurals name="quests_brushing">
+        <item quantity="one">%d day of brushing</item>
+        <item quantity="other">%d days of brushing</item>
+    </plurals>
+
+    <string name="news_ok">Okay</string>
+    <string name="news_hear">Hear the news</string>
+    <string name="news_your_quest">Your quest</string>
+    <string name="news_yes">Your quest got a yes!</string>
+    <plurals name="news_yes_detail">
+        <item quantity="one">%1$s, %2$d gold point for you</item>
+        <item quantity="other">%1$s, %2$d gold points for you</item>
+    </plurals>
+    <string name="news_again">One more try</string>
+    <string name="news_again_detail">%s needs another look</string>
+    <string name="news_reward_yes">Your reward got a yes!</string>
+    <string name="news_reward_yes_detail">Ask your parent when it happens.</string>
+    <string name="news_reward_no">Not this time</string>
+    <string name="news_reward_no_detail">Your gold points are back. You can ask for something else.</string>
+
+    <string name="moment_finished">Great job!</string>
+    <string name="moment_level">You reached level %d!</string>
+    <plurals name="moment_coins">
+        <item quantity="one">%d coin for you</item>
+        <item quantity="other">%d coins for you</item>
+    </plurals>
+    <plurals name="moment_coins_and_points">
+        <item quantity="one">%d coin for you now. Gold points come when a parent says yes.</item>
+        <item quantity="other">%d coins for you now. Gold points come when a parent says yes.</item>
+    </plurals>
+    <string name="moment_on_its_way">It\'s saved here and goes out as soon as there is internet.</string>
+    <string name="moment_already">Already done today!</string>
+    <string name="moment_already_detail">%s counted already. Come back tomorrow.</string>
+    <string name="moment_failed">That didn\'t work</string>
+    <string name="moment_failed_detail">Try again in a moment, or ask a parent.</string>
+    <string name="moment_no_internet">No internet right now</string>
+    <string name="moment_no_internet_detail">You can answer when it\'s back.</string>
+
+    <string name="message_from_parent">From your parent</string>
+    <string name="message_answered">Your parent will see it</string>
+    <string name="message_hear">Hear the message from your parent</string>
+    <string name="reply_heart">Answer with a heart</string>
+    <string name="reply_thumbs_up">Answer with a thumbs up</string>
+    <string name="reply_smile">Answer with a smile</string>
+    <string name="reply_laugh">Answer with a laugh</string>
+    <string name="reply_party">Answer with a party</string>
+    <string name="reply_hug">Answer with a hug</string>
+    <string name="reply_other">Answer with a picture</string>
+</resources>
