@@ -25,7 +25,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The More tab once every page in it can save. [ParentAppTest] shows it as it is now. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36, 37], qualifiers = PHONE)
@@ -36,7 +35,7 @@ class MoreTabTest {
     private fun show() = compose.setContent {
         LittleHeroesTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                MorePages(FakeHeroServices(), "parent@example.com", notReady = emptySet())
+                MoreTab(FakeHeroServices(), "parent@example.com")
             }
         }
     }
