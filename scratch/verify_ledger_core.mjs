@@ -345,7 +345,50 @@ console.log('🧪 Running Phase 1: Shared Ledger Core Tests...');
   assertZeroSum(voided.txnDoc);
   assert.equal(voided.walletAfter.balances.GOLD_POINTS, 20);
   assert.equal(voided.walletAfter.held.GOLD_POINTS, 0);
-  console.log('  ✅ Holds (authorize, capture, void, over-hold refused, captured not voidable) verified');
+
+  // 8b. Reward heroIds eligibility enforcement
+  const eligibleReq = plan('requestReward', {
+    wallet: voided.walletAfter,
+    catalogItem: { itemId: 'targeted_ok', kind: 'reward', title: 'Targeted OK', costPoints: 10, active: true, heroIds: ['h1', 'h2'] },
+    requestId: 'r_elig_1',
+    now: NOW,
+    actor: DEVICE_ACTOR
+  });
+  assert.equal(eligibleReq.error, undefined, 'Eligible hero in catalogItem.heroIds should be allowed');
+  assertZeroSum(eligibleReq.txnDoc);
+  assert.equal(eligibleReq.walletAfter.held.GOLD_POINTS, 10);
+
+  const ineligibleReq = plan('requestReward', {
+    wallet: voided.walletAfter,
+    catalogItem: { itemId: 'targeted_other', kind: 'reward', title: 'Sibling Only', costPoints: 10, active: true, heroIds: ['h2'] },
+    requestId: 'r_inelig_1',
+    now: NOW,
+    actor: DEVICE_ACTOR
+  });
+  assert.ok(ineligibleReq.error, 'Ineligible hero outside catalogItem.heroIds must be refused');
+  assert.equal(ineligibleReq.walletAfter, undefined, 'Ineligible request must not return a mutated wallet');
+
+  const emptyHeroIdsReq = plan('requestReward', {
+    wallet: voided.walletAfter,
+    catalogItem: { itemId: 'all_kids_empty', kind: 'reward', title: 'All Kids Empty', costPoints: 10, active: true, heroIds: [] },
+    requestId: 'r_all_empty',
+    now: NOW,
+    actor: DEVICE_ACTOR
+  });
+  assert.equal(emptyHeroIdsReq.error, undefined, 'Empty heroIds array means unrestricted');
+  assertZeroSum(emptyHeroIdsReq.txnDoc);
+
+  const undefHeroIdsReq = plan('requestReward', {
+    wallet: voided.walletAfter,
+    catalogItem: { itemId: 'all_kids_undef', kind: 'reward', title: 'All Kids Undef', costPoints: 10, active: true },
+    requestId: 'r_all_undef',
+    now: NOW,
+    actor: DEVICE_ACTOR
+  });
+  assert.equal(undefHeroIdsReq.error, undefined, 'Undefined heroIds means unrestricted');
+  assertZeroSum(undefHeroIdsReq.txnDoc);
+
+  console.log('  ✅ Holds (authorize, capture, void, over-hold refused, captured not voidable, heroIds eligibility) verified');
 }
 
 // 9. 1,000 random operation sequences keep sum(kid) + sum(system) === 0 and all balances >= 0

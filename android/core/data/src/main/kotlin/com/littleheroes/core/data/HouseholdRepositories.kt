@@ -163,13 +163,17 @@ internal class HouseholdRewards(
 
     override suspend fun setRewardHeroes(rewardId: String, heroIds: Set<String>) {
         val home = "households/${account.ready().householdCode}"
+        val reward = savedReward(home, rewardId) ?: throw HeroException(Reason.NoLongerThere)
         val chosen = chosenKids(home, heroIds)
+        saveInCatalog(
+            WaitingTask(ParentTask.ChangeReward, reward.title), "reward", rewardId,
+            "title" to reward.title, "costPoints" to reward.costPoints.coerceAtLeast(1), "active" to true,
+            "heroIds" to chosen.sorted(),
+        )
         var found = false
-        session.withParent(WaitingTask(ParentTask.ChangeReward, savedReward(home, rewardId)?.title)) {
-            heroErrors {
-                documents.edit(home, REWARDS) { saved ->
-                    withRewardHeroes(saved, rewardId, chosen).also { list -> found = list.any { it.hasId(rewardId) } }
-                }
+        heroErrors {
+            documents.edit(home, REWARDS) { saved ->
+                withRewardHeroes(saved, rewardId, chosen).also { list -> found = list.any { it.hasId(rewardId) } }
             }
         }
         if (!found) throw HeroException(Reason.NoLongerThere)
