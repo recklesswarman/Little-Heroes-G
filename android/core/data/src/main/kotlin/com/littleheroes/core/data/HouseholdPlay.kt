@@ -2,10 +2,14 @@ package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.WebData
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonPrimitive
@@ -21,6 +25,7 @@ internal val defaultZone: ZoneId = ZoneId.of("America/New_York")
 /** JavaScript's `Date.toDateString()`, which the web saves for the last day of play. */
 private val webDay = DateTimeFormatter.ofPattern("EEE MMM dd yyyy", Locale.US)
 
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class HouseholdPlay(
     private val documents: Documents,
     private val account: StateFlow<Account>,
@@ -28,8 +33,9 @@ internal class HouseholdPlay(
     private val now: () -> Instant,
 ) : PlayRepository {
 
-    override fun status(heroId: String): Flow<PlayStatus> = account.live { home ->
-        val path = "households/${home.householdCode}"
+    override fun status(heroId: String): Flow<PlayStatus> = account.map { (it as? Account.Ready)?.householdCode }.distinctUntilChanged().flatMapLatest { code ->
+        if (code == null) return@flatMapLatest emptyFlow()
+        val path = "households/$code"
         combine(
             documents.watch("$path/heroes/$heroId"),
             documents.watch("$path/wallets/$heroId", "activityCounts"),
@@ -38,7 +44,7 @@ internal class HouseholdPlay(
             // Without the kid's profile yet, a paused kid would look free to play.
             .filterNot { it.value == null && it.fromCache }
             .map { it.value ?: PlayStatus() }
-    }
+    }.distinctUntilChanged()
 
     override suspend fun finishBigGame(heroId: String, petId: String?, round: BigRound): Earned {
         val home = home()
@@ -70,12 +76,33 @@ internal class HouseholdPlay(
     }
 
     override suspend fun finishDance(heroId: String, petId: String?, dance: String, title: String, roundId: String): Earned = try {
-        earn(home(), heroId, petId, "movement_routine", dance, "mov_$roundId", title)
+        val home = home()
+        val earned = earn(home, heroId, petId, "movement_routine", dance, "mov_$roundId", title)
+        if (petId != null && earned.coins > 0) cheerUp("$home/heroes/$heroId", petId)
+        earned
     } catch (e: HeroException) {
         when {
             e.serverMessage.orEmpty().startsWith("activity already pending approval") -> Earned(waitsForParent = true)
             e.isDailyLimit -> Earned()
             else -> throw e
+        }
+    }
+
+    /** Dancing makes the pet happy (MOVEMENT_ROUTINE_PET_JOY_BOOST and PET_ENERGY_BOOST on the web). */
+    private suspend fun cheerUp(hero: String, petId: String) {
+        try {
+            heroErrors {
+                documents.change(hero) { saved ->
+                    val needs = savedNeeds(saved["petSanctuary"], petId).plus(happy = 25, energy = 20)
+                    val stats = saved["petStatsMap"].asFields().orEmpty()
+                    mapOf(
+                        "petSanctuary" to withNeeds(saved["petSanctuary"], petId, needs, now()),
+                        "petStatsMap" to stats + (petId to stats[petId].asFields().orEmpty() + needs.toFields()),
+                    )
+                }
+            }
+        } catch (_: HeroException) {
+            // The dance is paid. A pet that is a little less happy is no reason to say it failed.
         }
     }
 
@@ -203,7 +230,7 @@ internal fun playStatus(hero: Fields, wallet: Fields?, config: Fields?): PlaySta
     val scores = hero["arcadeHighScores"].asFields().orEmpty()
     return PlayStatus(
         level = levelOf(hero),
-        petId = hero.text("activePetId"),
+        petId = hero.text("activePetId") ?: FIRST_PET,
         bestScores = scores.keys.associateWith { scores.scores(it) }.filterValues { it.isNotEmpty() },
         coinsEarned = pot?.number("tokens")?.toInt() ?: 0,
         coinsDay = readDay(pot?.text("day"), DateTimeFormatter.ISO_LOCAL_DATE),

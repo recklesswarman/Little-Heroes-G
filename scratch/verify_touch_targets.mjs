@@ -136,8 +136,8 @@ assert.match(
 const battleMediaSrc = read('src/services/battleMediaController.js');
 assert.match(
   battleMediaSrc,
-  /id="battle-video-skip-btn"[^>]*class="[^"]*\$\{introPending\s*\?\s*'flex'\s*:\s*'hidden'\}[^"]*\btouch-target-min\b/,
-  'battleMediaController.js must apply .touch-target-min to #battle-video-skip-btn while keeping flex/hidden toggle'
+  /id: 'battle-video-mute-btn',\s*title: [^\n]*\n\s*className: '[^']*\btouch-target-min\b/,
+  'battleMediaController.js must apply .touch-target-min to #battle-video-mute-btn'
 );
 
 const settingsPanelSrc = read('src/views/SettingsTabPanel.js');

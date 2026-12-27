@@ -22,22 +22,24 @@
     <string name="tab_security">Security</string>
     <string name="tab_more">More</string>
 
-    <string name="more_detail">These are still only on the web.</string>
-    <string name="more_open_web">Open on the web</string>
+    <string name="more_some_on_web">Some of these still open on the web.</string>
+    <string name="more_on_web">Opens on the web</string>
     <string name="more_no_browser">No browser found on this device.</string>
     <string name="more_family">Family and habits</string>
     <string name="more_kids">Kids and household</string>
+    <string name="more_level">Learning level</string>
     <string name="more_tasks">Tasks and routines</string>
+    <string name="more_songs">Brushing songs</string>
     <string name="more_meals">Meal planner</string>
     <string name="more_safety">Safety and screen time</string>
-    <string name="more_screen_time">Screen time</string>
+    <string name="more_screen_time">Screen time and bedtime</string>
     <string name="more_rex">Rex companion</string>
     <string name="more_story">Story controls</string>
     <string name="more_insights">Insights</string>
     <string name="more_progress">Progress overview</string>
     <string name="more_standards">Learning standards</string>
     <string name="more_activity">Activity and ledger</string>
-    <string name="more_reports">Coaching and reports</string>
+    <string name="more_reports">AI coaching and reports</string>
     <string name="more_account">Account</string>
 
     <string name="sign_out">Sign out</string>

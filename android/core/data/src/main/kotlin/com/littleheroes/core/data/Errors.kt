@@ -82,6 +82,13 @@ private val alreadyAnswered = Regex("""(?:request is not pending|hold is not aut
 internal val HeroException.earlierAnswer: String?
     get() = serverMessage?.let { alreadyAnswered.find(it) }?.groupValues?.get(1)
 
+/** From functions-ledger/src/settings.ts: "The topic list is full (20)". */
+private val listFull = Regex("""^The \w+ list is full \(""")
+
+/** Another phone may have filled the list since this one last saw it. */
+val HeroException.isListFull: Boolean
+    get() = reason == Reason.Refused && serverMessage?.let { listFull.containsMatchIn(it) } == true
+
 /** The parent session is missing or over. Entering the PIN again helps; for other refusals it doesn't. */
 internal val HeroException.isSessionEnded: Boolean
     get() = reason == Reason.NotAllowed && serverMessage?.startsWith("Parent session ") == true

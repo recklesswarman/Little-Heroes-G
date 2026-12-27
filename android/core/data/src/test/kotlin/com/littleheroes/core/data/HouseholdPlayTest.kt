@@ -100,10 +100,16 @@ class HouseholdPlayTest {
     @Test
     fun `a dance pays now and its points wait for a parent`() = runTest {
         val setup = Setup(this)
+        setup.documents.put("$HOME/heroes/hero_1", "name" to "Juniper", "petStatsMap" to mapOf("4" to mapOf("strength" to 3L)))
         setup.server.answer = paid("HABIT_TOKENS" to 40, "HERO_XP" to 60, "PET_SPARKS" to 10, "PET_XP" to 20, requestId = "req_1")
         val earned = setup.services.play.finishDance("hero_1", "4", "morning_wake_up", "Morning Wake-Up Shakeout", "r4")
         assertEquals(Earned(coins = 40, sparks = 10, petXp = 20, heroXp = 60, pointsWaiting = 10), earned)
         assertEquals("Morning Wake-Up Shakeout", setup.server.last("recordActivity").args["title"])
+        val hero = setup.documents.saved.value.getValue("$HOME/heroes/hero_1")
+        assertEquals(100L, savedNeeds(hero["petSanctuary"], "4").happy.toLong())
+        val stats = hero["petStatsMap"].asFields()!!["4"].asFields()!!
+        assertEquals(3L, stats["strength"])
+        assertEquals(100L, stats["joy"])
     }
 
     @Test

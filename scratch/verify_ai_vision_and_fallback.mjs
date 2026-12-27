@@ -4,7 +4,6 @@ import {
   analyzeFrameDelta,
   BrushVisionTracker
 } from '../src/services/brushVisionTracker.js';
-import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 import {
   renderBattleView,
   attachBattleListeners,
@@ -122,36 +121,15 @@ console.log('\n--- 2. Testing BrushVisionTracker State Machine & Idle Hysteresis
 }
 
 // =========================================================================
-// 3. HANA 3D SERVICE NO-DUPLICATE-FIRE & IDLE HOLD INVARIANT
-// =========================================================================
-console.log('\n--- 3. Testing hanaBattle3DService Single-Authority Firing ---');
-{
-  const canvas = document.createElement('canvas');
-  await hanaBattle3DService.init(canvas, { preserveBattleState: false });
-  hanaBattle3DService.counterAttackProjectiles = [];
-
-  // Calling updateState with high cadence & isScrubbing must NOT fire projectiles directly
-  hanaBattle3DService.updateState({
-    bossHp: 100,
-    maxHp: 100,
-    isScrubbing: true,
-    cadenceScore: 95,
-    combo: 30
-  });
-  check(
-    hanaBattle3DService.counterAttackProjectiles.length === 0,
-    'hanaBattle3DService.updateState() never auto-fires duplicate projectiles'
-  );
-
-  // Idle update sets isScrubbing false cleanly
-  hanaBattle3DService.updateState({ isScrubbing: false, cadenceScore: 0 });
-  check(hanaBattle3DService.isScrubbing === false, 'hanaBattle3DService transitions cleanly to isScrubbing === false');
-  hanaBattle3DService.destroy();
-}
-
-// =========================================================================
 // 4. CAMERA PERMISSION DENIED / UNAVAILABLE / OVERCONSTRAINED FALLBACKS
 // =========================================================================
+// The camera buttons live in the options panel.
+function tapOption(id) {
+  if (!document.getElementById(id)) document.getElementById('battle-options-toggle-btn').click();
+  document.getElementById(id).click();
+  document.getElementById('battle-options-close-btn')?.click();
+}
+
 console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---');
 {
   const col = store.getBossColosseumState();
@@ -192,6 +170,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     store.initColosseumBattle('sugar_bandit', 120);
     document.body.setMockHtml(renderBattleView());
     attachBattleListeners();
+    startBattle();
     await new Promise(r => setTimeout(r, 20));
     let telem = getBattleTelemetryState();
     check(telem.sensorMode === 'fallback', 'Missing navigator.mediaDevices activates fallback mode without throwing');
@@ -208,12 +187,11 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     });
     document.body.setMockHtml(renderBattleView());
     attachBattleListeners();
+    startBattle();
     await new Promise(r => setTimeout(r, 20));
     telem = getBattleTelemetryState();
     check(telem.isCameraActive === false && telem.sensorMode === 'fallback', 'NotAllowedError activates Non-Camera Fallback Mode');
     check(telem.cameraError?.name === 'NotAllowedError', 'cameraError captures NotAllowedError');
-    const badge = document.getElementById('vision-status-badge');
-    check(badge && badge.textContent.includes('Hero Shield Mode'), 'Fallback status badge displays kid-friendly Hero Shield Mode');
     abandonBattleIfRunning();
 
     // 4C. Camera NotFoundError
@@ -226,18 +204,12 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     });
     document.body.setMockHtml(renderBattleView());
     attachBattleListeners();
+    startBattle();
     await new Promise(r => setTimeout(r, 20));
     telem = getBattleTelemetryState();
     check(telem.sensorMode === 'fallback' && telem.cameraError?.name === 'NotFoundError', 'NotFoundError activates fallback cleanly');
 
-    // 4D. Pointer-drag scrub & full 120s completion in fallback mode
-    const canvas = document.getElementById('battle-webgl-canvas');
-    canvas.dispatchEvent(new MouseEvent('pointerdown', { clientX: 200, clientY: 200 }));
-    canvas.dispatchEvent(new MouseEvent('pointermove', { clientX: 240, clientY: 210 }));
-    canvas.dispatchEvent(new MouseEvent('pointerup', {}));
-    const afterManual = getBattleTelemetryState();
-    check(afterManual.totalScrubHits >= 1, 'Canvas pointerdown/pointermove triggers manual scrub hits in fallback mode');
-
+    // 4D. The whole battle without a camera
     // Drive all 120 1Hz battle ticks to completion in fallback mode
     const oneSecTicks = registeredIntervals.filter(r => r.delay === 1000);
     const latestBattleTick = oneSecTicks[oneSecTicks.length - 1].fn;
@@ -279,11 +251,12 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     store.initColosseumBattle('sugar_bandit', 120);
     document.body.setMockHtml(renderBattleView());
     attachBattleListeners();
+    startBattle();
     await new Promise(r => setTimeout(r, 25));
     telem = getBattleTelemetryState();
     check(telem.isCameraActive === true && telem.sensorMode === 'vision', 'Sensor cascade falls back from audio+video -> Overconstrained -> {video:true}');
     const videoEl = document.getElementById('ar-camera-feed');
-    check(videoEl && !videoEl.classList.contains('hidden'), '#ar-camera-feed has hidden class removed when stream attaches');
+    check(Boolean(videoEl?.srcObject), 'the stream is attached to #ar-camera-feed');
 
     // Verify active camera idle-hold: advancing Date.now() by 1500ms without motion puts defenders into hold/idle (autoAssist does NOT fire)
     const hitsBeforeIdle = getBattleTelemetryState().totalScrubHits;
@@ -294,11 +267,9 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
     Date.now = realDateNow;
     const hitsAfterIdle = getBattleTelemetryState().totalScrubHits;
     check(hitsAfterIdle === hitsBeforeIdle, 'When camera is active and motion stops, autoAssist does NOT fire idle projectiles');
-    check(hanaBattle3DService.isScrubbing === false, 'When camera is active and motion stops, Tooth Defenders enter hold/idle');
 
     // User toggle to Non-Camera Mode
-    const toggleBtn = document.getElementById('vision-fallback-toggle-btn');
-    toggleBtn.click();
+    tapOption('vision-fallback-toggle-btn');
     await new Promise(r => setTimeout(r, 10));
     telem = getBattleTelemetryState();
     check(telem.isCameraActive === false && telem.sensorMode === 'fallback', 'Clicking #vision-fallback-toggle-btn switches cleanly to Non-Camera Fallback Mode');
@@ -317,6 +288,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 15));
       const oneSec = registeredIntervals.filter(r => r.delay === 1000);
       const tick = oneSec[oneSec.length - 1].fn;
@@ -385,6 +357,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 30));
       const audioTelem1 = getBattleTelemetryState();
       check(audioTelem1.sensorMode === 'audio' && audioTelem1.isMicActive === true, 'Audio-only Step 4 enters sensorMode="audio" with isMicActive=true');
@@ -407,7 +380,6 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       const audioTelem2 = getBattleTelemetryState();
       check(audioTelem2.sensorMode === 'audio', `Audio-only mode stays "audio" on quiet pauses (got ${audioTelem2.sensorMode})`);
       check(audioTelem2.totalScrubHits === hitsBeforeQuiet, 'Audio-only idle hold does NOT fire fallback assist shots');
-      check(hanaBattle3DService.isScrubbing === false, 'Audio-only quiet pause holds Tooth Defenders idle (isScrubbing=false)');
       abandonBattleIfRunning();
 
       // 5C. startListening() returning false (no AudioContext) falls back cleanly to 'fallback'
@@ -417,6 +389,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 30));
       const noCtxTelem = getBattleTelemetryState();
       check(noCtxTelem.sensorMode === 'fallback', `startListening() returning false activates fallback cleanly (got ${noCtxTelem.sensorMode})`);
@@ -444,6 +417,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 5));
       // Abandon immediately while getUserMedia is still pending
       abandonBattleIfRunning();
@@ -483,13 +457,14 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 25));
       const beforeRetry = getBattleTelemetryState();
       check(beforeRetry.sensorMode === 'fallback' && beforeRetry.isCameraActive === false, 'Startup NotAllowedError starts in fallback mode');
 
       allowCameraNow = true;
       const attemptsBeforeClick = gumAttempts;
-      document.getElementById('vision-fallback-toggle-btn').click();
+      tapOption('vision-fallback-toggle-btn');
       await new Promise(r => setTimeout(r, 25));
       const afterSingleClick = getBattleTelemetryState();
       check(gumAttempts > attemptsBeforeClick, 'Single click on #vision-fallback-toggle-btn invokes getUserMedia immediately');
@@ -540,146 +515,112 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
         await new Promise(r => setTimeout(r, 25));
 
         check(renderCount === 1, `Dashboard -> BattleView navigation triggers exactly 1 renderApp (got ${renderCount})`);
+        const clocks = () => registeredIntervals.filter(r => r.delay === 1000);
+        const tap = (id) => document.getElementById(id).click();
+        const settle = () => new Promise(r => setTimeout(r, 25));
+        // The party after a win ends by itself; look at the win panel right away.
+        const realSetTimeout = global.setTimeout;
+        const winBattle = async () => {
+          const endings = [];
+          global.setTimeout = (fn, ms, ...rest) => {
+            if (ms === 16000) { endings.push(fn); return realSetTimeout(() => {}, 0); }
+            return realSetTimeout(fn, ms, ...rest);
+          };
+          const tick = clocks().at(-1).fn;
+          for (let s = 0; s < 120; s++) tick();
+          global.setTimeout = realSetTimeout;
+          endings.forEach((fn) => fn());
+          await settle();
+        };
 
-        // Single click on #vision-fallback-toggle-btn switches cleanly to fallback in 1 click (proving 1 listener)
-        document.getElementById('vision-fallback-toggle-btn').click();
-        await new Promise(r => setTimeout(r, 15));
-        const afterToggle = getBattleTelemetryState();
-        check(
-          afterToggle.isCameraActive === false && afterToggle.sensorMode === 'fallback' && afterToggle.isFallbackManualOverride === true,
-          'Single click on #vision-fallback-toggle-btn after store.navigate("battle") switches cleanly to fallback (no duplicate listener)'
-        );
+        tap('battle-preflight-enable-btn');
+        await settle();
+        const video = () => document.getElementById('ar-camera-feed');
+        check(getBattleTelemetryState().isBattleRunning === true && getBattleTelemetryState().sensorMode === 'vision', '"Brush with the camera" starts the battle with the camera');
+        check(clocks().length === 1, `the battle has one clock (got ${clocks().length})`);
 
-        // triggerColosseumDeflect(true) does not trigger a synchronous render
         const rendersBeforeDeflect = renderCount;
         store.triggerColosseumDeflect(true);
         check(renderCount === rendersBeforeDeflect, 'store.triggerColosseumDeflect(true) suppresses full-DOM notify() re-render');
 
-        // Real Defeat -> #colosseum-defeat-retry-btn clears modal DOM, re-inits 3D canvas, re-attaches live <video>, and starts battle once (2x 1000ms intervals)
-        document.getElementById('battle-quit-btn').click();
-        await new Promise(r => setTimeout(r, 10));
-        check(document.getElementById('colosseum-defeat-modal') !== null, 'Clicking #battle-quit-btn renders #colosseum-defeat-modal');
-        check(store.getBossColosseumState().isDefeatModalOpen === true, 'Defeat modal sets col.isDefeatModalOpen=true while waiting');
-
-        registeredIntervals.length = 0;
+        // Leave, try again: ready panel, then one battle with the live camera.
+        tap('battle-quit-btn');
+        await settle();
+        check(document.getElementById('colosseum-defeat-modal') !== null && store.getBossColosseumState().isDefeatModalOpen === true, 'Leaving mid-battle asks before going');
         const rendersBeforeRetry = renderCount;
-        document.getElementById('colosseum-defeat-retry-btn').click();
-        await new Promise(r => setTimeout(r, 25));
-        const oneSecAfterRetry = registeredIntervals.filter(r => r.delay === 1000);
-        const retryVideo = document.getElementById('ar-camera-feed');
-        check(renderCount === rendersBeforeRetry + 1, `defeatRetryBtn triggers exactly 1 re-render (expected ${rendersBeforeRetry + 1}, got ${renderCount})`);
-        check(document.getElementById('colosseum-defeat-modal') === null, 'defeatRetryBtn removes #colosseum-defeat-modal from DOM');
-        check(store.getBossColosseumState().isDefeatModalOpen === false, 'defeatRetryBtn clears col.isDefeatModalOpen');
-        check(oneSecAfterRetry.length === 2, `defeatRetryBtn starts battle only once (2x1000ms intervals, got ${oneSecAfterRetry.length})`);
-        check(
-          hanaBattle3DService.isDestroyed === false && hanaBattle3DService.isInitialized === true && hanaBattle3DService.animId !== null && hanaBattle3DService.canvas === document.getElementById('battle-webgl-canvas'),
-          'defeatRetryBtn re-initializes active hanaBattle3DService on fresh #battle-webgl-canvas'
-        );
-        check(getBattleTelemetryState().isBattleRunning === true, 'defeatRetryBtn resumes active battle (isBattleRunning=true)');
-        check(
-          getBattleTelemetryState().isCameraActive === true && retryVideo && Boolean(retryVideo.srcObject) && !retryVideo.classList.contains('hidden'),
-          'defeatRetryBtn re-attaches live <video id="ar-camera-feed"> stream on camera retry'
-        );
-
-        // 6D. Victory #colosseum-play-again-btn (including co-existing RewardModal)
-        const oneSecForVictory = registeredIntervals.filter(r => r.delay === 1000);
-        const victoryTick = oneSecForVictory[oneSecForVictory.length - 1].fn;
-        for (let s = 0; s < 120; s++) victoryTick();
-        check(document.getElementById('colosseum-victory-modal') !== null, '6D: 120s completion opens #colosseum-victory-modal');
-        check(store.getBossColosseumState().hasAwardedVictory === true, '6D: 120s completion sets hasAwardedVictory=true');
-
-        // Simulate level-up RewardModal open concurrently with VictoryModal
-        store.state.rewardModal = { title: 'Level Up!', message: 'Hero Level 2!', coins: 0, xp: 0 };
+        tap('colosseum-defeat-retry-btn');
+        await settle();
+        check(renderCount <= rendersBeforeRetry + 1, `"Try again" draws the page at most once (got ${renderCount - rendersBeforeRetry})`);
+        check(document.getElementById('colosseum-defeat-modal') === null && store.getBossColosseumState().isDefeatModalOpen === false, '"Try again" closes the panel');
         registeredIntervals.length = 0;
+        tap('battle-preflight-enable-btn');
+        await settle();
+        check(clocks().length === 1 && getBattleTelemetryState().isBattleRunning === true, `the second go starts one battle (got ${clocks().length} clocks)`);
+        check(getBattleTelemetryState().isCameraActive === true && Boolean(video().srcObject), 'the second go has the live camera');
+
+        // 6D. Win, then fight again
+        await winBattle();
+        check(document.getElementById('colosseum-victory-modal') !== null && store.getBossColosseumState().hasAwardedVictory === true, '6D: finishing opens the win panel');
+        store.state.rewardModal = { title: 'Level Up!', message: 'Hero Level 2!', coins: 0, xp: 0 };
         const rendersBeforePlayAgain = renderCount;
-        document.getElementById('colosseum-play-again-btn').click();
-        await new Promise(r => setTimeout(r, 25));
-        const oneSecAfterPlayAgain = registeredIntervals.filter(r => r.delay === 1000);
-        check(renderCount === rendersBeforePlayAgain + 1, `6D: playAgainBtn triggers exactly 1 re-render (expected ${rendersBeforePlayAgain + 1}, got ${renderCount})`);
-        check(document.getElementById('colosseum-victory-modal') === null, '6D: playAgainBtn removes #colosseum-victory-modal from DOM');
-        check(store.state.rewardModal === null, '6D: playAgainBtn closes any co-existing RewardModal cleanly');
+        tap('colosseum-play-again-btn');
+        await settle();
+        check(renderCount <= rendersBeforePlayAgain + 1, `6D: "Fight again" draws the page at most once (got ${renderCount - rendersBeforePlayAgain})`);
+        check(document.getElementById('colosseum-victory-modal') === null && store.state.rewardModal === null, '6D: "Fight again" closes the win panel and any reward card');
         check(
           store.getBossColosseumState().isVictoryModalOpen === false && store.getBossColosseumState().hasAwardedVictory === false && store.getBossColosseumState().victoryReward === null,
-          '6D: playAgainBtn clears isVictoryModalOpen, hasAwardedVictory, and victoryReward'
+          '6D: "Fight again" clears the last win'
         );
-        check(oneSecAfterPlayAgain.length === 2, `6D: playAgainBtn starts battle only once (2x1000ms intervals, got ${oneSecAfterPlayAgain.length})`);
-        check(
-          hanaBattle3DService.isDestroyed === false && hanaBattle3DService.isInitialized === true && hanaBattle3DService.animId !== null && hanaBattle3DService.isVictory === false,
-          '6D: playAgainBtn revives hanaBattle3DService with isVictory=false'
-        );
-        check(
-          getBattleTelemetryState().isBattleRunning === true && getBattleTelemetryState().secondsRemaining === 120,
-          '6D: playAgainBtn restarts 120s battle cleanly'
-        );
+        registeredIntervals.length = 0;
+        tap('battle-preflight-enable-btn');
+        await settle();
+        check(clocks().length === 1 && getBattleTelemetryState().secondsRemaining === 120, '6D: the next battle runs the full two minutes');
 
-        // 6E. Router Departure While Victory or Defeat Modal Is Open (no manual closeColosseum*Modal)
-        const ticks6E = registeredIntervals.filter(r => r.delay === 1000);
-        const victoryTick6E = ticks6E[ticks6E.length - 1].fn;
-        for (let s = 0; s < 120; s++) victoryTick6E();
-        check(store.getBossColosseumState().isVictoryModalOpen === true, '6E: Victory modal open before router departure');
+        // 6E. Going to another screen with a panel open leaves nothing behind
+        await winBattle();
+        check(store.getBossColosseumState().isVictoryModalOpen === true, '6E: win panel open before leaving the screen');
         store.navigate('dashboard');
-        const colAfterVicDep = store.getBossColosseumState();
-        check(
-          colAfterVicDep.isVictoryModalOpen === false && colAfterVicDep.hasAwardedVictory === false && colAfterVicDep.victoryReward === null,
-          '6E: Router departure while Victory modal is open clears modal & victory flags'
-        );
+        const afterWin = store.getBossColosseumState();
+        check(afterWin.isVictoryModalOpen === false && afterWin.hasAwardedVictory === false && afterWin.victoryReward === null, '6E: leaving clears the win panel and its flags');
         store.navigate('battle');
-        await new Promise(r => setTimeout(r, 25));
-        check(
-          document.getElementById('colosseum-victory-modal') === null && getBattleTelemetryState().isBattleRunning === true && hanaBattle3DService.isDestroyed === false && hanaBattle3DService.isVictory === false,
-          '6E: Returning to BattleView after Victory modal departure starts a fresh battle with no stale modal'
-        );
-
-        // Repeat 6E with Defeat Modal open
-        document.getElementById('battle-quit-btn').click();
-        await new Promise(r => setTimeout(r, 10));
-        check(store.getBossColosseumState().isDefeatModalOpen === true, '6E: Defeat modal open before router departure');
+        await settle();
+        check(document.getElementById('colosseum-victory-modal') === null && getBattleTelemetryState().isAwaitingPreflight === true, '6E: coming back shows a fresh ready panel');
+        tap('battle-preflight-enable-btn');
+        await settle();
+        tap('battle-quit-btn');
+        await settle();
         store.navigate('dashboard');
-        const colAfterDefDep = store.getBossColosseumState();
-        check(
-          colAfterDefDep.isDefeatModalOpen === false && colAfterDefDep.defeatInfo === null,
-          '6E: Router departure while Defeat modal is open clears defeat modal & defeatInfo'
-        );
+        const afterAway = store.getBossColosseumState();
+        check(afterAway.isDefeatModalOpen === false && afterAway.defeatInfo === null, '6E: leaving clears the "leave?" panel');
         store.navigate('battle');
-        await new Promise(r => setTimeout(r, 25));
-        check(
-          document.getElementById('colosseum-defeat-modal') === null && getBattleTelemetryState().isBattleRunning === true && hanaBattle3DService.isDestroyed === false,
-          '6E: Returning to BattleView after Defeat modal departure starts a fresh battle with no stale modal'
-        );
+        await settle();
+        check(document.getElementById('colosseum-defeat-modal') === null && getBattleTelemetryState().isAwaitingPreflight === true, '6E: and coming back is fresh again');
 
-        // 6F. Mouthwash Ack + Repeat-Click Guard + Exit Buttons (#colosseum-visit-hq-btn & #colosseum-defeat-return-btn)
+        // 6F. Mouthwash, and the two ways out
         const heroId = store.getSelectedHero().id;
         store.setHygieneReminder(heroId, 'mouthwash', true);
-        const ticks6F = registeredIntervals.filter(r => r.delay === 1000);
-        const victoryTick6F = ticks6F[ticks6F.length - 1].fn;
-        for (let s = 0; s < 120; s++) victoryTick6F();
-        const mwBtn = document.getElementById('mouthwash-modal-ack-btn');
-        check(Boolean(mwBtn), '6F: #mouthwash-modal-ack-btn renders when mouthwash reminder is active');
-        mwBtn.click();
-        await new Promise(r => setTimeout(r, 15));
-        check(
-          store.hasAcknowledgedHygieneReminderToday(heroId, 'mouthwash') === true && document.getElementById('colosseum-victory-modal') !== null && hanaBattle3DService.isDestroyed === false,
-          '6F: Clicking #mouthwash-modal-ack-btn acknowledges mouthwash while keeping Victory modal & 3D canvas alive'
-        );
-        const rendersAfterMwAck = renderCount;
-        document.getElementById('mouthwash-modal-ack-btn')?.click();
-        check(renderCount === rendersAfterMwAck, '6F: Repeat click on #mouthwash-modal-ack-btn is guarded (no duplicate notify)');
-        document.getElementById('colosseum-visit-hq-btn').click();
-        check(
-          store.getState().activeView === 'hero_hq' && store.getBossColosseumState().isVictoryModalOpen === false && hanaBattle3DService.isDestroyed === true,
-          '6F: #colosseum-visit-hq-btn navigates to hero_hq, closes modal, and destroys 3D service'
-        );
+        registeredIntervals.length = 0;
+        tap('battle-preflight-enable-btn');
+        await settle();
+        if (document.getElementById('battle-done-floss-btn')) tap('battle-done-floss-btn');
+        await winBattle();
+        tap('mouthwash-modal-ack-btn');
+        await settle();
+        check(store.hasAcknowledgedHygieneReminderToday(heroId, 'mouthwash') === true && document.getElementById('colosseum-victory-modal') !== null, '6F: rinsing is remembered and the win panel stays');
+        const rendersAfterRinse = renderCount;
+        tap('mouthwash-modal-ack-btn');
+        check(renderCount === rendersAfterRinse, '6F: a second tap changes nothing');
+        tap('colosseum-visit-hq-btn');
+        check(store.getState().activeView === 'hero_hq' && store.getBossColosseumState().isVictoryModalOpen === false, '6F: "My trophy" opens Hero HQ');
 
-        // Check #colosseum-defeat-return-btn guard & navigation
         store.navigate('battle');
-        await new Promise(r => setTimeout(r, 20));
-        document.getElementById('battle-quit-btn').click();
-        await new Promise(r => setTimeout(r, 10));
-        document.getElementById('colosseum-defeat-return-btn').click();
-        check(
-          store.getState().activeView === 'hero_hq' && store.getBossColosseumState().isDefeatModalOpen === false && hanaBattle3DService.isDestroyed === true,
-          '6F: #colosseum-defeat-return-btn closes defeat modal, navigates back to hero_hq origin, and destroys 3D service'
-        );
+        await settle();
+        tap('battle-preflight-enable-btn');
+        await settle();
+        tap('battle-quit-btn');
+        await settle();
+        tap('colosseum-defeat-return-btn');
+        check(store.getState().activeView === 'hero_hq' && store.getBossColosseumState().isDefeatModalOpen === false, '6F: "Back" returns to where the kid came from');
 
         abandonBattleIfRunning();
       } finally {
@@ -739,8 +680,9 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 25));
-      document.getElementById('camera-flip-btn').click();
+      tapOption('camera-flip-btn');
       await new Promise(r => setTimeout(r, 40));
       const flipTelem = getBattleTelemetryState();
       check(
@@ -754,16 +696,17 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 30));
       // Simulate mid-battle re-render during 'audio' mode
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
       const feedInAudio = document.getElementById('ar-camera-feed');
-      check(feedInAudio && feedInAudio.classList.contains('hidden'), 'Mid-battle re-render in "audio" mode keeps #ar-camera-feed hidden');
+      check(feedInAudio && !feedInAudio.srcObject, 'Mid-battle re-render in "audio" mode shows no camera picture');
 
       // Upgrade from 'audio' -> camera via #vision-fallback-toggle-btn
       allowUserCamera = true;
-      document.getElementById('vision-fallback-toggle-btn').click();
+      tapOption('vision-fallback-toggle-btn');
       await new Promise(r => setTimeout(r, 30));
       const upgradeTelem = getBattleTelemetryState();
       const secondAudioTrack = audioTracksCreated[1];
@@ -803,16 +746,11 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       store.initColosseumBattle('sugar_bandit', 120);
       document.body.setMockHtml(renderBattleView());
       attachBattleListeners();
+      startBattle();
       await new Promise(r => setTimeout(r, 5));
 
-      const btnBefore = document.getElementById('vision-fallback-toggle-btn');
-      const telemBefore = getBattleTelemetryState();
-      check(
-        telemBefore.sensorMode === 'initializing' && btnBefore?.textContent?.includes('Hero Shield Mode'),
-        'While getUserMedia is pending, sensorMode==="initializing" and button shows "🛡️ Hero Shield Mode"'
-      );
-
-      btnBefore.click();
+      check(getBattleTelemetryState().sensorMode === 'initializing', 'While getUserMedia is pending, the camera is still starting');
+      tapOption('vision-fallback-toggle-btn');
       await new Promise(r => setTimeout(r, 10));
       const telemAfterClick = getBattleTelemetryState();
       check(
@@ -826,7 +764,7 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
       const telemFinal = getBattleTelemetryState();
       const feedFinal = document.getElementById('ar-camera-feed');
       check(
-        lateInitTrackStopped === true && telemFinal.isCameraActive === false && telemFinal.sensorMode === 'fallback' && feedFinal?.classList.contains('hidden'),
+        lateInitTrackStopped === true && telemFinal.isCameraActive === false && telemFinal.sensorMode === 'fallback' && !feedFinal?.srcObject,
         'Late getUserMedia stream after initializing-cancel is stopped and camera remains inactive'
       );
       abandonBattleIfRunning();

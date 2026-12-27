@@ -6,7 +6,6 @@ import { CALM_MOTION_STORAGE_KEY } from '../src/utils/reducedMotion.js';
 import { WorldAdventureMapCanvas } from '../src/components/WorldAdventureMapCanvas.js';
 import { BaseArcadeGame } from '../src/arcade/BaseArcadeGame.js';
 import { ArcadeModal } from '../src/arcade/ArcadeModal.js';
-import { HanaBattle3DService, hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 import { PetSanctuaryCanvas } from '../src/components/PetSanctuaryCanvas.js';
 import {
   triggerInteractiveCelebration,
@@ -377,60 +376,21 @@ await test('ArcadeModal pauses gameInstance on hide and respects manual pause st
   assert.equal(visibilityListenerCount(), beforeListeners);
 });
 
-console.log('\n--- 4. HanaBattle3DService & BattleView visibility pausing ---');
+console.log('\n--- 4. BattleView visibility pausing ---');
 
-await test('HanaBattle3DService pauseRenderLoop/resumeRenderLoop cancel and resume RAF cleanly', async () => {
-  const svc = new HanaBattle3DService();
-  const canvas = createStubCanvas(600, 420);
-  await svc.init(canvas, {});
-
-  assert.ok(svc.animId !== null);
-  assert.equal(pendingRafs.size, 1);
-
-  const scheduledId = svc.animId;
-  svc.pauseRenderLoop();
-  assert.equal(svc.animId, null);
-  assert.equal(svc.isRenderLoopPaused, true);
-  assert.equal(pendingRafs.size, 0);
-  assert.ok(cancelledRafIds.includes(scheduledId));
-
-  // Manual tick while paused does not reschedule
-  svc.renderLoop(1000);
-  assert.equal(pendingRafs.size, 0);
-
-  // Resume reschedules RAF and resets lastTime
-  svc.resumeRenderLoop();
-  assert.equal(svc.isRenderLoopPaused, false);
-  assert.ok(svc.animId !== null);
-  assert.equal(pendingRafs.size, 1);
-
-  svc.destroy();
-  assert.equal(pendingRafs.size, 0);
-});
-
-await test('BattleView handleBattleVisibilityChange pauses and resumes hanaBattle3DService render loop', () => {
-  const origPause = hanaBattle3DService.pauseRenderLoop.bind(hanaBattle3DService);
-  const origResume = hanaBattle3DService.resumeRenderLoop.bind(hanaBattle3DService);
-  let pauseCalls = 0;
-  let resumeCalls = 0;
-  hanaBattle3DService.pauseRenderLoop = () => { pauseCalls += 1; };
-  hanaBattle3DService.resumeRenderLoop = () => { resumeCalls += 1; };
-
+await test('The battle clock and picture stop while the page is hidden and go on after', () => {
   try {
     document.body.innerHTML = `<div id="app">${renderBattleView()}</div>`;
     attachBattleListeners();
     startBattle({ manualMode: true });
-
     setDocumentHidden(true);
-    assert.equal(pauseCalls, 1, 'BattleView should call pauseRenderLoop on hide');
-    assert.equal(resumeCalls, 0);
-
+    const waiting = pendingRafs.size;
+    assert.equal(waiting, 0, 'nothing is drawn while hidden');
     setDocumentHidden(false);
-    assert.equal(resumeCalls, 1, 'BattleView should call resumeRenderLoop on show');
+    assert.equal(pendingRafs.size > 0, true, 'drawing goes on');
   } finally {
     abandonBattleIfRunning();
-    hanaBattle3DService.pauseRenderLoop = origPause;
-    hanaBattle3DService.resumeRenderLoop = origResume;
+    setDocumentHidden(false);
     document.body.innerHTML = '';
   }
 });

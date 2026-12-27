@@ -4,7 +4,6 @@ import { store } from '../src/state/store.js';
 import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS, getHygieneBoss, getSugarHazardById } from '../src/data/hygieneBossesData.js';
 import { renderBattleView, attachBattleListeners, startBattle, abandonBattleIfRunning } from '../src/views/BattleView.js';
 import { getTrophiesForDisplay } from '../src/data/heroHQData.js';
-import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 
 let passed = 0;
 let failed = 0;
@@ -84,7 +83,8 @@ store.state.selectedHero.gameDifficulty = 'medium';
 store.state.activeView = 'ar_battle';
 document.body.setMockHtml(renderBattleView());
 attachBattleListeners();
-startBattle();
+startBattle({ manualMode: true });
+document.getElementById('battle-options-toggle-btn').click();
 
 for (const id of NEW_BOSS_IDS) {
   const btn = document.querySelector(`[data-villain-id="${id}"]`);
@@ -93,20 +93,6 @@ for (const id of NEW_BOSS_IDS) {
     btn.click();
     assert(store.state.selectedBossId === id, `Clicking the switcher button actually selects "${id}" as the active boss`);
   }
-}
-
-console.log('\n--- 5. hanaBattle3DService.setBoss() handles a new boss without throwing ---');
-for (const id of NEW_BOSS_IDS) {
-  const boss = HYGIENE_BOSSES.find(b => b.id === id);
-  let threw = false;
-  try {
-    hanaBattle3DService.setBoss(boss);
-  } catch (e) {
-    threw = true;
-    console.error(e);
-  }
-  assert(!threw, `hanaBattle3DService.setBoss() accepts new boss "${id}" without throwing`);
-  assert(Boolean(hanaBattle3DService.bossData?.bodyColor), `setBoss() assigned a procedural bodyColor for "${id}" (graceful fallback coloring works)`);
 }
 
 abandonBattleIfRunning();

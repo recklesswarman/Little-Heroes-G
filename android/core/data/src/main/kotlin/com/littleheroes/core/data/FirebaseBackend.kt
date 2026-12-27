@@ -153,6 +153,8 @@ internal class FirebaseSignIn(private val auth: FirebaseAuth) : SignIn {
 
     override fun currentUser(): User? = auth.currentUser?.toUser()
 
+    override suspend fun idToken(): String? = auth.currentUser?.getIdToken(false)?.await()?.token
+
     private fun FirebaseUser.toUser() = User(uid, email?.ifEmpty { null })
 
     override suspend fun withEmail(email: String, password: String) {

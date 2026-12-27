@@ -209,11 +209,7 @@ class ColorGame(level: GameLevel, random: Random = Random.Default) : QuickGame(l
         GameLevel.Medium -> 5
         GameLevel.Hard -> 3
     }
-    val rounds = when (level) {
-        GameLevel.Easy -> 6
-        GameLevel.Medium -> 8
-        GameLevel.Hard -> 10
-    }
+    val rounds = roundsAt(level)
     val clock = Countdown(roundSeconds)
     var choices by mutableStateOf(PlayColor.entries.shuffled(random).take(choiceCount))
         private set
@@ -253,6 +249,14 @@ class ColorGame(level: GameLevel, random: Random = Random.Default) : QuickGame(l
         choices = PlayColor.entries.shuffled(random).take(choiceCount)
         wanted = choices.random(random)
         clock.restart(roundSeconds)
+    }
+
+    companion object {
+        fun roundsAt(level: GameLevel) = when (level) {
+            GameLevel.Easy -> 6
+            GameLevel.Medium -> 8
+            GameLevel.Hard -> 10
+        }
     }
 }
 

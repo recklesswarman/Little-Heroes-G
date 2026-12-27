@@ -1,5 +1,14 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.contract.BrushingSongs
+import com.littleheroes.core.contract.LearningLevel
+import com.littleheroes.core.contract.Pronouns
+import com.littleheroes.core.contract.SafetyEvent
+import com.littleheroes.core.contract.SafetyKind
+import com.littleheroes.core.contract.StoryAge
+import com.littleheroes.core.contract.StoryMood
+import com.littleheroes.core.contract.StoryProfile
+import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
@@ -7,12 +16,15 @@ import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
 import com.littleheroes.core.data.FamilyReward
+import com.littleheroes.core.data.FamilyStories
 import com.littleheroes.core.data.GearBonus
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
+import com.littleheroes.core.data.KidStories
 import com.littleheroes.core.data.NewReward
 import com.littleheroes.core.data.PairingCode
 import com.littleheroes.core.data.ParentUnlock
@@ -22,14 +34,22 @@ import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
 import com.littleheroes.core.data.SecurityRepository
+import com.littleheroes.core.data.SettingsRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.data.SongCheck
+import com.littleheroes.core.data.SongSettings
+import com.littleheroes.core.data.StoryControlsRepository
+import com.littleheroes.core.data.StoryFriend
+import com.littleheroes.core.data.StoryProfileChange
+import com.littleheroes.core.data.StoryReadingRepository
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.update
 import java.time.Instant
 import java.time.LocalTime
+import kotlin.time.Duration
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * A made-up family held in memory, for tests. Set [failWith] to make every action fail,
@@ -38,6 +58,9 @@ import java.time.LocalTime
 class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z")) : HeroServices {
     var failWith: Reason? = null
     val calls = mutableListOf<String>()
+
+    /** What YouTube says about any video asked for. */
+    var songCheck: SongCheck = SongCheck.Plays("Two-minute tooth party")
 
     private fun record(call: String) {
         calls += call
@@ -228,4 +251,123 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val play = FakePlay(now, ::record)
+
+    override val kidShop = FakeKidShop(::record)
+
+    override val settings = object : SettingsRepository {
+        override val levels = MutableStateFlow(mapOf("hero_1" to LearningLevel.Medium, "hero_2" to LearningLevel.Easy))
+        override val songs = MutableStateFlow(SongSettings())
+        override suspend fun setLevel(kid: Kid, level: LearningLevel) {
+            record("setLevel ${kid.id} ${level.key}")
+            levels.update { it + (kid.id to level) }
+        }
+        override suspend fun setSongVideo(show: Boolean) {
+            record("setSongVideo $show")
+            songs.update { it.copy(showVideo = show) }
+        }
+        override suspend fun setSongIntro(seconds: Int) {
+            record("setSongIntro $seconds")
+            songs.update { it.copy(introSeconds = seconds) }
+        }
+        override suspend fun checkSong(videoId: String): SongCheck {
+            calls += "checkSong $videoId"
+            return songCheck
+        }
+        override suspend fun addSong(song: BrushingSongs.Song) {
+            record("addSong ${song.id} ${song.title}")
+            songs.update { it.copy(songs = it.songs + song) }
+        }
+        override suspend fun removeSong(song: BrushingSongs.Song) {
+            record("removeSong ${song.id}")
+            songs.update { all -> all.copy(songs = all.songs.filterNot { it.id == song.id }) }
+        }
+        override suspend fun restoreStarterSongs() {
+            record("restoreStarterSongs")
+            songs.update { all -> all.copy(songs = (all.songs + BrushingSongs.starters).distinctBy { it.id }) }
+        }
+    }
+
+    override val storyControls = object : StoryControlsRepository {
+        override val kids = MutableStateFlow(
+            mapOf(
+                "hero_1" to KidStories(
+                    StoryProfile(kid = Pronouns.She),
+                    listOf(StoryFriend("Pip", "firefly", "shy but kind"), StoryFriend("Drift", "otter", "always sleepy"), StoryFriend("Moss", "owl")),
+                    hasMemory = true,
+                ),
+                "hero_2" to KidStories(StoryProfile(age = StoryAge.Threes, mood = StoryMood.Silly, kid = Pronouns.He, pet = Pronouns.It)),
+            ),
+        )
+        override val family = MutableStateFlow(
+            FamilyStories(
+                blockedTopics = listOf("spiders", "thunder", "monsters", "being lost", "needles"),
+                ideas = listOf("A dragon who collects lullabies.", "A picnic on the moon with soup.", "A lighthouse that is afraid of the dark."),
+                homemadePets = listOf(HomemadePet("custom_1", "Biscuit", "beast", heroId = "hero_1")),
+                safetyLog = listOf(
+                    event(15, SafetyKind.ChapterFallback, "hero_1", "blocked-term"),
+                    event(60 * 23, SafetyKind.WishBlocked, "hero_2", "wish-filtered"),
+                    event(60 * 26, SafetyKind.MessageBlocked, "hero_2", "avoid-topic"),
+                    event(60 * 50, SafetyKind.BooksHidden, "hero_1", "avoid-topic"),
+                ),
+            ),
+        )
+
+        private fun event(minutesAgo: Long, kind: SafetyKind, heroId: String, reason: String) =
+            SafetyEvent(now.minusSeconds(minutesAgo * 60).toEpochMilli(), kind, heroId, reason)
+
+        private fun change(kid: Kid, change: KidStories.() -> KidStories) =
+            kids.update { all -> all + (kid.id to (all[kid.id] ?: KidStories()).change()) }
+
+        override suspend fun changeProfile(kid: Kid, change: StoryProfileChange) {
+            record("changeProfile ${kid.id} ${listOfNotNull(change.age, change.mood, change.kid, change.pet?.let { "pet $it" })}")
+            change(kid) {
+                copy(
+                    profile = StoryProfile(
+                        change.age ?: profile.age, change.mood ?: profile.mood,
+                        change.kid ?: profile.kid, change.pet ?: profile.pet,
+                    ),
+                )
+            }
+        }
+        override suspend fun forgetFriend(kid: Kid, friend: StoryFriend) {
+            record("forgetFriend ${kid.id} ${friend.name}")
+            change(kid) { copy(friends = friends - friend) }
+        }
+        override suspend fun clearMemory(kid: Kid) {
+            record("clearMemory ${kid.id}")
+            change(kid) { copy(friends = emptyList(), hasMemory = false) }
+        }
+        override suspend fun blockTopic(topic: String) {
+            record("blockTopic $topic")
+            family.update { it.copy(blockedTopics = it.blockedTopics + topic) }
+        }
+        override suspend fun unblockTopic(topic: String) {
+            record("unblockTopic $topic")
+            family.update { it.copy(blockedTopics = it.blockedTopics - topic) }
+        }
+        override suspend fun setFreshIdeas(on: Boolean) {
+            record("setFreshIdeas $on")
+            family.update { it.copy(freshIdeas = on) }
+        }
+        override suspend fun addIdea(idea: String) {
+            record("addIdea $idea")
+            family.update { it.copy(ideas = it.ideas + idea) }
+        }
+        override suspend fun removeIdea(idea: String) {
+            record("removeIdea $idea")
+            family.update { it.copy(ideas = it.ideas - idea) }
+        }
+        override suspend fun setVoice(kid: Kid, petId: String?) {
+            record("setVoice ${kid.id} $petId")
+            family.update { it.copy(voices = if (petId == null) it.voices - kid.id else it.voices + (kid.id to petId)) }
+        }
+        override suspend fun clearSafetyLog() {
+            record("clearSafetyLog")
+            family.update { it.copy(safetyLog = emptyList()) }
+        }
+    }
+
+    override val storyReading = object : StoryReadingRepository {
+        override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
+    }
 }

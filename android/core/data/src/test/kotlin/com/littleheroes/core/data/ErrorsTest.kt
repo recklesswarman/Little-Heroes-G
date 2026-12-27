@@ -52,6 +52,8 @@ class ErrorsTest {
         assertEquals(Reason.NoLongerThere, reason(Code.NOT_FOUND, "Request not found"))
         assertEquals(Reason.Refused, reason(Code.FAILED_PRECONDITION, "This household is not using the ledger."))
         assertEquals(Reason.Refused, reason(Code.INVALID_ARGUMENT, "costCoins must be an integer"))
+        assertTrue(refusal(Code.FAILED_PRECONDITION, "The topic list is full (20)").toHeroException().isListFull)
+        assertFalse(refusal(Code.FAILED_PRECONDITION, "This household is not using the ledger.").toHeroException().isListFull)
         assertEquals(Reason.NotAllowed, reason(Code.UNAUTHENTICATED, "Sign in required"))
         assertEquals(Reason.Unknown, reason(Code.INTERNAL, "INTERNAL"))
     }
