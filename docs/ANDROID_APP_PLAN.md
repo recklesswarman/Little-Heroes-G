@@ -253,6 +253,14 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
 - The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. Sending in the background with WorkManager is still to do, and so is the page where a parent sees chores the server refused.
 
+**Kid stories progress**
+
+Bedtime stories and picture books are built in `:feature:stories`. The area stays closed until all of it works.
+
+- Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
+- Waits for a server action, `logStorySafety`, so a kid's tablet can add to the parent's safety log.
+- Next: Tonight and saved stories, then making, reading and finishing a story.
+
 **Milestone 5 progress**
 
 The kids' shop, pets and Hero HQ are being built in their own modules. The kids' frame is ready for them (milestone 1); each shows once its entry is turned on.

@@ -167,4 +167,5 @@ interface KidServices {
     val playTime: PlayTimeRepository
     val activities: ActivityRepository
     val online: StateFlow<Boolean>
+    val pictureBooks: PictureBooksRepository
 }
