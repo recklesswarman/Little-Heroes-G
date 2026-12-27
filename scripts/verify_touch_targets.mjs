@@ -738,44 +738,44 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
         }
       }
 
-      // 7. Battle PiP skip overlay (/battle?battleVideoDelay=10)
+      // 7. Battle song first, then the battle (/battle?battleVideoDelay=10)
       await openRoute(page, server.baseUrl, '/battle?battleVideoDelay=10', '#app *');
       const fallbackBtn = page.locator('#battle-preflight-fallback-btn');
       if (await fallbackBtn.isVisible().catch(() => false)) {
         await fallbackBtn.click();
       }
-      await page.waitForSelector('#battle-video-skip-btn', { timeout: 10_000 }).catch(() => null);
-      if (await page.locator('#battle-video-skip-btn').isVisible().catch(() => false)) {
+      await page.waitForSelector('#battle-skip-intro-btn', { timeout: 10_000 }).catch(() => null);
+      if (await page.locator('#battle-skip-intro-btn').isVisible().catch(() => false)) {
         await page.waitForTimeout(300);
-        const battleRes = await auditScreen(page, `${vp.name}: /battle (PiP skip overlay)`, allFailures);
-        summary.push({ label: `${vp.name}: /battle (PiP skip overlay)`, ...battleRes });
+        const battleRes = await auditScreen(page, `${vp.name}: /battle (song first, then the battle)`, allFailures);
+        summary.push({ label: `${vp.name}: /battle (song first, then the battle)`, ...battleRes });
 
         const skipRect = await page.evaluate(() => {
-          const btn = document.getElementById('battle-video-skip-btn');
+          const btn = document.getElementById('battle-skip-intro-btn');
           if (!btn) return null;
           const r = btn.getBoundingClientRect();
           const style = window.getComputedStyle(btn);
           return { w: r.width, h: r.height, display: style.display };
         });
         if (!skipRect || skipRect.display === 'none' || skipRect.w < 23.5 || skipRect.h < 23.5) {
-          customFailures.push(`${vp.name}: #battle-video-skip-btn invalid while introPending=true (${JSON.stringify(skipRect)})`);
+          customFailures.push(`${vp.name}: #battle-skip-intro-btn invalid while introPending=true (${JSON.stringify(skipRect)})`);
         }
         if (screenshotsDir && vp.name === 'desktop') {
           await page.screenshot({ path: path.join(screenshotsDir, `touch-targets-battle-pip-${vp.name}.png`), fullPage: false });
         }
 
-        // Clicking Skip ends introPending and must hide #battle-video-skip-btn
-        await page.click('#battle-video-skip-btn');
+        // Clicking Skip ends introPending and must take #battle-skip-intro-btn away
+        await page.click('#battle-skip-intro-btn');
         await page.waitForTimeout(250);
         const hiddenDisplay = await page.evaluate(() => {
-          const btn = document.getElementById('battle-video-skip-btn');
-          return btn ? window.getComputedStyle(btn).display : 'missing';
+          const btn = document.getElementById('battle-skip-intro-btn');
+          return btn ? window.getComputedStyle(btn).display : 'none';
         });
         if (hiddenDisplay !== 'none') {
-          customFailures.push(`${vp.name}: #battle-video-skip-btn did not hide after skip (display=${hiddenDisplay})`);
+          customFailures.push(`${vp.name}: #battle-skip-intro-btn did not hide after skip (display=${hiddenDisplay})`);
         }
       } else {
-        customFailures.push(`${vp.name}: #battle-video-skip-btn did not become visible on /battle?battleVideoDelay=10`);
+        customFailures.push(`${vp.name}: #battle-skip-intro-btn did not become visible on /battle?battleVideoDelay=10`);
       }
 
       await context.close();

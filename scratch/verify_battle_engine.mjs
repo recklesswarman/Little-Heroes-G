@@ -1,0 +1,169 @@
+// The brushing battle's engine (src/battle/battleEngine.js), run without a screen:
+// every villain, alone and in pairs, from the ready picture to the end of the party.
+import assert from 'node:assert/strict';
+import { readFileSync, existsSync } from 'node:fs';
+import { createBattleEngine } from '../src/battle/battleEngine.js';
+import { VILLAINS, SOUNDS, LINES, CANDY_PICTURES, HELPER_PICTURES, BATTLE_ASSET_FOLDER, BATTLE_LEVELS } from '../src/battle/battleData.js';
+import { ROTATING_VILLAINS } from '../src/views/BattleView.js';
+import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
+
+let failed = 0;
+const test = (name, fn) => {
+  try {
+    fn();
+    console.log(`  ✅ ${name}`);
+  } catch (err) {
+    failed++;
+    console.error(`  ❌ ${name}\n${err.stack}`);
+  }
+};
+const step = (e, seconds) => {
+  for (let i = 0; i < seconds * 20; i++) e.step(0.05);
+};
+const start = (options = {}, seconds = 120) => {
+  const e = createBattleEngine(options);
+  e.begin(seconds);
+  step(e, 8);
+  return e;
+};
+
+test('all 14 villains are drawn, named and in the random order', () => {
+  assert.equal(VILLAINS.length, 14);
+  assert.deepEqual(VILLAINS.map((v) => v.id).sort(), HYGIENE_BOSSES.map((b) => b.id).sort());
+  assert.deepEqual([...ROTATING_VILLAINS].sort(), VILLAINS.map((v) => v.id).sort());
+  for (const v of VILLAINS) assert.ok(v.name && v.trophy && v.pic, v.id);
+});
+
+test('every picture and sound the battle uses is in public/', () => {
+  const folder = new URL(`../public/${BATTLE_ASSET_FOLDER}`, import.meta.url);
+  const files = [...VILLAINS.map((v) => v.pic), ...CANDY_PICTURES, ...HELPER_PICTURES, 'rex-tip.webp'];
+  const source = readFileSync(new URL('../src/battle/battleEngine.js', import.meta.url), 'utf8');
+  for (const [name] of source.matchAll(/[\w-]+\.(?:webp|svg|webm)\b/g)) files.push(name);
+  const missing = [...new Set(files)].filter((f) => !existsSync(new URL(f, folder)));
+  assert.deepEqual(missing, []);
+  assert.ok(Object.keys(SOUNDS).length > 0);
+});
+
+test('every villain can be beaten, alone or together, at every level and length', () => {
+  const levels = Object.keys(BATTLE_LEVELS);
+  assert.deepEqual([...levels].sort(), ['easy', 'hard', 'medium']);
+  VILLAINS.forEach((v, boss) => {
+    for (const duo of [false, true]) {
+      const total = [60, 120, 180][boss % 3];
+      let said = 0;
+      let over = 0;
+      const e = createBattleEngine({
+        state: { boss, duo },
+        level: levels[boss % 3],
+        golden: boss % 2 === 1,
+        onSpeak: (line) => {
+          if (line) said++;
+        },
+        onPartyOver: () => over++
+      });
+      const words = [];
+      const word = e.word.bind(e);
+      e.word = (text, ...rest) => {
+        words.push(text);
+        word(text, ...rest);
+      };
+      step(e, 1);
+      e.begin(total);
+      for (let left = total; left > 0; left--) {
+        e.setClock(left);
+        if (left % 20 === 0) {
+          e.useBlast();
+          e.useShield();
+        }
+        if (left % 3 === 0) e.tapAt({ x: 640 + (left % 7) * 20, y: 300 });
+        step(e, 1);
+      }
+      e.setClock(0);
+      step(e, 13);
+      const who = `${v.id}${duo ? ' together' : ''}`;
+      assert.equal(e.state.view, 'win', who);
+      assert.equal(over, 1, `${who}: the party ends once`);
+      assert.ok(said >= 5, `${who}: voices all through the battle (${said})`);
+      assert.ok(e.g.combo > 0, `${who}: the teeth shoot by themselves`);
+      assert.ok(!words.some((t) => /undefined|NaN|null/.test(String(t))), `${who}: ${words.find((t) => /undefined|NaN|null/.test(String(t)))}`);
+      e.destroy();
+    }
+  });
+});
+
+test('the villain weakens with the clock and is never finished early', () => {
+  const e = start();
+  const seen = [];
+  for (const left of [110, 80, 50, 20, 3]) {
+    e.setClock(left);
+    step(e, 3);
+    seen.push(e.g.boss.hp);
+  }
+  assert.deepEqual([...seen].sort((a, b) => b - a), seen, seen.join());
+  assert.ok(seen.at(-1) > 0, 'still there with three seconds to go');
+});
+
+test('no brushing seen: the shooting stops, and goes on again after', () => {
+  const e = start();
+  const shots = () => {
+    const before = e.g.combo;
+    step(e, 3);
+    return e.g.combo - before;
+  };
+  assert.ok(shots() > 0);
+  e.setBrushing(false);
+  step(e, 2);
+  const waiting = shots();
+  e.setBrushing(true);
+  assert.ok(shots() > waiting);
+});
+
+test('blast and shield only work when they are charged', () => {
+  const e = start();
+  e.g.blast = 20;
+  assert.ok(!e.useBlast());
+  e.g.blast = 100;
+  assert.ok(e.useBlast());
+  assert.ok(e.g.blast < 100);
+  e.g.shield = 10;
+  e.g.up = 0;
+  assert.ok(!e.useShield());
+  e.g.shield = 100;
+  assert.ok(e.useShield());
+  assert.ok(e.g.up > 0);
+});
+
+test('flossing comes with its own sugar bugs to pop', () => {
+  const e = createBattleEngine();
+  e.startFloss(120);
+  step(e, 6);
+  assert.equal(e.state.phase, 'floss');
+  for (let k = 0; k < 6; k++) e.flossPop(k);
+  step(e, 2);
+  e.begin(60);
+  assert.equal(e.state.phase, 'brush');
+});
+
+test('a villain a parent made keeps its own name and never says another villain\'s name', () => {
+  const spoken = [];
+  const e = createBattleEngine({ onSpeak: (line) => line && spoken.push(line.text) });
+  e.nameVillain(0, 'Captain Bedtime Goblin');
+  e.setBoss(0, true);
+  e.begin(60);
+  for (let left = 60; left >= 0; left--) {
+    e.setClock(left);
+    step(e, 1);
+  }
+  step(e, 13);
+  assert.ok(spoken.length > 3);
+  assert.ok(!spoken.some((t) => t.includes(VILLAINS[0].name)), spoken.find((t) => t.includes(VILLAINS[0].name)));
+});
+
+test('nothing the voices say uses a word families asked to avoid', () => {
+  const lines = JSON.stringify(LINES);
+  assert.ok(lines.length > 1000);
+  assert.doesNotMatch(lines, /\b(kill|die|dead|stupid|ugly|hate)\b/i);
+});
+
+console.log(failed ? `\n❌ ${failed} failed` : '\n✅ The battle engine passes.');
+process.exit(failed ? 1 : 0);

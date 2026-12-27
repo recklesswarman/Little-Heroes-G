@@ -22,17 +22,6 @@ function check(label, fn) {
 
 console.log('🚀 Verifying Batch 3 — Audio, Voice & Progression Hooks...\n');
 
-// 1. Announcer service is safe with no window/speechSynthesis (Node has neither).
-check('speakHype() no-ops safely with no window.speechSynthesis', async () => {
-  const mod = await import('../src/services/announcerService.js');
-  assert.strictEqual(typeof mod.speakHype, 'function');
-  mod.speakHype('hit');
-  mod.speakHype('streak');
-  mod.speakHype('zoneSwitch');
-  mod.speakHype('miniChallengeStart');
-  mod.speakHype('miniChallengeWin');
-});
-
 // 2. New SFX functions exist on Sound and follow mute/debounce/try-catch conventions.
 check('Sound.streakTick / miniChallengeStart / miniChallengeComplete / setBattleMusicTrack are functions', async () => {
   const mod = await import('../src/audio/sfx.js');
@@ -65,7 +54,7 @@ check('DIGITAL_REWARDS_CATALOG has 2 purchasable music_track items with equipSlo
 // (static source check -- avoids importing heavy browser-only deps in Node).
 check('battleWorkflow.js computes one-time daily-streak milestone bonus coins', () => {
   const src = readFileSync(new URL('../src/state/workflows/battleWorkflow.js', import.meta.url), 'utf8');
-  assert.match(src, /DAILY_STREAK_MILESTONES/);
+  assert.match(src, /BRUSH_STREAK_BONUSES/);
   assert.match(src, /dailyStreakMilestoneBonusCoins/);
   assert.match(src, /isNewStreakDay/);
 });
@@ -73,17 +62,6 @@ check('battleWorkflow.js computes one-time daily-streak milestone bonus coins', 
 check('battleWorkflow.js records defeated boss ids for the Boss Trophy Case', () => {
   const src = readFileSync(new URL('../src/state/workflows/battleWorkflow.js', import.meta.url), 'utf8');
   assert.match(src, /col\.bossesDefeated\.push\(boss\.id\)/);
-});
-
-check('BattleView.js wires hype lines + new SFX into hit/streak/zone/mini-challenge moments', () => {
-  const src = readFileSync(new URL('../src/views/BattleView.js', import.meta.url), 'utf8');
-  assert.match(src, /speakHype\('hit'\)/);
-  assert.match(src, /speakHype\('streak'\)/);
-  assert.match(src, /speakHype\('zoneSwitch'\)/);
-  assert.match(src, /speakHype\('miniChallengeStart'\)/);
-  assert.match(src, /speakHype\('miniChallengeWin'\)/);
-  assert.match(src, /Sound\?\.streakTick/);
-  assert.match(src, /Sound\.setBattleMusicTrack/);
 });
 
 check('HeroHQView.js renders a Boss Trophy Case grid with defeated vs. not-yet state', () => {

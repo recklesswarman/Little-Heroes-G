@@ -223,6 +223,20 @@ class KidShopTest {
     }
 
     @Test
+    fun `a snack the server sells once goes away when it is eaten`() = runTest {
+        val setup = Setup(this).family()
+        setup.documents.put(HOME, "digitalGear" to listOf(mapOf("id" to "ai_food_1", "title" to "Moon soup", "category" to "Snacks")))
+        setup.sells("digital_gear", "ai_food_1", "costCoins" to 5L)
+        assertTrue(setup.item("ai_food_1").canBuy)
+        setup.owns("ai_food_1")
+        assertTrue(setup.item("ai_food_1").let { it.left == 1 && !it.canBuy })
+        setup.owns("ai_food_1", "servingsRemaining" to 0L)
+        assertEquals(emptyList<String>(), setup.shop().items.map { it.id })
+        setup.sells("digital_gear", "ai_food_1", "costCoins" to 5L, "servingsPerPurchase" to 3L)
+        assertTrue(setup.item("ai_food_1").let { it.left == 0 && it.canBuy && it.perBuy == 3 })
+    }
+
+    @Test
     fun `a refused snack doesn't fill the pet`() = runTest {
         val setup = Setup(this).family()
         setup.sells("digital_gear", "jungle_honey_comb", "costCoins" to 25L)

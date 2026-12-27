@@ -5,6 +5,66 @@ import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from 
 import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
 import { reportError } from './telemetryService.js';
+import { CHAT_SAFETY_SETTINGS, companionSafetyRule, cleanTopics } from '../../shared/storyEngine/companionGuard.js';
+import { householdAvoidTopics } from './companionSafety.js';
+import { guardStudioField, sanitizeStudioItem } from './studioSafety.js';
+import { resolveUnifiedPet } from '../state/petProfileResolver.js';
+import { getCompanionCopy } from '../utils/userCopy.js';
+
+const READING_LEVEL_GUIDANCE = {
+  pre_reader: 'Pre-reader (ages 3-5): use very short, simple, playful words and upbeat 5-8 word sentences.',
+  early: 'Early reader (ages 5-7): use clear, friendly everyday words and short cheerful sentences.',
+  independent: 'Independent reader (ages 7-9): use vivid, imaginative adventure words and energetic sentences.'
+};
+
+/**
+ * Shared prompt context helper for all Parent Studio 3D generators and image-to-3D.
+ * Resolves active companion metadata, target child reading level & interests, and household avoidTopics.
+ */
+export function buildStudioPromptContext(options = {}) {
+  const opts = options && typeof options === 'object' ? options : {};
+  const resolvedPet = (opts.pet && typeof opts.pet === 'object' ? opts.pet : null)
+    || (opts.petId !== undefined && opts.petId !== null && opts.petId !== '' ? resolveUnifiedPet(opts.petId) : null);
+  const companion = getCompanionCopy(resolvedPet);
+
+  const rawLevel = typeof opts.readingLevel === 'string' ? opts.readingLevel.trim().toLowerCase() : '';
+  const readingLevel = READING_LEVEL_GUIDANCE[rawLevel] ? rawLevel : 'early';
+  const readingGuidance = READING_LEVEL_GUIDANCE[readingLevel];
+
+  const interests = Array.isArray(opts.interests)
+    ? opts.interests.map((item) => String(item || '').replace(/\s+/g, ' ').trim().slice(0, 30)).filter(Boolean).slice(0, 5)
+    : [];
+
+  const avoidTopics = cleanTopics(opts.avoidTopics, householdAvoidTopics());
+  const childName = typeof opts.childName === 'string' && opts.childName.trim()
+    ? opts.childName.trim().slice(0, 30)
+    : 'Little Hero';
+  const heroId = opts.heroId || (opts.targetChildProfile && opts.targetChildProfile !== 'all' ? opts.targetChildProfile : null);
+
+  const petDetails = [
+    resolvedPet?.archetype ? `type: ${resolvedPet.archetype}` : '',
+    resolvedPet?.element ? `element: ${resolvedPet.element}` : '',
+    resolvedPet?.title ? `title: ${resolvedPet.title}` : ''
+  ].filter(Boolean).join(', ');
+
+  const lines = [
+    `Active Companion: ${companion.fullName} (short name: ${companion.shortName}${petDetails ? `; ${petDetails}` : ''}). Write companion reactions and voice lines in ${companion.shortName}'s own voice and persona.`,
+    `Target Child Reading Level: ${readingGuidance}`,
+    interests.length ? `Child Interests: ${interests.join(', ')}. Weave these interests in naturally when helpful.` : '',
+    companionSafetyRule({ avoidTopics })
+  ].filter(Boolean);
+
+  return {
+    pet: resolvedPet,
+    companion,
+    readingLevel,
+    interests,
+    childName,
+    heroId,
+    avoidTopics,
+    promptContext: lines.join('\n')
+  };
+}
 
 class FirebaseAILogicService {
   constructor() {
@@ -30,7 +90,8 @@ class FirebaseAILogicService {
         generationConfig: {
           temperature: 0.7,
           topP: 0.95
-        }
+        },
+        safetySettings: CHAT_SAFETY_SETTINGS
       });
       this.isAiReady = true;
       console.log("🔥 Firebase AI Logic (Gemini API) initialized successfully!");
@@ -52,9 +113,7 @@ class FirebaseAILogicService {
         this._storyModel = this._getGenerativeModel(this.ai, {
           model: name,
           generationConfig: { temperature: 0.8 },
-          safetySettings: [
-            'HARM_CATEGORY_HARASSMENT', 'HARM_CATEGORY_HATE_SPEECH', 'HARM_CATEGORY_SEXUALLY_EXPLICIT', 'HARM_CATEGORY_DANGEROUS_CONTENT'
-          ].map(category => ({ category, threshold: 'BLOCK_LOW_AND_ABOVE' }))
+          safetySettings: CHAT_SAFETY_SETTINGS
         });
       } catch (e) {
         console.warn('Story model unavailable in the browser:', e?.message || e);
@@ -228,6 +287,7 @@ class FirebaseAILogicService {
     } else {
       opts = options || {};
     }
+    const ctx = buildStudioPromptContext(opts);
     const { promptText = '', theme = 'cyber', socket = 'back', defaultPrice = 200 } = opts;
     const validSockets = ['head', 'back', 'chest', 'feet'];
     const targetSocket = validSockets.includes(socket) ? socket : 'back';
@@ -287,13 +347,14 @@ class FirebaseAILogicService {
     let statBonusPercent = 25;
     let costCoins = parseInt(defaultPrice) || 200;
     let icon = defaults.icon;
-    let petVoiceLine = `Woohoo! Look at my new ${name}! Super hero power!`;
+    let petVoiceLine = `Woohoo! ${ctx.companion.shortName} loves this awesome ${name}! Super hero power!`;
 
     // Attempt Gemini AI Structured Generation
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are a legendary 3D superhero pet gear designer for a kids (ages 3-9) adventure app called "Little Hero Adventures".
-The parent wants to craft custom wearable 3D pet gear for companion pets (Rex the Dino, Aqua Drake, Bella Bunny, Barnaby Bear, Pip Phoenix).
+The parent wants to craft custom wearable 3D pet gear for the child's active companion: ${ctx.companion.fullName}.
+${ctx.promptContext}
 
 Parent Idea / Prompt: "${promptText || activeThemeKey}"
 Theme: "${activeThemeKey}"
@@ -311,7 +372,7 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
   "statBonusPercent": 25,
   "costCoins": ${costCoins},
   "icon": "Material symbol name (e.g. masks, crown, shield, flight, rocket_launch, sprint, diamond, local_fire_department, sports_martial_arts, stars)",
-  "petVoiceLine": "Short joyful voice line (max 12 words) the pet exclaims when equipping this gear!"
+  "petVoiceLine": "Short joyful voice line (max 12 words) ${ctx.companion.shortName} exclaims when equipping this gear!"
 }`;
 
         const result = await this.model.generateContent(aiPrompt);
@@ -344,7 +405,7 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
     });
     const statBonusLabel = `+${statBonusPercent}% ${formatStatBonusName(statBonusType)}`;
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -368,21 +429,28 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
       petVoiceLine,
       companionReaction: petVoiceLine,
       hasClothPhysics: (meshArchetype === 'cape' || meshArchetype === 'cloak'),
-      modelUrl: options.modelUrl || 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
-      threeDAssetId: options.threeDAssetId || '',
-      deliveryMethod: options.deliveryMethod || 'instant_gift',
-      targetChildProfile: options.targetChildProfile || 'all',
-      bountyRequirement: options.bountyRequirement || null,
+      modelUrl: opts.modelUrl || 'https://modelviewer.dev/shared-assets/models/Astronaut.glb',
+      threeDAssetId: opts.threeDAssetId || '',
+      deliveryMethod: opts.deliveryMethod || 'instant_gift',
+      targetChildProfile: opts.targetChildProfile || 'all',
+      bountyRequirement: opts.bountyRequirement || null,
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'gear',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
    * Generates interactive 3D Hero HQ Furniture with room comfort buffs & pet interactions.
    */
   async generate3DHeroHQFurniture(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = '', theme = 'space', placementZone = 'bedroom', defaultPrice = 180 } = options;
     const themeDefaults = {
       space: { type: 'bed', name: 'Cosmic Pod Capsule Bed', desc: 'Zero-gravity sleeping pod glowing with starlight LED strips.', icon: 'bed', color: '#4f46e5', accent: '#818cf8', splineUrl: 'https://prod.spline.design/cyber-bed/scene.splinecode' },
@@ -401,16 +469,17 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
     let comfortBuffPercent = 25;
     let petInteraction = furnitureType === 'bed' ? 'sleep' : furnitureType === 'chair' ? 'sit' : furnitureType === 'desk' ? 'study' : 'admire';
     let petVoiceLine = furnitureType === 'bed'
-      ? "Ahhh, this cloud bed is so soft! Time for bedtime stories!"
+      ? `Ahhh, ${ctx.companion.shortName} loves this soft cloud bed! Time for bedtime stories!`
       : furnitureType === 'chair'
-      ? "Look at me on my hero throne! I am ready for our next mission!"
-      : "Beep boop! Studying our hero map for tomorrow's chores!";
+      ? `Look at ${ctx.companion.shortName} on this hero throne! Ready for our next mission!`
+      : `Beep boop! ${ctx.companion.shortName} is studying our hero map for tomorrow's chores!`;
     let costCoins = parseInt(defaultPrice) || 180;
     let icon = def.icon;
 
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are an imaginative 3D furniture designer for a kids (ages 3-9) adventure room called "Hero HQ".
+${ctx.promptContext}
 Parent Idea: "${promptText || theme}"
 Room Zone: "${placementZone}"
 Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
@@ -422,7 +491,7 @@ Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
   "costCoins": ${costCoins},
   "icon": "bed, desk, chair, emoji_events, or light",
   "petInteraction": "sleep, sit, study, or admire",
-  "petVoiceLine": "Joyful spoken line (max 12 words) the companion exclaims when resting on this furniture!"
+  "petVoiceLine": "Joyful spoken line (max 12 words) ${ctx.companion.shortName} exclaims when resting on this furniture!"
 }`;
         const result = await this.model.generateContent(aiPrompt);
         const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
@@ -449,7 +518,7 @@ Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -479,13 +548,20 @@ Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'furniture',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
    * Generates interactive 3D Pet Pen Playground Toys that refill pet Joy, Hunger, or Energy.
    */
   async generate3DPetPenToy(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = '', theme = 'space', statRefillType = 'joy', defaultPrice = 120 } = options;
     const toyDefaults = {
       trampoline: { name: 'Rocket Bouncy Trampoline', desc: 'Launches pets into high-flying flips with starry sparkles!', icon: 'sports_gymnastics', anim: 'bounce', color: '#10b981', accent: '#06b6d4', splineUrl: 'https://prod.spline.design/trampoline/scene.splinecode' },
@@ -506,16 +582,17 @@ Generate a whimsical, comforting 3D furniture piece. Return ONLY valid JSON:
     let statRefillAmount = 25;
     let petAnimation = def.anim;
     let petVoiceLine = refillTarget === 'hunger'
-      ? "Yum yum in my tummy! That was delicious and healthy!"
+      ? `Yum yum in ${ctx.companion.possessive} tummy! That was delicious and healthy!`
       : refillTarget === 'energy'
-      ? "Boing! High into the sky! I feel so fast and energized!"
-      : "Wheeeeee! Chasing the magic sparkles is the best game ever!";
+      ? `Boing! High into the sky! ${ctx.companion.shortName} feels so fast and energized!`
+      : `Wheeeeee! ${ctx.companion.shortName} thinks chasing magic sparkles is the best game ever!`;
     let costCoins = parseInt(defaultPrice) || 120;
     let icon = def.icon;
 
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are a pet toy designer for a kids adventure app.
+${ctx.promptContext}
 Parent Idea: "${promptText || theme}"
 Stat Refill: "${refillTarget}"
 Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
@@ -527,7 +604,7 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
   "costCoins": ${costCoins},
   "icon": "sports_gymnastics, restaurant, flare, or pets",
   "petAnimation": "bounce, eat, chase, or scratch",
-  "petVoiceLine": "Exuberant voice line (max 12 words) the pet exclaims when playing!"
+  "petVoiceLine": "Exuberant voice line (max 12 words) ${ctx.companion.shortName} exclaims when playing!"
 }`;
         const result = await this.model.generateContent(aiPrompt);
         const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
@@ -554,7 +631,7 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -584,7 +661,13 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'toy',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
@@ -594,6 +677,7 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
    * mutation needed).
    */
   async generate3DPetFood(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = '', theme = 'orchard', defaultPrice = 20 } = options;
     const foodDefaults = {
       orchard: { name: 'Golden Orchard Fruit Basket', desc: 'Sun-ripened fruit picked fresh from the Sanctuary orchard trees!', icon: 'nutrition', emoji: '🍎', color: '#e74c3c', accent: '#f1c40f' },
@@ -613,12 +697,14 @@ Generate an exciting 3D pet playground toy. Return ONLY valid JSON:
     let quantityPerPurchase = 3;
     let costCoins = parseInt(defaultPrice) || 20;
     let icon = def.icon;
+    let petVoiceLine = options.voiceLine || options.petVoiceLine || `Yummy! Munch munch! ${ctx.companion.shortName} loves these tasty treats!`;
 
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are a whimsical pet food & snack designer for a kids (ages 3-9) adventure app.
+${ctx.promptContext}
 Parent Idea: "${promptText || theme}"
-Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no markdown, no code fences):
+Generate a fun, healthy-sounding pet snack pack for ${ctx.companion.fullName}. Return ONLY valid JSON (no markdown, no code fences):
 {
   "name": "Catchy Snack Name (Max 4 words)",
   "desc": "Fun kid-friendly description (1-2 sentences)",
@@ -628,7 +714,8 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
   "joyBoost": 20,
   "quantityPerPurchase": 3,
   "costCoins": ${costCoins},
-  "icon": "Material symbol name (e.g. nutrition, restaurant, hive, water)"
+  "icon": "Material symbol name (e.g. nutrition, restaurant, hive, water)",
+  "petVoiceLine": "Short joyful voice line (max 12 words) ${ctx.companion.shortName} exclaims when munching this treat!"
 }`;
         const result = await this.model.generateContent(aiPrompt);
         const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
@@ -643,6 +730,7 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
         if (parsed.costCoins) costCoins = Math.max(5, parseInt(parsed.costCoins) || costCoins);
         // The model may name any icon; only the ones in the downloaded icon font can be shown.
         if (parsed.icon) icon = safeIconName(parsed.icon, icon);
+        if (parsed.petVoiceLine) petVoiceLine = parsed.petVoiceLine;
       } catch (err) {
         console.warn("AI Pet Food generation fallback:", err.message);
       }
@@ -656,7 +744,7 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -674,8 +762,9 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
       usageType: quantityPerPurchase > 1 ? 'multi_use' : 'single_use',
       maxServings: quantityPerPurchase,
       servingsRemaining: quantityPerPurchase,
-      voiceLine: options.voiceLine || 'Yummy! Munch munch! Rex loves these tasty treats!',
-      petVoiceLine: options.voiceLine || 'Yummy! Munch munch! Rex loves these tasty treats!',
+      voiceLine: petVoiceLine,
+      petVoiceLine,
+      companionReaction: petVoiceLine,
       costCoins,
       coinPrice: costCoins,
       icon,
@@ -686,13 +775,20 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'food',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
    * Generates custom AR Quest & Hygiene Bosses for chore battles.
    */
   async generate3DARBoss(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = '', theme = 'dental', routineDomain = 'dental', defaultHp = 250 } = options;
     const bossDefaults = {
       dental: { name: 'Giga Tartar Titan', desc: 'A crystalline sugar-armored colossus threatening gleaming white teeth!', icon: 'coronavirus', domain: 'dental', color: '#06b6d4', taunt: 'Mwahaha! My sugar shield will never crack!', rally: 'Power up your toothbrush bristles! We can break his sugar armor!' },
@@ -710,7 +806,7 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
     let rewardXp = 120;
     let attackName = domain === 'dental' ? 'Sticky Sugar Wave' : domain === 'chores' ? 'Dust Bunny Storm' : domain === 'nutrition' ? 'Sour Candy Mist' : 'Midnight Yawn';
     let villainIntroVoice = def.taunt;
-    let companionRallyVoice = def.rally;
+    let companionRallyVoice = `${ctx.companion.shortName} says: ${def.rally}`;
     let primaryColor = def.color;
     let icon = def.icon;
     let splineUrl = options.splineUrl || (domain === 'dental' ? 'https://prod.spline.design/plaque-monster/scene.splinecode' : '');
@@ -718,6 +814,7 @@ Generate a fun, healthy-sounding pet snack pack. Return ONLY valid JSON (no mark
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are a boss designer for a kids (ages 3-9) daily habit AR adventure game.
+${ctx.promptContext}
 Parent Idea: "${promptText || theme}"
 Routine Domain: "${domain}"
 Generate a fun, cartoonish villain boss for kids to defeat. Return ONLY valid JSON:
@@ -729,7 +826,7 @@ Generate a fun, cartoonish villain boss for kids to defeat. Return ONLY valid JS
   "rewardXp": 120,
   "attackName": "Funny harmless attack move (e.g. Toothpaste Bubble Blast)",
   "villainIntroVoice": "Funny harmless villain taunt (max 12 words)!",
-  "companionRallyVoice": "Inspiring companion hero cheer (max 12 words)!"
+  "companionRallyVoice": "Inspiring hero cheer by ${ctx.companion.shortName} (max 12 words)!"
 }`;
         const result = await this.model.generateContent(aiPrompt);
         const text = result.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
@@ -755,7 +852,7 @@ Generate a fun, cartoonish villain boss for kids to defeat. Return ONLY valid JS
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -780,13 +877,20 @@ Generate a fun, cartoonish villain boss for kids to defeat. Return ONLY valid JS
       isParentCrafted: true,
       isCustomAI: true,
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'boss',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
    * Generates custom AR Combat Weapons for hero battles.
    */
   async generate3DWeapon(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = '', theme = 'laser_sword', defaultPrice = 60 } = options;
     const weaponDefaults = {
       laser_sword: { name: 'Star-Plasma Saber', desc: 'Crackling energy blade forged from pure starlight to defeat plaque titans!', icon: 'swords', color: '#06b6d4', accent: '#3b82f6', splineUrl: 'https://prod.spline.design/J3y4v4k5l6m7n8o9/scene.splinecode', modelUrl: 'https://modelviewer.dev/shared-assets/models/Astronaut.glb' },
@@ -802,21 +906,22 @@ Generate a fun, cartoonish villain boss for kids to defeat. Return ONLY valid JS
     let statBonusType = 'damage_boost';
     let statBonusPercent = 25;
     let costCoins = parseInt(defaultPrice) || 60;
-    let petVoiceLine = 'Lock and load, hero! Let us blast the plaque villains together!';
+    let petVoiceLine = `Let us team up, hero! ${ctx.companion.shortName} is ready to blast the plaque villains together!`;
     let splineUrl = options.splineUrl || def.splineUrl;
     let modelUrl = options.modelUrl || def.modelUrl;
 
     if (this.isAiReady && this.model) {
       try {
-        const aiPrompt = `You are an imaginative kid's adventure game weapon designer for "Little Heroes Adventures".
+        const aiPrompt = `You are an imaginative kid's adventure game gear designer for "Little Heroes Adventures".
+${ctx.promptContext}
 Parent Idea: "${promptText || theme}"
 Rules: STRICTLY NO pink or purple colors (allowed: cyan, emerald green, royal blue, amber gold, flame orange).
-Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid JSON:
+Generate an equippable AR battle blaster or saber for kids (ages 3-9). Return ONLY valid JSON:
 {
-  "name": "Catchy Weapon Name (Max 4 words)",
+  "name": "Catchy Battle Gear Name (Max 4 words)",
   "desc": "Exciting, kid-friendly backstory (1 sentence)",
   "statBonusPercent": 25,
-  "petVoiceLine": "Spoken battle cheer by Rex the Dino (max 12 words)!"
+  "petVoiceLine": "Spoken battle cheer by ${ctx.companion.fullName} (max 12 words)!"
 }`;
         const result = await this.model.generateContent(aiPrompt);
         const text = result.response.text().replaceAll("```json", "").replaceAll("```", "").trim();
@@ -838,7 +943,7 @@ Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid J
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -851,6 +956,7 @@ Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid J
       statBonusLabel: `+${statBonusPercent}% AR Battle Damage`,
       petVoiceLine,
       voiceLine: petVoiceLine,
+      companionReaction: petVoiceLine,
       splineUrl,
       modelUrl,
       icon: def.icon,
@@ -858,7 +964,13 @@ Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid J
       primaryColor,
       isParentCrafted: true,
       isCustomAI: true
-    };
+    }, {
+      category: 'weapon',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
@@ -870,11 +982,12 @@ Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid J
    * habit synergy, voice reaction lines, and delivers as a Magic Egg or instant companion.
    */
   async generate3DPetCompanion(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { promptText = "", habitSynergy = "dental", deliveryMethod = "magic_egg", defaultPrice = 250 } = options;
     const requestedArchetype = options.archetype || options.meshArchetype || "dragon";
 
     const archetypeDefaults = {
-      dino: { name: "Rex Hatchling", archetype: "dino", color: "#2ecc71", accent: "#f39c12", icon: "pets", desc: "A curious dino with armored emerald plates who loves exploring!", perk: "Tough Scales: +15% chore streak bonus", cheer: "Roaaar! Great job brushing teeth!", sleep: "Yaaawn! Dino dreams time!" },
+      dino: { name: "Terra Hatchling", archetype: "dino", color: "#2ecc71", accent: "#f39c12", icon: "pets", desc: "A curious dino with armored emerald plates who loves exploring!", perk: "Tough Scales: +15% chore streak bonus", cheer: "Roaaar! Great job brushing teeth!", sleep: "Yaaawn! Dino dreams time!" },
       dragon: { name: "Ember Drake", archetype: "dragon", color: "#f39c12", accent: "#00d2d3", icon: "flight", desc: "A friendly miniature drake with shimmering cyan wingtips!", perk: "Starlight Lift: +25% Pet Expedition Fuel", cheer: "Whoosh! Sparkling clean smiles power up my flames!", sleep: "Curling my tail into a warm sleep ball..." },
       beast: { name: "Barnaby Pup", archetype: "beast", color: "#ffb961", accent: "#2ecc71", icon: "pets", desc: "A bouncy, fluffy forest companion with super soft ears!", perk: "Joyful Paws: +20% Joy refill from treats", cheer: "Yip yip hurray! You did it!", sleep: "Zzz... chasing dream butterflies..." },
       aquatic: { name: "Hydro Turtle", archetype: "aquatic", color: "#00d2d3", accent: "#2ecc71", icon: "water", desc: "A peaceful lagoon navigator with a glowing coral shell!", perk: "Pearly Gleam: +20% hygiene duration after baths", cheer: "Splash splash! Sparkling like the ocean!", sleep: "Floating gently in warm lagoon bubbles..." },
@@ -898,6 +1011,7 @@ Generate an equippable AR battle weapon for kids (ages 3-9). Return ONLY valid J
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are an imaginative creature designer for a kids (ages 3-9) adventure app called "Little Heroes".
+${ctx.promptContext}
 Parent Idea: "${promptText || chosenArch}"
 Creature Archetype: "${chosenArch}"
 Routine Synergy: "${habitSynergy}"
@@ -936,7 +1050,7 @@ Generate a cute 3D companion pet. Return ONLY valid JSON:
       label: name
     });
 
-    return {
+    return sanitizeStudioItem({
       id: uniqueId,
       name,
       title: name,
@@ -971,16 +1085,24 @@ Generate a cute 3D companion pet. Return ONLY valid JSON:
       bountyRequirement: options.bountyRequirement || null,
       targetChildProfile: options.targetChildProfile || "all",
       createdAt: new Date().toISOString()
-    };
+    }, {
+      category: 'pet',
+      petName: ctx.companion.shortName,
+      childName: ctx.childName,
+      heroId: ctx.heroId,
+      avoidTopics: ctx.avoidTopics
+    });
   }
 
   /**
    * Multimodal Gemini 2.5 Vision: Generates 3D content from child drawing / photo upload
    */
   async generate3DContentFromImage(options = {}) {
+    const ctx = buildStudioPromptContext(options);
     const { fileOrBase64, mimeType = 'image/jpeg', category = 'gear', promptText = '' } = options;
     let conceptPrompt = promptText || 'Heroic creation inspired by child drawing';
     let detectedTheme = 'space';
+    let safeVisionVoiceLine = options.petVoiceLine;
 
     if (this.isAiReady && this.model && fileOrBase64) {
       try {
@@ -990,15 +1112,16 @@ Generate a cute 3D companion pet. Return ONLY valid JSON:
         }
 
         const visionPrompt = `You are an imaginative kid's adventure designer analyzing a child's drawing or toy photo.
+${ctx.promptContext}
 Category: "${category}".
-Describe what this drawing/photo represents in 1 enthusiastic sentence suitable for a 3-8 year old.
+Describe what this drawing/photo represents in 1 enthusiastic sentence suitable for the child's reading level.
 Return ONLY valid JSON:
 {
   "name": "Catchy Heroic Name (Max 4 words)",
   "concept": "Enthusiastic 1-sentence description of the creature/object",
   "theme": "space, cyber, royal, dragon, ocean, or rainbow",
   "archetypeOrSlot": "visor, wings, jetpack, bed, desk, trampoline, or dragon",
-  "voiceLine": "What this item says to cheer on the child (max 12 words)!"
+  "voiceLine": "What ${ctx.companion.shortName} says to cheer on the child (max 12 words)!"
 }`;
 
         const imagePart = {
@@ -1011,9 +1134,28 @@ Return ONLY valid JSON:
         const res = await this.model.generateContent([visionPrompt, imagePart]);
         const txt = res.response.text().replace(/```json/g, '').replace(/```/g, '').trim();
         const parsed = JSON.parse(txt);
-        if (parsed.name) conceptPrompt = parsed.name;
+        if (parsed.name) {
+          conceptPrompt = guardStudioField(parsed.name, {
+            allowShort: true,
+            maxLength: 80,
+            fallback: 'Starlight Imagination Masterpiece',
+            petName: ctx.companion.shortName,
+            childName: ctx.childName,
+            heroId: ctx.heroId,
+            avoidTopics: ctx.avoidTopics
+          }).text;
+        }
         if (parsed.theme) detectedTheme = parsed.theme;
-        if (parsed.voiceLine) options.petVoiceLine = parsed.voiceLine;
+        if (parsed.voiceLine) {
+          safeVisionVoiceLine = guardStudioField(parsed.voiceLine, {
+            allowShort: false,
+            maxLength: 240,
+            petName: ctx.companion.shortName,
+            childName: ctx.childName,
+            heroId: ctx.heroId,
+            avoidTopics: ctx.avoidTopics
+          }).text;
+        }
       } catch (err) {
         console.warn("Multimodal AI Vision fallback:", err.message);
         conceptPrompt = promptText || "Starlight Imagination Masterpiece";
@@ -1025,6 +1167,7 @@ Return ONLY valid JSON:
     // Now generate the full 3D content with matching asset
     return this.generate3DContent({
       ...options,
+      ...(safeVisionVoiceLine ? { petVoiceLine: safeVisionVoiceLine } : {}),
       promptText: conceptPrompt,
       theme: detectedTheme,
       category

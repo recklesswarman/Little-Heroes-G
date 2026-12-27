@@ -1,11 +1,16 @@
 package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.WebData
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapNotNull
 import java.time.Instant
 import java.time.ZoneId
@@ -17,6 +22,9 @@ private val builtInLooks: List<Fields> by lazy {
 private val builtInPets: Map<String, Fields> by lazy {
     (fromJson(WebData.load("pets")) as List<*>).mapNotNull { it.asFields() }.associateBy { it.text("id").orEmpty() }
 }
+
+/** Servings one buy of a shop snack gives. The server uses the same list. */
+private val snackServings: Fields by lazy { fromJson(WebData.load("snack_servings")).asFields().orEmpty() }
 
 /** Every kid starts with this look (src/state/heroDefaults.js). */
 private const val FIRST_LOOK = "theme_dragon_emerald"
@@ -37,8 +45,12 @@ internal class HouseholdKidShop(
     private val now: () -> Instant,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
 ) : KidShopRepository {
-    override fun shop(heroId: String): Flow<KidShop> = account.live { home ->
-        val path = "households/${home.householdCode}"
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override fun shop(heroId: String): Flow<KidShop> = account.map { (it as? Account.Ready)?.householdCode }.distinctUntilChanged().flatMapLatest { code ->
+        if (code == null) emptyFlow() else shopOf("households/$code", heroId)
+    }
+
+    private fun shopOf(path: String, heroId: String): Flow<KidShop> {
         val family = combine(
             documents.watch(path, *HOUSEHOLD_FIELDS),
             documents.watchAll("$path/catalog"),
@@ -55,9 +67,9 @@ internal class HouseholdKidShop(
         ) { profile, wallet, owned ->
             if (profile.value == null || wallet.value == null) null else Triple(profile.value, wallet.value, owned.value)
         }
-        combine(family.mapNotNull { it }, mine.mapNotNull { it }) { (household, catalog, requests), (profile, wallet, owned) ->
+        return combine(family.mapNotNull { it }, mine.mapNotNull { it }) { (household, catalog, requests), (profile, wallet, owned) ->
             shopFor(Doc(heroId, profile), Doc(heroId, wallet), household, catalog, owned, requests)
-        }.flowOn(background) // The web's built-in list is large to read.
+        }.distinctUntilChanged().flowOn(background) // The web's built-in list is large to read.
     }
 
     private fun shopFor(
@@ -107,7 +119,7 @@ internal class HouseholdKidShop(
             )
         } catch (e: HeroException) {
             // Bought on another tablet a moment ago: the kid has it, and nothing was paid twice.
-            if (item.use == ItemUse.Feed || !e.isAlreadyOwned) throw e
+            if (item.perBuy > 0 || !e.isAlreadyOwned) throw e
         }
     }
 
@@ -245,7 +257,11 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
 
     val title = known.text("title") ?: known.text("name") ?: price.text("title") ?: id
     val slot = if (use == ItemUse.PetWears) petSlot(known.text("targetPetSocket") ?: known.text("equipSlot") ?: known.text("subcategory")) else null
+    // Port of servingsPerBuy in shared/ledger/currencies.js. Without servings, the server sells it once.
+    val perBuy = if (use == ItemUse.Feed) (price.number("servingsPerPurchase") ?: snackServings.number(id) ?: 0).coerceIn(0, 999).toInt() else 0
     val left = if (use == ItemUse.Feed) stuff.left(id) else 0
+    val isEatenUp = use == ItemUse.Feed && perBuy == 0 && isOwned && left == 0
+    if (isEatenUp) return null
     return KidItem(
         id = id,
         group = groupOf(known),
@@ -267,6 +283,7 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
             else -> false
         },
         left = left,
+        perBuy = perBuy,
         ledgerKind = kind,
         petSlot = slot,
     )

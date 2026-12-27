@@ -85,6 +85,8 @@ data class KidItem(
     val isInUse: Boolean = false,
     /** Snacks left to feed. */
     val left: Int = 0,
+    /** Snacks one buy gives. 0 for things that aren't eaten. */
+    val perBuy: Int = 0,
     val isNew: Boolean = false,
     /** What the server's catalog calls this kind of item. */
     val ledgerKind: String,
@@ -92,7 +94,7 @@ data class KidItem(
     val petSlot: String? = null,
 ) {
     /** Snacks can be bought again. Everything else is bought once. */
-    val canBuy: Boolean get() = use == ItemUse.Feed || !isOwned
+    val canBuy: Boolean get() = perBuy > 0 || !isOwned
 }
 
 interface KidShopRepository {

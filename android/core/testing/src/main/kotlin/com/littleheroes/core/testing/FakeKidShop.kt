@@ -57,7 +57,7 @@ class FakeKidShop(private val record: (String) -> Unit) : KidShopRepository {
     override suspend fun buy(heroId: String, item: KidItem, tryId: String) {
         record("buy $heroId ${item.id} $tryId")
         shop.update { it.copy(coins = it.coins - item.costCoins, sparks = it.sparks - item.costSparks) }
-        change(item.id) { it.copy(isOwned = true, left = if (it.use == ItemUse.Feed) it.left + 1 else 0) }
+        change(item.id) { it.copy(isOwned = true, left = if (it.use == ItemUse.Feed) it.left + it.perBuy else 0) }
     }
 
     override suspend fun use(heroId: String, item: KidItem, tryId: String) {
@@ -79,6 +79,6 @@ class FakeKidShop(private val record: (String) -> Unit) : KidShopRepository {
             else -> ItemGroup.HeroAndPet
         },
         use = use, title = title, description = description, picture = "$WEB_ORIGIN/assets/rewards/$id.svg",
-        costCoins = cost, bonus = bonus, ledgerKind = "digital_gear",
+        costCoins = cost, bonus = bonus, perBuy = if (use == ItemUse.Feed) 1 else 0, ledgerKind = "digital_gear",
     )
 }
