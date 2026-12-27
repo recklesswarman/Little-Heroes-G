@@ -34,6 +34,8 @@ export const DATASETS = Object.freeze({
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
+  game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
+  game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
   starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
   profile_themes: ['src/data/profileThemesData.js', 'PROFILE_THEMES'],
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],

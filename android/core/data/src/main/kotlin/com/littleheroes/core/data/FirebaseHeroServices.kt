@@ -10,6 +10,9 @@ import com.google.firebase.functions.FirebaseFunctions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
@@ -29,10 +32,13 @@ fun createHeroServices(context: Context): HeroServices {
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
         scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
+        online = onlineState(app),
+        disk = Dispatchers.IO,
     )
 }
 
-/** Everything the parent screens need, from the family's real household. */
+/** Everything the screens need, from the family's real household. */
 class FirebaseHeroServices internal constructor(
     signIn: SignIn,
     documents: Documents,
@@ -45,6 +51,9 @@ class FirebaseHeroServices internal constructor(
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
     web: PublicWeb = PlainWeb(),
     server: HomeServer = HostedServer(),
+    outbox: OutboxStore = MemoryOutbox(),
+    online: StateFlow<Boolean> = MutableStateFlow(true),
+    disk: CoroutineContext = background,
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -64,6 +73,11 @@ class FirebaseHeroServices internal constructor(
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
     override val kidHq: KidHqRepository = HouseholdKidHq(documents, household.account, ledger, background, now, kidPets, kidShop)
+
+    // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
+    override val kid: KidServices by lazy {
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), outbox, online, disk)
+    }
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

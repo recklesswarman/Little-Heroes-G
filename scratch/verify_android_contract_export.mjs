@@ -8,7 +8,7 @@ const data = await buildData();
 assert.deepEqual(Object.keys(data), [...Object.keys(DATASETS), 'story_voices']);
 assert.equal(data.story_voices.pets.length, data.pets.length);
 for (const [name, value] of Object.entries(data)) {
-  assert.ok(Object.keys(value).length > 0, `${name} is empty`);
+  assert.ok(typeof value === 'number' ? value > 0 : Object.keys(value).length > 0, `${name} is empty`);
 }
 
 const fixtures = await buildFixtures();

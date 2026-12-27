@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.Account
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -28,17 +29,19 @@ class WelcomeScreenTest {
     val compose = createAndroidComposeRule<MainActivity>()
 
     @Test
-    fun aKidDeviceSaysItIsNotReadyAndCanBeUndone() {
+    fun aNewKidDeviceAsksForTheHouseholdAndCanBeUndone() {
+        compose.activity.family.accountIs(Account.SignedOut)
         compose.onNodeWithText("A kid").assertHeightIsAtLeast(48.dp).performClick()
-        compose.onNodeWithText("Kids' screens aren't in this app yet").assertIsDisplayed()
-        compose.onRoot().savePicture("kid-not-ready")
-        compose.onNodeWithText("Go back").assertHeightIsAtLeast(48.dp).performClick()
+        compose.onNodeWithText("Join your family").assertIsDisplayed()
+        compose.onRoot().savePicture("kid-join")
+        compose.onNodeWithText("Back").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Who uses this device?").assertIsDisplayed()
         assertNull(DeviceRoleStore(compose.activity).role)
     }
 
     @Test
     fun theSystemBackButtonReturnsToTheQuestion() {
+        compose.activity.family.accountIs(Account.SignedOut)
         compose.onNodeWithText("A kid").performClick()
         compose.waitForIdle()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
