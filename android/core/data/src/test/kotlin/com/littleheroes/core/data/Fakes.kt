@@ -142,18 +142,17 @@ internal class FakeDocuments : Documents {
     }
 
     override suspend fun update(path: String, fields: Fields) {
-        val before = saved.value.getValue(path)
-        var after = before
-        fields.forEach { (name, value) ->
-            val map = name.substringBefore('.', "")
-            if (map.isEmpty()) {
-                after = after + (name to if (value is Plus) (before.number(name) ?: 0) + value.amount else value)
-            } else {
-                after = after + (map to after[map].asFields().orEmpty() + (name.substringAfter('.') to value))
-            }
-        }
+        val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
         saved.update { it + (path to after) }
     }
+
+    private fun Fields.with(path: List<String>, value: Any?): Fields = this + (
+        path[0] to when {
+            path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
+            value is Plus -> (number(path[0]) ?: 0) + value.amount
+            else -> value
+        }
+        )
 
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
         editError?.let { throw it }

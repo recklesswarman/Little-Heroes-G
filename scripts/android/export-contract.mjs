@@ -35,6 +35,8 @@ export const DATASETS = Object.freeze({
   message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
   school_calendar: ['shared/schoolCalendar.js', 'BUNDLED_SCHOOL_CALENDAR'],
   game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
+  dances: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINES'],
+  dance_points: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINE_PENDING_GOLD_POINTS'],
   starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
   profile_themes: ['src/data/profileThemesData.js', 'PROFILE_THEMES'],
   reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
