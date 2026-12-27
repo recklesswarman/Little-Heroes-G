@@ -1,6 +1,6 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.random.Random
 
 /** Something that just happened in a game, for a sound or a cheer. */
@@ -12,8 +12,8 @@ enum class GameCue { Jump, HighJump, Catch, Bump, Pop, BigPop, Miss, Turn, Win, 
  * [step] runs once per frame on a slow tablet, so nothing it calls may create objects: things
  * that come and go live in arrays of a fixed size. GameLoopTest measures this.
  */
-abstract class BigGame(level: GameLevel, protected val random: Random) {
-    var level: GameLevel = level
+abstract class BigGame(level: LearningLevel, protected val random: Random) {
+    var level: LearningLevel = level
         private set
     var score: Int = 0
         protected set
@@ -42,7 +42,7 @@ abstract class BigGame(level: GameLevel, protected val random: Random) {
     protected abstract fun advance(dt: Float)
 
     /** Takes effect at once, as on the web. The score stays. */
-    fun changeLevel(next: GameLevel) {
+    fun changeLevel(next: LearningLevel) {
         if (over || next == level) return
         level = next
         levelChanged()

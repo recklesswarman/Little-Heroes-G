@@ -1,6 +1,6 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -12,7 +12,7 @@ import kotlin.random.Random
  * Celestial Bubble Cannon (src/arcade/BubbleCannonGame.js). Positions are in the web's pixels
  * from the middle of the top row's left bubble minus one radius: x runs from 0 to [WIDTH].
  */
-class CannonGame(level: GameLevel, random: Random = Random.Default) : BigGame(level, random) {
+class CannonGame(level: LearningLevel, random: Random = Random.Default) : BigGame(level, random) {
     override val longestStep get() = 0.08f
 
     private class Rules(val rows: Int, val dropAfterMisses: Int, val guide: Float, val guideBounces: Boolean)
@@ -198,7 +198,7 @@ class CannonGame(level: GameLevel, random: Random = Random.Default) : BigGame(le
     }
 
     private fun reachedTheBottom() {
-        if (level != GameLevel.Easy) {
+        if (level != LearningLevel.Easy) {
             finish(cleared = false)
             return
         }
@@ -258,10 +258,10 @@ class CannonGame(level: GameLevel, random: Random = Random.Default) : BigGame(le
         fun centerX(i: Int) = RADIUS + (if (i / COLUMNS % 2 == 1) RADIUS else 0f) + (i % COLUMNS) * RADIUS * 2
         fun centerY(i: Int) = RADIUS + (i / COLUMNS) * ROW_HEIGHT
 
-        private fun rulesFor(level: GameLevel) = when (level) {
-            GameLevel.Easy -> Rules(rows = 3, dropAfterMisses = 0, guide = 400f, guideBounces = true)
-            GameLevel.Medium -> Rules(rows = 4, dropAfterMisses = 5, guide = 400f, guideBounces = true)
-            GameLevel.Hard -> Rules(rows = 5, dropAfterMisses = 3, guide = 140f, guideBounces = false)
+        private fun rulesFor(level: LearningLevel) = when (level) {
+            LearningLevel.Easy -> Rules(rows = 3, dropAfterMisses = 0, guide = 400f, guideBounces = true)
+            LearningLevel.Medium -> Rules(rows = 4, dropAfterMisses = 5, guide = 400f, guideBounces = true)
+            LearningLevel.Hard -> Rules(rows = 5, dropAfterMisses = 3, guide = 140f, guideBounces = false)
         }
     }
 }

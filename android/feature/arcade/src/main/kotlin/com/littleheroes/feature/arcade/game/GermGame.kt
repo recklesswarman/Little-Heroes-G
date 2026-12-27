@@ -1,12 +1,12 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.random.Random
 
 enum class Germ(val points: Int) { Tartar(10), Cavity(20), Golden(50) }
 
 /** Germ Busters (src/arcade/GermBustersGame.js): germs pop up out of six teeth. */
-class GermGame(level: GameLevel, random: Random = Random.Default) : BigGame(level, random) {
+class GermGame(level: LearningLevel, random: Random = Random.Default) : BigGame(level, random) {
     private enum class Moving { Up, Waiting, Down, Cleaned }
 
     /** Seconds each germ waits, in the order of [Germ]. */
@@ -37,7 +37,7 @@ class GermGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
         val germ = germs[tooth]
         if (germ == null || moving[tooth] == Moving.Cleaned) {
             ripple[tooth] = 0.4f
-            if (level != GameLevel.Easy) streak = 0
+            if (level != LearningLevel.Easy) streak = 0
             onCue(GameCue.Miss)
             return null
         }
@@ -102,9 +102,9 @@ class GermGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
         for (germ in germs) if (germ == null) empty++
         if (empty == 0) return
         val wanted = when (level) {
-            GameLevel.Easy -> 1
-            GameLevel.Medium -> if (empty >= 3 && chance(0.4f)) 2 else 1
-            GameLevel.Hard -> if (empty >= 3 && chance(0.4f)) 3 else if (empty >= 2 && chance(0.7f)) 2 else 1
+            LearningLevel.Easy -> 1
+            LearningLevel.Medium -> if (empty >= 3 && chance(0.4f)) 2 else 1
+            LearningLevel.Hard -> if (empty >= 3 && chance(0.4f)) 3 else if (empty >= 2 && chance(0.7f)) 2 else 1
         }
         repeat(minOf(wanted, empty)) {
             popUp(random.nextInt(empty))
@@ -129,10 +129,10 @@ class GermGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
     companion object {
         const val TEETH = 6
 
-        private fun rulesFor(level: GameLevel) = when (level) {
-            GameLevel.Easy -> Rules(40f, 1.6f, floatArrayOf(3.0f, 2.8f, 2.5f))
-            GameLevel.Medium -> Rules(30f, 1.1f, floatArrayOf(2.2f, 1.8f, 1.4f))
-            GameLevel.Hard -> Rules(30f, 0.75f, floatArrayOf(1.55f, 1.25f, 0.95f))
+        private fun rulesFor(level: LearningLevel) = when (level) {
+            LearningLevel.Easy -> Rules(40f, 1.6f, floatArrayOf(3.0f, 2.8f, 2.5f))
+            LearningLevel.Medium -> Rules(30f, 1.1f, floatArrayOf(2.2f, 1.8f, 1.4f))
+            LearningLevel.Hard -> Rules(30f, 0.75f, floatArrayOf(1.55f, 1.25f, 0.95f))
         }
     }
 }

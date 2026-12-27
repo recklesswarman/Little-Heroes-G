@@ -141,19 +141,25 @@ internal class FakeDocuments : Documents {
         if (before != null && after != null) before.mergedWith(after) else value
     }
 
+    override suspend fun update(path: String, fields: Fields) {
+        val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
+        saved.update { it + (path to after) }
+    }
+
+    private fun Fields.with(path: List<String>, value: Any?): Fields = this + (
+        path[0] to when {
+            path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
+            value is Plus -> (number(path[0]) ?: 0) + value.amount
+            else -> value
+        }
+        )
+
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
         editError?.let { throw it }
         val before = saved.value.getValue(path)
         // Firestore runs a transaction again when someone else wrote in between.
         edit(before[field])
         saved.update { it + (path to before + (field to edit(before[field]))) }
-    }
-
-    override suspend fun change(path: String, edit: (Fields) -> Fields) {
-        editError?.let { throw it }
-        val before = saved.value.getValue(path)
-        edit(before)
-        saved.update { it + (path to before + edit(before)) }
     }
 }
 
@@ -188,6 +194,10 @@ internal class FakeSignIn(start: User?) : SignIn {
         user.value = User("uid_parent", email)
     }
     override suspend fun withGoogle(idToken: String) = withEmail("parent@example.com", "")
+    override suspend fun anonymously() {
+        error?.let { throw it }
+        user.value = User("uid_tablet", null)
+    }
     override suspend fun sendPasswordReset(email: String) {
         error?.let { throw it }
     }
@@ -201,6 +211,7 @@ internal class FakeDevice : DeviceStore {
     override val deviceLabel = "Test phone"
     override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
     override var wrongPins = WrongPins()
+    override var kidId: String? = null
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -213,10 +224,12 @@ internal class Setup(
     stopTimeoutMillis: Long = 0L,
     web: PublicWeb = PublicWeb { throw IOException("No web in tests") },
     homeServer: HomeServer = HomeServer { _, _, _ -> throw IOException("No server in tests") },
+    val outbox: MemoryOutbox = MemoryOutbox(),
+    val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
 ) {
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer,
+        EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
     )
 
     init {

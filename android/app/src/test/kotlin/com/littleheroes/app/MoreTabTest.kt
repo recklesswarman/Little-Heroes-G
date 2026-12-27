@@ -35,7 +35,7 @@ class MoreTabTest {
     private fun show() = compose.setContent {
         LittleHeroesTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                MoreTab(FakeHeroServices(), "parent@example.com")
+                MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {})
             }
         }
     }

@@ -1,6 +1,6 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.sqrt
@@ -10,7 +10,7 @@ import kotlin.random.Random
  * Starlight Dino Runner (src/arcade/StarlightRunnerGame.js). Positions are in the web's pixels,
  * with the ground at y = 0 and up as minus.
  */
-class RunnerGame(level: GameLevel, random: Random = Random.Default) : BigGame(level, random) {
+class RunnerGame(level: LearningLevel, random: Random = Random.Default) : BigGame(level, random) {
     private class Rules(
         val hearts: Int,
         val speed: Float,
@@ -33,7 +33,7 @@ class RunnerGame(level: GameLevel, random: Random = Random.Default) : BigGame(le
         private set
 
     /** Easy never loses a heart. */
-    val endless: Boolean get() = level == GameLevel.Easy
+    val endless: Boolean get() = level == LearningLevel.Easy
     var speed = rules.speed
         private set
     private var fruits = 0
@@ -240,10 +240,10 @@ class RunnerGame(level: GameLevel, random: Random = Random.Default) : BigGame(le
         private const val FRUIT_SCORE = 25
         private const val EASY_GOAL = 350f
 
-        private fun rulesFor(level: GameLevel) = when (level) {
-            GameLevel.Easy -> Rules(3, 190f, 190f, 0f, 150f, 2.4f, 1.2f, 1.6f)
-            GameLevel.Medium -> Rules(3, 230f, 360f, 15f, 150f, 1.6f, 1.2f, 1.6f)
-            GameLevel.Hard -> Rules(3, 275f, 440f, 20f, 120f, 1.1f, 0.8f, 1.0f)
+        private fun rulesFor(level: LearningLevel) = when (level) {
+            LearningLevel.Easy -> Rules(3, 190f, 190f, 0f, 150f, 2.4f, 1.2f, 1.6f)
+            LearningLevel.Medium -> Rules(3, 230f, 360f, 15f, 150f, 1.6f, 1.2f, 1.6f)
+            LearningLevel.Hard -> Rules(3, 275f, 440f, 20f, 120f, 1.1f, 0.8f, 1.0f)
         }
     }
 }

@@ -3,7 +3,10 @@ package com.littleheroes.app
 import android.os.SystemClock
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.ParentTask
 import com.littleheroes.core.data.ParentUnlock
+import com.littleheroes.core.data.WaitingTask
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -23,10 +26,37 @@ class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
     /** Goes up each time idling locked the session. */
     val timesLocked: StateFlow<Int> = idleLocks.asStateFlow()
 
+    private val visit = MutableStateFlow(false)
+
+    /** A parent came over from the kids' side. Over as soon as the session is locked. */
+    val visiting: StateFlow<Boolean> = visit.asStateFlow()
+
+    /** Asks for the PIN. Here and not in a screen, so turning the tablet doesn't close the question. */
+    fun startVisit() {
+        if (unlock.unlockWanted.value) return
+        viewModelScope.launch {
+            try {
+                unlock.askForParent(WaitingTask(ParentTask.OpenParentSide))
+                visit.value = true
+            } catch (_: HeroException) {
+                // Closed again.
+            }
+        }
+    }
+
+    /** Back to the kids. */
+    fun endVisit() {
+        visit.value = false
+        unlock.lock()
+    }
+
     init {
         viewModelScope.launch {
             unlock.unlockedUntil.map { it != null }.distinctUntilChanged().collectLatest { unlocked ->
-                if (!unlocked) return@collectLatest
+                if (!unlocked) {
+                    visit.value = false
+                    return@collectLatest
+                }
                 lastTouch = SystemClock.elapsedRealtime()
                 while (!lockIfIdle()) delay(timeLeft())
             }
@@ -59,7 +89,10 @@ class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
         lockIfIdle()
         val left = leftAt ?: return
         leftAt = null
-        if (SystemClock.elapsedRealtime() - left >= AWAY_MS) unlock.cancelUnlock()
+        if (SystemClock.elapsedRealtime() - left < AWAY_MS) return
+        unlock.cancelUnlock()
+        // A kid may have picked up the tablet.
+        if (visit.value) unlock.lock()
     }
 
     private fun timeLeft() = lastTouch + IDLE_MS - SystemClock.elapsedRealtime()

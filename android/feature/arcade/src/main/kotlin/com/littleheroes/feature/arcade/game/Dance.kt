@@ -4,7 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 
 /**
  * One dance with Rex, from start to end: four moves, each with its own time
@@ -12,11 +12,11 @@ import com.littleheroes.core.data.GameLevel
  *
  * @param freezes for each move, whether it is the freeze. The clock waits there until the kid is ready.
  */
-class DanceRound(level: GameLevel, private val freezes: List<Boolean>) {
+class DanceRound(level: LearningLevel, private val freezes: List<Boolean>) {
     val moveSeconds = when (level) {
-        GameLevel.Easy -> 15
-        GameLevel.Medium -> 18
-        GameLevel.Hard -> 22
+        LearningLevel.Easy -> 15
+        LearningLevel.Medium -> 18
+        LearningLevel.Hard -> 22
     }
     val clock = Countdown(moveSeconds)
     var move by mutableIntStateOf(0)

@@ -56,6 +56,18 @@ class ParentSessionTest {
     }
 
     @Test
+    fun `going to the parent side asks again, also while unlocked`() = runTest {
+        val setup = Setup(this).unlocked()
+        val unlock = setup.services.unlock
+        val asked = async { unlock.askForParent(WaitingTask(ParentTask.OpenParentSide)) }
+        runCurrent()
+        assertTrue(unlock.unlockWanted.value)
+        assertFalse(asked.isCompleted)
+        unlock.unlockWithPin("1234")
+        asked.await()
+    }
+
+    @Test
     fun `closing the unlock screen cancels every waiting action`() = runTest {
         val setup = Setup(this)
         val first = async { reasonOf { setup.services.security.setBedtime(bedtime) } }

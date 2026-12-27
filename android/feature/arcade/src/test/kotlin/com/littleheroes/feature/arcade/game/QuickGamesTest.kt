@@ -1,6 +1,6 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -12,7 +12,7 @@ class QuickGamesTest {
 
     @Test
     fun `the clock waits for the first tap`() {
-        val game = BerryGame(GameLevel.Medium, Random(1))
+        val game = BerryGame(LearningLevel.Medium, Random(1))
         game.pass(100f)
         assertEquals(20, game.clock.seconds)
         game.pop(0)
@@ -24,18 +24,18 @@ class QuickGamesTest {
 
     @Test
     fun `berries pay half the score, and 10 at least`() {
-        val game = BerryGame(GameLevel.Hard, Random(1))
+        val game = BerryGame(LearningLevel.Hard, Random(1))
         assertEquals(7, game.berries.size)
         repeat(4) { game.pop(it) }
         assertEquals(60, game.score)
         assertEquals(QuickPrize(30, 25), game.prize)
         assertEquals("never two in one place", 7, game.berries.toSet().size)
-        assertEquals(10, BerryGame(GameLevel.Easy, Random(1)).prize.coins)
+        assertEquals(10, BerryGame(LearningLevel.Easy, Random(1)).prize.coins)
     }
 
     @Test
     fun `memory is won with all pairs`() {
-        val game = MemoryGame(GameLevel.Medium, listOf("a", "b", "c", "d", "e"), Random(1))
+        val game = MemoryGame(LearningLevel.Medium, listOf("a", "b", "c", "d", "e"), Random(1))
         assertEquals(8, game.cards.size)
         val pairs = game.cards.indices.groupBy { game.cards[it] }.values.toList()
         game.turn(pairs[0][0])
@@ -55,12 +55,12 @@ class QuickGamesTest {
 
     @Test
     fun `memory works with fewer pets than the level wants`() {
-        assertEquals(4, MemoryGame(GameLevel.Hard, listOf("a", "b", "b"), Random(1)).cards.size)
+        assertEquals(4, MemoryGame(LearningLevel.Hard, listOf("a", "b", "b"), Random(1)).cards.size)
     }
 
     @Test
     fun `disco counts only the called pad`() {
-        val game = DiscoGame(GameLevel.Medium, Random(1))
+        val game = DiscoGame(LearningLevel.Medium, Random(1))
         game.hit((game.wanted + 1) % 3)
         assertEquals(0, game.hits)
         repeat(8) {
@@ -73,7 +73,7 @@ class QuickGamesTest {
 
     @Test
     fun `disco without enough hits isn't won`() {
-        val game = DiscoGame(GameLevel.Hard, Random(1))
+        val game = DiscoGame(LearningLevel.Hard, Random(1))
         game.hit(game.wanted)
         game.pass(23f)
         assertTrue(game.over)
@@ -82,7 +82,7 @@ class QuickGamesTest {
 
     @Test
     fun `color dash pays for each right color`() {
-        val game = ColorGame(GameLevel.Medium, Random(1))
+        val game = ColorGame(LearningLevel.Medium, Random(1))
         assertEquals(5, game.choices.size)
         repeat(3) { game.tap(game.wanted) }
         game.tap(game.choices.first { it != game.wanted })
@@ -95,7 +95,7 @@ class QuickGamesTest {
 
     @Test
     fun `echo grows by one note until the level's longest tune`() {
-        val game = EchoGame(GameLevel.Easy, Random(1))
+        val game = EchoGame(LearningLevel.Easy, Random(1))
         val heard = mutableListOf<PlayColor>()
         game.onNote = { heard += it }
         game.listen()
@@ -114,7 +114,7 @@ class QuickGamesTest {
 
     @Test
     fun `a wrong note ends echo, and presses while watching don't count`() {
-        val game = EchoGame(GameLevel.Medium, Random(1))
+        val game = EchoGame(LearningLevel.Medium, Random(1))
         game.listen()
         game.press(PlayColor.entries.first { it in game.pads && it != game.tune[0] })
         assertFalse(game.over)
@@ -126,7 +126,7 @@ class QuickGamesTest {
 
     @Test
     fun `a dance goes through its moves and waits at the freeze`() {
-        val dance = DanceRound(GameLevel.Medium, listOf(false, true, false, false))
+        val dance = DanceRound(LearningLevel.Medium, listOf(false, true, false, false))
         fun pass(seconds: Float) = repeat((seconds * 60).toInt()) { dance.step(1f / 60f) }
         repeat(7) { dance.beat() }
         assertTrue(dance.superReady)

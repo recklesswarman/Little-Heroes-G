@@ -1,6 +1,6 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import com.sun.management.ThreadMXBean
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -17,10 +17,10 @@ class GameLoopTest {
     @Test
     fun `a frame makes no objects and takes a fraction of its time`() {
         val games = mapOf<String, (Int) -> BigGame>(
-            "runner" to { RunnerGame(GameLevel.Easy, Random(it)) },
-            "germs" to { GermGame(GameLevel.Hard, Random(it)) },
-            "maze" to { MazeGame(GameLevel.Hard, Random(it)) },
-            "cannon" to { CannonGame(GameLevel.Hard, Random(it)).apply { shoot() } },
+            "runner" to { RunnerGame(LearningLevel.Easy, Random(it)) },
+            "germs" to { GermGame(LearningLevel.Hard, Random(it)) },
+            "maze" to { MazeGame(LearningLevel.Hard, Random(it)) },
+            "cannon" to { CannonGame(LearningLevel.Hard, Random(it)).apply { shoot() } },
         )
         for ((name, make) in games) {
             // Warm up, so that the measured frames run compiled code.

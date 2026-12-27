@@ -11,6 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import java.time.DateTimeException
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.OffsetDateTime
@@ -80,6 +81,9 @@ internal fun Doc.toWallet(): Wallet {
     )
 }
 
+/** Tablets always say when a chore was done. Only one that arrived later than this was done earlier. */
+private val SENT_AT_ONCE: Duration = Duration.ofMinutes(2)
+
 internal fun Doc.toRequest(): ApprovalRequest? {
     val kind = when (fields.text("kind")) {
         "task_points" -> RequestKind.Chore
@@ -97,7 +101,7 @@ internal fun Doc.toRequest(): ApprovalRequest? {
         goldPoints = fields.number("amount") ?: 0,
         coinsAlreadyPaid = fields.number("tokensAwarded") ?: 0,
         createdAt = createdAt,
-        doneAt = fields.time("occurredAt")?.takeIf { it != createdAt },
+        doneAt = fields.time("occurredAt")?.takeIf { it < createdAt - SENT_AT_ONCE },
         photo = fields.text("photoUrl")?.takeIf { it.startsWith(PHOTOS) }?.let { url ->
             PhotoProof(
                 url = url,
@@ -133,7 +137,7 @@ internal fun Doc.toDevice(ownUid: String) = FamilyDevice(
     lastSeenAt = fields.time("lastSeenAt") ?: fields.time("joinedAt"),
 )
 
-internal val defaultBedtime = Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0))
+private val defaultBedtime = Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0))
 
 /** Reads the household's ledger settings the way the server does (shared/ledger/bedtime.js). */
 internal fun Fields?.toBedtime(): Bedtime {

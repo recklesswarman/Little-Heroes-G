@@ -102,7 +102,7 @@ fun PageHeader(
     // TalkBack says the title when the page opens.
     Column(modifier.semantics { paneTitle = title }.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (onBack != null) {
-            TextButton(onClick = onBack, contentPadding = PaddingValues(horizontal = 4.dp)) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp), contentPadding = PaddingValues(horizontal = 4.dp)) {
                 Text(stringResource(R.string.design_back))
             }
         }

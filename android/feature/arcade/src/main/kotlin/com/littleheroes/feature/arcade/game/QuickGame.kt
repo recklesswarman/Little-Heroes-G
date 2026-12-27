@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.math.ceil
 import kotlin.random.Random
 
@@ -16,7 +16,7 @@ data class QuickPrize(val coins: Int, val petXp: Int)
  * The rules of one quick game, ported from src/views/DancePartyView.js. The screen shows the
  * fields as they change. The clock starts at the first tap, so a kid can look first.
  */
-abstract class QuickGame(val level: GameLevel, protected val random: Random) {
+abstract class QuickGame(val level: LearningLevel, protected val random: Random) {
     var started by mutableStateOf(false)
         private set
     var over by mutableStateOf(false)
@@ -66,11 +66,11 @@ class Countdown(seconds: Int) {
 }
 
 /** Berry Popper: pop as many as you can. */
-class BerryGame(level: GameLevel, random: Random = Random.Default) : QuickGame(level, random) {
+class BerryGame(level: LearningLevel, random: Random = Random.Default) : QuickGame(level, random) {
     private val rules = when (level) {
-        GameLevel.Easy -> Triple(30, 4, 10)
-        GameLevel.Medium -> Triple(20, 5, 10)
-        GameLevel.Hard -> Triple(15, 7, 15)
+        LearningLevel.Easy -> Triple(30, 4, 10)
+        LearningLevel.Medium -> Triple(20, 5, 10)
+        LearningLevel.Hard -> Triple(15, 7, 15)
     }
     val clock = Countdown(rules.first)
     var score by mutableIntStateOf(0)
@@ -105,11 +105,11 @@ class BerryGame(level: GameLevel, random: Random = Random.Default) : QuickGame(l
 }
 
 /** Memory Match: find the pairs. [pets] are the ids to choose from. */
-class MemoryGame(level: GameLevel, pets: List<String>, random: Random = Random.Default) : QuickGame(level, random) {
+class MemoryGame(level: LearningLevel, pets: List<String>, random: Random = Random.Default) : QuickGame(level, random) {
     val pairs = when (level) {
-        GameLevel.Easy -> 3
-        GameLevel.Medium -> 4
-        GameLevel.Hard -> 6
+        LearningLevel.Easy -> 3
+        LearningLevel.Medium -> 4
+        LearningLevel.Hard -> 6
     }.coerceAtMost(pets.distinct().size)
     val cards: List<String> = pets.distinct().shuffled(random).take(pairs).let { it + it }.shuffled(random)
 
@@ -152,11 +152,11 @@ class MemoryGame(level: GameLevel, pets: List<String>, random: Random = Random.D
 }
 
 /** Disco Floor: hit the pad Rex calls, over and over. */
-class DiscoGame(level: GameLevel, random: Random = Random.Default) : QuickGame(level, random) {
+class DiscoGame(level: LearningLevel, random: Random = Random.Default) : QuickGame(level, random) {
     private val rules = when (level) {
-        GameLevel.Easy -> 5 to 40
-        GameLevel.Medium -> 8 to 30
-        GameLevel.Hard -> 12 to 22
+        LearningLevel.Easy -> 5 to 40
+        LearningLevel.Medium -> 8 to 30
+        LearningLevel.Hard -> 12 to 22
     }
     val goal = rules.first
     val clock = Countdown(rules.second)
@@ -198,16 +198,16 @@ class DiscoGame(level: GameLevel, random: Random = Random.Default) : QuickGame(l
 enum class PlayColor { Red, Blue, Yellow, Green, Cyan, Orange, Amber }
 
 /** Color Dash: tap the right color before the time is up. */
-class ColorGame(level: GameLevel, random: Random = Random.Default) : QuickGame(level, random) {
+class ColorGame(level: LearningLevel, random: Random = Random.Default) : QuickGame(level, random) {
     private val choiceCount = when (level) {
-        GameLevel.Easy -> 3
-        GameLevel.Medium -> 5
-        GameLevel.Hard -> 7
+        LearningLevel.Easy -> 3
+        LearningLevel.Medium -> 5
+        LearningLevel.Hard -> 7
     }
     val roundSeconds = when (level) {
-        GameLevel.Easy -> 8
-        GameLevel.Medium -> 5
-        GameLevel.Hard -> 3
+        LearningLevel.Easy -> 8
+        LearningLevel.Medium -> 5
+        LearningLevel.Hard -> 3
     }
     val rounds = roundsAt(level)
     val clock = Countdown(roundSeconds)
@@ -252,31 +252,31 @@ class ColorGame(level: GameLevel, random: Random = Random.Default) : QuickGame(l
     }
 
     companion object {
-        fun roundsAt(level: GameLevel) = when (level) {
-            GameLevel.Easy -> 6
-            GameLevel.Medium -> 8
-            GameLevel.Hard -> 10
+        fun roundsAt(level: LearningLevel) = when (level) {
+            LearningLevel.Easy -> 6
+            LearningLevel.Medium -> 8
+            LearningLevel.Hard -> 10
         }
     }
 }
 
 /** Echo Match: watch the lights, then play them back. It gets one longer each time. */
-class EchoGame(level: GameLevel, random: Random = Random.Default) : QuickGame(level, random) {
+class EchoGame(level: LearningLevel, random: Random = Random.Default) : QuickGame(level, random) {
     enum class Turn { Ready, Watch, Play, NextUp }
 
     val pads: List<PlayColor> =
-        listOf(PlayColor.Red, PlayColor.Blue, PlayColor.Yellow, PlayColor.Green).take(if (level == GameLevel.Easy) 3 else 4)
+        listOf(PlayColor.Red, PlayColor.Blue, PlayColor.Yellow, PlayColor.Green).take(if (level == LearningLevel.Easy) 3 else 4)
     private val longest = when (level) {
-        GameLevel.Easy -> 5
-        GameLevel.Medium -> 8
-        GameLevel.Hard -> 12
+        LearningLevel.Easy -> 5
+        LearningLevel.Medium -> 8
+        LearningLevel.Hard -> 12
     }
     private val noteSeconds = when (level) {
-        GameLevel.Easy -> 0.75f
-        GameLevel.Medium -> 0.55f
-        GameLevel.Hard -> 0.38f
+        LearningLevel.Easy -> 0.75f
+        LearningLevel.Medium -> 0.55f
+        LearningLevel.Hard -> 0.38f
     }
-    var tune by mutableStateOf(List(if (level == GameLevel.Easy) 2 else if (level == GameLevel.Medium) 3 else 4) { pads.random(random) })
+    var tune by mutableStateOf(List(if (level == LearningLevel.Easy) 2 else if (level == LearningLevel.Medium) 3 else 4) { pads.random(random) })
         private set
     var turn by mutableStateOf(Turn.Ready)
         private set

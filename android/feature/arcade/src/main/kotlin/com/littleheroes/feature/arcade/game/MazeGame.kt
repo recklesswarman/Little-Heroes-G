@@ -1,12 +1,12 @@
 package com.littleheroes.feature.arcade.game
 
-import com.littleheroes.core.data.GameLevel
+import com.littleheroes.core.contract.LearningLevel
 import kotlin.math.abs
 import kotlin.math.sign
 import kotlin.random.Random
 
 /** Maze Explorer (src/arcade/MazeExplorerGame.js). Cells are numbered row by row. */
-class MazeGame(level: GameLevel, random: Random = Random.Default) : BigGame(level, random) {
+class MazeGame(level: LearningLevel, random: Random = Random.Default) : BigGame(level, random) {
     override val longestStep get() = 0.08f
 
     var columns = 0
@@ -32,7 +32,7 @@ class MazeGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
     var heroRow = 0f
         private set
     val goal: Int get() = columns * rows - 1
-    val showsWay: Boolean get() = level == GameLevel.Easy
+    val showsWay: Boolean get() = level == LearningLevel.Easy
 
     init {
         build()
@@ -85,9 +85,9 @@ class MazeGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
 
     private fun build() {
         val (wide, high, starCount) = when (level) {
-            GameLevel.Easy -> Triple(7, 5, 4)
-            GameLevel.Medium -> Triple(9, 7, 7)
-            GameLevel.Hard -> Triple(11, 9, 9)
+            LearningLevel.Easy -> Triple(7, 5, 4)
+            LearningLevel.Medium -> Triple(9, 7, 7)
+            LearningLevel.Hard -> Triple(11, 9, 9)
         }
         columns = wide
         rows = high
@@ -96,7 +96,7 @@ class MazeGame(level: GameLevel, random: Random = Random.Default) : BigGame(leve
         walls[goal] = false
         walls[goal - 1] = false
         walls[goal - columns] = false
-        if (level == GameLevel.Easy) {
+        if (level == LearningLevel.Easy) {
             // A few more openings, so a small child has more than one way.
             for (row in 1 until rows - 1) for (column in 1 until columns - 1) {
                 if (chance(0.35f)) walls[row * columns + column] = false
