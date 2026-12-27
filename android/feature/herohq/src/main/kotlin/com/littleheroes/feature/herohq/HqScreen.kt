@@ -49,9 +49,14 @@ sealed interface HqExit {
     data class Battle(val villainId: String) : HqExit
 }
 
-/** A kid's own room, with its trophy room and battle gear. [speak] reads text aloud. */
+/**
+ * A kid's own room, with its trophy room and battle gear. [speak] reads text aloud.
+ * Without [canBattle], the villains can only be looked at.
+ */
 @Composable
-fun HqScreen(services: HeroServices, heroId: String, speak: (String) -> Unit, go: (HqExit) -> Unit, modifier: Modifier = Modifier) {
+fun HqScreen(
+    services: HeroServices, heroId: String, speak: (String) -> Unit, go: (HqExit) -> Unit, modifier: Modifier = Modifier, canBattle: Boolean = true,
+) {
     val model = viewModel<HqViewModel>(key = "hq $heroId", factory = HqViewModel.factory(heroId, services.kidHq, services.kidShop))
     val state by model.state.collectAsStateWithLifecycle()
     when (val now = state) {
@@ -63,12 +68,14 @@ fun HqScreen(services: HeroServices, heroId: String, speak: (String) -> Unit, go
             Text(stringResource(R.string.hq_cant_open), Modifier.padding(16.dp), style = kidTitle(22.sp))
             SideButton(stringResource(R.string.hq_try_again), model::tryAgain)
         }
-        is HqUiState.Open -> OpenHq(now, model, speak, go, modifier)
+        is HqUiState.Open -> OpenHq(now, model, speak, go, canBattle, modifier)
     }
 }
 
 @Composable
-private fun OpenHq(state: HqUiState.Open, model: HqViewModel, speak: (String) -> Unit, go: (HqExit) -> Unit, modifier: Modifier) {
+private fun OpenHq(
+    state: HqUiState.Open, model: HqViewModel, speak: (String) -> Unit, go: (HqExit) -> Unit, canBattle: Boolean, modifier: Modifier,
+) {
     val page = state.choices.page
     BackHandler(page != HqPage.Home) { model.open(HqPage.Home) }
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -81,7 +88,7 @@ private fun OpenHq(state: HqUiState.Open, model: HqViewModel, speak: (String) ->
             when (page) {
                 HqPage.Home -> HomePage(state, model, go, isWide)
                 HqPage.Decorate -> DecoratePage(state, model, isWide)
-                HqPage.Trophies -> TrophyPage(state, model, go)
+                HqPage.Trophies -> TrophyPage(state, model, go, canBattle)
                 HqPage.Gear -> GearPage(state, model, speak)
             }
         }

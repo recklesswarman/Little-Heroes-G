@@ -75,7 +75,7 @@ class PetsScreenTest {
                     Surface(Modifier.fillMaxSize()) {
                         PetsScreen(
                             services, "hero_1", { text -> spoken += text }, Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                            if (hasMoves) { move, seconds -> started += move to seconds } else null, { this.services.now },
+                            if (hasMoves) { move, seconds -> started += move to seconds } else null, clock = { this.services.now },
                         )
                     }
                 }

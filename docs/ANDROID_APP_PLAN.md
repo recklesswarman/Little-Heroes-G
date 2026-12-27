@@ -255,7 +255,7 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 
 **Milestone 5 progress**
 
-The kids' shop, pets and Hero HQ are being built in their own modules. The kids' frame is ready for them (milestone 1); each shows once its entry is turned on.
+The kids' shop, pets and Hero HQ are being built in their own modules.
 
 - Done: the shop (`:feature:shop`). Family treats ask a parent and set the points aside; digital items are bought right away at the price in the server's catalog. Snacks can be bought again. An item's bonus, group and use follow the web's rules. Checked with automatic tests only.
 - Different from the web on purpose: buying something doesn't put it on by itself, and hero gear isn't also put on the pet. The kid presses a button for that.
@@ -265,7 +265,8 @@ The kids' shop, pets and Hero HQ are being built in their own modules. The kids'
 - The Moves tab only leads to the exercises. Those pages are not built yet.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
 - Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
-- Next: put the shop, pets and Hero HQ in the kids' frame.
+- Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
+- Next: the exercise pages that the Moves tab leads to.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 

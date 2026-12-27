@@ -1,5 +1,6 @@
 <!-- "+25 tummy" is the same for any number, and bonuses are always 15 or more. -->
 <resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="PluralsCandidate">
+    <string name="pets_title">Pets</string>
     <string name="pets_tab_care">Care</string>
     <string name="pets_tab_dress">Dress up</string>
     <string name="pets_tab_trips">Trips</string>

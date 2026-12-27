@@ -45,6 +45,7 @@ import com.littleheroes.core.pictures.R as Parts
  * The frame around it shows the kid, the points and the coins. [speak] reads text aloud.
  * [startMoves] opens the exercises, one or all eight (a null move) for that many seconds each.
  * Until there is such a page, it is null and the moves can only be looked at.
+ * [opensAt] is the part to show first, "dress" or "trips". Otherwise it is the pet's care.
  */
 @Composable
 fun PetsScreen(
@@ -53,9 +54,15 @@ fun PetsScreen(
     speak: (String) -> Unit,
     modifier: Modifier = Modifier,
     startMoves: ((moveId: String?, seconds: Int) -> Unit)? = null,
+    opensAt: String? = null,
     clock: () -> Instant = Instant::now,
 ) {
-    val model = viewModel<PetsViewModel>(key = "pets $heroId", factory = PetsViewModel.factory(heroId, services.kidPets, clock))
+    val startTab = when (opensAt) {
+        "dress" -> PetsTab.Dress
+        "trips" -> PetsTab.Trips
+        else -> PetsTab.Care
+    }
+    val model = viewModel<PetsViewModel>(key = "pets $heroId", factory = PetsViewModel.factory(heroId, services.kidPets, clock, startTab))
     val state by model.state.collectAsStateWithLifecycle()
     when (val now = state) {
         PetsUiState.Loading -> Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {

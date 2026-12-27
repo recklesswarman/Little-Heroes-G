@@ -208,7 +208,7 @@ private fun trophyHow(trophy: Trophy): String {
 }
 
 @Composable
-internal fun TrophyPage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit) {
+internal fun TrophyPage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit, canBattle: Boolean) {
     val hq = state.hq
     val tab = state.choices.tab
     KidTabs(
@@ -270,7 +270,7 @@ internal fun TrophyPage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) 
                 }
             }
         }
-        TrophyTab.Villains -> Grid(148.dp) { items(hq.villains, key = { it.id }) { VillainCard(it, go) } }
+        TrophyTab.Villains -> Grid(148.dp) { items(hq.villains, key = { it.id }) { VillainCard(it, if (canBattle) ({ go(HqExit.Battle(it.id)) }) else null) } }
     }
 }
 
@@ -295,7 +295,7 @@ private fun Quiet(words: String) = Text(words, color = MaterialTheme.colorScheme
 private fun Middle(words: String) = Text(words, style = kidText(16.sp), textAlign = TextAlign.Center)
 
 @Composable
-private fun VillainCard(villain: Villain, go: (HqExit) -> Unit) {
+private fun VillainCard(villain: Villain, onBattle: (() -> Unit)?) {
     Plain {
         Column(Modifier.fillMaxWidth().padding(8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
             WebPicture(villain.picture, null, Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(22.dp)), ContentScale.Crop)
@@ -313,10 +313,10 @@ private fun VillainCard(villain: Villain, go: (HqExit) -> Unit) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(15.sp), textAlign = TextAlign.Center, minLines = 2,
             )
             val colors = MaterialTheme.colorScheme
-            Pill(
+            if (onBattle != null) Pill(
                 stringResource(if (times > 0) R.string.hq_battle_again else R.string.hq_battle), null, colors.tertiary, colors.onTertiary,
-                spoken = stringResource(R.string.hq_battle_the, villain.name), side = 10.dp,
-            ) { go(HqExit.Battle(villain.id)) }
+                spoken = stringResource(R.string.hq_battle_the, villain.name), side = 10.dp, onClick = onBattle,
+            )
         }
     }
 }
