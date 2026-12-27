@@ -9,6 +9,7 @@ Native Kotlin and Jetpack Compose, one app for kids and parents. The plan is in 
 | `:core:data` | What screens may use (`Repositories.kt`, `KidRepositories.kt`) and the only code that knows Firebase |
 | `:core:design` | Theme and shared parts. Kids' parts are in `KidParts.kt`, `KidIcons.kt` and `SoundAndVoice.kt` |
 | `:core:pictures` | The web's pictures, and kids' buttons, tabs and prices |
+| `:core:sound` | Plays the web's recordings and made-up music, several at once |
 | `:core:kid` | How an area plugs into the kids' side, and its page headers |
 | `:core:testing` | A made-up family, `FakeHeroServices` |
 | `:feature:*` | One module for each group of screens |

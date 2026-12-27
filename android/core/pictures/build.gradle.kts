@@ -26,7 +26,7 @@ android {
 val copyWebPictures = tasks.register<CopyWebPictures>("copyWebPictures") {
     pictures.setDir(rootProject.layout.projectDirectory.dir("../public"))
     // Add a folder here when a screen needs its pictures. The large .png twins stay on the web.
-    pictures.include("assets/rewards/**", "assets/icons/**/*.svg", "assets/pets/*.webp")
+    pictures.include("assets/rewards/**", "assets/icons/**/*.svg", "assets/pets/*.webp", "assets/battle/rex-tip.webp")
 }
 
 androidComponents {
