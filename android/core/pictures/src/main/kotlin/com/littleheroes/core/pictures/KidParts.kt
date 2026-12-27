@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -76,7 +77,7 @@ fun KidButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, 
         Box(Modifier.matchParentSize().offset(y = 5.dp).background(KidColors.buttonEdge, shape))
         Surface(
             onClick = onClick,
-            modifier = Modifier.fillMaxWidth().offset(y = down.dp),
+            modifier = Modifier.fillMaxWidth().offset { IntOffset(0, down.dp.roundToPx()) },
             enabled = enabled && !busy,
             shape = shape,
             color = MaterialTheme.colorScheme.primary,
