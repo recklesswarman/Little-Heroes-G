@@ -194,6 +194,29 @@ function check(name, fn) {
     );
   });
 
+  check('nightly-security-fix.yml: a dispatched CI run is reported as the required `test` status before merging', () => {
+    assert.match(merge, /\n {6}statuses: write/, 'merge job needs statuses: write to report the test status');
+    assert.match(ciJob, /run_id: \$\{\{ steps\.ci\.outputs\.run_id \}\}/, 'ci job must expose the run it watched');
+    assert.match(merge, /CI_RUN_ID: \$\{\{ needs\.ci\.outputs\.run_id \}\}/, 'merge job must receive that run id');
+    assert.match(
+      merge,
+      /if \[ "\$REMEDIATE_USED_APP_TOKEN" != "true" \]; then\s+used_app_token_for_all="false"\s+dispatched_run="\$CI_RUN_ID"/,
+      'only the github.token fallback uses the dispatched run'
+    );
+    assert.match(
+      merge,
+      /dispatched_run=""\s+if \[ "\$ci_event" = "workflow_dispatch" \]; then\s+dispatched_run="\$id"/,
+      'after a branch update the refreshed run must replace the earlier one'
+    );
+    const verified = merge.indexOf('[ "$tested" = "$HEAD_SHA success" ]');
+    const posted = merge.indexOf('statuses/${HEAD_SHA}');
+    const merged = merge.indexOf('gh pr merge "$pr_number"');
+    assert.ok(
+      verified > 0 && verified < posted && posted < merged,
+      'the test job result must be verified, then reported, then merged'
+    );
+  });
+
   check('nightly-security-fix.yml: merge job tracks all head SHAs and force-cancels all non-completed pull_request runs across them', () => {
     assert.match(merge, /tracked_shas=\("\$HEAD_SHA"\)/, 'merge job must initialize tracked_shas with initial HEAD_SHA');
     assert.match(merge, /tracked_shas\+=\("\$HEAD_SHA"\)/, 'merge job must append post-update-branch HEAD_SHA to tracked_shas');
