@@ -44,6 +44,7 @@ import kotlin.coroutines.CoroutineContext
 internal class KidHome(
     val documents: Documents,
     val account: StateFlow<Account>,
+    private val streams: HouseholdStreams,
     val ledger: Ledger,
     private val device: DeviceStore,
     val scope: CoroutineScope,
@@ -52,16 +53,21 @@ internal class KidHome(
     private data class Heroes(val home: String, val docs: List<Doc>)
 
     private val heroes: StateFlow<Heroes?> = account
-        .map { (it as? Account.Ready)?.householdCode }
-        .distinctUntilChanged()
+        .map { it as? Account.Ready }
+        .distinctUntilChanged { old, new -> old?.uid == new?.uid && old?.householdCode == new?.householdCode }
         .flatMapLatest { home ->
             // Null first, so one family's kids never show while the next one's load.
             flow {
                 emit(null)
-                if (home != null) documents.kidDocs("households/$home").collect { emit(Heroes(home, it)) }
+                if (home != null) kidDocs(home).collect { emit(Heroes(home.householdCode, it)) }
             }
         }
         .stateIn(scope, SharingStarted.Eagerly, null)
+
+    private fun kidDocs(home: Account.Ready): Flow<List<Doc>> =
+        combine(documents.watchAll("households/${home.householdCode}/heroes"), streams.removedKids(home)) { all, removed ->
+            Seen(all.value.filter { it.id !in removed.value }, all.fromCache || removed.fromCache)
+        }.list { it }
 
     private val chosen = MutableStateFlow(device.kidId)
 
@@ -123,25 +129,25 @@ internal class KidHome(
         }
     }
 
-    val settings: Flow<HouseholdSettings> = account
+    val clock: Flow<HouseholdClock> = account
         .map { (it as? Account.Ready)?.householdCode }
         .distinctUntilChanged()
         .flatMapLatest { home ->
             if (home == null) return@flatMapLatest emptyFlow()
             documents.watch("households/$home/ledger_config/household", "bedtime", "timeZone")
-                .filterNot { it.value == null && it.fromCache }.map { it.value.toHouseholdSettings() }
+                .filterNot { it.value == null && it.fromCache }.map { it.value.toHouseholdClock() }
         }
         .distinctUntilChanged()
         .shareIn(scope, SharingStarted.WhileSubscribed(5_000, 0), 1)
 }
 
 /** The parts of `ledger_config/household` that decide what day and time it is for the family. */
-internal data class HouseholdSettings(val bedtime: Bedtime, val zone: ZoneId)
+internal data class HouseholdClock(val bedtime: Bedtime, val zone: ZoneId)
 
 /** The same default as the server's parseTimeZoneSnapshot. */
 private val defaultZone: ZoneId = ZoneId.of("America/New_York")
 
-private fun Fields?.toHouseholdSettings() = HouseholdSettings(
+private fun Fields?.toHouseholdClock() = HouseholdClock(
     toBedtime(),
     try {
         this?.text("timeZone")?.let(ZoneId::of)
@@ -183,7 +189,7 @@ internal class HouseholdPlayTime(private val home: KidHome, private val walletDo
         }
     }
 
-    override val playTime: Flow<PlayTime> = combine(home.hero, walletDoc, home.settings, clock) { hero, wallet, settings, now ->
+    override val playTime: Flow<PlayTime> = combine(home.hero, walletDoc, home.clock, clock) { hero, wallet, settings, now ->
         playTimeOf(hero, wallet.fields, settings, now)
     }.distinctUntilChanged()
 
@@ -214,7 +220,7 @@ private const val DEFAULT_DAY_LIMIT = 60L
 internal fun webDate(now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
     DateTimeFormatter.ofPattern("EEE MMM dd yyyy", Locale.US).format(now.atZone(zone))
 
-internal fun playTimeOf(hero: Fields, wallet: Fields, settings: HouseholdSettings, now: Instant): PlayTime {
+internal fun playTimeOf(hero: Fields, wallet: Fields, settings: HouseholdClock, now: Instant): PlayTime {
     val used = if (hero.text("screenTimeUsageDate") == webDate(now)) hero.number("screenTimeUsedToday") ?: 0 else 0
     val limit = hero.number("dailyMaxScreenTime") ?: DEFAULT_DAY_LIMIT
     val bank = hero.number("screenTimeMinutes") ?: DEFAULT_BANK

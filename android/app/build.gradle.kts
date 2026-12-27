@@ -59,6 +59,7 @@ dependencies {
     implementation(project(":feature:quests"))
     implementation(project(":feature:rewards"))
     implementation(project(":feature:security"))
+    implementation(project(":feature:settings"))
     implementation(project(":feature:shop"))
     implementation(project(":feature:signin"))
     implementation(project(":feature:stories"))

@@ -67,6 +67,9 @@ internal data class User(val uid: String, val email: String?)
 internal interface SignIn {
     val user: Flow<User?>
     fun currentUser(): User?
+
+    /** Proves to the web app's server who is asking. Null when signed out. */
+    suspend fun idToken(): String?
     suspend fun withEmail(email: String, password: String)
     suspend fun withGoogle(idToken: String)
 

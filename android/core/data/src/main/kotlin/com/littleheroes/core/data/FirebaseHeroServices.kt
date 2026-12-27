@@ -48,6 +48,9 @@ class FirebaseHeroServices internal constructor(
     scope: CoroutineScope,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
+    web: PublicWeb = PlainWeb(),
+    server: HomeServer = HostedServer(),
     outbox: OutboxStore = MemoryOutbox(),
     online: StateFlow<Boolean> = MutableStateFlow(true),
     disk: CoroutineContext = background,
@@ -55,17 +58,22 @@ class FirebaseHeroServices internal constructor(
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
     private val session = ParentSession(ledger, household.account, device, passkeyOrigin, scope, now)
+    private val streams = HouseholdStreams(documents, household.account, scope)
+    private val householdFamily = HouseholdFamily(documents, household.account, streams, scope, stopTimeoutMillis)
 
     override val account: AccountRepository = household
     override val unlock: ParentUnlock = session
-    override val family: FamilyRepository = HouseholdFamily(documents, household.account)
-    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
-    override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
-    override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+    override val family: FamilyRepository = householdFamily
+    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, householdFamily.kids, ledger, session, now, scope, stopTimeoutMillis)
+    override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
+    override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
+    override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
+    override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, ledger, device, scope, now), outbox, online, disk)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), outbox, online, disk)
     }
 }
 

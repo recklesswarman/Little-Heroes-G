@@ -29,7 +29,7 @@ import java.time.OffsetDateTime
 internal const val PHOTOS = "https://firebasestorage.googleapis.com/v0/b/little-heroes-quest-8842.firebasestorage.app/"
 
 /** Pictures saved with a relative path are files of the web app. */
-internal const val WEB_ORIGIN = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
+const val WEB_ORIGIN = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
 
 @Suppress("UNCHECKED_CAST")
 internal fun Any?.asFields(): Fields? = (this as? Map<*, *>)?.filterKeys { it is String } as Fields?
@@ -59,7 +59,7 @@ internal fun Fields.time(key: String): Instant? = try {
     null
 }
 
-private fun Fields.picture(key: String): String? {
+internal fun Fields.picture(key: String): String? {
     val value = text(key) ?: return null
     return when {
         value.startsWith("https://") || value.startsWith("data:image/") -> value

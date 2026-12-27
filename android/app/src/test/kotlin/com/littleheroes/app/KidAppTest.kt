@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Account
@@ -138,7 +139,7 @@ class KidAppTest {
         typePin()
         tab("More").performClick()
         assertEquals(DeviceRole.Parent, DeviceRoleStore(compose.activity).role)
-        compose.onNodeWithText("Open the kids' screens").performClick()
+        compose.onNodeWithText("Open the kids' screens").performScrollTo().performClick()
         compose.onNodeWithText("Juniper").assertIsDisplayed()
         assertEquals(DeviceRole.Kid, DeviceRoleStore(compose.activity).role)
         assertNull(family.unlock.unlockedUntil.value)

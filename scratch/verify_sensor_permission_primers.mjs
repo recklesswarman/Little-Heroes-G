@@ -167,13 +167,13 @@ try {
     await new Promise((r) => setTimeout(r, 25));
 
     const telem = getBattleTelemetryState();
-    const overlay = document.getElementById('battle-preflight-overlay');
+    const card = document.getElementById('battle-preflight-card');
     const enableBtn = document.getElementById('battle-preflight-enable-btn');
     const fallbackBtn = document.getElementById('battle-preflight-fallback-btn');
 
     check(telem.isAwaitingPreflight === true && telem.isBattleRunning === false, 'Fresh browser pauses timer and waits in pre-flight readiness');
     check(gumCalls === 0 && speechStartCalls === 0, 'Zero automatic getUserMedia or SpeechRecognition calls fire on mount');
-    check(overlay && !overlay.classList.contains('hidden') && Boolean(enableBtn) && Boolean(fallbackBtn), 'Rex readiness overlay renders Turn On Magic Mirror and Play Hero Shield Mode CTAs');
+    check(Boolean(card) && Boolean(enableBtn) && Boolean(fallbackBtn), 'The start screen offers brushing with and without the camera');
 
     // Exiting from readiness overlay returns cleanly without renderDefeatModal
     document.getElementById('battle-quit-btn').click();
@@ -219,14 +219,15 @@ try {
     enableBtn.click();
     await new Promise((r) => setTimeout(r, 25));
 
-    const overlayHtml = document.getElementById('battle-preflight-card-slot')?.innerHTML || '';
+    const overlayHtml = document.getElementById('battle-hud')?.innerHTML || '';
     check(gumCalls === 1, `Denying camera triggers exactly 1 getUserMedia prompt with zero retries (got ${gumCalls})`);
     check(speechStartCalls === 0, `Denying camera skips SpeechRecognition completely (got ${speechStartCalls})`);
     check(
-      overlayHtml.includes('Camera Access Is Blocked') &&
+      /<ol class="bh-steps">(?:<li>[^<]+<\/li>){2}<\/ol>/.test(overlayHtml) &&
       overlayHtml.includes('browser bar') &&
-      overlayHtml.includes('Play Hero Shield Mode'),
-      'Denied state displays browser unlock instructions alongside Hero Shield Mode CTA'
+      Boolean(document.getElementById('battle-preflight-fallback-btn')) &&
+      Boolean(document.getElementById('battle-preflight-enable-btn')),
+      'Denied: two steps to unlock the camera, a way to play without it, and another try'
     );
     check(!overlayHtml.includes('NotAllowedError'), 'Denied state never displays raw NotAllowedError string');
 
@@ -241,9 +242,9 @@ try {
   }
 
   // =========================================================================
-  // 4. Toothbrush Battle: Returning family with granted permissions skips primer
+  // 4. Toothbrush Battle: Returning family with granted permissions: one tap, no second question
   // =========================================================================
-  console.log('\n--- 4. Testing Toothbrush Battle Returning Granted User (Zero Extra Taps) ---');
+  console.log('\n--- 4. Testing Toothbrush Battle Returning Granted User (One Tap) ---');
   {
     sensorPermissionService.resetCache();
     let gumCalls = 0;
@@ -261,11 +262,11 @@ try {
     attachBattleListeners();
     await new Promise((r) => setTimeout(r, 25));
 
+    check(getBattleTelemetryState().isBattleRunning === false && gumCalls === 0, 'The camera waits for the kid even when it is already allowed');
+    document.getElementById('battle-preflight-enable-btn').click();
+    await new Promise((r) => setTimeout(r, 25));
     const telem = getBattleTelemetryState();
-    const overlay = document.getElementById('battle-preflight-overlay');
-    check(telem.isAwaitingPreflight === false && telem.isBattleRunning === true, 'Granted user skips pre-flight primer and starts battle automatically');
-    check(telem.isCameraActive === true && gumCalls === 1, 'Granted user starts live camera feed directly');
-    check(overlay && overlay.classList.contains('hidden'), 'Pre-flight overlay stays hidden for granted user');
+    check(telem.isBattleRunning === true && telem.isCameraActive === true && gumCalls === 1, 'One tap starts the battle with the camera');
     abandonBattleIfRunning();
   }
 

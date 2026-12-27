@@ -102,7 +102,7 @@ class HouseholdKidTest {
 
     // Play time
 
-    private val nineToSeven = HouseholdSettings(Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0)), ZoneId.of("America/New_York"))
+    private val nineToSeven = HouseholdClock(Bedtime(true, LocalTime.of(21, 0), LocalTime.of(7, 0)), ZoneId.of("America/New_York"))
     private fun play(vararg hero: Pair<String, Any?>, wallet: Fields = emptyMap(), at: Instant = START) =
         playTimeOf(mapOf(*hero), wallet, nineToSeven, at)
 

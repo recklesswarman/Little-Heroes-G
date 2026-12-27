@@ -71,8 +71,7 @@ export class PetSanctuaryCanvas {
     preloadPetSprites();
     this.container = container;
     this.options = options;
-    const activePet = store.getActivePet();
-    this.petId = String(options.petId || (activePet ? activePet.id : '1'));
+    this.petId = String(options.petId || store.getActivePet()?.id || '1');
     
     // Engine Dimensions
     this.width = 600;

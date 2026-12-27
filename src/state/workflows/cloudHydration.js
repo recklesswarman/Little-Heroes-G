@@ -69,9 +69,9 @@ const _sortLogsByTimestampDesc = (iterable, getRawTimestamp, limit = 300) => {
 };
 const mergeMealPlans = (a, b) =>
   getCatalog('mealPlan')?.mergeMealPlans?.(a, b) || (b && typeof b === 'object' ? b : a);
-const mergeSafetyLogs = (a, b) => {
+const mergeSafetyLogs = (a, b, clearedAt) => {
   const fn = getCatalog('storyControls')?.mergeSafetyLogs;
-  return fn ? fn(a, b) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
+  return fn ? fn(a, b, clearedAt) : (Array.isArray(b) && b.length ? b : (Array.isArray(a) ? a : []));
 };
 
 const DAILY_JOURNEY_MAX_DAYS = 7;
@@ -765,6 +765,15 @@ export function hydrateFromCloud(store, cloudData, deps) {
       'sparks',
       'evolutionSparks',
       'petSparkMap',
+      // Flat active-hero wardrobe, dye, and hero card mirrors are retired at the
+      // household level; per-hero records are authoritative and top-level mirrors
+      // are derived from selectedHero during post-hydration reconciliation.
+      'equippedGearMap',
+      'equippedPetGear',
+      'equippedPetGearSlots',
+      'equippedPetGearMap',
+      'customGearDyesMap',
+      'savedHeroCards',
       // digitalGear, profileThemes, realLifeRewards, and heroHQ have dedicated
       // merges below (digitalGear & profileThemes merge defaults + overrides/custom
       // items; realLifeRewards reattaches default icons; heroHQ, worldAdventureMap,
@@ -970,6 +979,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
   const deletedCustomItemIdsSet = new Set(store.state.deletedCustomItemIds || []);
 
   // 3. Heroes & Kid Profiles (Smart Merge from heroesMap AND heroes array)
+  const cloudHeroExplicitWardrobeKeys = new Map();
   let incomingHeroes = [];
   if (cloudData.heroesMap && typeof cloudData.heroesMap === 'object') {
     incomingHeroes = Object.values(cloudData.heroesMap).filter(Boolean);
@@ -1157,6 +1167,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
         equippedProfileTheme: cloudH.equippedProfileTheme || localH?.equippedProfileTheme || 'theme_dragon_emerald',
         unlockedThemes: Array.from(new Set([...(cloudH.unlockedThemes || []), ...(localH?.unlockedThemes || ['theme_dragon_emerald'])])),
         equippedGear: { ...(localH?.equippedGear || {}), ...(cloudH.equippedGear || {}) },
+        equippedPetGear: cloudH.equippedPetGear !== undefined ? cloudH.equippedPetGear : (localH?.equippedPetGear ?? null),
         equippedPetGearMap: cloudH.equippedPetGearMap || localH?.equippedPetGearMap || {},
         customGearDyesMap: cloudH.customGearDyesMap || localH?.customGearDyesMap || {},
         savedHeroCards: cloudH.savedHeroCards || localH?.savedHeroCards || [],
@@ -1319,6 +1330,19 @@ export function hydrateFromCloud(store, cloudData, deps) {
     store.resetHeroFieldBaseline();
   }
 
+  // Record which per-hero wardrobe/card keys were explicitly present on incoming cloud heroes
+  // so legacy flat-field fallback below only runs for genuinely unmigrated heroes.
+  if (incomingHeroes.length > 0) {
+    incomingHeroes.forEach((cloudH) => {
+      if (!cloudH?.id) return;
+      const explicit = new Set();
+      for (const k of ['equippedPetGear', 'equippedPetGearMap', 'customGearDyesMap', 'savedHeroCards']) {
+        if (Object.hasOwn(cloudH, k)) explicit.add(k);
+      }
+      cloudHeroExplicitWardrobeKeys.set(cloudH.id, explicit);
+    });
+  }
+
   // 4. Pet Stats, Level/XP Progression & Gear Maps
   // petStatsMap/petLevelMap/petXpMap/petSanctuary started as single shared
   // (household-level) fields and only later grew a per-hero copy on each
@@ -1347,34 +1371,110 @@ export function hydrateFromCloud(store, cloudData, deps) {
       store.state.selectedHero.petXpMap = { ...cloudData.petXpMap };
     }
   }
-  if (cloudData.equippedGearMap) {
-    store.state.equippedGearMap = { ...store.state.equippedGearMap, ...cloudData.equippedGearMap };
-  }
-  if (cloudData.equippedPetGear !== undefined) {
-    store.state.equippedPetGear = cloudData.equippedPetGear;
-    if (store.state.selectedHero) {
-      store.state.selectedHero.equippedPetGear = cloudData.equippedPetGear;
+  // Retired flat wardrobe, dye, and saved card fields: only used as a one-time
+  // legacy fallback when an unmigrated hero lacks per-hero data in legacy mode.
+  // Never overwrite selectedHero or store.state once per-hero data exists, and
+  // ignore them completely in authoritative ledger mode. Top-level store.state
+  // mirrors are derived strictly from selectedHero in reconcileCatalogsAndHeroFields.
+  if (isLegacyLedger() && store.state.selectedHero) {
+    const activeHero = store.state.selectedHero;
+    const heroesList = Array.isArray(store.state.heroes) ? store.state.heroes : [];
+    const activeHeroIdx = heroesList.findIndex((h) => h && h.id === activeHero.id);
+    const listHero = activeHeroIdx >= 0 ? heroesList[activeHeroIdx] : null;
+
+    const hasNonEmptyObj = (v) => Boolean(v && typeof v === 'object' && !Array.isArray(v) && Object.keys(v).length > 0);
+    const hasNonEmptyArr = (v) => Array.isArray(v) && v.length > 0;
+    const hasEquippedValue = (v) => {
+      if (v === null || v === undefined || v === '') return false;
+      if (typeof v === 'object') return Object.keys(v).length > 0;
+      return true;
+    };
+    const anyHeroHasField = (field, predicate) => heroesList.some(
+      (h) => h && predicate(h[field])
+    );
+    const anyCloudHeroHasKey = (field) => {
+      for (const explicitSet of cloudHeroExplicitWardrobeKeys.values()) {
+        if (explicitSet.has(field)) return true;
+      }
+      return false;
+    };
+
+    if (
+      hasEquippedValue(cloudData.equippedPetGear) &&
+      !hasEquippedValue(activeHero.equippedPetGear) &&
+      !anyCloudHeroHasKey('equippedPetGear') &&
+      !anyHeroHasField('equippedPetGear', hasEquippedValue)
+    ) {
+      const migratedGear = typeof cloudData.equippedPetGear === 'object'
+        ? cloneJourneyValue(cloudData.equippedPetGear)
+        : cloudData.equippedPetGear;
+      activeHero.equippedPetGear = migratedGear;
+      if (listHero && listHero !== activeHero) {
+        listHero.equippedPetGear = typeof migratedGear === 'object' ? cloneJourneyValue(migratedGear) : migratedGear;
+      }
+      legacyRepairPushNeeded = true;
     }
-  }
-  if (cloudData.equippedPetGearSlots && typeof cloudData.equippedPetGearSlots === 'object') {
-    store.state.equippedPetGearSlots = { ...(store.state.equippedPetGearSlots || {}), ...cloudData.equippedPetGearSlots };
-  }
-  if (cloudData.equippedPetGearMap && typeof cloudData.equippedPetGearMap === 'object') {
-    store.state.equippedPetGearMap = { ...(store.state.equippedPetGearMap || {}), ...cloudData.equippedPetGearMap };
-    if (store.state.selectedHero) {
-      store.state.selectedHero.equippedPetGearMap = { ...(store.state.selectedHero.equippedPetGearMap || {}), ...cloudData.equippedPetGearMap };
+
+    const canFallbackPetGearMap =
+      !hasNonEmptyObj(activeHero.equippedPetGearMap) &&
+      !anyCloudHeroHasKey('equippedPetGearMap') &&
+      !anyHeroHasField('equippedPetGearMap', hasNonEmptyObj);
+
+    if (canFallbackPetGearMap && hasNonEmptyObj(cloudData.equippedPetGearMap)) {
+      const migratedMap = cloneJourneyValue(cloudData.equippedPetGearMap);
+      activeHero.equippedPetGearMap = migratedMap;
+      if (listHero && listHero !== activeHero) {
+        listHero.equippedPetGearMap = cloneJourneyValue(migratedMap);
+      }
+      legacyRepairPushNeeded = true;
+    } else if (
+      canFallbackPetGearMap &&
+      (hasNonEmptyObj(cloudData.equippedGearMap) || hasNonEmptyObj(cloudData.equippedPetGearSlots)) &&
+      typeof store.migrateLegacyPetGearState === 'function'
+    ) {
+      const tempMigrationState = {
+        selectedHero: activeHero,
+        digitalGear: store.state.digitalGear,
+        equippedPetGearMap: {},
+        equippedGearMap: hasNonEmptyObj(cloudData.equippedGearMap) ? cloneJourneyValue(cloudData.equippedGearMap) : undefined,
+        equippedPetGearSlots: hasNonEmptyObj(cloudData.equippedPetGearSlots) ? cloneJourneyValue(cloudData.equippedPetGearSlots) : undefined,
+        equippedPetGear: activeHero.equippedPetGear ?? null
+      };
+      store.migrateLegacyPetGearState(tempMigrationState);
+      if (hasNonEmptyObj(activeHero.equippedPetGearMap)) {
+        if (listHero && listHero !== activeHero) {
+          listHero.equippedPetGearMap = cloneJourneyValue(activeHero.equippedPetGearMap);
+        }
+        legacyRepairPushNeeded = true;
+      }
     }
-  }
-  if (cloudData.customGearDyesMap && typeof cloudData.customGearDyesMap === 'object') {
-    store.state.customGearDyesMap = { ...(store.state.customGearDyesMap || {}), ...cloudData.customGearDyesMap };
-    if (store.state.selectedHero) {
-      store.state.selectedHero.customGearDyesMap = { ...(store.state.selectedHero.customGearDyesMap || {}), ...cloudData.customGearDyesMap };
+
+    if (
+      hasNonEmptyObj(cloudData.customGearDyesMap) &&
+      !hasNonEmptyObj(activeHero.customGearDyesMap) &&
+      !anyCloudHeroHasKey('customGearDyesMap') &&
+      !anyHeroHasField('customGearDyesMap', hasNonEmptyObj)
+    ) {
+      const migratedDyes = cloneJourneyValue(cloudData.customGearDyesMap);
+      activeHero.customGearDyesMap = migratedDyes;
+      if (listHero && listHero !== activeHero) {
+        listHero.customGearDyesMap = cloneJourneyValue(migratedDyes);
+      }
+      legacyRepairPushNeeded = true;
     }
-  }
-  if (cloudData.savedHeroCards && Array.isArray(cloudData.savedHeroCards)) {
-    store.state.savedHeroCards = cloudData.savedHeroCards;
-    if (store.state.selectedHero) {
-      store.state.selectedHero.savedHeroCards = cloudData.savedHeroCards;
+
+    if (
+      hasNonEmptyArr(cloudData.savedHeroCards) &&
+      !hasNonEmptyArr(activeHero.savedHeroCards) &&
+      !anyCloudHeroHasKey('savedHeroCards') &&
+      !anyHeroHasField('savedHeroCards', hasNonEmptyArr)
+    ) {
+      const migratedCards = cloneJourneyValue(cloudData.savedHeroCards);
+      activeHero.savedHeroCards = migratedCards;
+      if (listHero && listHero !== activeHero) {
+        listHero.savedHeroCards = cloneJourneyValue(migratedCards);
+      }
+      legacyRepairPushNeeded = true;
     }
   }
   if (cloudData.petStreakShield && typeof cloudData.petStreakShield === 'object') {
@@ -1936,7 +2036,7 @@ export function hydrateFromCloud(store, cloudData, deps) {
     }
     merged.storyControls = normalizeStoryControls(merged.storyControls);
     // The safety log is history: two devices' events are unioned, never overwritten.
-    merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog);
+    merged.storySafetyLog = mergeSafetyLogs(localPS.storySafetyLog, cloudPS.storySafetyLog, merged.storySafetyLogClearedAt);
     if (!Array.isArray(merged.companionPhrases) || merged.companionPhrases.length === 0) {
       merged.companionPhrases = Array.isArray(localPS.companionPhrases) && localPS.companionPhrases.length > 0
         ? localPS.companionPhrases
