@@ -346,6 +346,7 @@ export function ensureViewDataListeners(activeView) {
   if (!activeView) return;
   if (INVENTORY_VIEWS.has(activeView)) {
     walletService?.ensureInventory?.();
+    walletService?.ensureCatalog?.();
   }
   if (STORY_VIEWS.has(activeView)) {
     ensureDomain('bedtime_stories');
