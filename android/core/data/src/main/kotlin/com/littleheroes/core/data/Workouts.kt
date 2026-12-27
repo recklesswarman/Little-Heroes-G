@@ -90,9 +90,6 @@ internal class HouseholdWorkouts(private val home: KidHome, private val activiti
     }
 }
 
-/** Before a kid chose a pet, as on the web. */
-private const val FIRST_PET = "1"
-
 private class Streak(val days: Long, val last: LocalDate?, val stamps: List<Any?>)
 
 private fun streak(hero: Fields): Streak? = hero["workoutStreakData"].asFields()?.let { saved ->
