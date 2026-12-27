@@ -57,7 +57,17 @@ import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, 
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
-import { startFamilyCalendarSync } from './services/familyCalendarService.js';
+let calendarSyncBootRequested = false;
+function startFamilyCalendarSync() {
+  if (calendarSyncBootRequested) return;
+  calendarSyncBootRequested = true;
+  import('./services/familyCalendarService.js')
+    .then((mod) => mod.startFamilyCalendarSync())
+    .catch((err) => {
+      calendarSyncBootRequested = false;
+      reportError(err, { service: 'main', op: 'startFamilyCalendarSync' });
+    });
+}
 import {
   deferAnalyticsUntilPostPaint,
   enableAndLoadAnalytics,
@@ -315,12 +325,14 @@ if (app) {
 }
 
 // After a new release, a tab still running the old build can ask for a screen file that no
-// longer exists. Vite reports that here; reload once to pick up the new build (never offline).
+// longer exists. Vite reports that here; reload to pick up the new build (never offline).
 window.addEventListener('vite:preloadError', (event) => {
   if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
-    if (sessionStorage.getItem('lh_preload_reload') === '1') return;
-    sessionStorage.setItem('lh_preload_reload', '1');
+    // Once a minute at most: a missing file must not loop, but a tab that stays open
+    // across several releases has to be able to recover from each of them.
+    if (Date.now() - Number(sessionStorage.getItem('lh_preload_reload') || 0) < 60_000) return;
+    sessionStorage.setItem('lh_preload_reload', String(Date.now()));
   } catch {
     return;
   }

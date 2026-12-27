@@ -1,4 +1,6 @@
+import { parentPinProblem } from '../../shared/ledger/parentPin.js';
 import { store, KID_AVATARS } from '../state/store.js';
+import { bedtimeText, saveBedtime } from '../services/householdBedtime.js';
 import { Sound } from '../audio/sfx.js';
 import { processProfilePhoto } from '../utils/photoUploader.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -59,6 +61,8 @@ import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
 import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
+import { householdAvoidTopics } from '../services/companionSafety.js';
+import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   MAX_HERO_INTERESTS,
@@ -604,7 +608,7 @@ export function focusHouseholdDevicesHub() {
   if (typeof walletService.ensureMembers === 'function') {
     walletService.ensureMembers();
   }
-  store.notify();
+  store.notify(['parent_portal']);
   setTimeout(() => {
     const hubEl = document.getElementById('admin-household-devices-hub');
     const toggleEl = document.getElementById('admin-household-devices-toggle');
@@ -861,12 +865,37 @@ let isAddParentModalOpen = false;
 let addParentSubmitting = false;
 let addParentError = '';
 let addParentSuccess = null;
+let addParentEmailDraft = '';
+let addParentNameDraft = '';
+let addParentRoleDraft = 'admin';
+let addParentDraftVersion = 0;
+let joinHouseholdCodeDraft = '';
+let joinHouseholdInviteDraft = '';
+let joinHouseholdDraftVersion = 0;
+let pinDraftVersion = 0;
+let newPhraseDraftVersion = 0;
+let editPhraseDraftVersion = 0;
 let lastAuthorizedParent = null;
 let editingKid = null;
 let editKidPhotoError = '';
 let editKidReturnView = null;
 let editKidInterestDraft = '';
 let deferredBackgroundRender = false;
+
+function resetAddParentDrafts() {
+  addParentEmailDraft = '';
+  addParentNameDraft = '';
+  addParentRoleDraft = 'admin';
+  addParentDraftVersion += 1;
+  clearParentPortalFormDirty('add-parent');
+}
+
+function resetJoinHouseholdDrafts() {
+  joinHouseholdCodeDraft = '';
+  joinHouseholdInviteDraft = '';
+  joinHouseholdDraftVersion += 1;
+  clearParentPortalFormDirty('join-household');
+}
 
 const TRANSIENT_TAB_DIRTY_FORM_IDS = [
   'add-task',
@@ -875,7 +904,12 @@ const TRANSIENT_TAB_DIRTY_FORM_IDS = [
   'meal-school',
   'story-avoid',
   'story-idea',
-  'steering-interest'
+  'steering-interest',
+  'join-household',
+  'add-parent',
+  'tablet-internet',
+  'settings-pin',
+  'settings-phrases'
 ];
 
 function createEditingKidDraft(kid) {
@@ -958,6 +992,8 @@ function clearTransientTabDirtyForms() {
   for (const id of TRANSIENT_TAB_DIRTY_FORM_IDS) {
     clearParentPortalFormDirty(id);
   }
+  // Never carry unsaved PIN drafts across tab switches.
+  pinDraftVersion += 1;
 }
 
 function clearAllPortalDraftsAndDeferral() {
@@ -971,6 +1007,12 @@ function clearAllPortalDraftsAndDeferral() {
   editKidInterestDraft = '';
   isAddKidModalOpen = false;
   isAddParentModalOpen = false;
+  resetAddParentDrafts();
+  resetJoinHouseholdDrafts();
+  pinDraftVersion += 1;
+  newPhraseDraftVersion += 1;
+  editPhraseDraftVersion += 1;
+  getLoadedTabModuleIfPresent('tabletInternet')?.clearTabletInternetDrafts?.();
   deletingKid = null;
   isNewHouseholdModalOpen = false;
   zoomedProofPhotoUrl = null;
@@ -1003,7 +1045,7 @@ function closeEditKidModal({ returnToOrigin = true } = {}) {
   if (returnView) {
     store.navigate(returnView);
   } else {
-    store.notify();
+    store.notify(['parent_portal']);
   }
 }
 let syncNowStatus = 'idle'; // 'idle' | 'verifying' | 'verified' | 'error'
@@ -1137,7 +1179,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
   passkeyFetchCache.begin(code);
   if (force) {
     announceStatus('Retrying enrolled passkeys...', { politeness: 'polite' });
-    store.notify();
+    store.notify(['parent_portal']);
   }
   try {
     const { listPasskeys } = await loadTabModule('passkeyClient', { notify: false });
@@ -1163,7 +1205,7 @@ async function _refreshEnrolledPasskeys(householdCode, { force = false } = {}) {
   } finally {
     passkeyFetchCache.end(code);
     enrolledPasskeysLoading = false;
-    store.notify();
+    store.notify(force ? ['parent_portal'] : ['devices']);
   }
 }
 
@@ -1699,7 +1741,7 @@ export function renderParentPortalView() {
               </div>
               <div>
                 <h2 class="font-headline text-lg sm:text-xl font-black text-inverse-surface">Screen Time & Privileges Bank</h2>
-                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and automated bedtime curfews</p>
+                <p class="text-xs text-on-surface-variant font-bold">Reward verified habits with screen privileges, daily caps, and one bedtime for every kid</p>
               </div>
             </div>
 
@@ -1754,7 +1796,6 @@ export function renderParentPortalView() {
                 const usedToday = h.screenTimeUsageDate === new Date().toDateString() ? (Number(h.screenTimeUsedToday) || 0) : 0;
                 const dailyCap = Number.isFinite(Number(h.dailyMaxScreenTime)) && h.dailyMaxScreenTime !== null && h.dailyMaxScreenTime !== undefined ? Number(h.dailyMaxScreenTime) : 60;
                 const rate = h.screenTimeRate ?? 2;
-                const curfew = h.bedtimeCurfew ? h.bedtimeCurfew : 'None';
                 const usagePercent = dailyCap <= 0 ? 100 : Math.min(100, Math.round((usedToday / dailyCap) * 100));
 
                 return `
@@ -1815,11 +1856,11 @@ export function renderParentPortalView() {
                     </div>
                   </div>
 
-                  <!-- Curfew & Conversion Rate Details -->
+                  <!-- Bedtime & Conversion Rate Details -->
                   <div class="flex items-center justify-between text-xs font-bold text-on-surface-variant bg-surface-container-high/50 px-3.5 py-2 rounded-xl border border-surface-container-highest">
                     <span class="flex items-center gap-1">
                       ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                      Bedtime Curfew: <strong class="text-inverse-surface">${escapeHtml(curfew)}</strong>
+                      Bedtime: <strong class="text-inverse-surface">${bedtimeText(store.bedtime)}</strong>
                     </span>
                     <span class="flex items-center gap-1">
                       ${renderIcon('star', { className: 'text-sm text-tertiary' })}
@@ -1857,9 +1898,9 @@ export function renderParentPortalView() {
             const policyKid = (selectedScreenTimeKidId === 'all' ? heroes[0] : heroes.find((h) => h.id === selectedScreenTimeKidId)) || {};
             const pRate = policyKid.screenTimeRate ?? 2;
             const pCap = policyKid.dailyMaxScreenTime ?? 60;
-            const pCurfew = policyKid.bedtimeCurfew ?? '20:00';
+            const bedtime = store.bedtime;
             const pMsg = policyKid.screenTimeLockMessage || 'Rex says: Great job today! Time to play outside or get cozy for bedtime! 🦖🌙';
-            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.bedtimeCurfew ?? '20:00', h.screenTimeLockMessage || '']);
+            const policyKey = (h) => JSON.stringify([h.screenTimeRate ?? 2, h.dailyMaxScreenTime ?? 60, h.screenTimeLockMessage || '']);
             const kidsDiffer = selectedScreenTimeKidId === 'all' && heroes.length > 1 && new Set(heroes.map(policyKey)).size > 1;
             const rateOptions = [
               { v: 1, label: '1 Point ⭐ = 1 Minute' },
@@ -1905,28 +1946,33 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Co-Located Bedtime Schedule Card (Bedtime Curfew Lock + Rex Bedtime Hour) -->
+            <!-- Co-Located Bedtime Schedule Card (household bedtime + Rex Bedtime Hour) -->
             <div id="bedtime-schedule-card" class="bg-surface-container-high rounded-2xl p-4 sm:p-5 border-2 border-amber-500/30 flex flex-col gap-4">
               <div class="flex items-center gap-2 border-b border-surface-container-highest pb-2.5">
                 ${renderIcon('bedtime', { className: 'text-amber-400 text-xl' })}
                 <div>
                   <h4 class="font-headline text-sm font-black text-inverse-surface">Bedtime Schedule</h4>
-                  <p class="text-[11px] text-on-surface-variant font-medium">Configure screen curfew lock and Rex companion bedtime together in one place.</p>
+                  <p class="text-[11px] text-on-surface-variant font-medium">When the games sleep, and when Rex rests.</p>
                 </div>
               </div>
 
               <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <!-- Bedtime Curfew Lock -->
+                <!-- One bedtime for the household, kept on the server and shared with the Android app -->
                 <div class="flex flex-col gap-1.5 bg-surface-container rounded-xl p-3.5 border border-surface-container-highest">
-                  <label for="screentime-curfew-input" class="text-xs font-black text-inverse-surface flex items-center gap-1">
+                  <span class="text-xs font-black text-inverse-surface flex items-center gap-1">
                     ${renderIcon('bedtime', { className: 'text-sm text-amber-400' })}
-                    Bedtime Curfew Lock
-                  </label>
-                  <input type="time" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-input" value="${escapeHtml(pCurfew || '20:00')}" ${pCurfew === '' ? 'disabled' : ''} class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${pCurfew === '' ? 'opacity-50' : ''}" />
+                    Bedtime for every kid
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <input type="time" required aria-label="Bedtime starts" data-keep-draft="household-bedtime" id="household-bedtime-start" value="${escapeHtml(bedtime.start)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                    <span class="text-xs font-bold text-on-surface-variant">to</span>
+                    <input type="time" required aria-label="Bedtime ends" data-keep-draft="household-bedtime" id="household-bedtime-end" value="${escapeHtml(bedtime.end)}" ${bedtime.enabled ? '' : 'disabled'} class="min-w-0 flex-1 bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary ${bedtime.enabled ? '' : 'opacity-50'}" />
+                  </div>
                   <label class="flex items-center gap-1.5 text-[11px] font-bold text-on-surface-variant cursor-pointer">
-                    <input type="checkbox" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-curfew-off" ${pCurfew === '' ? 'checked' : ''} class="accent-amber-400" />
-                    No curfew
+                    <input type="checkbox" data-keep-draft="household-bedtime" id="household-bedtime-off" ${bedtime.enabled ? '' : 'checked'} class="accent-amber-400" />
+                    No bedtime
                   </label>
+                  <span class="text-[10px] text-on-surface-variant">All games lock during bedtime. Kids' tablet internet turns off when it starts.</span>
                 </div>
 
                 <!-- Rex Bedtime Hour -->
@@ -1955,11 +2001,11 @@ export function renderParentPortalView() {
               </div>
             </div>
 
-            <!-- Gentle Rex Bedtime/Curfew Message -->
+            <!-- Gentle Rex bedtime message -->
             <div class="flex flex-col gap-1.5">
               <label for="screentime-lockout-msg" class="text-xs font-black text-inverse-surface flex items-center gap-1">
                 ${renderIcon('chat_bubble', { className: 'text-sm text-primary' })}
-                Rex Gentle Curfew & Pause Message (Shown to Child)
+                Rex's Bedtime & Pause Message (Shown to Child)
               </label>
               <input type="text" data-keep-draft="st-${escapeHtml(String(selectedScreenTimeKidId))}" id="screentime-lockout-msg" maxlength="160" value="${escapeHtml(pMsg)}" class="bg-surface-container-lowest border-2 border-surface-container-highest rounded-xl px-3.5 py-2.5 text-xs font-bold text-inverse-surface focus:border-primary" />
             </div>
@@ -3103,9 +3149,9 @@ export function renderParentPortalView() {
                         <p class="text-[11px] text-on-surface-variant font-bold">Enter a family sync code to switch this device to another household.</p>
                       </div>
                       <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                        <input id="admin-join-household-input" type="text" aria-label="Household Sync Code" placeholder="Enter sync code (e.g. HERO-4821)" class="flex-1 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-inverse-surface focus:border-secondary" />
+                        <input id="admin-join-household-input" data-keep-draft="join-household-${joinHouseholdDraftVersion}" type="text" aria-label="Household Sync Code" value="${escapeHtml(joinHouseholdCodeDraft)}" placeholder="Enter sync code (e.g. HERO-4821)" class="flex-1 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold uppercase tracking-wider text-inverse-surface focus:border-secondary" />
                         ${PARENT_INVITES_ENABLED ? `
-                          <input id="admin-join-invite-input" type="text" aria-label="Parent Invite Code" placeholder="Invite code (optional)" class="sm:w-44 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
+                          <input id="admin-join-invite-input" data-keep-draft="join-household-${joinHouseholdDraftVersion}" type="text" aria-label="Parent Invite Code" value="${escapeHtml(joinHouseholdInviteDraft)}" placeholder="Invite code (optional)" class="sm:w-44 min-h-[44px] bg-surface-container-lowest border border-surface-container-highest rounded-xl px-3.5 py-2 text-xs font-mono font-bold text-inverse-surface focus:border-secondary" />
                         ` : ''}
                         <div class="inline-flex items-center gap-1.5">
                           <button id="admin-join-household-btn" type="button" ${isJoiningHouseholdHub ? 'disabled' : ''} class="min-h-[44px] bg-secondary hover:brightness-110 text-on-secondary font-headline text-xs font-black px-4 py-2.5 rounded-xl active:scale-95 transition-all whitespace-nowrap ${isJoiningHouseholdHub ? 'opacity-60 pointer-events-none' : ''}">
@@ -4151,7 +4197,15 @@ export function renderParentPortalView() {
         activeAdminTab === 'rex'
           ? (() => {
               const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Rex Companion' });
-              return mod ? mod.renderRexSection({ heroes, settings, editingCompanionPhraseId }) : html;
+              return mod
+                ? mod.renderRexSection({
+                    heroes,
+                    settings,
+                    editingCompanionPhraseId,
+                    newPhraseDraftVersion,
+                    editPhraseDraftVersion
+                  })
+                : html;
             })()
           : ''
       }
@@ -4161,7 +4215,16 @@ export function renderParentPortalView() {
         activeAdminTab === 'security'
           ? (() => {
               const { mod, html } = ensureTabModuleOrPlaceholder('settings', { label: 'Security & Access' });
-              return mod ? mod.renderSecuritySection({ settings, enrolledPasskeys, enrolledPasskeysLoading, enrolledPasskeysError, passkeyActionFeedback }) : html;
+              return mod
+                ? mod.renderSecuritySection({
+                    settings,
+                    enrolledPasskeys,
+                    enrolledPasskeysLoading,
+                    enrolledPasskeysError,
+                    passkeyActionFeedback,
+                    pinDraftVersion
+                  })
+                : html;
             })()
           : ''
       }
@@ -4305,7 +4368,7 @@ function renderAddParentModal() {
               errorId: 'add-parent-error',
               describedBy: 'new-parent-email-hint',
               required: true,
-              controlHtml: `<input type="email" id="new-parent-email" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
+              controlHtml: `<input type="email" id="new-parent-email" data-keep-draft="add-parent-${addParentDraftVersion}" value="${escapeHtml(addParentEmailDraft)}" placeholder="e.g. parent@family.com" class="w-full bg-surface-container-high border-2 ${addParentError ? 'border-error' : 'border-surface-container-highest focus:border-secondary'} rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface" />`
             })}
             <span id="new-parent-email-hint" class="text-[10px] text-on-surface-variant font-medium mt-1 block">Used for automatic Google Sign-In discovery and adult authorization permissions</span>
           </div>
@@ -4314,16 +4377,16 @@ function renderAddParentModal() {
             id: 'new-parent-name',
             label: 'Parent Name / Nickname',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<input type="text" id="new-parent-name" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
+            controlHtml: `<input type="text" id="new-parent-name" data-keep-draft="add-parent-${addParentDraftVersion}" value="${escapeHtml(addParentNameDraft)}" placeholder="e.g. Mom, Dad, Grandma" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-3 text-sm font-bold text-inverse-surface focus:border-secondary" />`
           })}
 
           ${renderFormField({
             id: 'new-parent-role',
             label: 'Administrator Role',
             labelClass: 'block text-xs font-black text-on-surface-variant uppercase mb-1',
-            controlHtml: `<select id="new-parent-role" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary">
-              <option value="admin">Co-Parent Admin (Approvals, Balances & Settings)</option>
-              <option value="owner">Household Co-Owner (Full Authority)</option>
+            controlHtml: `<select id="new-parent-role" data-keep-draft="add-parent-${addParentDraftVersion}" class="w-full bg-surface-container-high border-2 border-surface-container-highest rounded-xl px-4 py-2.5 text-sm font-bold text-inverse-surface focus:border-secondary">
+              <option value="admin" ${addParentRoleDraft !== 'owner' ? 'selected' : ''}>Co-Parent Admin (Approvals, Balances & Settings)</option>
+              <option value="owner" ${addParentRoleDraft === 'owner' ? 'selected' : ''}>Household Co-Owner (Full Authority)</option>
             </select>`
           })}
         </div>
@@ -4819,7 +4882,7 @@ export function attachParentPortalListeners() {
   registerModalDismissHandler('admin-proof-zoom', () => {
     if (!zoomedProofPhotoUrl) return false;
     zoomedProofPhotoUrl = null;
-    store.notify();
+    store.notify(['parent_portal']);
     return true;
   });
   registerModalDismissHandler('add-parent', () => {
@@ -4830,7 +4893,7 @@ export function attachParentPortalListeners() {
   registerModalDismissHandler('add-kid', () => {
     if (!isAddKidModalOpen) return false;
     isAddKidModalOpen = false;
-    store.notify();
+    store.notify(['parent_portal']);
     return true;
   });
   registerModalDismissHandler('edit-kid', () => {
@@ -4841,13 +4904,13 @@ export function attachParentPortalListeners() {
   registerModalDismissHandler('delete-kid', () => {
     if (!deletingKid) return false;
     deletingKid = null;
-    store.notify();
+    store.notify(['parent_portal']);
     return true;
   });
   registerModalDismissHandler('new-household', () => {
     if (!isNewHouseholdModalOpen) return false;
     isNewHouseholdModalOpen = false;
-    store.notify();
+    store.notify(['parent_portal']);
     return true;
   });
 
@@ -4880,7 +4943,7 @@ export function attachParentPortalListeners() {
     rexOpenStoryControlsBtn.addEventListener('click', () => {
       setActiveAdminTab('story');
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
       setTimeout(() => {
         const input = document.getElementById('story-avoid-input');
         if (input) {
@@ -4909,10 +4972,12 @@ export function attachParentPortalListeners() {
   const savePinBtn = document.getElementById('save-parent-pin-btn');
   const settingPinInput = document.getElementById('parent-setting-pin-input');
   if (savePinBtn && settingPinInput) {
+    bindDirtyFormFields('settings-pin', [settingPinInput]);
     const submitPin = async () => {
       const val = String(settingPinInput.value || '').trim();
       // Same result shape on the legacy system and the ledger: { success, error }.
-      const res = await store.setParentPin(val);
+      const problem = parentPinProblem(val);
+      const res = problem ? { success: false, error: problem } : await store.setParentPin(val);
       if (!res.success) {
         Sound.hit();
         const errMsg = res.error || 'Could not update PIN.';
@@ -4922,6 +4987,8 @@ export function attachParentPortalListeners() {
         return;
       }
       Sound.fanfare();
+      pinDraftVersion += 1;
+      clearParentPortalFormDirty('settings-pin');
       const input = document.getElementById('parent-setting-pin-input');
       if (input) {
         input.value = '';
@@ -4989,7 +5056,7 @@ export function attachParentPortalListeners() {
           isError: true
         };
         announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
       } finally {
         const btnAfter = document.getElementById('test-biometric-btn');
         const passkeyMod = getLoadedTabModuleIfPresent('passkeyClient');
@@ -5043,7 +5110,7 @@ export function attachParentPortalListeners() {
           isError: true
         };
         announceStatus(passkeyActionFeedback.text, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
       }
     }, {
       armedLabel: 'Confirm remove passkey',
@@ -5097,7 +5164,7 @@ export function attachParentPortalListeners() {
         }
         Sound.fanfare();
         announceStatus('Device revoked from household.', { politeness: 'polite' });
-        store.notify();
+        store.notify(['parent_portal']);
       } catch (err) {
         Sound.hit();
         const errMsg = err?.message || 'Could not remove this device. Try again.';
@@ -5144,7 +5211,7 @@ export function attachParentPortalListeners() {
       const bedtimeNarratorMod = getLoadedTabModuleIfPresent('storyControls') || getLoadedTabModule('settings');
       bedtimeNarratorMod?.setSelectedBedtimeNarratorHeroId?.(heroId);
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5158,16 +5225,48 @@ export function attachParentPortalListeners() {
     });
   });
 
+  // Listening to a story voice doesn't pick it: only tapping the voice card saves.
+  const previewBtns = document.querySelectorAll('.bedtime-voice-preview-btn');
+  const markPreview = (playingBtn) => previewBtns.forEach((btn) => {
+    const playing = btn === playingBtn;
+    btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
+    const label = btn.querySelector('[data-voice-preview-label]');
+    if (label) label.textContent = playing ? 'Stop' : 'Hear it';
+  });
+  previewBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const stopping = btn.getAttribute('aria-pressed') === 'true';
+      markPreview(stopping ? null : btn);
+      loadTabModule('storyAudio', { notify: false })
+        .then((audio) => {
+          if (stopping) return audio.stopStoryVoicePreview();
+          const name = btn.getAttribute('data-voice-name') || 'Rex';
+          return audio.previewStoryVoice(`Hi, I'm ${name}! Once upon a time, a little hero looked up at the stars.`, btn.getAttribute('data-bedtime-voice-preview'), {
+            onEnded: () => markPreview(null)
+          });
+        })
+        .catch((err) => {
+          markPreview(null);
+          reportError(err, { service: 'ParentPortalView', op: 'previewStoryVoice' });
+        });
+    });
+  });
+
   // Companion Phrases Manager Listeners
   const addPhraseBtn = document.getElementById('parent-add-phrase-btn');
   const newPhraseInput = document.getElementById('parent-new-phrase-input');
   const newPhraseCat = document.getElementById('parent-new-phrase-category');
+  const editPhraseInput = document.getElementById('parent-edit-phrase-input');
+  bindDirtyFormFields('settings-phrases', [newPhraseInput, newPhraseCat, editPhraseInput]);
   const submitNewPhrase = () => {
     const val = (newPhraseInput?.value || '').trim();
     if (!val) return;
     Sound.coin?.();
     if (newPhraseInput) newPhraseInput.value = '';
-    store.addCompanionPhrase(val, newPhraseCat?.value || 'custom'); // saves and re-renders
+    newPhraseDraftVersion += 1;
+    clearParentPortalFormDirty('settings-phrases');
+    store.addCompanionPhrase(val, newPhraseCat?.value || 'custom');
+    store.notify(['parent_portal']);
   };
   addPhraseBtn?.addEventListener('click', submitNewPhrase);
   newPhraseInput?.addEventListener('keydown', (e) => {
@@ -5200,6 +5299,9 @@ export function attachParentPortalListeners() {
   attachTwoTapConfirm(document.getElementById('parent-reset-phrases-btn'), () => {
     Sound.click();
     editingCompanionPhraseId = null;
+    newPhraseDraftVersion += 1;
+    editPhraseDraftVersion += 1;
+    clearParentPortalFormDirty('settings-phrases');
     store.resetCompanionPhrasesToDefault();
   }, { armedLabel: 'Tap again to reset' });
 
@@ -5222,28 +5324,30 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', () => {
       Sound.click();
       editingCompanionPhraseId = btn.getAttribute('data-phrase-id') || null;
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
   document.getElementById('parent-cancel-edit-phrase-btn')?.addEventListener('click', () => {
     Sound.click();
     editingCompanionPhraseId = null;
-    store.notify();
+    editPhraseDraftVersion += 1;
+    clearParentPortalFormDirty('settings-phrases');
+    store.notify(['parent_portal']);
   });
 
   const saveEditPhraseBtn = document.getElementById('parent-save-edit-phrase-btn');
-  const editPhraseInput = document.getElementById('parent-edit-phrase-input');
   const commitPhraseEdit = () => {
     const id = saveEditPhraseBtn?.getAttribute('data-phrase-id') || editingCompanionPhraseId;
     const nextVal = (editPhraseInput?.value || '').trim();
     editingCompanionPhraseId = null;
-    let saved = false;
+    editPhraseDraftVersion += 1;
+    clearParentPortalFormDirty('settings-phrases');
     if (id && nextVal) {
       Sound.coin?.();
-      saved = store.updateCompanionPhrase(id, nextVal); // saves and re-renders
+      store.updateCompanionPhrase(id, nextVal);
     }
-    if (!saved) store.notify(); // still close the editor
+    store.notify(['parent_portal']);
   };
   saveEditPhraseBtn?.addEventListener('click', commitPhraseEdit);
   editPhraseInput?.addEventListener('keydown', (e) => {
@@ -5252,7 +5356,9 @@ export function attachParentPortalListeners() {
       commitPhraseEdit();
     } else if (e.key === 'Escape') {
       editingCompanionPhraseId = null;
-      store.notify();
+      editPhraseDraftVersion += 1;
+      clearParentPortalFormDirty('settings-phrases');
+      store.notify(['parent_portal']);
     }
   });
 
@@ -5263,7 +5369,7 @@ export function attachParentPortalListeners() {
       if (!id) return;
       Sound.click();
       if (editingCompanionPhraseId === id) editingCompanionPhraseId = null;
-      if (!store.deleteCompanionPhrase(id)) store.notify(); // nothing deleted (last phrase): put the button back
+      if (!store.deleteCompanionPhrase(id)) store.notify(['parent_portal']); // nothing deleted (last phrase): put the button back
     }, {
       armedHtml: renderIcon('check', { className: 'text-sm text-red-400' }),
       armedTitle: 'Tap again to delete',
@@ -5306,7 +5412,7 @@ export function attachParentPortalListeners() {
     currencyInfoToggle.addEventListener('click', () => {
       isCurrencyPolicyOpen = !isCurrencyPolicyOpen;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5333,7 +5439,7 @@ export function attachParentPortalListeners() {
         setActiveAdminTab(tab);
       }
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5342,7 +5448,7 @@ export function attachParentPortalListeners() {
     householdDevicesToggle.addEventListener('click', () => {
       isHouseholdDevicesExpanded = !isHouseholdDevicesExpanded;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5351,7 +5457,7 @@ export function attachParentPortalListeners() {
     clearTransientTabDirtyForms();
     setActiveAdminTab(subTab);
     Sound.click();
-    store.notify();
+    store.notify(['parent_portal']);
   };
 
   document.querySelectorAll('.admin-subtab-btn').forEach((btn) => {
@@ -5369,7 +5475,7 @@ export function attachParentPortalListeners() {
     quickSetupPinBtn.addEventListener('click', () => {
       setActiveAdminTab('security');
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
       setTimeout(() => {
         const input = document.getElementById('parent-setting-pin-input');
         if (input) {
@@ -5387,7 +5493,7 @@ export function attachParentPortalListeners() {
       isAddKidModalOpen = true;
       resetAddKidDrafts();
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5396,7 +5502,7 @@ export function attachParentPortalListeners() {
     quickSetupRoutinesBtn.addEventListener('click', () => {
       setActiveAdminTab('tasks');
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5454,7 +5560,7 @@ export function attachParentPortalListeners() {
       e.stopPropagation();
       zoomedProofPhotoUrl = thumb.getAttribute('data-full-img');
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5463,7 +5569,7 @@ export function attachParentPortalListeners() {
     zoomCloseBtn.addEventListener('click', () => {
       zoomedProofPhotoUrl = null;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5472,7 +5578,7 @@ export function attachParentPortalListeners() {
     zoomDismissBtn.addEventListener('click', () => {
       zoomedProofPhotoUrl = null;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5482,7 +5588,7 @@ export function attachParentPortalListeners() {
       if (e.target === zoomBackdrop) {
         zoomedProofPhotoUrl = null;
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -5492,7 +5598,7 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       selectedScreenTimeKidId = pill.getAttribute('data-screentime-kid');
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
   preserveScrollBarPosition('screentime-kid-pill-bar');
@@ -5520,34 +5626,47 @@ export function attachParentPortalListeners() {
   });
 
   // SCREEN TIME BANK: Save Settings
-  const curfewOffToggle = document.getElementById('screentime-curfew-off');
-  if (curfewOffToggle) {
-    curfewOffToggle.addEventListener('change', () => {
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      if (curfewInput) {
-        curfewInput.disabled = curfewOffToggle.checked;
-        curfewInput.classList.toggle('opacity-50', curfewOffToggle.checked);
-      }
-    });
-  }
+  const bedtimeStart = document.getElementById('household-bedtime-start');
+  const bedtimeEnd = document.getElementById('household-bedtime-end');
+  const bedtimeOff = document.getElementById('household-bedtime-off');
+  bedtimeOff?.addEventListener('change', () => {
+    for (const input of [bedtimeStart, bedtimeEnd]) {
+      if (!input) continue;
+      input.disabled = bedtimeOff.checked;
+      input.classList.toggle('opacity-50', bedtimeOff.checked);
+    }
+  });
 
   const saveScreenTimeSettingsBtn = document.getElementById('screentime-save-settings-btn');
   if (saveScreenTimeSettingsBtn) {
-    saveScreenTimeSettingsBtn.addEventListener('click', () => {
+    saveScreenTimeSettingsBtn.addEventListener('click', async () => {
       const rateSelect = document.getElementById('screentime-rate-select');
       const capSelect = document.getElementById('screentime-cap-select');
-      const curfewInput = document.getElementById('screentime-curfew-input');
-      const curfewOff = document.getElementById('screentime-curfew-off');
       const lockoutMsgInput = document.getElementById('screentime-lockout-msg');
+      const bedtime = bedtimeStart && bedtimeEnd && bedtimeOff
+        ? { enabled: !bedtimeOff.checked, start: bedtimeStart.value, end: bedtimeEnd.value }
+        : store.bedtime;
+      if (!bedtime.start || !bedtime.end || bedtime.start === bedtime.end) {
+        flashFeedback('screentime-save-feedback', 'Pick two different times for bedtime.', { error: true });
+        return;
+      }
 
-      // The store validates every value (rate 1/2/3/5, cap 0-240, HH:MM or no curfew, 1-160 char message).
+      // The store validates every value (rate 1/2/3/5, cap 0-240, 1-160 char message).
       store.updateScreenTimeSettings(selectedScreenTimeKidId, {
         screenTimeRate: rateSelect ? rateSelect.value : 2,
         dailyMaxScreenTime: capSelect ? capSelect.value : 60,
-        bedtimeCurfew: curfewOff?.checked ? '' : (curfewInput ? curfewInput.value : '20:00'),
         screenTimeLockMessage: lockoutMsgInput ? lockoutMsgInput.value : ''
       });
-      // A new curfew is also the kid's tablet internet-off time (Pi-hole): push it to the Pi.
+      if (bedtimeText(bedtime) !== bedtimeText(store.bedtime)) {
+        try {
+          await saveBedtime(store, ledgerClient, bedtime);
+        } catch (err) {
+          reportError(err, { service: 'ParentPortalView', op: 'saveBedtime' });
+          flashFeedback('screentime-save-feedback', "Bedtime wasn't saved. Check your internet, or unlock the panel again, then retry.", { error: true });
+          return;
+        }
+      }
+      // Bedtime is also when the kids' tablet internet turns off (Pi-hole): push it to the Pi.
       getLoadedTabModuleIfPresent('tabletInternet')?.refreshTabletInternetCard();
 
       Sound.fanfare();
@@ -5565,7 +5684,7 @@ export function attachParentPortalListeners() {
       reportRegenerationError = '';
       steeringSaveFeedback = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
   preserveScrollBarPosition('report-kid-pill-bar');
@@ -5578,7 +5697,7 @@ export function attachParentPortalListeners() {
       currentDevelopmentalReport = null;
       reportRegenerationError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5588,7 +5707,7 @@ export function attachParentPortalListeners() {
     isLoadingReport = true;
     Sound.click();
     announceStatus('Regenerating weekly report...', { politeness: 'polite' });
-    store.notify();
+    store.notify(['parent_portal']);
 
     try {
       const state = store.getState();
@@ -5617,7 +5736,7 @@ export function attachParentPortalListeners() {
       announceStatus(reportRegenerationError, { politeness: 'assertive' });
     } finally {
       isLoadingReport = false;
-      store.notify();
+      store.notify(['parent_portal']);
     }
   };
 
@@ -5637,7 +5756,7 @@ export function attachParentPortalListeners() {
       const title = reportAddRewardBtn.getAttribute('data-reward-title');
       const heroId = reportAddRewardBtn.getAttribute('data-reward-hero-id') || (selectedReportKidId !== 'all' ? selectedReportKidId : null);
       if (addRecommendedRewardToShopOnce(title, heroId)) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -5665,7 +5784,7 @@ export function attachParentPortalListeners() {
       await syncHeroCompanionRules(reportHero.id);
       steeringSaveFeedback = `✓ Applied ${formatFocusHabitLabel(slug)} for ${reportHero.name}`;
       announceStatus(steeringSaveFeedback, { politeness: 'polite' });
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5686,7 +5805,7 @@ export function attachParentPortalListeners() {
       draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5701,7 +5820,7 @@ export function attachParentPortalListeners() {
       draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5716,7 +5835,7 @@ export function attachParentPortalListeners() {
       draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5731,7 +5850,7 @@ export function attachParentPortalListeners() {
       draft.dirty = true;
       steeringSaveFeedback = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5749,7 +5868,7 @@ export function attachParentPortalListeners() {
     clearParentPortalFormDirty('steering-interest');
     steeringSaveFeedback = '';
     Sound.click();
-    store.notify();
+    store.notify(['parent_portal']);
   };
 
   const steeringAddInterestInput = document.getElementById('steering-add-interest-input');
@@ -5797,7 +5916,7 @@ export function attachParentPortalListeners() {
         ? `✓ Synced ${reportHero.name}'s Journey`
         : `✓ Saved ${reportHero.name}'s Journey (${savedLabel()})`;
       announceStatus(steeringSaveFeedback, { politeness: 'polite' });
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5814,7 +5933,7 @@ export function attachParentPortalListeners() {
       st.drawing = true;
       st.failed = false;
       st.checkFailed = false;
-      store.notify();
+      store.notify(['parent_portal']);
       let image = null;
       try {
         const [sheetMod, lookMod] = await Promise.all([
@@ -5829,7 +5948,7 @@ export function attachParentPortalListeners() {
       st.drawing = false;
       st.failed = !image;
       if (image) Sound.fanfare();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5844,7 +5963,7 @@ export function attachParentPortalListeners() {
       Sound.click();
       st.checking = true;
       st.checkFailed = false;
-      store.notify();
+      store.notify(['parent_portal']);
       let check = null;
       try {
         const [sheetMod, lookMod] = await Promise.all([
@@ -5857,7 +5976,7 @@ export function attachParentPortalListeners() {
       }
       st.checking = false;
       st.checkFailed = !check;
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -5956,6 +6075,7 @@ export function attachParentPortalListeners() {
         schoolDaysOnly,
         heroIds: selectedHeroIds
       });
+      store.notify(['parent_portal']);
     });
   }
 
@@ -5964,7 +6084,7 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       Sound.click();
       activeTaskFilterHeroId = pill.getAttribute('data-task-filter-hero') || 'all';
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -6266,6 +6386,7 @@ export function attachParentPortalListeners() {
         icon: icon || 'card_giftcard',
         heroIds: selectedHeroIds
       });
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6274,7 +6395,7 @@ export function attachParentPortalListeners() {
     pill.addEventListener('click', () => {
       Sound.click();
       activeRewardFilterHeroId = pill.getAttribute('data-reward-filter-hero') || 'all';
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -6709,7 +6830,7 @@ export function attachParentPortalListeners() {
       isAddKidModalOpen = true;
       resetAddKidDrafts();
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6719,7 +6840,7 @@ export function attachParentPortalListeners() {
       isAddKidModalOpen = false;
       addKidPhotoError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6729,7 +6850,7 @@ export function attachParentPortalListeners() {
       isAddKidModalOpen = false;
       addKidPhotoError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6739,7 +6860,7 @@ export function attachParentPortalListeners() {
       if (e.target === addKidBackdrop) {
         isAddKidModalOpen = false;
         addKidPhotoError = '';
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -6749,7 +6870,7 @@ export function attachParentPortalListeners() {
     addKidPhotoErrorDismissBtn.addEventListener('click', () => {
       addKidPhotoError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6769,7 +6890,7 @@ export function attachParentPortalListeners() {
       btn.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
       btn.classList.add('border-primary', 'bg-primary/20', 'scale-102', 'ring-2', 'ring-primary');
       Sound.click();
-      if (hadError) store.notify();
+      if (hadError) store.notify(['parent_portal']);
     });
   });
 
@@ -6793,13 +6914,13 @@ export function attachParentPortalListeners() {
           b.classList.add('border-surface-container-highest', 'bg-surface-container-high');
         });
         Sound.fanfare();
-        if (hadError) store.notify();
+        if (hadError) store.notify(['parent_portal']);
       } catch (err) {
         addKidPhotoError = err?.message || 'Unable to upload photo.';
         if (e.target) e.target.value = '';
         Sound.hit();
         announceStatus(addKidPhotoError, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -6839,7 +6960,7 @@ export function attachParentPortalListeners() {
     getLoadedTabModule('heroPersonalization')?.attachHeroPersonalizationPanelListeners({
       idPrefix: 'add-kid',
       draft: addKidPersonalizationDraft,
-      onChange: () => store.notify()
+      onChange: () => store.notify(['parent_portal'])
     });
   }
 
@@ -6888,7 +7009,7 @@ export function attachParentPortalListeners() {
 
       isAddKidModalOpen = false;
       resetAddKidDrafts();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6904,7 +7025,7 @@ export function attachParentPortalListeners() {
         editKidReturnView = null;
         editKidInterestDraft = '';
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   });
@@ -6939,7 +7060,7 @@ export function attachParentPortalListeners() {
     editKidPhotoErrorDismissBtn.addEventListener('click', () => {
       editKidPhotoError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -6960,7 +7081,7 @@ export function attachParentPortalListeners() {
       btn.classList.remove('border-surface-container-highest', 'bg-surface-container-high');
       btn.classList.add('border-secondary', 'bg-secondary/20', 'scale-102', 'ring-2', 'ring-secondary');
       Sound.click();
-      if (hadError) store.notify();
+      if (hadError) store.notify(['parent_portal']);
     });
   });
 
@@ -6984,14 +7105,14 @@ export function attachParentPortalListeners() {
           b.classList.add('border-surface-container-highest', 'bg-surface-container-high');
         });
         Sound.fanfare();
-        if (hadError) store.notify();
+        if (hadError) store.notify(['parent_portal']);
       } catch (err) {
         syncEditKidDraftFromDom();
         editKidPhotoError = err?.message || 'Unable to upload photo.';
         if (e.target) e.target.value = '';
         Sound.hit();
         announceStatus(editKidPhotoError, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7069,7 +7190,7 @@ export function attachParentPortalListeners() {
       }
       markParentPortalFormDirty('edit-kid', true);
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -7081,7 +7202,7 @@ export function attachParentPortalListeners() {
       editingKid.interests = sanitizeInterests(editingKid.interests).filter((t) => t !== tag);
       markParentPortalFormDirty('edit-kid', true);
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -7097,7 +7218,7 @@ export function attachParentPortalListeners() {
     editKidInterestDraft = '';
     markParentPortalFormDirty('edit-kid', true);
     Sound.click();
-    store.notify();
+    store.notify(['parent_portal']);
   };
 
   const editKidAddInterestInput = document.getElementById('edit-kid-add-interest-input');
@@ -7167,7 +7288,7 @@ export function attachParentPortalListeners() {
       if (kid) {
         deletingKid = kid;
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   });
@@ -7177,7 +7298,7 @@ export function attachParentPortalListeners() {
     closeDeleteKidBtn.addEventListener('click', () => {
       deletingKid = null;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7186,7 +7307,7 @@ export function attachParentPortalListeners() {
     deleteKidBackdrop.addEventListener('click', (e) => {
       if (e.target === deleteKidBackdrop) {
         deletingKid = null;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7196,7 +7317,7 @@ export function attachParentPortalListeners() {
     confirmDeleteKidBtn.addEventListener('click', () => {
       store.deleteHero(deletingKid.id);
       deletingKid = null;
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7205,7 +7326,7 @@ export function attachParentPortalListeners() {
     btn.addEventListener('click', () => {
       const heroId = btn.getAttribute('data-switch-hero-id');
       store.switchHero(heroId);
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -7218,7 +7339,7 @@ export function attachParentPortalListeners() {
       newHouseholdDraftName = store.getState().household?.name || 'The Hero Family';
       newHouseholdError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7229,7 +7350,7 @@ export function attachParentPortalListeners() {
       isNewHouseholdModalOpen = false;
       newHouseholdError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7240,7 +7361,7 @@ export function attachParentPortalListeners() {
       isNewHouseholdModalOpen = false;
       newHouseholdError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7250,7 +7371,7 @@ export function attachParentPortalListeners() {
       if (e.target === newHouseholdBackdrop && !isCreatingNewHousehold) {
         isNewHouseholdModalOpen = false;
         newHouseholdError = '';
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7264,7 +7385,7 @@ export function attachParentPortalListeners() {
       isCreatingNewHousehold = true;
       newHouseholdError = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
 
       try {
         const res = await store.createNewHousehold(name);
@@ -7287,7 +7408,7 @@ export function attachParentPortalListeners() {
         newHouseholdError = err?.message || 'Could not create household right now. Please try again.';
       } finally {
         isCreatingNewHousehold = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7300,14 +7421,14 @@ export function attachParentPortalListeners() {
       if (!linkService || typeof linkService.retryPendingCloudLink !== 'function') return;
       Sound.click();
       isRetryingAdminCloudLink = true;
-      store.notify();
+      store.notify(['parent_portal']);
       try {
         await linkService.retryPendingCloudLink({ force: true });
       } catch (err) {
         console.warn('Could not retry cloud link from ParentPortalView:', err);
       } finally {
         isRetryingAdminCloudLink = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7336,7 +7457,7 @@ export function attachParentPortalListeners() {
       setControlBusy(activeRetryBtn, true);
     }
     announceStatus('Verifying cloud sync...', { politeness: 'polite' });
-    store.notify();
+    store.notify(['parent_portal']);
     try {
       const res = await firestoreSync.syncNow({ force: true });
 
@@ -7360,7 +7481,7 @@ export function attachParentPortalListeners() {
         syncNowResetTimer = setTimeout(() => {
           syncNowStatus = 'idle';
           syncNowResetTimer = null;
-          store.notify();
+          store.notify(['cloud']);
         }, 3000);
       } else {
         syncNowStatus = 'error';
@@ -7396,7 +7517,7 @@ export function attachParentPortalListeners() {
           `;
         }
       }
-      store.notify();
+      store.notify(['parent_portal']);
     }
   };
   if (syncNowBtn) {
@@ -7455,36 +7576,55 @@ export function attachParentPortalListeners() {
   if (switchToggleBtn) {
     switchToggleBtn.addEventListener('click', () => {
       isHouseholdSwitchDisclosureOpen = !isHouseholdSwitchDisclosureOpen;
+      if (!isHouseholdSwitchDisclosureOpen) {
+        clearParentPortalFormDirty('join-household');
+      }
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
   // JOIN ANOTHER HOUSEHOLD (two-tap confirm for destructive household switch)
+  const joinHouseholdCodeInput = document.getElementById('admin-join-household-input');
+  const joinHouseholdInviteInput = document.getElementById('admin-join-invite-input');
+  bindDirtyFormFields('join-household', [joinHouseholdCodeInput, joinHouseholdInviteInput]);
+  if (typeof joinHouseholdCodeInput?.addEventListener === 'function') {
+    joinHouseholdCodeInput.addEventListener('input', () => {
+      joinHouseholdCodeDraft = joinHouseholdCodeInput.value || '';
+    });
+  }
+  if (typeof joinHouseholdInviteInput?.addEventListener === 'function') {
+    joinHouseholdInviteInput.addEventListener('input', () => {
+      joinHouseholdInviteDraft = joinHouseholdInviteInput.value || '';
+    });
+  }
   const joinHouseholdHubBtn = document.getElementById('admin-join-household-btn');
   if (joinHouseholdHubBtn) {
     attachTwoTapConfirm(joinHouseholdHubBtn, async () => {
       if (isJoiningHouseholdHub) return;
       const codeInput = document.getElementById('admin-join-household-input');
       const inviteInput = document.getElementById('admin-join-invite-input');
-      const code = String(codeInput?.value || '').trim().toUpperCase();
-      const inviteToken = String(inviteInput?.value || '').trim();
+      joinHouseholdCodeDraft = codeInput?.value ?? joinHouseholdCodeDraft;
+      joinHouseholdInviteDraft = inviteInput?.value ?? joinHouseholdInviteDraft;
+      const code = String(joinHouseholdCodeDraft || '').trim().toUpperCase();
+      const inviteToken = String(joinHouseholdInviteDraft || '').trim();
       if (!code) {
         Sound.hit();
         hubJoinFeedback = { error: 'Please enter a household sync code.', status: '' };
         announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
         return;
       }
       isJoiningHouseholdHub = true;
       hubJoinFeedback = { error: '', status: '' };
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
       try {
         const res = await firestoreSync.joinHousehold(code, inviteToken);
         if (res?.success && !res.isNew) {
           Sound.fanfare();
           isHouseholdSwitchDisclosureOpen = false;
+          resetJoinHouseholdDrafts();
           hubJoinFeedback = { error: '', status: `Linked to household ${code}.` };
           store.showNotice({
             title: 'Household Linked!',
@@ -7511,7 +7651,7 @@ export function attachParentPortalListeners() {
         announceStatus(hubJoinFeedback.error, { politeness: 'assertive' });
       } finally {
         isJoiningHouseholdHub = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     }, {
       armedLabel: 'Tap again to join',
@@ -7528,7 +7668,7 @@ export function attachParentPortalListeners() {
       isGeneratingHubInvite = true;
       hubInviteState = { ...hubInviteState, error: null, status: null };
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
       try {
         const res = await ledgerClient.createInviteToken(code);
         Sound.fanfare();
@@ -7548,7 +7688,7 @@ export function attachParentPortalListeners() {
         };
       } finally {
         isGeneratingHubInvite = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7560,7 +7700,7 @@ export function attachParentPortalListeners() {
       if (!code || isRevokingHubInvites) return;
       isRevokingHubInvites = true;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
       try {
         await ledgerClient.revokeInviteTokens(code);
         hubInviteState = {
@@ -7579,7 +7719,7 @@ export function attachParentPortalListeners() {
         };
       } finally {
         isRevokingHubInvites = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     }, {
       armedLabel: 'Tap again to revoke',
@@ -7622,7 +7762,7 @@ export function attachParentPortalListeners() {
   if (removeTestDataBtn) {
     attachTwoTapConfirm(removeTestDataBtn, () => {
       store.removeTestKids();
-      store.notify();
+      store.notify(['parent_portal']);
     }, {
       armedLabel: 'Tap again to remove',
       armedClass: 'bg-error/30 border-error text-error min-h-[44px]'
@@ -7709,18 +7849,20 @@ export function attachParentPortalListeners() {
     addParentSubmitting = false;
     addParentError = '';
     addParentSuccess = null;
-    store.notify();
+    resetAddParentDrafts();
+    store.notify(['parent_portal']);
   };
 
   const addParentBtn = document.getElementById('admin-add-parent-btn');
   if (addParentBtn) {
     addParentBtn.addEventListener('click', () => {
+      resetAddParentDrafts();
       isAddParentModalOpen = true;
       addParentSubmitting = false;
       addParentError = '';
       addParentSuccess = null;
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   }
 
@@ -7809,12 +7951,26 @@ export function attachParentPortalListeners() {
   }
 
   const newParentEmailInput = document.getElementById('new-parent-email');
-  if (newParentEmailInput) {
+  const newParentNameInput = document.getElementById('new-parent-name');
+  const newParentRoleSelect = document.getElementById('new-parent-role');
+  bindDirtyFormFields('add-parent', [newParentEmailInput, newParentNameInput, newParentRoleSelect]);
+  if (typeof newParentEmailInput?.addEventListener === 'function') {
     newParentEmailInput.addEventListener('input', () => {
+      addParentEmailDraft = newParentEmailInput.value || '';
       if (addParentError || newParentEmailInput.getAttribute?.('aria-invalid') === 'true') {
         addParentError = '';
         setFieldError(newParentEmailInput, document.getElementById('add-parent-error'), '');
       }
+    });
+  }
+  if (typeof newParentNameInput?.addEventListener === 'function') {
+    newParentNameInput.addEventListener('input', () => {
+      addParentNameDraft = newParentNameInput.value || '';
+    });
+  }
+  if (typeof newParentRoleSelect?.addEventListener === 'function') {
+    newParentRoleSelect.addEventListener('change', () => {
+      addParentRoleDraft = newParentRoleSelect.value || 'admin';
     });
   }
 
@@ -7822,15 +7978,18 @@ export function attachParentPortalListeners() {
   if (submitAddParentBtn) {
     submitAddParentBtn.addEventListener('click', async () => {
       if (addParentSubmitting) return;
-      const email = document.getElementById('new-parent-email')?.value?.trim();
-      const name = document.getElementById('new-parent-name')?.value?.trim();
-      const role = document.getElementById('new-parent-role')?.value || 'admin';
+      addParentEmailDraft = document.getElementById('new-parent-email')?.value ?? addParentEmailDraft;
+      addParentNameDraft = document.getElementById('new-parent-name')?.value ?? addParentNameDraft;
+      addParentRoleDraft = document.getElementById('new-parent-role')?.value || addParentRoleDraft || 'admin';
+      const email = String(addParentEmailDraft || '').trim();
+      const name = String(addParentNameDraft || '').trim();
+      const role = addParentRoleDraft || 'admin';
 
       if (!email || !email.includes('@')) {
         addParentError = 'Please enter a valid email address for the parent user.';
         Sound.hit();
         announceStatus(addParentError, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
         return;
       }
 
@@ -7843,7 +8002,7 @@ export function attachParentPortalListeners() {
         Sound.hit();
         addParentError = "You're offline. Adding or removing a parent needs a connection, so nothing was changed.";
         announceStatus(addParentError, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
         return;
       }
 
@@ -7862,14 +8021,15 @@ export function attachParentPortalListeners() {
           addParentSuccess = handoff;
           lastAuthorizedParent = handoff;
           addParentSubmitting = false;
+          resetAddParentDrafts();
           announceStatus(`Co-parent saved locally: share your Household Sync Code with ${handoff.email} to connect manually.`, { politeness: 'polite' });
-          store.notify();
+          store.notify(['parent_portal']);
         } else {
           Sound.hit();
           addParentError = res.error || 'Failed to add parent user.';
           addParentSubmitting = false;
           announceStatus(addParentError, { politeness: 'assertive' });
-          store.notify();
+          store.notify(['parent_portal']);
         }
       };
 
@@ -7883,7 +8043,7 @@ export function attachParentPortalListeners() {
 
       addParentSubmitting = true;
       addParentError = '';
-      store.notify();
+      store.notify(['parent_portal']);
 
       try {
         const res = await ledgerClient.run(
@@ -7912,9 +8072,10 @@ export function attachParentPortalListeners() {
         addParentSuccess = handoff;
         lastAuthorizedParent = handoff;
         addParentSubmitting = false;
+        resetAddParentDrafts();
         Sound.fanfare();
         announceStatus(`Co-parent authorized: ${handoff.email} can sign in with Google to join automatically.`, { politeness: 'polite' });
-        store.notify();
+        store.notify(['parent_portal']);
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
         if (!isAuthoritative) {
@@ -7931,7 +8092,7 @@ export function attachParentPortalListeners() {
           ? "Couldn't reach the server, so nothing was changed. Please try again in a moment."
           : (err?.message || 'Could not authorize parent. Please try again.');
         announceStatus(addParentError, { politeness: 'assertive' });
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   }
@@ -7967,7 +8128,7 @@ export function attachParentPortalListeners() {
             lastAuthorizedParent = null;
           }
           if (!isOffline) firestoreSync.pushStateToCloud(true);
-          store.notify();
+          store.notify(['parent_portal']);
         } else {
           Sound.hit();
           store.showNotice({
@@ -7999,7 +8160,7 @@ export function attachParentPortalListeners() {
         }
         store.saveState(false);
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       } catch (err) {
         const code = String(err?.code || '').toLowerCase();
         Sound.hit();
@@ -8025,7 +8186,7 @@ export function attachParentPortalListeners() {
     Sound.chirp();
     isLoadingInsights = true;
     parentInsightsError = null;
-    store.notify();
+    store.notify(['parent_portal']);
 
     try {
       const state = store.getState();
@@ -8035,9 +8196,11 @@ export function attachParentPortalListeners() {
       const householdCode = typeof state.household?.syncCode === 'string' && state.household.syncCode.trim()
         ? state.household.syncCode.trim().toUpperCase()
         : undefined;
+      const avoidTopics = householdAvoidTopics();
       const payload = {
         ...(householdCode ? { householdCode } : {}),
         householdName: state.household?.name || 'The Hero Family',
+        avoidTopics,
         heroes: targetHeroes.map((h) => ({
           name: h.name,
           level: Number.isFinite(Number(h.level)) ? Number(h.level) : 1,
@@ -8046,8 +8209,10 @@ export function attachParentPortalListeners() {
           streak: Number.isFinite(Number(h.streak)) ? Number(h.streak) : 0,
           gameDifficulty: h.gameDifficulty || 'medium',
           readingLevel: sanitizeReadingLevel(h.readingLevel),
-          interests: sanitizeInterests(h.interests),
-          focusHabits: sanitizeFocusHabits(h.focusHabits)
+          interests: sanitizeInterests(h.interests).filter((item) => !matchesAvoidTopic(item, avoidTopics)),
+          focusHabits: sanitizeFocusHabits(h.focusHabits).filter(
+            (slug) => !matchesAvoidTopic(slug, avoidTopics) && !matchesAvoidTopic(slug.replace(/_/g, ' '), avoidTopics)
+          )
         })),
         completedHabitsCount: (state.taskCompletionLogs || []).filter((l) => l && l.status !== 'rejected').length,
         pendingApprovalsCount: (state.pendingApprovals || []).length
@@ -8070,7 +8235,7 @@ export function attachParentPortalListeners() {
         : 'We could not reach Gemini to analyze family habits. No advice was generated.';
     } finally {
       isLoadingInsights = false;
-      store.notify();
+      store.notify(['parent_portal']);
     }
   };
 
@@ -8102,7 +8267,7 @@ export function attachParentPortalListeners() {
       insightsFocusLimitNoticeHeroId = null;
       insightsFocusLimitNoticeText = '';
       Sound.click();
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -8120,7 +8285,7 @@ export function attachParentPortalListeners() {
         insightsFocusLimitNoticeText = `${targetHero.name || 'This child'} already has ${MAX_HERO_FOCUS_HABITS} / ${MAX_HERO_FOCUS_HABITS} focus habits. Remove one in Family & Habits to free a slot.`;
         Sound.hit?.();
         announceStatus(insightsFocusLimitNoticeText, { politeness: 'polite' });
-        store.notify();
+        store.notify(['parent_portal']);
         return;
       }
       insightsFocusLimitNoticeHeroId = null;
@@ -8130,7 +8295,7 @@ export function attachParentPortalListeners() {
       store.updateHeroProfile(targetHero.id, { focusHabits: next });
       await syncHeroCompanionRules(targetHero.id);
       steeringDraftsByHeroId.delete(targetHero.id);
-      store.notify();
+      store.notify(['parent_portal']);
     });
   });
 
@@ -8139,7 +8304,7 @@ export function attachParentPortalListeners() {
       const title = btn.getAttribute('data-reward-title');
       const heroId = btn.getAttribute('data-reward-hero-id') || (selectedAnalyticsKidId !== 'all' ? selectedAnalyticsKidId : null);
       if (addRecommendedRewardToShopOnce(title, heroId)) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
     });
   });
@@ -8161,7 +8326,7 @@ export function attachParentPortalListeners() {
           steeringSaveFeedback = '';
         }
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       });
     });
     preserveScrollBarPosition('analytics-kid-pill-bar');
@@ -8171,7 +8336,7 @@ export function attachParentPortalListeners() {
       btn.addEventListener('click', () => {
         selectedAnalyticsTimeframe = btn.getAttribute('data-analytics-timeframe') || '7d';
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       });
     });
 
@@ -8182,7 +8347,7 @@ export function attachParentPortalListeners() {
         if (target) {
           setActiveAdminTab(target);
           Sound.click();
-          store.notify();
+          store.notify(['parent_portal']);
         }
       });
     });
@@ -8193,7 +8358,7 @@ export function attachParentPortalListeners() {
         const nextType = btn.getAttribute('data-ledger-type') || 'all';
         selectedLedgerEntryType = ['all', 'completions', 'transactions'].includes(nextType) ? nextType : 'all';
         Sound.click();
-        store.notify();
+        store.notify(['parent_portal']);
       });
     });
   }
@@ -8266,7 +8431,7 @@ export function attachParentPortalListeners() {
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
             announceStatus(fullText, { politeness: 'polite' });
-            store.notify();
+            store.notify(['parent_portal']);
           },
           onError: (err) => {
             handledTerminalCallback = true;
@@ -8278,7 +8443,7 @@ export function attachParentPortalListeners() {
             if (streamingContent) streamingContent.innerHTML = '';
             if (chatSendBtn) chatSendBtn.disabled = false;
             announceStatus(errReply, { politeness: 'assertive' });
-            store.notify();
+            store.notify(['parent_portal']);
           }
         });
       } catch (err) {
@@ -8292,7 +8457,7 @@ export function attachParentPortalListeners() {
         if (streamingBubble) streamingBubble.classList.add('hidden');
         if (streamingContent) streamingContent.innerHTML = '';
         if (chatSendBtn) chatSendBtn.disabled = false;
-        store.notify();
+        store.notify(['parent_portal']);
       }
     };
 
@@ -8375,7 +8540,7 @@ export function attachParentPortalListeners() {
 
       if (type === 'nav') {
         setActiveAdminTab(id);
-        store.notify();
+        store.notify(['parent_portal']);
         setTimeout(() => {
           highlightAndFocusDeepLinkTarget(null);
         }, 150);
@@ -8384,7 +8549,7 @@ export function attachParentPortalListeners() {
 
       if (type === 'approval') {
         setActiveAdminTab('approvals');
-        store.notify();
+        store.notify(['parent_portal']);
         setTimeout(() => {
           const escapedId = escapeDeepLinkAttrValue(id);
           const approveBtn = id ? safeDeepLinkQuerySelector(`[data-approve-id="${escapedId}"]`) : null;
@@ -8405,7 +8570,7 @@ export function attachParentPortalListeners() {
         }
         activeTaskFilterHeroId = 'all';
         setActiveAdminTab('tasks');
-        store.notify();
+        store.notify(['parent_portal']);
         setTimeout(() => {
           const target = id
             ? (safeDeepLinkQuerySelector(`.admin-task-card[data-task-card-id="${escapedId}"]`) || document.getElementById(`task-card-${id}`))
@@ -8420,7 +8585,7 @@ export function attachParentPortalListeners() {
           selectedLedgerEntryType = 'all';
         }
         setActiveAdminTab('ledger');
-        store.notify();
+        store.notify(['parent_portal']);
         setTimeout(() => {
           const escapedId = escapeDeepLinkAttrValue(id);
           const target = id
@@ -8543,16 +8708,17 @@ export function update(_state, changedSlices, root, ctx) {
       });
       return;
     }
-
-    // Defer background sync renders while a modal is open or a parent form is
-    // focused/dirty so in-progress input and cursor position are never wiped.
-    const isBackgroundUpdate = !changedSlices.has('parent_portal');
-    if (isBackgroundUpdate && hasPortalDirtyFormState(root)) {
-      deferredBackgroundRender = true;
-      syncDeferredBannerDom();
-      return;
-    }
   }
+
+  // Defer background sync and untagged renders while a modal is open or a parent
+  // form is focused/dirty so in-progress input and cursor position are never wiped.
+  const isBackgroundUpdate = !changedSlices || !changedSlices.has('parent_portal');
+  if (isBackgroundUpdate && hasPortalDirtyFormState(root)) {
+    deferredBackgroundRender = true;
+    syncDeferredBannerDom();
+    return;
+  }
+
   deferredBackgroundRender = false;
   mount(root, ctx);
 }

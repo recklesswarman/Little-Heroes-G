@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="100%" height="100%">
+  <defs>
+    <radialGradient id="tdd6_bg" cx="35%" cy="30%" r="70%">
+      <stop offset="0%" stop-color="#9d174d"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </radialGradient>
+  </defs>
+  <circle cx="60" cy="60" r="54" fill="url(#tdd6_bg)" stroke="#f472b6" stroke-width="3.5"/>
+  <ellipse cx="50" cy="24" rx="28" ry="12" fill="#ffffff" opacity="0.12"/>
+  <rect x="36" y="86" width="48" height="12" rx="3" fill="#334155" stroke="#f472b6" stroke-width="2"/>
+  <circle cx="60" cy="54" r="26" fill="#d97706" stroke="#fbcfe8" stroke-width="2"/><circle cx="60" cy="53" r="22" fill="#ec4899"/><circle cx="60" cy="54" r="9" fill="#831843" stroke="#fbcfe8" stroke-width="2"/><g stroke-width="3" stroke-linecap="round"><path d="M46 44l4 2" stroke="#fde047"/><path d="M66 37l4 3" stroke="#67e8f9"/><path d="M74 56l3 -4" stroke="#bef264"/><path d="M45 62l3 3" stroke="#67e8f9"/><path d="M63 70l5 -1" stroke="#fde047"/></g><path d="M42 34l-3 -11 10 6z M78 34l3 -11 -10 6z" fill="#fcd34d" stroke="#92400e" stroke-width="1.5"/>
+</svg>

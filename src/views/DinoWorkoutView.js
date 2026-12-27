@@ -23,6 +23,7 @@
  */
 
 import { store } from '../state/store.js';
+import { getUnpaidWorkoutShare } from '../state/workflows/workoutWorkflow.js';
 import { resolveHeroPersonalization, formatInterestEncouragement } from '../../shared/heroPersonalization.js';
 import { getPetById, getWorkoutById, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
 import { WorkoutHero3DStage } from '../components/WorkoutHero3DStage.js';
@@ -54,6 +55,7 @@ let restRemainingTime = 10;
 let readyCountdownValue = '3';
 let selectedDurationTier = 'junior'; // 'toddler' (30s) | 'junior' (45s) | 'titan' (60s)
 let initializedForHeroKey = null;
+let initializedForHeroId = null;
 
 // Audio & Voice Preference Toggles
 let isMusicEnabled = true;
@@ -116,6 +118,25 @@ export function getWorkoutRewards(mode = 'practice', tierKey = 'junior', isDaily
   };
 }
 
+function describeEarned(paid) {
+  return paid.paidToday
+    ? 'You already earned coins for this one today. It pays again tomorrow!'
+    : `Earned +${paid.sparks} Evolution Sparks ✨, +${paid.xp} Training XP ⚡, and +${paid.coins} Hero Coins 🪙!`;
+}
+
+// What this workout still pays today: each exercise pays once a day per kid.
+function getRewardsLeftToday(workoutId, mode, tierKey, isDailyFeatured) {
+  const rewards = getWorkoutRewards(mode, tierKey, isDailyFeatured);
+  const share = getUnpaidWorkoutShare(store, mode === 'circuit' ? 'circuit_full' : workoutId);
+  return {
+    ...rewards,
+    sparks: Math.round(rewards.sparks * share),
+    xp: Math.round(rewards.xp * share),
+    coins: Math.round(rewards.coins * share),
+    paidToday: share === 0
+  };
+}
+
 function isWorkoutSessionLocked() {
   return workoutPhase === 'ready' || workoutPhase === 'active' || workoutPhase === 'rest_break';
 }
@@ -137,15 +158,46 @@ function getCurrentWorkoutContext() {
   return { state, activeWorkoutId, workout, coachPet, isDailyFeatured };
 }
 
+function setControlLockedVisual(el, locked) {
+  if (!el) return;
+  el.disabled = locked;
+  if (el.classList) {
+    if (locked) {
+      el.classList.add('opacity-60', 'cursor-not-allowed');
+    } else {
+      el.classList.remove('opacity-60', 'cursor-not-allowed');
+    }
+  }
+}
+
 function syncLockedControlsState() {
   const locked = isWorkoutSessionLocked();
-  const btnCircuit = document.getElementById('btn-mode-circuit');
-  const btnPractice = document.getElementById('btn-mode-practice');
-  if (btnCircuit) btnCircuit.disabled = locked;
-  if (btnPractice) btnPractice.disabled = locked;
+  setControlLockedVisual(document.getElementById('btn-mode-circuit'), locked);
+  setControlLockedVisual(document.getElementById('btn-mode-practice'), locked);
   document.querySelectorAll('.circuit-step-dot').forEach(btn => {
     btn.disabled = locked;
+    if (btn.classList) {
+      if (locked) {
+        btn.classList.add('cursor-not-allowed');
+      } else {
+        btn.classList.remove('cursor-not-allowed');
+      }
+    }
   });
+  document.querySelectorAll('.practice-select-btn').forEach(btn => {
+    setControlLockedVisual(btn, locked);
+  });
+  document.querySelectorAll('.duration-tier-btn').forEach(btn => {
+    setControlLockedVisual(btn, locked);
+  });
+  const durationSelector = document.getElementById('workout-duration-selector');
+  if (durationSelector && durationSelector.classList) {
+    if (locked) {
+      durationSelector.classList.add('opacity-60');
+    } else {
+      durationSelector.classList.remove('opacity-60');
+    }
+  }
 }
 
 function updateAudioToggleButtonInPlace(btn, iconId, enabled, enabledClasses, disabledClasses, titleOn, titleOff, iconOn, iconOff) {
@@ -186,15 +238,27 @@ export function renderDinoWorkoutView() {
   const personalization = resolveHeroPersonalization(hero, state.parentSettings);
   const resolvedDifficulty = personalization.gameDifficulty;
   const interestCheer = formatInterestEncouragement(hero, 'workout', state.parentSettings);
-  const heroTierKey = `${hero.id || 'default'}:${resolvedDifficulty}`;
-  if (initializedForHeroKey !== heroTierKey) {
+  const activeHeroId = hero.id || 'default';
+  const heroTierKey = `${activeHeroId}:${resolvedDifficulty}`;
+  if (initializedForHeroId !== null && initializedForHeroId !== activeHeroId) {
+    sessionMode = 'circuit';
+    currentCircuitIndex = 0;
     selectedDurationTier = getDurationTierForDifficulty(resolvedDifficulty);
+    initializedForHeroId = activeHeroId;
+    initializedForHeroKey = heroTierKey;
+    resetWorkoutState();
+    stopRex();
+  } else if (initializedForHeroKey !== heroTierKey) {
+    selectedDurationTier = getDurationTierForDifficulty(resolvedDifficulty);
+    initializedForHeroId = activeHeroId;
     initializedForHeroKey = heroTierKey;
     if (workoutPhase === 'idle') {
       const defaultDur = (DURATION_TIERS[selectedDurationTier] || DURATION_TIERS.junior).duration;
       totalDuration = defaultDur;
       remainingTime = defaultDur;
     }
+  } else if (initializedForHeroId === null) {
+    initializedForHeroId = activeHeroId;
   }
   
   // Resolve active workout based on circuit or practice mode
@@ -214,8 +278,9 @@ export function renderDinoWorkoutView() {
   const circuitMinutes = Math.round((DINO_WORKOUTS.length * currentTier.duration) / 60);
   const halfwaySec = Math.ceil((workoutPhase === 'active' ? totalDuration : currentTier.duration) / 2);
   const autoPaceLabel = getAutoPaceBadgeLabel(hero.gameDifficulty);
-  const rewards = getWorkoutRewards(sessionMode, selectedDurationTier, isDailyFeatured);
+  const rewards = getRewardsLeftToday(workout.id, sessionMode, selectedDurationTier, isDailyFeatured);
   const isSessionLocked = isWorkoutSessionLocked();
+  const isFinalCircuitMove = sessionMode === 'circuit' && currentCircuitIndex === DINO_WORKOUTS.length - 1;
 
   return `
     <div class="px-3 pt-3 sm:px-6 sm:pt-6 min-h-screen flex flex-col bg-surface-container-lowest text-on-background select-none font-body pb-safe-28">
@@ -335,18 +400,19 @@ export function renderDinoWorkoutView() {
       ` : ''}
 
       <!-- Quick Practice Move Selector Carousel (Practice Mode Only) -->
-      ${sessionMode === 'practice' && workoutPhase === 'idle' ? renderToggleGroup({
+      ${sessionMode === 'practice' ? renderToggleGroup({
         ariaLabel: 'Practice workout moves',
         className: 'max-w-3xl mx-auto w-full mb-3 flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none',
         items: DINO_WORKOUTS.map((w) => {
           const isSelected = w.id === activeWorkoutId;
           return {
             pressed: isSelected,
-            className: `practice-select-btn px-3 py-2 rounded-2xl font-headline font-black text-xs shrink-0 flex items-center gap-2 border-2 transition-all ${
+            disabled: isSessionLocked,
+            className: `practice-select-btn px-3 py-2 min-h-[44px] rounded-2xl font-headline font-black text-xs shrink-0 flex items-center gap-2 border-2 transition-all ${
               isSelected
                 ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-md scale-105'
                 : 'bg-surface-container text-on-surface-variant border-surface-container-highest hover:text-on-surface'
-            }`,
+            } ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}`,
             dataAttrs: { 'data-workout-id': w.id },
             content: `<span class="text-lg" aria-hidden="true">${w.visualDemo}</span><span>${escapeHtml(w.name)}</span>`
           };
@@ -413,8 +479,8 @@ export function renderDinoWorkoutView() {
           </div>
         </div>
 
-        <!-- Inline Duration Tier Selector Row (Both Circuit & Practice Idle States) -->
-        <div id="workout-duration-selector" class="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 mb-3 w-full ${workoutPhase !== 'idle' ? 'hidden' : ''}">
+        <!-- Inline Duration Tier Selector Row (Locked & dimmed during active session) -->
+        <div id="workout-duration-selector" class="flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 mb-3 w-full transition-opacity ${isSessionLocked ? 'opacity-60' : ''}">
           <span class="text-xs font-black text-on-surface-variant uppercase tracking-wider">PACE:</span>
           <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 font-headline font-bold text-[11px]">
             ${renderIcon('auto_awesome', { className: 'text-sm' })}
@@ -427,11 +493,12 @@ export function renderDinoWorkoutView() {
               const isSelected = selectedDurationTier === tierKey;
               return {
                 pressed: isSelected,
-                className: `duration-tier-btn px-3.5 py-1.5 rounded-full font-headline font-black text-xs transition-all ${
+                disabled: isSessionLocked,
+                className: `duration-tier-btn px-3.5 py-1.5 min-h-[44px] rounded-full font-headline font-black text-xs transition-all ${
                   isSelected
                     ? 'bg-amber-400 text-slate-950 border-2 border-amber-300 shadow-sm'
                     : 'bg-surface-container-lowest text-on-surface-variant border border-surface-container-highest hover:bg-surface-container-high hover:text-on-surface'
-                }`,
+                } ${isSessionLocked ? 'opacity-60 cursor-not-allowed' : ''}`,
                 dataAttrs: { 'data-tier': tierKey },
                 content: escapeHtml(tier.label)
               };
@@ -506,17 +573,17 @@ export function renderDinoWorkoutView() {
             <span id="tempo-indicator">${workout.tempoBpm || 120} BPM • ${workout.signatureMove} Rhythm</span>
           </div>
 
-          <!-- Toddler-Safe Controls (Pause / Resume / Restart / Next) -->
-          <div class="flex items-center gap-3 mt-4">
+          <!-- Toddler-Safe Controls (Pause / Resume / Restart / Next or Finish) -->
+          <div class="flex flex-wrap items-center justify-center gap-3 mt-4">
             ${renderToggleButton({
               id: 'btn-pause-resume',
               pressed: isPaused,
-              className: 'px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95',
+              className: 'px-5 py-2.5 min-h-[44px] rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95',
               content: `${renderIcon(isPaused ? 'play_arrow' : 'pause', { id: 'pause-resume-icon', className: 'text-lg' })}<span id="pause-resume-text">${isPaused ? 'Resume' : 'Pause'}</span>`
             })}
             <button 
               id="btn-repeat-move"
-              class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
+              class="px-5 py-2.5 min-h-[44px] rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
             >
               ${renderIcon('replay', { className: 'text-lg' })}
               <span>Restart Move</span>
@@ -524,10 +591,14 @@ export function renderDinoWorkoutView() {
             ${sessionMode === 'circuit' ? `
               <button 
                 id="btn-skip-next"
-                class="px-5 py-2.5 rounded-2xl bg-surface-container-high hover:bg-surface-bright text-on-surface font-headline font-black text-xs uppercase tracking-wider border border-surface-container-highest flex items-center gap-1.5 shadow-sm active:scale-95"
+                class="px-5 py-2.5 min-h-[44px] rounded-2xl ${
+                  isFinalCircuitMove
+                    ? 'bg-linear-to-r from-emerald-400 to-amber-400 hover:opacity-95 text-slate-950 border border-emerald-300/60 shadow-md'
+                    : 'bg-surface-container-high hover:bg-surface-bright text-on-surface border border-surface-container-highest shadow-sm'
+                } font-headline font-black text-xs uppercase tracking-wider flex items-center gap-1.5 active:scale-95"
               >
-                ${renderIcon('skip_next', { className: 'text-lg' })}
-                <span>Next Move</span>
+                ${renderIcon(isFinalCircuitMove ? 'emoji_events' : 'skip_next', { className: 'text-lg' })}
+                <span>${isFinalCircuitMove ? 'Finish Workout' : 'Next Move'}</span>
               </button>
             ` : ''}
           </div>
@@ -536,9 +607,13 @@ export function renderDinoWorkoutView() {
         <!-- Guaranteed Rewards Banner -->
         <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-4 bg-surface-container-lowest px-5 py-2.5 rounded-2xl border border-surface-container-highest my-2 shadow-xs w-full max-w-md">
           <span class="text-xs font-bold text-on-surface-variant">${sessionMode === 'circuit' ? 'Circuit Rewards:' : 'Rewards:'}</span>
-          <span class="text-xs font-black text-emerald-400">+${rewards.sparks} Sparks ✨</span>
-          <span class="text-xs font-black text-cyan-300">+${rewards.xp} XP ⚡</span>
+          ${rewards.paidToday ? `
+          <span class="text-xs font-black text-amber-300">Earned today. More coins tomorrow!</span>
+          ` : `
+          <span class="text-xs font-black text-emerald-400">+${rewards.sparks} Sparks ⚡</span>
+          <span class="text-xs font-black text-cyan-300">+${rewards.xp} XP ✨</span>
           <span class="text-xs font-black text-amber-300">+${rewards.coins} Coins 🪙</span>
+          `}
           <span class="text-xs font-black text-amber-400">Joy 100% 💖</span>
         </div>
 
@@ -677,6 +752,7 @@ export function attachDinoWorkoutListeners() {
   // Practice Move Chips
   document.querySelectorAll('.practice-select-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (isWorkoutSessionLocked()) return;
       Sound.bloop();
       const wId = btn.getAttribute('data-workout-id');
       if (wId) {
@@ -696,6 +772,7 @@ export function attachDinoWorkoutListeners() {
   // Duration tier selector
   document.querySelectorAll('.duration-tier-btn').forEach(btn => {
     btn.addEventListener('click', () => {
+      if (isWorkoutSessionLocked()) return;
       Sound.bloop();
       const tierKey = btn.getAttribute('data-tier');
       if (DURATION_TIERS[tierKey]) {
@@ -849,6 +926,7 @@ export function attachDinoWorkoutListeners() {
       Sound.fanfare();
       const { workout: currentWorkout, isDailyFeatured: dailyFeatured } = getCurrentWorkoutContext();
       const rewards = getWorkoutRewards('practice', selectedDurationTier, dailyFeatured);
+      const paid = getRewardsLeftToday(currentWorkout.id, 'practice', selectedDurationTier, dailyFeatured);
 
       const streak = store.recordWorkoutCompletion(currentWorkout.id, rewards.xp, rewards.coins, rewards.sparks, {
         durationSeconds: rewards.durationSeconds,
@@ -861,8 +939,8 @@ export function attachDinoWorkoutListeners() {
 
       store.showReward(
         'Coach Workout Complete! 🏅',
-        `Tremendous workout with Coach ${currentWorkout.coachName}! Earned +${rewards.sparks} Evolution Sparks ✨, +${rewards.xp} Training XP ⚡, and +${rewards.coins} Hero Coins 🪙! Streak: ${streak.currentStreak || 1} Days!`,
-        rewards.coins,
+        `Tremendous workout with Coach ${currentWorkout.coachName}! ${describeEarned(paid)} Streak: ${streak.currentStreak || 1} Days!`,
+        paid.coins,
         0,
         null,
         'fitness_center'
@@ -878,6 +956,7 @@ export function attachDinoWorkoutListeners() {
     btnFinishCircuit.addEventListener('click', () => {
       Sound.fanfare();
       const rewards = getWorkoutRewards('circuit', selectedDurationTier, false);
+      const paid = getRewardsLeftToday('circuit_full', 'circuit', selectedDurationTier, false);
       const circuitMinutes = Math.round(rewards.durationSeconds / 60);
 
       const streak = store.recordWorkoutCompletion('circuit_full', rewards.xp, rewards.coins, rewards.sparks, {
@@ -891,8 +970,8 @@ export function attachDinoWorkoutListeners() {
 
       store.showReward(
         `Grand ${circuitMinutes}-Minute Dino Circuit Master! 🏆`,
-        `Unbelievable dedication! You powered through all 8 Dinosaur Workouts! Earned +${rewards.sparks} Evolution Sparks ✨, +${rewards.xp} Training XP ⚡, and +${rewards.coins} Hero Coins 🪙! Streak: ${streak.currentStreak || 1} Days!`,
-        rewards.coins,
+        `Unbelievable dedication! You powered through all 8 Dinosaur Workouts! ${describeEarned(paid)} Streak: ${streak.currentStreak || 1} Days!`,
+        paid.coins,
         0,
         null,
         'trophy'
@@ -917,8 +996,6 @@ function startReadyCountdown() {
   syncLockedControlsState();
   const btnStart = document.getElementById('btn-start-workout');
   if (btnStart) btnStart.classList.add('hidden');
-  const durationSelector = document.getElementById('workout-duration-selector');
-  if (durationSelector) durationSelector.classList.add('hidden');
   const activeControls = document.getElementById('workout-active-controls');
   if (activeControls) activeControls.classList.add('hidden');
   const readyDisplay = document.getElementById('workout-ready-display');
@@ -1116,6 +1193,7 @@ function handleMoveCompletion() {
     } else {
       // Grand Circuit Completed!
       workoutPhase = 'circuit_complete';
+      syncLockedControlsState();
       const activeControls = document.getElementById('workout-active-controls');
       if (activeControls) activeControls.classList.add('hidden');
       const btnFinishCircuit = document.getElementById('btn-finish-circuit');
@@ -1126,6 +1204,7 @@ function handleMoveCompletion() {
   } else {
     // Single Move Practice Finished
     workoutPhase = 'finished';
+    syncLockedControlsState();
     const activeControls = document.getElementById('workout-active-controls');
     if (activeControls) activeControls.classList.add('hidden');
     const btnFinish = document.getElementById('btn-finish-workout');
@@ -1195,10 +1274,12 @@ function advanceToNextCircuitMove() {
   stopCountdownPhase();
   stopRestBreak();
 
-  currentCircuitIndex++;
-  if (currentCircuitIndex >= DINO_WORKOUTS.length) {
-    currentCircuitIndex = 0;
+  if (currentCircuitIndex >= DINO_WORKOUTS.length - 1) {
+    handleMoveCompletion();
+    return;
   }
+
+  currentCircuitIndex++;
   const nextWorkout = DINO_WORKOUTS[currentCircuitIndex];
   store.setActiveWorkoutId(nextWorkout.id);
 
@@ -1268,7 +1349,10 @@ function resolveWorkoutExitTarget() {
 
 function teardownAndExit() {
   resetWorkoutState();
+  sessionMode = 'circuit';
+  currentCircuitIndex = 0;
   initializedForHeroKey = null;
+  initializedForHeroId = null;
   stopRex();
   Sound.stopWorkoutBeat();
   if (activeDuoCanvas) {
@@ -1281,7 +1365,10 @@ function teardownAndExit() {
 
 export function abandonDinoWorkoutIfRunning() {
   resetWorkoutState();
+  sessionMode = 'circuit';
+  currentCircuitIndex = 0;
   initializedForHeroKey = null;
+  initializedForHeroId = null;
   stopRex();
   Sound.stopWorkoutBeat();
   if (activeDuoCanvas) {
@@ -1290,11 +1377,16 @@ export function abandonDinoWorkoutIfRunning() {
   }
 }
 
-export const subscribedSlices = Object.freeze([
+const NON_HERO_SUBSCRIBED_SLICES = Object.freeze([
   'dino_workout',
   'workouts',
   'pets',
   'parentSettings'
+]);
+
+export const subscribedSlices = Object.freeze([
+  ...NON_HERO_SUBSCRIBED_SLICES,
+  'heroes'
 ]);
 
 export function mount(root, { setMainContent } = {}) {
@@ -1306,9 +1398,21 @@ export function mount(root, { setMainContent } = {}) {
   attachDinoWorkoutListeners();
 }
 
-export function update(_state, changedSlices, root, ctx) {
+export function update(state, changedSlices, root, ctx) {
   if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
     return;
+  }
+  if (changedSlices && !NON_HERO_SUBSCRIBED_SLICES.some((s) => changedSlices.has(s))) {
+    const liveState = state || store.getState();
+    const hero = liveState?.selectedHero || {};
+    const activeHeroId = hero.id || 'default';
+    const resolvedDifficulty = resolveHeroPersonalization(hero, liveState?.parentSettings).gameDifficulty;
+    const heroTierKey = `${activeHeroId}:${resolvedDifficulty}`;
+    const heroChanged = initializedForHeroId !== null && initializedForHeroId !== activeHeroId;
+    const tierChanged = initializedForHeroKey !== null && initializedForHeroKey !== heroTierKey;
+    if (!heroChanged && !tierChanged) {
+      return;
+    }
   }
   mount(root, ctx);
 }

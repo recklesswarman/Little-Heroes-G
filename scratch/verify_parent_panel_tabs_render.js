@@ -19,19 +19,22 @@ const selected = (html, id) => {
 console.log('🧩 --- Verifying Parent Panel tabs render saved values --- 🧩');
 
 // Screen Time tab
-store.updateScreenTimeSettings('all', { dailyMaxScreenTime: 0, bedtimeCurfew: '', screenTimeRate: 5, screenTimeLockMessage: 'Time to <b>read</b>!' });
+store.updateScreenTimeSettings('all', { dailyMaxScreenTime: 0, screenTimeRate: 5, screenTimeLockMessage: 'Time to <b>read</b>!' });
+store.bedtime = { enabled: false, start: '21:00', end: '07:00' };
 setActiveAdminTab('screentime');
 let html = renderParentPortalView();
 assert(selected(html, 'screentime-cap-select') === '0', `cap select shows saved 0 (got ${selected(html, 'screentime-cap-select')})`);
 assert(selected(html, 'screentime-rate-select') === '5', `rate select shows saved 5 (got ${selected(html, 'screentime-rate-select')})`);
-assert(/id="screentime-curfew-off"[^>]*checked/.test(html), '"No curfew" is checked when the curfew is empty');
+assert(/id="household-bedtime-off"[^>]*checked/.test(html), '"No bedtime" is checked when bedtime is off');
 assert(html.includes('Time to &lt;b&gt;read&lt;/b&gt;!') && !html.includes('Time to <b>read</b>!'), 'lock message is shown escaped');
 assert(html.includes('id="screentime-save-feedback"'), 'inline save feedback is rendered');
 
-store.updateScreenTimeSettings('all', { dailyMaxScreenTime: 90, bedtimeCurfew: '21:15', screenTimeRate: 3 });
+store.updateScreenTimeSettings('all', { dailyMaxScreenTime: 90, screenTimeRate: 3 });
+store.bedtime = { enabled: true, start: '20:45', end: '06:30' };
 html = renderParentPortalView();
 assert(selected(html, 'screentime-cap-select') === '90' && selected(html, 'screentime-rate-select') === '3', 'updated cap and rate are shown');
-assert(/id="screentime-curfew-input" value="21:15"/.test(html), 'saved curfew time is shown');
+assert(/id="household-bedtime-start" value="20:45"/.test(html) && /id="household-bedtime-end" value="06:30"/.test(html), 'saved bedtime is shown');
+assert(html.includes('8:45 PM to 6:30 AM'), 'each kid card shows the same bedtime');
 
 // Security & Access and Rex Companion sub-tabs
 store.setParentPin('4821');

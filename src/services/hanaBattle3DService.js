@@ -20,7 +20,7 @@
  */
 
 import { Sound } from '../audio/sfx.js';
-import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
+import { SUGAR_ATTACK_HAZARDS } from '../data/hygieneBossesData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
 
@@ -700,16 +700,8 @@ class HanaBattle3DService {
       if (options.weaponMultiplier !== undefined) this.weaponMultiplier = options.weaponMultiplier;
     }
 
-    // Preload boss illustrations and all 7 high-res hazard attack textures
+    // Preload the hazard attack textures. setBoss() loads the chosen boss's four pictures.
     try {
-      if (Array.isArray(HYGIENE_BOSSES)) {
-        HYGIENE_BOSSES.forEach(b => {
-          if (b.image) this.loadImage(b.image);
-          if (b.cleansedImage) this.loadImage(b.cleansedImage);
-          if (b.damageImage1) this.loadImage(b.damageImage1);
-          if (b.damageImage2) this.loadImage(b.damageImage2);
-        });
-      }
       const hazardAssets = [
         '/assets/hazards/cookies.jpg',
         '/assets/hazards/lava_cake.jpg',
@@ -1162,7 +1154,7 @@ class HanaBattle3DService {
         color: '#fbbf24',
         alpha: 1.0
       });
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
       return;
     }
 
@@ -1184,7 +1176,7 @@ class HanaBattle3DService {
           life: 1.4
         });
       }
-      if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+      if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
       return;
     }
 
@@ -1232,7 +1224,7 @@ class HanaBattle3DService {
         });
       }
 
-      if (typeof Sound?.fanfare === 'function') Sound.fanfare();
+      if (typeof Sound?.battleCheer === 'function') Sound.battleCheer();
     }
   }
 
@@ -1359,7 +1351,7 @@ class HanaBattle3DService {
       alpha: 1.0
     });
 
-    if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+    if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
   }
 
   /**
@@ -2391,7 +2383,8 @@ class HanaBattle3DService {
     }
 
     // Boss Core Body Mesh
-    ctx.fillStyle = this.isVictory ? '#fef08a' : (this.bossData.bodyColor || '#d97706');
+    // Same body colour after the cleanse: victory must never read as "dark was dirty, pale is clean".
+    ctx.fillStyle = this.bossData.bodyColor || '#d97706';
     ctx.beginPath();
     ctx.ellipse(0, 0, baseRadius, baseRadius * 0.92, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -2780,7 +2773,7 @@ class HanaBattle3DService {
           });
           this.spawnShieldSparks(b.x, b.y, '#e0f2fe');
           this.spawnThemedHazardImpact(haz, b.x, b.y);
-          if (typeof Sound?.sparkle === 'function') Sound.sparkle();
+          if (typeof Sound?.foamSploosh === 'function') Sound.foamSploosh();
           this.caramelBombs.splice(i, 1);
           continue;
         }
@@ -2923,7 +2916,6 @@ class HanaBattle3DService {
     }
 
     if (typeof Sound?.laser === 'function') Sound.laser();
-    else if (typeof Sound?.sparkle === 'function') Sound.sparkle();
     return true;
   }
 
