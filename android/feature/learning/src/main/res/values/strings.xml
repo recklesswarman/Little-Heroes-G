@@ -84,4 +84,32 @@
     <string name="read_say_off">I can\'t hear you right now.</string>
     <string name="read_say_tapping">Tap each word as you read it!</string>
     <string name="read_say_cant">I can\'t listen on this tablet. Tap each word as you read it!</string>
+
+    <string name="math_title">Math Lab</string>
+    <string name="math_intro">Play with numbers, then race with %1$s!</string>
+    <string name="math_good_next">Good next step</string>
+    <string name="math_practice">Practice again</string>
+    <string name="math_number_play">Number Play</string>
+    <string name="math_number_play_text">Count, see and say numbers up to 20.</string>
+    <string name="math_number_play_grade">Kindergarten</string>
+    <string name="math_make_ten">Make a Ten</string>
+    <string name="math_make_ten_text">Snap numbers together to make 10.</string>
+    <string name="math_make_ten_grade">Kindergarten to grade 2</string>
+    <string name="math_compare">Number Compare</string>
+    <string name="math_compare_text">Which group has more?</string>
+    <string name="math_compare_grade">Kindergarten and grade 1</string>
+    <string name="math_fractions">Fractions Intro</string>
+    <string name="math_fractions_text">Cut pizzas and cakes into equal parts.</string>
+    <string name="math_fractions_grade">Grade 2 and 3</string>
+    <string name="math_right">That is right!</string>
+    <string name="math_next">Next one</string>
+    <string name="math_race">Ready to race?</string>
+    <string name="math_race_text">Play %1$s Number Dash with what you learned.</string>
+    <string name="math_race_button">Race in Number Dash</string>
+    <string name="math_credit">Games: PhET Interactive Simulations, University of Colorado Boulder (CC BY 4.0)</string>
+    <string name="math_credit_game">PhET, University of Colorado Boulder (CC BY 4.0). Only this game opens here.</string>
+    <string name="math_opening">Opening %1$s…</string>
+    <string name="math_opening_text">Getting the number lab ready for %1$s.</string>
+    <string name="math_lost">%1$s didn\'t open</string>
+    <string name="math_lost_text">Ask a grown-up to check the internet. Or jump into a math race that works without it.</string>
 </resources>

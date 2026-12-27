@@ -30,6 +30,7 @@ import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.data.Earned
 import com.littleheroes.core.data.Learner
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.Skill
 import com.littleheroes.core.data.SkillArea
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.LocalReadAloud
@@ -39,10 +40,13 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.feature.learning.math.MathLabPage
+import com.littleheroes.feature.learning.math.MathLabViewModel
 import com.littleheroes.feature.learning.quiz.LearningGame
 import com.littleheroes.feature.learning.quiz.Quiz
 import com.littleheroes.feature.learning.read.FakeEars
 import com.littleheroes.feature.learning.read.LocalEars
+import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -317,6 +321,61 @@ class LearningScreenTest {
     @Test
     @Config(qualifiers = TALL)
     fun readingTall() = readingPictures("tall")
+
+    @Test
+    fun theMathLabAsksAndOpensGames() {
+        show { learningEntry.content(scope, "math") }
+        compose.onNodeWithText("Good next step").assertIsDisplayed()
+        press("Number Play")
+        press("Race in Number Dash")
+        assertEquals(listOf<String?>("math/number-play", "rex_number_dash"), went)
+    }
+
+    @Test
+    fun aGameThatDoesNotOpenOffersTheRace() {
+        show { learningEntry.content(scope, "math/make-a-ten") }
+        compose.onNodeWithText("Opening Make a Ten…").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(30_100)
+        idle()
+        compose.onNodeWithText("Make a Ten didn't open").assertIsDisplayed()
+        press("Try again")
+        compose.onNodeWithText("Opening Make a Ten…").assertIsDisplayed()
+        compose.mainClock.advanceTimeBy(30_100)
+        idle()
+        press("Race in Number Dash")
+        compose.onNodeWithText("Rex's Number Dash").assertIsDisplayed()
+        assertTrue("it never opened, so it doesn't count", services.calls.isEmpty())
+    }
+
+    /** With a new view model, which looks at the kid's skills again. */
+    private fun openMathLab() {
+        val model = MathLabViewModel(kid.learning, pet.name)
+        idle()
+        show { MathLabPage(scope, pet.name, model, {}, {}) }
+    }
+
+    private fun mathPictures(shape: String) {
+        show { learningEntry.content(scope, "math") }
+        savePicture("math-$shape")
+        // The hardest skill now has answers in words.
+        kid.learning.learner.update { it.copy(skills = mapOf("K.CC.C.6" to Skill(mastery = 20, tries = 1, misses = 1))) }
+        openMathLab()
+        press("3 apples")
+        savePicture("math-words-$shape")
+        press("5 apples")
+        savePicture("math-words-right-$shape")
+        show { learningEntry.content(scope, "math/make-a-ten") }
+        savePicture("math-opening-$shape")
+        compose.mainClock.advanceTimeBy(30_100)
+        savePicture("math-lost-$shape")
+    }
+
+    @Test
+    fun mathWide() = mathPictures("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun mathTall() = mathPictures("tall")
 
     private fun pictures(shape: String) {
         openQuiz("rex_math_mountain")

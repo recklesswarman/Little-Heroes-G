@@ -99,6 +99,17 @@ class HouseholdLearningTest {
     }
 
     @Test
+    fun `a math game counts, and playing around teaches little`() = runTest {
+        val setup = juniperLearns()
+        repeat(5) {
+            setup.learning.openedMathGame("make-a-ten", listOf("K.OA.A.4"))
+            runCurrent()
+        }
+        assertEquals(5L, setup.juniper["labs"].asFields()!!["mathSims"].asFields()!!["make-a-ten"].asFields()!!["count"])
+        assertEquals(20, setup.learning.learner.first().skills.getValue("K.OA.A.4").mastery)
+    }
+
+    @Test
     fun `a round is paid, and its stars are kept once`() = runTest {
         val setup = juniperLearns()
         assertEquals(Earned(coins = 25, heroXp = 20), setup.learning.finish(round))

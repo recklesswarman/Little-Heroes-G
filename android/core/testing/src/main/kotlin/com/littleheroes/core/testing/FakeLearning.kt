@@ -30,6 +30,8 @@ class FakeLearning(private val services: FakeKidServices, private val record: (S
         learner.update { it.copy(letters = it.letters + letter) }
     }
 
+    override fun openedMathGame(game: String, skills: List<String>) = record("openedMathGame $game")
+
     override suspend fun finish(round: LearningRound): Earned {
         record("finish ${round.activity} ${round.right} of ${round.questions}")
         learner.update { it.copy(stars = it.stars + (round.game to maxOf(it.stars[round.game] ?: 0, round.stars))) }

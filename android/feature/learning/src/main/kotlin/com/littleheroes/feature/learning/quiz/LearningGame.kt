@@ -63,14 +63,8 @@ class LearningGame internal constructor(
     fun skillOf(question: Question) = question.standard ?: "realm:$id"
 
     /** Never empty, whatever a parent blocked. */
-    fun questionsFor(level: LearningLevel, blockedTopics: List<String>, pet: String): List<Question> {
-        val all = questions.getValue(level).map { it.forPet(pet) }
-        val blocked = blockedTopics.flatMap(QuizSafety::covers).toSet()
-        fun List<Question>.allowed() = filter { question -> blocked.none { it in question.words } }
-        if (blocked.isEmpty()) return all
-        val neutral = QuizSafety.neutral(if (readsAloud) null else area, level).map { it.forPet(pet) }
-        return all.allowed().ifEmpty { neutral.allowed() }.ifEmpty { neutral }
-    }
+    fun questionsFor(level: LearningLevel, blockedTopics: List<String>, pet: String): List<Question> =
+        QuizSafety.allowed(questions.getValue(level), blockedTopics, pet) { QuizSafety.neutral(if (readsAloud) null else area, level) }
 
     companion object {
         val all: List<LearningGame> by lazy {
@@ -90,6 +84,15 @@ class LearningGame internal constructor(
 internal object QuizSafety {
     private val data by lazy { WebData.load("quiz_safety").jsonObject }
 
+    /** Without what a parent blocked. When nothing is left, [neutral] questions are, so it is never empty. */
+    fun allowed(questions: List<Question>, blockedTopics: List<String>, pet: String, neutral: () -> List<Question>): List<Question> {
+        val all = questions.map { it.forPet(pet) }
+        val blocked = blockedTopics.flatMap(::covers).toSet()
+        if (blocked.isEmpty()) return all
+        fun List<Question>.allowed() = filter { question -> blocked.none { it in question.words } }
+        return all.allowed().ifEmpty { neutral().map { it.forPet(pet) }.let { rest -> rest.allowed().ifEmpty { rest } } }
+    }
+
     fun covers(topic: String): List<String> {
         val known = data.getValue("covers").jsonObject[topic]?.jsonArray?.map { it.jsonPrimitive.content }
         val stems = listOfNotNull(topic, topic.dropLast(2).takeIf { topic.length > 3 && topic.endsWith("es") }, topic.dropLast(1).takeIf { topic.length > 3 && topic.endsWith("s") })
@@ -108,7 +111,7 @@ internal object QuizSafety {
     }
 }
 
-private fun JsonObject.byLevel(): Map<LearningLevel, List<Question>> =
+internal fun JsonObject.byLevel(): Map<LearningLevel, List<Question>> =
     LearningLevel.entries.associateWith { level -> getValue(level.key).jsonArray.map { it.jsonObject.toQuestion() } }
 
 private fun JsonObject.text(key: String): String? = this[key]?.jsonPrimitive?.contentOrNull

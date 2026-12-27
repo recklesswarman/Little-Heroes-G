@@ -47,6 +47,9 @@ interface LearningRepository {
     fun levelMoved(area: SkillArea, level: LearningLevel)
     fun heardLetter(letter: String)
 
+    /** A game of the Math Lab was opened. [skills] are what it trains. */
+    fun openedMathGame(game: String, skills: List<String>)
+
     /** Keeps the stars and pays the round. [activity] is the web's name for the pay, such as `world_quiz_number_galaxy`. */
     suspend fun finish(round: LearningRound): Earned
 }

@@ -52,15 +52,23 @@ internal class HouseholdLearning(private val home: KidHome, private val activiti
     override fun heardLetter(letter: String) {
         val saved = progress() ?: return
         val heard = saved.progress["labs"].asFields()?.get("letters").asFields()?.number(letter) ?: 0
-        val skills = saved.progress["skills"].asFields().orEmpty()
-        val now = home.now().toEpochMilli()
-        // Only listening never makes a skill look known (PRACTICE_FAMILIARITY_FLOOR).
-        val listened = LETTER_SKILLS.associateWith { skill ->
-            val before = skills[skill].asFields().orEmpty()
+        write(saved, "labs.letters.$letter" to heard + 1, "skills" to saved.met(LETTER_SKILLS, by = 3))
+    }
+
+    override fun openedMathGame(game: String, skills: List<String>) {
+        val saved = progress() ?: return
+        val opened = saved.progress["labs"].asFields()?.get("mathSims").asFields()?.get(game).asFields()?.number("count") ?: 0
+        write(saved, "labs.mathSims.$game" to mapOf("count" to opened + 1, "lp" to home.now().toEpochMilli()), "skills" to saved.met(skills, by = 6))
+    }
+
+    /** Only listening or playing around never makes a skill look known (PRACTICE_FAMILIARITY_FLOOR). */
+    private fun Saved.met(names: List<String>, by: Int): Fields {
+        val skills = progress["skills"].asFields().orEmpty()
+        return skills + names.associateWith { name ->
+            val before = skills[name].asFields().orEmpty()
             val mastery = before.number("m") ?: 0
-            before.toSkill().toFields(home.now()) + mapOf("m" to if (mastery < LISTENED) min(LISTENED, mastery + 3) else mastery, "lp" to now)
+            before.toSkill().toFields(home.now()) + ("m" to if (mastery < MET) min(MET, mastery + by) else mastery)
         }
-        write(saved, "labs.letters.$letter" to heard + 1, "skills" to skills + listened)
     }
 
     override suspend fun finish(round: LearningRound): Earned {
@@ -103,7 +111,7 @@ internal class HouseholdLearning(private val home: KidHome, private val activiti
 
     private companion object {
         const val PROGRESS = "gameProgress"
-        const val LISTENED = 20L
+        const val MET = 20L
         val LETTER_SKILLS = listOf("RF.K.1.d", "RF.K.3.a")
     }
 }

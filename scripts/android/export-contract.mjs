@@ -32,6 +32,8 @@ export const DATASETS = Object.freeze({
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   learning_games: ['src/data/learningGamesData.js', 'ADVENTURE_GAMES'],
   letter_sounds: ['shared/phonics.js', 'LETTER_SOUNDS'],
+  math_quick_checks: ['src/data/mathQuickChecks.js', 'MATH_QUICK_CHECKS'],
+  math_sim_standards: ['src/services/adaptiveMasteryEngine.js', 'MATH_SIM_STANDARDS'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
   game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
   message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
