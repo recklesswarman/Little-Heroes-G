@@ -1,0 +1,14 @@
+<resources>
+    <plurals name="kid_points">
+        <item quantity="one">%1$s gold point</item>
+        <item quantity="other">%1$s gold points</item>
+    </plurals>
+    <plurals name="kid_coins">
+        <item quantity="one">%1$s coin</item>
+        <item quantity="other">%1$s coins</item>
+    </plurals>
+    <plurals name="kid_sparks">
+        <item quantity="one">%1$s pet spark</item>
+        <item quantity="other">%1$s pet sparks</item>
+    </plurals>
+</resources>

@@ -250,6 +250,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         }
     }
 
+    override val kidShop = FakeKidShop(::record)
+
     override val settings = object : SettingsRepository {
         override val levels = MutableStateFlow(mapOf("hero_1" to LearningLevel.Medium, "hero_2" to LearningLevel.Easy))
         override val songs = MutableStateFlow(SongSettings())
