@@ -220,6 +220,24 @@ internal class FakeDevice : DeviceStore {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
+internal class FakePhotos : ChorePhotos {
+    val uploaded = mutableListOf<String>()
+    var checked: Fields? = null
+    var error: Exception? = null
+    var answer: suspend () -> Fields? = { null }
+
+    override suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String {
+        error?.let { throw it }
+        uploaded += path
+        return PHOTOS + "o/1.jpg"
+    }
+
+    override suspend fun check(chore: Fields): Fields? {
+        checked = chore
+        return answer()
+    }
+}
+
 internal class Setup(
     private val test: TestScope,
     val documents: FakeDocuments = FakeDocuments(),
@@ -231,9 +249,10 @@ internal class Setup(
     homeServer: HomeServer = HomeServer { _, _, _ -> throw IOException("No server in tests") },
     val outbox: MemoryOutbox = MemoryOutbox(),
     val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
+    val photos: FakePhotos = FakePhotos(),
 ) {
     val services = FirebaseHeroServices(
-        signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
+        signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, photos,
         EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
     )
 
