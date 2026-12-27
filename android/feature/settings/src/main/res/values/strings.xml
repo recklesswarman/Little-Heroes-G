@@ -1,0 +1,65 @@
+<resources>
+    <string name="settings_loading">Loading</string>
+    <string name="settings_try_again">Try again</string>
+    <string name="settings_offline">This hasn\'t loaded yet. Check your connection.</string>
+    <string name="settings_problem_offline">Couldn\'t reach the server. Check your connection and try again.</string>
+    <string name="settings_problem_many">Too many tries. Wait a few minutes, then try again.</string>
+    <string name="settings_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
+    <string name="settings_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
+    <string name="settings_problem_gone">That isn\'t there any more.</string>
+    <string name="settings_problem_unknown">Something went wrong. Try again.</string>
+
+    <string name="level_title">Learning level</string>
+    <string name="level_detail">Pick a level for each kid. It sets the learning games, Dino Workout and the brushing battle.</string>
+    <string name="level_for">Level for %s</string>
+    <string name="level_always_wins">Every level can win the battle. Kids just keep brushing until the timer ends.</string>
+    <string name="level_easy">Easy</string>
+    <string name="level_easy_grade">Pre-K and K</string>
+    <string name="level_medium">Medium</string>
+    <string name="level_medium_grade">Kindergarten</string>
+    <string name="level_hard">Hard</string>
+    <string name="level_hard_grade">2nd grade</string>
+    <string name="level_battle">Brushing battle</string>
+    <string name="level_easy_battle">Slower attacks, and the teeth help a lot.</string>
+    <string name="level_medium_battle">Attacks at a middle speed.</string>
+    <string name="level_hard_battle">Fast attacks, and more candy to block.</string>
+    <string name="level_workout">Dino Workout</string>
+    <string name="level_easy_workout">30 seconds a move</string>
+    <string name="level_medium_workout">45 seconds a move</string>
+    <string name="level_hard_workout">60 seconds a move</string>
+    <string name="level_games">Learning games</string>
+    <string name="level_easy_games">Counting and first letters</string>
+    <string name="level_medium_games">Phonics and counting</string>
+    <string name="level_hard_games">Harder math and logic</string>
+
+    <string name="songs_title">Brushing songs</string>
+    <string name="songs_video">Show a song video</string>
+    <string name="songs_video_on">A song video plays while your child brushes.</string>
+    <string name="songs_video_off">Off. Battles play the built-in beat.</string>
+    <string name="songs_intro">Song plays before the battle</string>
+    <string name="songs_seconds">%d s</string>
+    <plurals name="songs_seconds_spoken">
+        <item quantity="one">%d second</item>
+        <item quantity="other">%d seconds</item>
+    </plurals>
+    <string name="songs_add_label">Add a YouTube link</string>
+    <string name="songs_example">https://youtu.be/…</string>
+    <string name="songs_add">Add</string>
+    <string name="songs_list">Your list</string>
+    <string name="songs_count">%1$d of %2$d</string>
+    <string name="songs_none">No songs on the list. Battles play the built-in beat.</string>
+    <string name="songs_youtube">YouTube</string>
+    <string name="songs_remove">Remove %s</string>
+    <string name="songs_restore">Put the starter songs back</string>
+    <string name="songs_random">Each battle plays one at random, and not the same one twice in a row. Watch a video yourself before you add it.</string>
+    <string name="songs_restricted">If a tablet has YouTube Restricted Mode on, some videos may not play there. The battle then tries the next song.</string>
+    <string name="songs_added">Added: %s</string>
+    <string name="songs_added_unchecked">Added, but YouTube couldn\'t be reached to check it.</string>
+    <string name="songs_removed">Removed: %s</string>
+    <string name="songs_restored">The starter songs are back.</string>
+    <string name="songs_full">The list is full. Remove a song to add another.</string>
+    <string name="songs_already_there">That song is already on the list.</string>
+    <string name="songs_not_a_link">That isn\'t a link to a YouTube video. In YouTube, tap Share, then Copy link.</string>
+    <string name="songs_missing">YouTube can\'t find that video. It may be private or deleted.</string>
+    <string name="songs_blocked">That video isn\'t allowed to play inside other apps. Please pick another one.</string>
+</resources>

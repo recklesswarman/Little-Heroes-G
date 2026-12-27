@@ -1,15 +1,26 @@
 package com.littleheroes.app
 
-import androidx.annotation.StringRes
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -19,21 +30,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Reason
-import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
-import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.feature.settings.BrushingSongsPage
+import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.signin.signOut
 import kotlinx.coroutines.launch
 
@@ -41,41 +57,118 @@ import kotlinx.coroutines.launch
 private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
-private val WEB_ONLY = listOf(
-    R.string.more_family to listOf(R.string.more_kids, R.string.more_tasks, R.string.more_meals),
-    R.string.more_safety to listOf(R.string.more_screen_time, R.string.more_rex, R.string.more_story),
-    R.string.more_insights to
-        listOf(R.string.more_progress, R.string.more_standards, R.string.more_activity, R.string.more_reports),
+/** Pages this app has itself. The others open on the web. */
+internal enum class MorePage { LearningLevel, BrushingSongs }
+
+private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
+
+private val SECTIONS = listOf(
+    R.string.more_family to listOf(
+        MoreRow(R.string.more_kids, R.drawable.ic_more_kids),
+        MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
+        MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
+        MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
+        MoreRow(R.string.more_meals, R.drawable.ic_more_meals),
+    ),
+    R.string.more_safety to listOf(
+        MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
+        MoreRow(R.string.more_rex, R.drawable.ic_more_rex),
+        MoreRow(R.string.more_story, R.drawable.ic_more_story),
+    ),
+    R.string.more_insights to listOf(
+        MoreRow(R.string.more_progress, R.drawable.ic_more_progress),
+        MoreRow(R.string.more_standards, R.drawable.ic_more_standards),
+        MoreRow(R.string.more_activity, R.drawable.ic_more_activity),
+        MoreRow(R.string.more_reports, R.drawable.ic_more_reports),
+    ),
 )
 
-/** What the app doesn't have yet, and signing out. */
+/**
+ * Pages that are built but can't save yet, because the server has no action for them that checks
+ * the parent session. Until it does, their rows open the web like the rest.
+ */
+private val NOT_READY = setOf(MorePage.LearningLevel, MorePage.BrushingSongs)
+
+/** Every other section of the parent panel, and signing out. Handles its own Back. */
 @Composable
-fun MoreTab(services: HeroServices, email: String?, modifier: Modifier = Modifier) {
+fun MoreTab(services: HeroServices, email: String?, modifier: Modifier = Modifier) = MorePages(services, email, NOT_READY, modifier)
+
+@Composable
+internal fun MorePages(services: HeroServices, email: String?, notReady: Set<MorePage>, modifier: Modifier = Modifier) {
+    var page by rememberSaveable { mutableStateOf<MorePage?>(null) }
+    // Outside the pages, so the list is where the parent left it.
+    val scroll = rememberScrollState()
+    val home = { page = null }
+    BackHandler(enabled = page != null, onBack = home)
+    when (page) {
+        null -> MoreList(services, email, notReady, scroll, { page = it }, modifier)
+        MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
+        MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
+    }
+}
+
+@Composable
+private fun MoreList(
+    services: HeroServices,
+    email: String?,
+    notReady: Set<MorePage>,
+    scroll: ScrollState,
+    onOpen: (MorePage) -> Unit,
+    modifier: Modifier,
+) {
     val browser = LocalUriHandler.current
     var noBrowser by remember { mutableStateOf(false) }
-    ScrollingPage(modifier.fillMaxSize()) {
-        PageHeader(stringResource(R.string.tab_more), detail = stringResource(R.string.more_detail))
+    val openWeb = {
+        noBrowser = try {
+            browser.openUri(PARENT_PORTAL_URL)
+            false
+        } catch (_: IllegalArgumentException) {
+            true
+        }
+    }
+    ScrollingPage(modifier.fillMaxSize(), scroll) {
+        val allOnWeb = MorePage.entries.all { it in notReady }
+        PageHeader(stringResource(R.string.tab_more), detail = stringResource(if (allOnWeb) R.string.more_all_on_web else R.string.more_some_on_web))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
-            MainButton(
-                stringResource(R.string.more_open_web),
-                onClick = {
-                    noBrowser = try {
-                        browser.openUri(PARENT_PORTAL_URL)
-                        false
-                    } catch (_: IllegalArgumentException) {
-                        true
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (noBrowser) Notice(stringResource(R.string.more_no_browser), isError = true)
-            WEB_ONLY.forEach { (title, rows) ->
+            SECTIONS.forEach { (title, rows) ->
                 SectionTitle(title)
-                Panel { rows.forEach { Text(stringResource(it), style = MaterialTheme.typography.bodyLarge) } }
+                Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+                    Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
+                        rows.forEachIndexed { index, row ->
+                            if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
+                            val here = row.page?.takeIf { it !in notReady }
+                            RowButton(row, isHere = here != null) { if (here != null) onOpen(here) else openWeb() }
+                        }
+                    }
+                }
             }
+            if (noBrowser) Notice(stringResource(R.string.more_no_browser), isError = true)
             SectionTitle(R.string.more_account)
             SignOutPart(services, email)
         }
+    }
+}
+
+@Composable
+private fun RowButton(row: MoreRow, isHere: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val onWeb = stringResource(R.string.more_on_web)
+    Row(
+        Modifier.fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { if (!isHere) stateDescription = onWeb }
+            .heightIn(min = 52.dp).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(painterResource(row.icon), null, Modifier.size(24.dp), tint = colors.tertiary)
+        Text(stringResource(row.name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
+        Icon(
+            painterResource(if (isHere) R.drawable.ic_more_next else R.drawable.ic_more_web),
+            null,
+            Modifier.size(20.dp),
+            tint = colors.onSurfaceVariant,
+        )
     }
 }
 

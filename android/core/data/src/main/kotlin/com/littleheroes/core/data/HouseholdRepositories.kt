@@ -20,7 +20,7 @@ import kotlin.coroutines.CoroutineContext
 
 /** Follows the household this device is in. Emits nothing while there is none. */
 @OptIn(ExperimentalCoroutinesApi::class)
-private fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow<T> =
+internal fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow<T> =
     map { it as? Account.Ready }
         .distinctUntilChanged { old, new -> old?.uid == new?.uid && old?.householdCode == new?.householdCode }
         .flatMapLatest { if (it == null) emptyFlow() else watch(it) }
@@ -30,7 +30,7 @@ private fun <T> StateFlow<Account>.live(watch: (Account.Ready) -> Flow<T>): Flow
  * Reads a list, but keeps back an empty one that only the cache knows of. That one means "not
  * loaded yet", and a screen would say there is nothing to do.
  */
-private fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<List<T>> =
+internal fun <T> Flow<Seen<List<Doc>>>.list(read: (List<Doc>) -> List<T>): Flow<List<T>> =
     map { Seen(read(it.value), it.fromCache) }.known()
 
 private fun <T> Flow<Seen<List<T>>>.known(): Flow<List<T>> =

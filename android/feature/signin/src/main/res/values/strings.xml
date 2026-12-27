@@ -57,6 +57,8 @@
     <string name="unlock_for_change">This changes “%s”.</string>
     <string name="unlock_for_removal">This removes “%s”.</string>
     <string name="unlock_for_bedtime">This changes bedtime.</string>
+    <string name="unlock_for_level">This changes the learning level for %s.</string>
+    <string name="unlock_for_songs">This changes the brushing songs.</string>
     <string name="unlock_for_pin">This changes the parent PIN.</string>
     <string name="unlock_for_pair">This makes a pairing code for a new device.</string>
     <string name="unlock_for_device">This signs out “%s”.</string>

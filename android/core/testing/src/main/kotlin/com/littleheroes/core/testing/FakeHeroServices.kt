@@ -1,5 +1,7 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.contract.BrushingSongs
+import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
@@ -22,8 +24,11 @@ import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
 import com.littleheroes.core.data.SecurityRepository
+import com.littleheroes.core.data.SettingsRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.data.SongCheck
+import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,6 +43,9 @@ import java.time.LocalTime
 class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z")) : HeroServices {
     var failWith: Reason? = null
     val calls = mutableListOf<String>()
+
+    /** What YouTube says about any video asked for. */
+    var songCheck: SongCheck = SongCheck.Plays("Two-minute tooth party")
 
     private fun record(call: String) {
         calls += call
@@ -224,6 +232,39 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override suspend fun removePasskey(id: String) {
             record("removePasskey $id")
             saved.removeAll { it.id == id }
+        }
+    }
+
+    override val settings = object : SettingsRepository {
+        override val levels = MutableStateFlow(mapOf("hero_1" to LearningLevel.Medium, "hero_2" to LearningLevel.Easy))
+        override val songs = MutableStateFlow(SongSettings())
+        override suspend fun setLevel(kid: Kid, level: LearningLevel) {
+            record("setLevel ${kid.id} ${level.key}")
+            levels.update { it + (kid.id to level) }
+        }
+        override suspend fun setSongVideo(show: Boolean) {
+            record("setSongVideo $show")
+            songs.update { it.copy(showVideo = show) }
+        }
+        override suspend fun setSongIntro(seconds: Int) {
+            record("setSongIntro $seconds")
+            songs.update { it.copy(introSeconds = seconds) }
+        }
+        override suspend fun checkSong(videoId: String): SongCheck {
+            calls += "checkSong $videoId"
+            return songCheck
+        }
+        override suspend fun addSong(song: BrushingSongs.Song) {
+            record("addSong ${song.id} ${song.title}")
+            songs.update { it.copy(songs = it.songs + song) }
+        }
+        override suspend fun removeSong(song: BrushingSongs.Song) {
+            record("removeSong ${song.id}")
+            songs.update { all -> all.copy(songs = all.songs.filterNot { it.id == song.id }) }
+        }
+        override suspend fun restoreStarterSongs() {
+            record("restoreStarterSongs")
+            songs.update { all -> all.copy(songs = (all.songs + BrushingSongs.starters).distinctBy { it.id }) }
         }
     }
 }

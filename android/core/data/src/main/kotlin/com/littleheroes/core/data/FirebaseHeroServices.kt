@@ -41,6 +41,7 @@ class FirebaseHeroServices internal constructor(
     passkeyOrigin: () -> String,
     scope: CoroutineScope,
     background: CoroutineContext = Dispatchers.Default,
+    web: PublicWeb = PlainWeb(),
     now: () -> Instant = Instant::now,
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
@@ -53,6 +54,7 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+    override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web)
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

@@ -50,6 +50,7 @@ dependencies {
     implementation(project(":feature:inbox"))
     implementation(project(":feature:rewards"))
     implementation(project(":feature:security"))
+    implementation(project(":feature:settings"))
     implementation(project(":feature:signin"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
