@@ -17,6 +17,8 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import java.time.Instant
 import java.time.LocalDate
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /** A bedtime story on the kid's own shelf. */
 data class SavedStory(
@@ -55,6 +57,8 @@ data class StoryReader(
     val voice: StoryVoice,
     /** On the family's web app. Null for a pet the family made itself. */
     val petPicture: String? = null,
+    /** How long to wait before a page turns by itself. Null when the family turned timers off. */
+    val pagePause: Duration? = 3.seconds,
 )
 
 /** What a kid did of tonight's three steps. */
@@ -125,7 +129,13 @@ internal class HouseholdStorybook(
             ?: homemade.find { it.id == id }?.let { StoryReader(it.name, StoryVoices.ofKind(it.kind)) }
         val pet = find(hero.text("activePetId") ?: FIRST_PET) ?: find(FIRST_PET)!!
         val picked = household["parentSettings"].asFields().voicesFor(listOf(kid))[kid]?.let(::find)
-        pet.copy(voice = (picked ?: pet).voice)
+        // As in src/utils/adjustableTimer.js.
+        val pause = when (household["parentSettings"].asFields()?.text("timerMode")) {
+            "off" -> null
+            "extended" -> 30.seconds
+            else -> 3.seconds
+        }
+        pet.copy(voice = (picked ?: pet).voice, pagePause = pause)
     }.distinctUntilChanged()
 
     override fun setFavorite(story: SavedStory, favorite: Boolean) {
@@ -154,8 +164,10 @@ internal class HouseholdStorybook(
     private val done = combine(home.forPlayer { _, kid -> flowOf(kid) }, daily.receipts, daily.waiting, activities.unsent, ::Done)
 
     override val evening: Flow<Evening> = combine(done, daily.day, payFor(PAJAMAS), payFor(STORY)) { done, day, pajamasPay, storyPay ->
+        // A parent's "one more try" opens a step again.
+        val takenBack = done.receipts.mapNotNullTo(mutableSetOf()) { it.fields["refs"].asFields()?.text("reversesTxnId") }
         fun step(type: String, pay: StepPay?) = EveningStep(
-            isDone = done.receipts.any { it.isFor(done.kid, type, day) } || done.unsent.any { it.kidId == done.kid && it.type == type && !it.failed },
+            isDone = done.receipts.any { it.id !in takenBack && it.isFor(done.kid, type, day) } || done.unsent.any { it.kidId == done.kid && it.type == type && !it.failed },
             pay = pay,
             isHeld = LedgerIds.canonicalTaskId(type) in done.waiting,
         )
@@ -164,12 +176,12 @@ internal class HouseholdStorybook(
         Evening(day, EveningStep(brushed), step(PAJAMAS, pajamasPay), step(STORY, storyPay))
     }.distinctUntilChanged()
 
-    /** Both count once for each day, which is the end of the receipt's ID. */
+    /** Both count once for each day, which follows the activity in the receipt's ID. Another try has more after it. */
     private fun Doc.isFor(kid: String, type: String, day: LocalDate): Boolean {
         val refs = fields["refs"].asFields().orEmpty()
         val activity = refs.text("activityId") ?: return false
         return fields.text("type") == "EARN_ACTIVITY" && refs.text("activityType") == type &&
-            id == LedgerIds.activityTxnId(kid, type, activity, day.toString())
+            id.startsWith(LedgerIds.activityTxnId(kid, type, activity, day.toString()))
     }
 
     override suspend fun finishPajamas(evening: Evening): Recorded = activities.record(

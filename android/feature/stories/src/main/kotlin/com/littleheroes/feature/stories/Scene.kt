@@ -35,17 +35,17 @@ import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.pictures.WebPicture
 
 /** The places a story can happen in. Each has a picture of its own in assets/scenes. */
-internal enum class StoryPlace(val id: String, val title: Int) {
-    Space("space", R.string.place_space),
-    Jungle("dino_jungle", R.string.place_jungle),
-    Lagoon("pirate_lagoon", R.string.place_lagoon),
-    Castle("enchanted_castle", R.string.place_castle),
-    Woods("whispering_woods", R.string.place_woods),
-    Cove("starlight_cove", R.string.place_cove),
-    Clouds("cloud_kingdom", R.string.place_clouds),
-    Caverns("crystal_caverns", R.string.place_caverns),
-    Coral("coral_garden", R.string.place_coral),
-    Valley("dino_slumber_valley", R.string.place_valley),
+internal enum class StoryPlace(val id: String, val title: Int, val line: Int) {
+    Space("space", R.string.place_space, R.string.place_space_line),
+    Jungle("dino_jungle", R.string.place_jungle, R.string.place_jungle_line),
+    Lagoon("pirate_lagoon", R.string.place_lagoon, R.string.place_lagoon_line),
+    Castle("enchanted_castle", R.string.place_castle, R.string.place_castle_line),
+    Woods("whispering_woods", R.string.place_woods, R.string.place_woods_line),
+    Cove("starlight_cove", R.string.place_cove, R.string.place_cove_line),
+    Clouds("cloud_kingdom", R.string.place_clouds, R.string.place_clouds_line),
+    Caverns("crystal_caverns", R.string.place_caverns, R.string.place_caverns_line),
+    Coral("coral_garden", R.string.place_coral, R.string.place_coral_line),
+    Valley("dino_slumber_valley", R.string.place_valley, R.string.place_valley_line),
     ;
 
     companion object {

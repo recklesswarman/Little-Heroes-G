@@ -120,6 +120,14 @@ class StorybookDataTest {
         setup.receipt("act_hero_1_bedtime_story_story_9_2026-12-25", "bedtime_story", "story_9")
         runCurrent()
         assertEquals(Evening.Next.Sleep, setup.book.evening.first().next)
+
+        setup.documents.put("$HOME/approval_requests/req", "heroId" to "hero_1", "kind" to "task_points", "taskId" to "clean_toys", "status" to "approved")
+        setup.documents.put(
+            "$HOME/ledger_transactions/reject_1", "heroId" to "hero_1", "type" to "REJECT_TASK_CLAWBACK", "createdAt" to START.toString(),
+            "refs" to mapOf("activityId" to "pajamas_tidy", "reversesTxnId" to "act_hero_1_pajamas_tidy_pajamas_tidy_2026-12-25"),
+        )
+        runCurrent()
+        assertEquals(Evening.Next.Pajamas, setup.book.evening.first().next)
     }
 
     @Test

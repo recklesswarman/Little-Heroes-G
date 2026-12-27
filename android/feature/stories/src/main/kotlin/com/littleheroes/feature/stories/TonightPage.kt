@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -57,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.Evening
 import com.littleheroes.core.data.EveningStep
 import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.StepPay
 import com.littleheroes.core.data.StorybookRepository
 import com.littleheroes.core.design.KidIcons
@@ -72,6 +72,7 @@ import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
 
 internal class EveningModel(private val book: StorybookRepository) : ViewModel() {
     /** Tapped, and the list doesn't show it yet. */
@@ -80,13 +81,18 @@ internal class EveningModel(private val book: StorybookRepository) : ViewModel()
     var didNotWork by mutableStateOf(false)
         private set
 
+    /** The server has this evening's pajamas already. Then the kid is cozy, whatever the list says. */
+    var countedBefore by mutableStateOf<LocalDate?>(null)
+        private set
+
     fun finishPajamas(evening: Evening) {
         if (isSaving) return
         isSaving = true
         didNotWork = false
         viewModelScope.launch {
             try {
-                book.finishPajamas(evening)
+                val done = book.finishPajamas(evening)
+                if ((done as? Recorded.Saved)?.alreadyPaid == true) countedBefore = evening.day
                 withTimeoutOrNull(CATCH_UP_MS) { book.evening.first { it.pajamas.isDone } }
             } catch (_: HeroException) {
                 didNotWork = true
@@ -108,12 +114,8 @@ internal fun TonightPage(scope: KidScope) {
     val model = viewModel(key = "evening ${scope.kid.id}") { EveningModel(book) }
     val known by remember(book) { book.evening }.collectAsStateWithLifecycle(null)
     val reader by remember(book) { book.reader }.collectAsStateWithLifecycle(null)
-    val evening = known
-    if (evening == null) {
-        val words = stringResource(R.string.stories_loading)
-        Box(Modifier.fillMaxSize(), Alignment.Center) { CircularProgressIndicator(Modifier.semantics { contentDescription = words }) }
-        return
-    }
+    val evening = known?.let { if (it.day == model.countedBefore) it.copy(pajamas = it.pajamas.copy(isDone = true)) else it }
+    if (evening == null) return Loading()
     val pet = reader?.petName.orEmpty()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight

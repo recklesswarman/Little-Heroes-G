@@ -265,7 +265,9 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 - Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
 - Done: the server action `logStorySafety`, so a kid's tablet can add to the parent's safety log.
 - Done: the three steps to bed (teeth, pajamas, tonight's story), the lullaby, and the shelf of saved stories. Checked with automatic tests only.
-- Next: making, reading and finishing a story. "Pick a story" opens the picture books until then, and the offer to draw a kid again after new gear comes with the story pictures.
+- Done: making a story, hearing it page by page and finishing it. The family's server writes and checks every chapter with the parent's own story settings, the story goes on the shelf after each page, and what the filters did goes to the parent's safety log. Pages turn by themselves unless the kid or the family's timer setting says no. Checked with automatic tests only.
+- Different from the web on purpose: without the internet no new story is made (the web writes a simpler one itself), and the lullaby is hummed, because the app has no bells or chimes.
+- Next: painted pictures for each chapter, the offer to draw a kid again after new gear, and tapping a word to hear what it means.
 
 **Milestone 5 progress**
 

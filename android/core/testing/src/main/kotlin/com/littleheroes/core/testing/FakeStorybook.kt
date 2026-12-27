@@ -54,7 +54,7 @@ class FakeStorybook(private val activities: ActivityRepository, private val reco
 
     override suspend fun finishPajamas(evening: Evening): Recorded {
         val done = activities.record(Activity("pajamas_tidy", "pajamas_tidy", "Pajamas & Tidy Up", cycleId = evening.day.toString()))
-        this.evening.update { it.copy(pajamas = it.pajamas.copy(isDone = true)) }
+        if ((done as? Recorded.Saved)?.alreadyPaid != true) this.evening.update { it.copy(pajamas = it.pajamas.copy(isDone = true)) }
         return done
     }
 
