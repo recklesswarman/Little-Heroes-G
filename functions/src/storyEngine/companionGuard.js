@@ -62,11 +62,13 @@ export function guardChildMessage(text, { avoidTopics = [] } = {}) {
 /**
  * A companion reply before a child sees or hears it. Returns {ok, reason, text}; `text` is the reply
  * tidied (control characters removed, whitespace collapsed, cut at a sentence if very long).
+ * When `allowShort` is true, 1-to-4 word titles and short spoken cues are allowed without trailing
+ * sentence punctuation while still enforcing blocklist, avoid-topics, link, and injection checks.
  * @param {unknown} text
- * @param {{ avoidTopics?: string[] }} [options]
+ * @param {{ avoidTopics?: string[], allowShort?: boolean, maxLength?: number }} [options]
  * @returns {{ ok: boolean, reason: string, text: string }}
  */
-export function guardCompanionReply(text, { avoidTopics = [] } = {}) {
+export function guardCompanionReply(text, { avoidTopics = [], allowShort = false, maxLength = CHAT_REPLY_MAX } = {}) {
   let body = typeof text === 'string' ? text.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '';
   if (!body) return { ok: false, reason: 'empty', text: '' };
   const safety = checkChapterSafety(body, { avoidTopics, allowQuestions: true });
@@ -74,9 +76,12 @@ export function guardCompanionReply(text, { avoidTopics = [] } = {}) {
   if (LINK_RE.test(body)) return { ok: false, reason: 'link', text: '' };
   if (INSTRUCTION_RE.test(body)) return { ok: false, reason: 'instruction-text', text: '' };
   // Last, so a real safety finding is always reported as such. A cut-off reply (too few words, or no sentence ending) would reach a child as a fragment.
-  if (body.split(' ').length < CHAT_MIN_WORDS || !SENTENCE_END_RE.test(body)) return { ok: false, reason: 'too-short', text: '' };
-  if (body.length > CHAT_REPLY_MAX) {
-    const cut = body.slice(0, CHAT_REPLY_MAX);
+  if (!allowShort && (body.split(' ').length < CHAT_MIN_WORDS || !SENTENCE_END_RE.test(body))) {
+    return { ok: false, reason: 'too-short', text: '' };
+  }
+  const limit = maxLength === 0 || maxLength === Infinity ? Infinity : (Number(maxLength) || CHAT_REPLY_MAX);
+  if (body.length > limit) {
+    const cut = body.slice(0, limit);
     const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
     body = end > 80 ? cut.slice(0, end + 1) : cut.trim();
   }
