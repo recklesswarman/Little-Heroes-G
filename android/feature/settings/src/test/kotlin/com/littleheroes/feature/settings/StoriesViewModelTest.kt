@@ -1,6 +1,7 @@
 package com.littleheroes.feature.settings
 
 import com.littleheroes.core.contract.StoryMood
+import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StoryProfileChange
 import com.littleheroes.core.testing.FakeHeroServices
@@ -107,6 +108,10 @@ class StoriesViewModelTest {
         assertEquals(problem(R.string.ideas_refused), model.note)
         assertEquals("a scary cave", model.state.value.idea)
     }
+
+    @Test
+    fun aListAnotherPhoneFilledIsCalledFull() =
+        assertEquals(problem(R.string.settings_problem_full), HeroException(Reason.Refused, "The idea list is full (10)").toNote())
 
     @Test
     fun aChangeIsForThePickedKidOnly() = runTest {

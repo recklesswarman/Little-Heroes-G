@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.isListFull
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -26,7 +27,7 @@ internal fun Note.words(): String = if (name == null) stringResource(text) else 
 internal fun problem(@StringRes text: Int) = Note(text, isError = true)
 
 internal fun HeroException.toNote(): Note = problem(
-    when (reason) {
+    if (isListFull) R.string.settings_problem_full else when (reason) {
         Reason.Offline -> R.string.settings_problem_offline
         Reason.TooManyTries -> R.string.settings_problem_many
         Reason.Cancelled -> R.string.settings_problem_locked

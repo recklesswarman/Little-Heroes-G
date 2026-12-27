@@ -113,6 +113,8 @@ internal fun Doc.toKidStories(): KidStories {
 internal fun Fields?.toFamilyStories(): FamilyStories {
     val saved = this.orEmpty()
     val controls = saved["storyControls"].asFields().orEmpty()
+    // An old tablet can still send events from before the log was cleared.
+    val logClearedAt = saved.number("storySafetyLogClearedAt") ?: 0
     return FamilyStories(
         // Older data blocked topics for Rex and for stories separately. The web shows both as one list.
         blockedTopics = (controls.texts("avoidTopics").take(StoryRules.MAX_TOPICS) + saved.texts("restrictedTopics"))
@@ -120,7 +122,7 @@ internal fun Fields?.toFamilyStories(): FamilyStories {
         ideas = controls.texts("parentIdeas").mapNotNull(StoryRules::tidyIdea).distinct().take(StoryRules.MAX_IDEAS),
         freshIdeas = controls["researchEnabled"] != false,
         safetyLog = SafetyEvent.log(
-            saved.entries("storySafetyLog").map { SafetyEvent.Saved(it.number("t") ?: 0, it.text("kind"), it.text("heroId"), it.text("reason")) },
+            saved.entries("storySafetyLog").filter { logClearedAt == 0L || (it.number("t") ?: 0) > logClearedAt }.map { SafetyEvent.Saved(it.number("t") ?: 0, it.text("kind"), it.text("heroId"), it.text("reason")) },
         ),
     )
 }
