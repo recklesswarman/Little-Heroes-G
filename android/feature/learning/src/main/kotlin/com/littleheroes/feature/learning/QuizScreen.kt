@@ -63,6 +63,9 @@ import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.feature.learning.quiz.LearningGame
 import com.littleheroes.feature.learning.quiz.Turn
+import com.littleheroes.feature.learning.read.ReadOutLoud
+import com.littleheroes.feature.learning.read.rememberReadingTry
+import com.littleheroes.feature.learning.read.says
 
 /** One round of a learning game: questions, hints, and stars at the end. */
 @Composable
@@ -85,7 +88,12 @@ internal fun QuizPage(scope: KidScope, game: LearningGame, pet: LearningPet, mod
                 KidButton(stringResource(R.string.learning_try_again), model::pay, Modifier.width(340.dp))
                 KidQuietButton(stringResource(R.string.learning_to_map), scope.nav::back, Modifier.width(340.dp))
             }
-            is QuizState.Asking -> Page(game.scene, pet, whatPetSays(state, scope.kid.name), Modifier.weight(1f)) { Ask(state, model::answer) }
+            is QuizState.Asking -> if (game.readsAloud) {
+                val reading = rememberReadingTry(state.at, state.asked.question.sentence.orEmpty(), state.isAnswered, model::misread, model::readWell)
+                Page(game.scene, pet, reading.says(), Modifier.weight(1f)) { ReadOutLoud(reading, state.asked.level, pet.name, model::goOn) }
+            } else {
+                Page(game.scene, pet, whatPetSays(state, scope.kid.name), Modifier.weight(1f)) { Ask(state, model::answer) }
+            }
             is QuizState.Done -> Page(game.scene, pet, stringResource(cheers.getValue(state.round.stars), scope.kid.name), Modifier.weight(1f)) {
                 Result(state, pet, game.next(), model::start, scope.nav::back, onNext)
             }

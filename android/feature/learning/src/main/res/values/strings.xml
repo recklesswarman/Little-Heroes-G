@@ -57,4 +57,31 @@
     <string name="letters_yes">Yes! %1$s starts with %2$s.</string>
     <string name="letters_no">%1$s starts with %2$s. Try again!</string>
     <string name="letters_next">Next sound</string>
+
+    <string name="read_this">Read this out loud to %1$s</string>
+    <string name="read_it">Read it!</string>
+    <string name="read_again">Read it again</string>
+    <string name="read_hear">Hear %1$s read it</string>
+    <string name="read_listening">Listening</string>
+    <string name="read_done">I\'m done!</string>
+    <string name="read_next">Next</string>
+    <string name="read_start_over">Start over</string>
+    <string name="read_word_heard">heard</string>
+    <string name="read_word_missed">practice this word</string>
+    <string name="read_may_i">Let %1$s hear you read!</string>
+    <string name="read_may_i_text">%1$s uses the tablet\'s microphone to hear you. What you say stays on this tablet.</string>
+    <string name="read_turn_on">Turn on the microphone</string>
+    <string name="read_tap_instead">Tap the words instead</string>
+    <string name="read_off">The microphone is off</string>
+    <string name="read_off_text">Ask a grown-up to turn it on in the tablet\'s settings. You can still read by tapping the words.</string>
+    <string name="read_say_ready">Tap a word if you want to hear it first.</string>
+    <string name="read_say_listening">I am listening. Read it out loud!</string>
+    <string name="read_say_good">Great reading! You read that all by yourself!</string>
+    <string name="read_say_one">Nice try! Tap “%1$s” to hear it. Then read it again.</string>
+    <string name="read_say_more">Nice try! Tap the orange words to hear them. Then read it again.</string>
+    <string name="read_say_nothing">I didn\'t hear anything. Tap “Read it again” and try once more.</string>
+    <string name="read_say_may_i">I want to hear you read!</string>
+    <string name="read_say_off">I can\'t hear you right now.</string>
+    <string name="read_say_tapping">Tap each word as you read it!</string>
+    <string name="read_say_cant">I can\'t listen on this tablet. Tap each word as you read it!</string>
 </resources>

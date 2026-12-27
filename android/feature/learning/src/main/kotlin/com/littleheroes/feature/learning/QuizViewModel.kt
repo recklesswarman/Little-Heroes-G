@@ -78,13 +78,39 @@ internal class QuizViewModel(
         if (!result.isRight) return
         viewModelScope.launch {
             delay(CHEER_MS)
-            if (quiz.next()) show() else pay()
+            goOn()
         }
+    }
+
+    /** The Read-Along: a try that wasn't right yet. */
+    fun misread() {
+        val quiz = quiz ?: return
+        val asked = quiz.now
+        val result = quiz.missed()
+        services.learning.answered(asked.skill, firstTry = false)
+        result.movedTo?.let { services.learning.levelMoved(game.area, it) }
+        show()
+    }
+
+    /** The Read-Along: read well. The kid goes on with [goOn]. */
+    fun readWell() {
+        val quiz = quiz ?: return
+        val asked = quiz.now
+        val result = quiz.passed()
+        if (result.firstTry) services.learning.answered(asked.skill, firstTry = true)
+        result.movedTo?.let { services.learning.levelMoved(game.area, it) }
+        show()
+    }
+
+    fun goOn() {
+        val quiz = quiz ?: return
+        if (!quiz.isAnswered) return
+        if (quiz.next()) show() else pay()
     }
 
     fun pay() {
         val quiz = quiz ?: return
-        val round = LearningRound(game.id, "world_quiz_${game.id}", game.titleFor(pet), roundId, quiz.right, quiz.questions)
+        val round = LearningRound(game.id, "${if (game.readsAloud) "world_read_along" else "world_quiz"}_${game.id}", game.titleFor(pet), roundId, quiz.right, quiz.questions)
         state = QuizState.Paying
         viewModelScope.launch {
             state = try {

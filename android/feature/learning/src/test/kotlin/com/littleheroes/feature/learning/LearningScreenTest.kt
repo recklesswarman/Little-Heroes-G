@@ -41,6 +41,8 @@ import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
 import com.littleheroes.feature.learning.quiz.LearningGame
 import com.littleheroes.feature.learning.quiz.Quiz
+import com.littleheroes.feature.learning.read.FakeEars
+import com.littleheroes.feature.learning.read.LocalEars
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -87,10 +89,11 @@ class LearningScreenTest {
         override fun stop() = Unit
     }
     private val pet = LearningPet.of("1")
+    private val ears = FakeEars()
 
     private fun show(content: @Composable () -> Unit) {
         compose.activityRule.scenario.onActivity {
-            it.setContent { LittleHeroesTheme { CompositionLocalProvider(LocalReadAloud provides voice) { Surface(Modifier.fillMaxSize(), content = content) } } }
+            it.setContent { LittleHeroesTheme { CompositionLocalProvider(LocalReadAloud provides voice, LocalEars provides ears) { Surface(Modifier.fillMaxSize(), content = content) } } }
         }
         idle()
     }
@@ -154,9 +157,9 @@ class LearningScreenTest {
         compose.onNodeWithContentDescription("3 of 3 stars").assertIsDisplayed()
         compose.onNodeWithText("+25").assertIsDisplayed()
         assertEquals("finish world_quiz_rex_math_mountain 4 of 4", services.calls.last())
-        press("Next: Rex's Word Wall")
+        press("Next: Rex's Read-Along")
         press("Back to the map")
-        assertEquals(listOf<String?>("rex_word_wall", "back"), went)
+        assertEquals(listOf<String?>("rex_read_along", "back"), went)
         press("Play again")
         compose.onNodeWithContentDescription("Question 1 of 4").assertIsDisplayed()
     }
@@ -238,14 +241,82 @@ class LearningScreenTest {
 
     @Test
     fun everyGameOpensByItsName() {
-        quizzes.forEach { game ->
-            assertTrue(game.next() in quizzes)
+        learningGames.forEach { game ->
+            assertTrue(game.next() in learningGames)
             assertTrue(game.scene != 0)
         }
-        assertEquals(11, quizzes.size)
+        assertEquals(12, learningGames.size)
         show { learningEntry.content(scope, "rex_number_dash") }
         compose.onNodeWithText("Rex's Number Dash").assertIsDisplayed()
     }
+
+    @Test
+    fun readingOutLoudFromTheFirstWordToTheNextSentence() {
+        openQuiz("rex_read_along")
+        val asked = quiz.now
+        val sentence = asked.question.sentence!!
+        press("Hear Rex read it")
+        press(sentence.substringBefore(' '))
+        assertEquals(listOf(sentence, sentence.substringBefore(' ')), spoken)
+        press("Read it!")
+        compose.onNodeWithText("I am listening. Read it out loud!").assertIsDisplayed()
+        ears.hear(sentence.substringBeforeLast(' ').substringBeforeLast(' '))
+        idle()
+        compose.onNodeWithText("Nice try!", substring = true).assertIsDisplayed()
+        press("Read it again")
+        press("I'm done!")
+        assertTrue(ears.isStopped)
+        ears.hear(sentence)
+        idle()
+        compose.onNodeWithText("Great reading! You read that all by yourself!").assertIsDisplayed()
+        assertEquals("a miss, and nothing for the second try", listOf("answered ${asked.skill} false"), services.calls)
+        press("Next")
+        compose.onNodeWithContentDescription("Question 2 of 5").assertIsDisplayed()
+        compose.onNodeWithText("Tap a word if you want to hear it first.").assertIsDisplayed()
+    }
+
+    @Test
+    fun aWholeReadAlongPays() {
+        openQuiz("rex_read_along", count = 2)
+        repeat(2) {
+            press("Read it!")
+            ears.hear(quiz.now.question.sentence!!)
+            idle()
+            press("Next")
+        }
+        assertEquals("finish world_read_along_rex_read_along 2 of 2", services.calls.last())
+        compose.onNodeWithText("Three stars, Juniper! Amazing!").assertIsDisplayed()
+    }
+
+    @Test
+    fun listeningEndsByItself() {
+        openQuiz("rex_read_along")
+        press("Read it!")
+        compose.mainClock.advanceTimeBy(8_100)
+        idle()
+        assertTrue(ears.isStopped)
+    }
+
+    private fun readingPictures(shape: String) {
+        openQuiz("rex_read_along")
+        savePicture("read-$shape")
+        press("Read it!")
+        savePicture("read-listening-$shape")
+        ears.hear(quiz.now.question.sentence!!.substringBeforeLast(' ').substringBeforeLast(' '))
+        savePicture("read-try-$shape")
+        ears.isAllowed = false
+        press("Read it again")
+        savePicture("read-may-i-$shape")
+        press("Tap the words instead")
+        savePicture("read-tapping-$shape")
+    }
+
+    @Test
+    fun readingWide() = readingPictures("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun readingTall() = readingPictures("tall")
 
     private fun pictures(shape: String) {
         openQuiz("rex_math_mountain")
