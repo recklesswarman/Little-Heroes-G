@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import java.time.LocalTime
 
 /*
  * What kids' screens may use. The rules at the top of Repositories.kt hold here too.
@@ -66,6 +67,8 @@ data class PlayTime(
     val gameCoinsLeft: Long,
     /** Bedtime alone, whatever minutes are left. */
     val isBedtime: Boolean = lock == PlayLock.Bedtime,
+    /** When games wake up again, while it is bedtime. */
+    val bedtimeEnds: LocalTime? = null,
 )
 
 interface PlayTimeRepository {
@@ -166,6 +169,7 @@ interface KidServices {
     val wallet: Flow<KidWallet>
     val playTime: PlayTimeRepository
     val activities: ActivityRepository
+    val arcade: ArcadeRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
 }

@@ -239,10 +239,12 @@ internal fun playTimeOf(hero: Fields, wallet: Fields, settings: HouseholdClock, 
         lockMessage = hero.text("screenTimeLockMessage")?.takeIf { !it.startsWith("Rex says: Great job today!") },
         gameCoinsLeft = gameCoinsLeft(wallet, here.toLocalDate()),
         isBedtime = bedtime,
+        bedtimeEnds = settings.bedtime.end.takeIf { bedtime },
     )
 }
 
-private val gameCoinsADay by lazy { WebData.load("game_coins_a_day").jsonPrimitive.long }
+/** All games together pay this many coins a day. */
+val gameCoinsADay: Long by lazy { WebData.load("game_coins_a_day").jsonPrimitive.long }
 private val gameCoinsKey by lazy { WebData.load("game_coins_key").jsonPrimitive.content }
 
 /** Counted in the wallet by the server (shared/ledger/playRewards.js). */
@@ -327,6 +329,7 @@ internal class HouseholdKid(
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
+    override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

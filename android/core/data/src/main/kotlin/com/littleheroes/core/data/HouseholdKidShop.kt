@@ -28,7 +28,7 @@ private val snackServings: Fields by lazy { fromJson(WebData.load("snack_serving
 
 /** Every kid starts with this look (src/state/heroDefaults.js). */
 private const val FIRST_LOOK = "theme_dragon_emerald"
-private const val FIRST_PET = "1"
+internal const val FIRST_PET = "1"
 
 /** The household's fields the shop reads. */
 private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "customPets", "worldAdventureMap")
