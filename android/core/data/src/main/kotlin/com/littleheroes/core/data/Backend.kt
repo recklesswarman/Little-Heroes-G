@@ -97,4 +97,8 @@ internal interface DeviceStore {
 
     /** The kid who plays on this tablet. */
     var kidId: String?
+
+    /** Until when this kid has seen the news on this tablet. */
+    fun newsSeen(kidId: String): Instant?
+    fun setNewsSeen(kidId: String, until: Instant)
 }

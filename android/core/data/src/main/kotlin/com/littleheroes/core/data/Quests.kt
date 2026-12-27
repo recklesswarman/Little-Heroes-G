@@ -1,0 +1,276 @@
+package com.littleheroes.core.data
+
+import com.littleheroes.core.contract.FocusHabits
+import com.littleheroes.core.contract.LedgerIds
+import com.littleheroes.core.contract.SchoolDays
+import com.littleheroes.core.contract.WebData
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+
+enum class QuestState {
+    ToDo,
+
+    /** A parent looked and asks for another try today. */
+    TryAgain,
+
+    /** Done, but still on this tablet. */
+    Sending,
+
+    /** Done, and a parent hasn't answered yet. */
+    Waiting,
+    Done,
+}
+
+/** A habit or chore on a kid's list today. */
+data class Quest(
+    val id: String,
+    val title: String,
+    val description: String,
+    val isHabit: Boolean,
+    /** What a parent's yes brings. */
+    val goldPoints: Long,
+    /** What finishing it brings at once, before bonuses. */
+    val coins: Long,
+    /** Done by a brushing battle, not by a tap. */
+    val isBrushing: Boolean,
+    val state: QuestState,
+) {
+    /** Habits and brushing count once a day. Other chores can be done again after a parent's answer. */
+    val canFinish: Boolean
+        get() = when (state) {
+            QuestState.ToDo, QuestState.TryAgain -> true
+            QuestState.Sending, QuestState.Waiting -> false
+            QuestState.Done -> !isHabit && LedgerIds.canonicalTaskId(id) !in LedgerIds.onceADayChoreKeys
+        }
+}
+
+/** A parent's answer that the kid hasn't seen on this tablet. */
+data class QuestNews(
+    val id: String,
+    val kind: Kind,
+    /** Null when the quest isn't on the list any more. */
+    val title: String?,
+    val goldPoints: Long,
+    val at: Instant,
+) {
+    enum class Kind { QuestYes, QuestAgain, RewardYes, RewardNo }
+}
+
+interface QuestRepository {
+    /** Habits and chores for today in one list. What a parent wants the kid to work on comes first. */
+    val today: Flow<List<Quest>>
+
+    /** Oldest first. */
+    val news: Flow<List<QuestNews>>
+    fun seen(news: QuestNews)
+
+    /** Newest first. */
+    val messages: Flow<List<KidMessage>>
+
+    /** One of [messageReplies]. A message takes one answer. Needs a connection. */
+    suspend fun answer(message: KidMessage, reply: String)
+
+    /** Days of brushing in a row. */
+    val brushingDays: Flow<Int>
+
+    /** Not for brushing: the battle records that itself. See [ActivityRepository.record]. */
+    suspend fun finish(quest: Quest): Recorded
+}
+
+/** What a kid can answer: a name such as "heart", and its emoji. */
+val messageReplies: Map<String, String> by lazy {
+    WebData.load("message_replies").jsonObject.mapValues { it.value.jsonPrimitive.content }
+}
+
+internal class HouseholdQuests(private val home: KidHome, private val activities: ActivityRepository) : QuestRepository {
+    private data class Lists(val habits: List<Fields>, val chores: List<Fields>, val focusAreas: List<Any?>?)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val lists: Flow<Lists> = home.forPlayer { path, _ ->
+        home.documents.watch(path, MODE, HABITS, CHORES, "parentSettings").mapNotNull { it.value }.distinctUntilChanged().flatMapLatest { household ->
+            val focus = household["parentSettings"].asFields()?.get("focusAreas") as? List<*>
+            if (household[MODE] == "subcollections") {
+                combine(
+                    home.documents.watchAll("$path/habits").filterNot { it.value.isEmpty() && it.fromCache },
+                    home.documents.watchAll("$path/tasks").filterNot { it.value.isEmpty() && it.fromCache },
+                ) { habits, chores -> Lists(habits.value.inOrder(), chores.value.inOrder(), focus) }
+            } else {
+                flow { emit(Lists(household[HABITS].entries(), household[CHORES].entries(), focus)) }
+            }
+        }
+    }
+
+    private fun List<Doc>.inOrder() = sortedBy { it.fields.number("_sortIndex") ?: Long.MAX_VALUE }.map { it.fields + ("id" to it.id) }
+    private fun Any?.entries() = (this as? List<*>).orEmpty().mapNotNull { it.asFields() }
+
+    /** The kid's last wallet changes, newest first: what was done today, and what a parent answered. */
+    private val receipts: Flow<List<Doc>> = home.forPlayer { path, kid ->
+        home.documents.watchAll("$path/ledger_transactions", "heroId" to kid, "createdAt" to true, RECEIPTS).map { it.value }
+    }
+
+    private val waiting: Flow<Set<String>> = home.forPlayer { path, kid ->
+        home.documents.watchAll("$path/approval_requests", "status" to "pending").map { seen ->
+            seen.value.filter { it.fields.text("heroId") == kid && it.fields.text("kind") == "task_points" }
+                .mapNotNullTo(mutableSetOf()) { it.fields.text("taskId")?.let(LedgerIds::canonicalTaskId) }
+        }
+    }
+
+    /** The family's day, which changes at midnight while the tablet lies on the table. */
+    private val day: Flow<LocalDate> = combine(
+        home.clock,
+        flow {
+            while (true) {
+                emit(home.now())
+                delay(60_000)
+            }
+        },
+    ) { clock, now -> now.atZone(clock.zone).toLocalDate() }.distinctUntilChanged()
+
+    private data class Progress(val receipts: List<Doc>, val waiting: Set<String>, val unsent: List<UnsentActivity>)
+
+    private val progress = combine(receipts, waiting, activities.unsent, ::Progress)
+
+    override val today: Flow<List<Quest>> = combine(home.hero, lists, progress, home.clock, day) { hero, lists, progress, clock, day ->
+        questsOf(hero, lists.habits, lists.chores, lists.focusAreas, day) { id -> progress.stateOf(hero.text("id").orEmpty(), id, day, clock.zone) }
+    }.distinctUntilChanged()
+
+    private fun Progress.stateOf(kidId: String, id: String, day: LocalDate, zone: ZoneId): QuestState {
+        val task = LedgerIds.canonicalTaskId(id)
+        if (unsent.any { it.kidId == kidId && !it.failed && it.isAbout(task) }) return QuestState.Sending
+        if (task in waiting) return QuestState.Waiting
+        val last = receipts.firstOrNull { it.fields.chore(kidId, it.id, day) == task || it.isRejection(task, day, zone) } ?: return QuestState.ToDo
+        return if (last.fields.text("type") == REJECTED) QuestState.TryAgain else QuestState.Done
+    }
+
+    private fun UnsentActivity.isAbout(task: String) = (type == "habit" || type == "task") && LedgerIds.canonicalTaskId(id) == task
+
+    private fun Doc.isRejection(task: String, day: LocalDate, zone: ZoneId) =
+        fields.text("type") == REJECTED && fields.time("createdAt")?.atZone(zone)?.toLocalDate() == day &&
+            fields["refs"].asFields()?.text("activityId")?.let(LedgerIds::canonicalTaskId) == task
+
+    /** The chore a receipt of [day] is for, or null. The day is in its ID, also when it was sent later. */
+    private fun Fields.chore(kidId: String, receiptId: String, day: LocalDate): String? {
+        if (text("type") != "EARN_ACTIVITY") return null
+        val refs = this["refs"].asFields().orEmpty()
+        val type = refs.text("activityType") ?: return null
+        val id = refs.text("activityId") ?: return null
+        if (type != "habit" && type != "task" && type != "toothbrush_battle") return null
+        if (!receiptId.startsWith(LedgerIds.activityTxnId(kidId, type, id, day.toString()))) return null
+        return when {
+            type != "toothbrush_battle" -> LedgerIds.canonicalTaskId(id)
+            receiptId.endsWith("_bedtime_brush") -> "bedtime_brush"
+            else -> "morning_brush"
+        }
+    }
+
+    private val seenUntil = MutableStateFlow(emptyMap<String, Instant>())
+
+    override val news: Flow<List<QuestNews>> = combine(home.hero, receipts, lists, seenUntil, home.clock) { hero, receipts, lists, seen, clock ->
+        val kid = hero.text("id").orEmpty()
+        // On a new tablet only today's answers are news.
+        val from = seen[kid] ?: home.device.newsSeen(kid) ?: home.now().atZone(clock.zone).toLocalDate().atStartOfDay(clock.zone).toInstant()
+        val titles = (lists.habits + lists.chores).associate { LedgerIds.canonicalTaskId(it.text("id").orEmpty()) to it.text("title") }
+        receipts.mapNotNull { it.toNews(titles) }.filter { it.at > from }.sortedBy { it.at }
+    }.distinctUntilChanged()
+
+    private fun Doc.toNews(titles: Map<String, String?>): QuestNews? {
+        val kind = when (fields.text("type")) {
+            "APPROVE_TASK_POINTS" -> QuestNews.Kind.QuestYes
+            REJECTED -> QuestNews.Kind.QuestAgain
+            "REWARD_APPROVE_CAPTURE" -> QuestNews.Kind.RewardYes
+            "REWARD_REJECT_VOID" -> QuestNews.Kind.RewardNo
+            else -> return null
+        }
+        val task = fields["refs"].asFields()?.text("activityId")?.let(LedgerIds::canonicalTaskId)
+        val points = if (kind == QuestNews.Kind.QuestYes) fields["delta"].asFields()?.number("GOLD_POINTS") ?: 0 else 0
+        return QuestNews(id, kind, titles[task], points, fields.time("createdAt") ?: return null)
+    }
+
+    override fun seen(news: QuestNews) {
+        val kid = home.playingKid().id
+        home.device.setNewsSeen(kid, news.at)
+        seenUntil.value += kid to news.at
+    }
+
+    override val messages: Flow<List<KidMessage>> = home.forPlayer { path, kid ->
+        home.documents.watchAll("$path/kid_messages", "heroId" to kid, "sentAt" to true, 5)
+            .map { seen -> seen.value.mapNotNull { it.toMessage(home.now()) } }
+    }
+
+    override suspend fun answer(message: KidMessage, reply: String) {
+        home.run("replyToMessage", "messageId" to message.id, "reply" to reply)
+    }
+
+    override val brushingDays: Flow<Int> = home.hero.map { hero ->
+        (hero["brushStreakData"].asFields()?.number("count") ?: hero.number("brushStreak") ?: 0).coerceIn(0, 9_999).toInt()
+    }.distinctUntilChanged()
+
+    override suspend fun finish(quest: Quest): Recorded = activities.record(
+        if (quest.isHabit) Activity.habit(quest.id, quest.title, goldPoints = quest.goldPoints)
+        else Activity.chore(quest.id, quest.title, goldPoints = quest.goldPoints),
+    )
+
+    private companion object {
+        const val MODE = "domainSyncMode"
+        const val HABITS = "habitIslands"
+        const val CHORES = "taskForest"
+        const val REJECTED = "REJECT_TASK_CLAWBACK"
+
+        /** Enough for a busy day with many games. */
+        const val RECEIPTS = 100L
+    }
+}
+
+/** The list as the web's daily screen makes it, but habits and chores together and each quest once. */
+internal fun questsOf(
+    hero: Fields,
+    habits: List<Fields>,
+    chores: List<Fields>,
+    focusAreas: List<Any?>?,
+    day: LocalDate,
+    stateOf: (id: String) -> QuestState,
+): List<Quest> {
+    val focus = FocusHabits.of(hero["focusHabits"] as? List<*>, focusAreas)
+    val all = (habits.map { it to true } + chores.map { it to false }).filter { (fields) -> fields.isFor(hero, day) }
+        .mapNotNull { (fields, isHabit) -> fields.toQuest(isHabit, stateOf) }
+    return all.distinctBy { LedgerIds.canonicalTaskId(it.id) }.sortedBy { quest ->
+        FocusHabits.match(quest.id, quest.title, focus)?.let(focus::indexOf) ?: Int.MAX_VALUE
+    }
+}
+
+/** `isChoreForHeroToday` in shared/familyInsights.js. */
+private fun Fields.isFor(hero: Fields, day: LocalDate): Boolean {
+    val kids = (this["heroIds"] as? List<*>).orEmpty()
+    if (kids.isNotEmpty() && hero.text("id") !in kids) return false
+    if ((text("calendarShowOn") ?: day.toString()) != day.toString()) return false
+    return this["schoolDaysOnly"] != true || SchoolDays.isSchoolDay(day.toString(), hero.number("age")?.toDouble(), hero.text("schoolGroup"))
+}
+
+private fun Fields.toQuest(isHabit: Boolean, stateOf: (id: String) -> QuestState): Quest? {
+    val id = text("id") ?: return null
+    return Quest(
+        id = id,
+        title = text("title") ?: return null,
+        description = text("desc") ?: text("subtitle").orEmpty(),
+        isHabit = isHabit,
+        goldPoints = number("points") ?: 0,
+        coins = number("coins") ?: number("tokens") ?: if (isHabit) 10 else 0,
+        // The web asks the same of habits and chores in isToothbrushQuestItem and isAR.
+        isBrushing = this["isAR"] == true || (isHabit && "brush" in id),
+        state = stateOf(id),
+    )
+}
