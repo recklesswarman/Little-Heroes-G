@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -88,6 +89,8 @@ internal class Outbox(
     online: StateFlow<Boolean>,
     private val scope: CoroutineScope,
     private val disk: CoroutineContext,
+    /** Called while something waits, so that it is also sent if the app closes now. */
+    private val sendLater: () -> Unit = {},
 ) {
     private val entries = MutableStateFlow(store.load())
     private val sending = ConcurrentHashMap<String, Mutex>()
@@ -109,6 +112,7 @@ internal class Outbox(
                 val (home, kids) = waiting ?: return@collectLatest
                 while (kids.isNotEmpty()) {
                     kids.forEach { scope.launch { flush(home, it) } }
+                    sendLater()
                     delay(TRY_AGAIN_MS)
                 }
             }
@@ -123,6 +127,7 @@ internal class Outbox(
         listeners[entry.key] = answer
         try {
             withContext(disk) { change { it + entry } }
+            sendLater()
             // Not tied to the screen, so leaving it doesn't stop the call.
             scope.launch { flush(entry.householdCode, entry.kidId) }
             return withTimeoutOrNull(PATIENCE_MS) { answer.await() }
@@ -131,6 +136,18 @@ internal class Outbox(
         } finally {
             listeners.remove(entry.key)
         }
+    }
+
+    /** Sends all there is, without a screen. False when it has to be tried again later. */
+    suspend fun sendAll(): Boolean {
+        val home = when (val now = account.first { it != Account.Loading }) {
+            is Account.Ready -> now.householdCode
+            is Account.CantLoad -> return false
+            // It waits until this tablet is in its household again. Trying before that is no use.
+            else -> return true
+        }
+        entries.value.waitingIn(home).map(OutboxEntry::kidId).distinct().forEach { flush(home, it) }
+        return entries.value.waitingIn(home).isEmpty()
     }
 
     fun dismiss(key: String) {

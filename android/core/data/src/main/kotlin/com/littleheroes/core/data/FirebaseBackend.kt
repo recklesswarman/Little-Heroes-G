@@ -131,6 +131,10 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         db.document(path).update(fields.mapValues { (_, value) -> if (value is Plus) FieldValue.increment(value.amount) else value }).await()
     }
 
+    override suspend fun waitUntilSent() {
+        db.waitForPendingWrites().await()
+    }
+
     override suspend fun forget() {
         val old = db
         old.terminate().await()

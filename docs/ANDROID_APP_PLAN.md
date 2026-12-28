@@ -251,7 +251,7 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 **Milestone 1 progress**
 
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
-- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. Sending in the background with WorkManager is still to do, and so is the page where a parent sees chores the server refused.
+- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. When something still waits, WorkManager sends it once there is internet, also with the app closed or after a restart; both use the same outbox, so nothing goes twice. Checked with automatic tests only. Still to do is the page where a parent sees chores the server refused.
 
 **Milestone 2 progress**
 

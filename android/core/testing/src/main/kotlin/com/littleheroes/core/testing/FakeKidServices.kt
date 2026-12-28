@@ -77,6 +77,11 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
             return answer
         }
 
+        override suspend fun sendWaiting(): Boolean {
+            if (online.value) unsent.value = emptyList()
+            return online.value
+        }
+
         override fun dismiss(key: String) {
             record("dismiss $key")
             unsent.update { all -> all.filterNot { it.key == key } }

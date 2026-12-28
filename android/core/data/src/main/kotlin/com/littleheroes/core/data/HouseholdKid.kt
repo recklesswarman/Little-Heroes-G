@@ -268,6 +268,13 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
 
     override fun dismiss(key: String) = outbox.dismiss(key)
 
+    override suspend fun sendWaiting(): Boolean {
+        if (!outbox.sendAll()) return false
+        // The lines for the reports, and anything else that was done without a connection.
+        home.documents.waitUntilSent()
+        return true
+    }
+
     override suspend fun record(activity: Activity): Recorded = record(activity, home.playingKid())
 
     /** [more] goes to the server and [moreLog] into the reports, on top of what every activity has. */
@@ -389,6 +396,7 @@ internal class HouseholdKid(
     disk: CoroutineContext,
     server: HomeServer,
     idToken: suspend () -> String?,
+    sendLater: () -> Unit,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -400,7 +408,7 @@ internal class HouseholdKid(
     override val wallet: Flow<KidWallet> = walletDoc.map { it.toKidWallet() }.distinctUntilChanged()
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     private val recorder =
-        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk, sendLater))
     override val activities: ActivityRepository = recorder
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))

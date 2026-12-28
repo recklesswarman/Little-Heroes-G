@@ -51,6 +51,9 @@ internal interface Documents {
      */
     suspend fun update(path: String, fields: Fields)
 
+    /** Returns once the server has every change made on this device so far. */
+    suspend fun waitUntilSent()
+
     /** Deletes the copy kept on this device. */
     suspend fun forget()
 }
