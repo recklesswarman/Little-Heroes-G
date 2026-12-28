@@ -1,31 +1,17 @@
 package com.littleheroes.app
 
-import androidx.annotation.StringRes
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -36,17 +22,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -58,9 +37,6 @@ import androidx.navigation3.ui.NavDisplay
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.design.KidEmpty
-import com.littleheroes.core.design.KidIcons
-import com.littleheroes.core.design.KidSound
-import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.OfflineNote
 import com.littleheroes.core.kid.KidArea
@@ -204,90 +180,5 @@ private fun NotReady(scope: KidScope, area: KidArea, rests: Boolean) {
         }
     } else {
         KidPage(scope, stringResource(area.label)) { words() }
-    }
-}
-
-@get:StringRes
-private val KidArea.label
-    get() = when (this) {
-        KidArea.Quests -> R.string.area_quests
-        KidArea.Map -> R.string.area_map
-        KidArea.Pets -> R.string.area_pets
-        KidArea.Shop -> R.string.area_shop
-        KidArea.Arcade -> R.string.area_arcade
-        KidArea.Learning -> R.string.area_learning
-        KidArea.Stories -> R.string.area_stories
-        KidArea.Profile -> R.string.area_profile
-        KidArea.HeroHq -> R.string.area_hero_hq
-        KidArea.Brushing -> R.string.area_brushing
-    }
-
-private class Tab(val area: KidArea, val icon: ImageVector, val color: Color)
-
-@Composable
-private fun tabs(): List<Tab> {
-    val colors = MaterialTheme.colorScheme
-    return listOf(
-        Tab(KidArea.Quests, KidIcons.Quests, colors.primary),
-        Tab(KidArea.Map, KidIcons.Map, colors.secondary),
-        Tab(KidArea.Pets, KidIcons.Pets, colors.tertiary),
-        Tab(KidArea.Shop, KidIcons.Shop, colors.secondary),
-        Tab(KidArea.Arcade, KidIcons.Arcade, colors.primary),
-    )
-}
-
-@Composable
-private fun SideNavigation(current: KidArea?, onPick: (KidPlace) -> Unit) {
-    Column(
-        Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .widthIn(min = 108.dp)
-            // Scrolls when a phone lies on its side.
-            .verticalScroll(rememberScrollState())
-            .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(18.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        tabs().forEach { TabButton(it, it.area == current, onPick) }
-    }
-}
-
-@Composable
-private fun BottomNavigation(current: KidArea?, onPick: (KidPlace) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow)
-            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom))
-            .padding(vertical = 8.dp)
-            .selectableGroup(),
-        Arrangement.SpaceEvenly,
-    ) {
-        tabs().forEach { TabButton(it, it.area == current, onPick, Modifier.weight(1f)) }
-    }
-}
-
-@Composable
-private fun TabButton(tab: Tab, on: Boolean, onPick: (KidPlace) -> Unit, modifier: Modifier = Modifier) {
-    val colors = MaterialTheme.colorScheme
-    val sounds = LocalKidSounds.current
-    Column(
-        modifier.clip(MaterialTheme.shapes.medium)
-            .selectable(on, role = Role.Tab) {
-                sounds.play(KidSound.Tap)
-                onPick(KidPlace(tab.area))
-            }
-            .padding(4.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(width = 68.dp, height = 52.dp).clip(CircleShape).background(if (on) colors.primary else Color.Transparent),
-            contentAlignment = Alignment.Center,
-        ) { Icon(tab.icon, null, Modifier.size(30.dp), tint = if (on) colors.onPrimary else tab.color) }
-        Text(
-            stringResource(tab.area.label),
-            style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.sp, fontWeight = FontWeight.Bold),
-            maxLines = 1,
-            autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
-        )
     }
 }

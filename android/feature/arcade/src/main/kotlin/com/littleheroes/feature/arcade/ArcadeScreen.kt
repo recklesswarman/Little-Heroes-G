@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -128,8 +129,9 @@ private fun Shelf(
             }
         }
         if (isWide) {
-            Row(room, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                left(Modifier.weight(1f).fillMaxHeight())
+            // Only the shelf scrolls: what the kid picked stays beside it, with its button in sight.
+            Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Box(Modifier.weight(1f)) { left(room) }
                 Picked(open, pet, model, onPlay, isWide = true, Modifier.width(330.dp).fillMaxHeight())
             }
         } else {
@@ -540,7 +542,17 @@ private fun About(pick: Pick, showsTip: Boolean) {
 /** The best scores so far, and the three levels. */
 @Composable
 private fun HowHard(open: Shelf, model: ArcadeViewModel) {
+    Best(open)
+    Levels(open, model)
+}
+
+@Composable
+private fun Best(open: Shelf) {
     open.kid.bestScores[open.game.key]?.let { BestScores(stringResource(R.string.arcade_best_scores), it) }
+}
+
+@Composable
+private fun Levels(open: Shelf, model: ArcadeViewModel) {
     KidTabs(LearningLevel.entries.map { KidTab(it, stringResource(it.words)) }, open.level, model::setLevel)
 }
 
@@ -553,42 +565,54 @@ private fun Picked(
     val lock = open.lock.takeIf { open.side == ArcadeSide.Games }
     val pick = pick(open, pet, model, onPlay, showsTip)
     val picture = @Composable { at: Modifier ->
-        Box(at.clip(RoundedCornerShape(22.dp)).background(KidColors.pictureBack), Alignment.Center) {
+        BoxWithConstraints(at.clip(RoundedCornerShape(22.dp)).background(KidColors.pictureBack), Alignment.Center) {
             if (pick.isScene) Image(painterResource(pick.picture), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Image(painterResource(pick.picture), null, Modifier.fillMaxSize(0.78f))
             if (lock == null && open.side == ArcadeSide.Games && open.game == ArcadeGame.Runner) {
-                PetPicture(pet, 176.dp, Modifier.align(Alignment.BottomStart).offset((-14).dp, (-10).dp))
+                // A low picture shows the whole pet. In a high one the pet runs in from the edge.
+                val isLow = maxHeight < 150.dp
+                val at = if (isLow) DpOffset(20.dp, (-2).dp) else DpOffset((-14).dp, (-10).dp)
+                PetPicture(pet, if (isLow) maxHeight - 4.dp else minOf(176.dp, maxHeight * 0.84f), Modifier.align(Alignment.BottomStart).offset(at.x, at.y))
             }
         }
     }
-    val words = @Composable { at: Modifier ->
+    val words = @Composable { at: Modifier, isShort: Boolean ->
+        val hasLevels = lock == null && open.side == ArcadeSide.Games
         Column(at, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
-                    Column(Modifier.weight(1f)) {
-                        Text(pick.where, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
-                        Text(pick.title, Modifier.semantics { heading() }, style = kidTitle(23.sp))
-                    }
-                    if (open.side == ArcadeSide.Dance) TipButton(showsTip) { showsTip = !showsTip }
-                    ReadAloudButton("${pick.title}. ${pick.text}", label = stringResource(R.string.arcade_hear, pick.title))
+            // The title stays in sight too, and a long text scrolls under it.
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.weight(1f)) {
+                    Text(pick.where, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+                    Text(pick.title, Modifier.semantics { heading() }, style = kidTitle(23.sp))
                 }
+                if (open.side == ArcadeSide.Dance) TipButton(showsTip) { showsTip = !showsTip }
+                ReadAloudButton("${pick.title}. ${pick.text}", label = stringResource(R.string.arcade_hear, pick.title))
+            }
+            val scroll = rememberScrollState()
+            Column(Modifier.weight(1f).softEnd(scroll, MaterialTheme.colorScheme.surfaceContainer).verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (lock == null) Pay(open, pet)
                 About(pick, showsTip)
+                // Where room is short, what the game is about comes before the best scores.
+                if (hasLevels && isShort) Best(open)
             }
-            if (lock == null && open.side == ArcadeSide.Games) HowHard(open, model)
+            if (hasLevels) if (isShort) Levels(open, model) else HowHard(open, model)
             KidButton(pick.act, pick.onAct)
         }
     }
     Surface(modifier, shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         if (isWide) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
-                picture(Modifier.fillMaxWidth().height(210.dp))
-                words(Modifier.weight(1f))
+            BoxWithConstraints {
+                // On a small tablet the words come first, and the picture gets what is left.
+                val high = (maxHeight - 390.dp * LocalDensity.current.fontScale).coerceIn(72.dp, 210.dp)
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
+                    picture(Modifier.fillMaxWidth().height(high))
+                    words(Modifier.weight(1f), high < 210.dp)
+                }
             }
         } else {
             Row(Modifier.padding(14.dp), Arrangement.spacedBy(20.dp)) {
                 picture(Modifier.weight(0.76f).fillMaxHeight())
-                words(Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp))
+                words(Modifier.weight(1f).fillMaxHeight().padding(end = 8.dp), false)
             }
         }
     }

@@ -21,7 +21,7 @@
     <string name="brushing_front">Front camera</string>
     <string name="brushing_back">Back camera</string>
     <string name="brushing_together">Brush together</string>
-    <string name="brushing_together_how">Two heroes, one tablet. You both win.</string>
+    <string name="brushing_together_how">Two heroes, one screen. You both win.</string>
     <string name="brushing_both">%1$s and %2$s</string>
     <string name="brushing_both_how">One on each side. Tap to go back to one hero.</string>
     <string name="brushing_who">Who is with you?</string>
@@ -73,7 +73,7 @@
     <string name="brushing_clean">%1$s is clean now. It might come back to help you!</string>
     <string name="brushing_counting">Counting your prizes…</string>
     <string name="brushing_plus">+%1$d</string>
-    <string name="brushing_pay_later">Your prizes are safe on this tablet. You get them when it is online again.</string>
+    <string name="brushing_pay_later">Your prizes are safe on this phone. You get them when it is online again.</string>
     <string name="brushing_pay_done">You already won the coins for this brush today. Your teeth still love it!</string>
     <string name="brushing_pay_parent">Your last brush still waits for a grown-up’s yes. Then you can win coins for this one again.</string>
     <string name="brushing_pay_failed">Your coins didn’t save this time. Please tell a grown-up.</string>
@@ -98,7 +98,7 @@
     <string name="brushing_teamwork">Great teamwork!</string>
     <string name="brushing_mate_won">%1$s won too! Coins: %2$d. Gold points: %3$d</string>
     <string name="brushing_mate_done">%1$s already won the coins for this brush</string>
-    <string name="brushing_mate_later">%1$s gets the prizes when this tablet is online again</string>
+    <string name="brushing_mate_later">%1$s gets the prizes when this phone is online again</string>
     <string name="brushing_mate_parent">%1$s has an earlier brush that waits for a grown-up’s yes</string>
     <string name="brushing_mate_failed">The coins for %1$s didn’t save. Please tell a grown-up.</string>
     <string name="brushing_streak_first">Day 1 of a new streak</string>

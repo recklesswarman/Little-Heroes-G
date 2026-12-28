@@ -48,8 +48,8 @@
     <string name="photo_take_text">Opens the camera</string>
     <string name="photo_pick">Pick a photo</string>
     <string name="photo_pick_text">From the photos on this device</string>
-    <string name="photo_camera_off">The camera is off for this app. A parent can turn it on in the tablet\'s settings.</string>
-    <string name="photo_no_camera">This tablet\'s camera can\'t be used now.</string>
+    <string name="photo_camera_off">The camera is off for this app. A parent can turn it on in the phone\'s settings.</string>
+    <string name="photo_no_camera">This phone\'s camera can\'t be used now.</string>
     <string name="photo_viewfinder">What the camera sees</string>
     <string name="photo_look">Look at the camera</string>
     <string name="photo_snap">Take the photo</string>

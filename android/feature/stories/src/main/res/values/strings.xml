@@ -39,7 +39,7 @@
     <string name="book_locked">Only this book can open here</string>
     <string name="book_opening">Opening the book</string>
     <string name="book_offline">This book needs the internet</string>
-    <string name="book_offline_detail">Your saved bedtime stories still open. Try the book again when the tablet is online.</string>
+    <string name="book_offline_detail">Your saved bedtime stories still open. Try the book again when the phone is online.</string>
     <string name="book_try_again">Try again</string>
     <string name="book_saved_stories">Saved stories</string>
     <string name="book_put_away">This book is tucked away</string>
@@ -185,7 +185,7 @@
     <string name="tell_writing">%s is writing</string>
     <string name="tell_sticker">You earned a star sticker</string>
     <string name="tell_xp">%d XP</string>
-    <string name="tell_later">Your coins come when the tablet is online.</string>
+    <string name="tell_later">Your coins come when the phone is online.</string>
     <string name="tell_shelf">See saved stories</string>
     <string name="tell_good_night">Good night</string>
     <string name="word_looking">Looking it up…</string>

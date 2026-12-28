@@ -76,13 +76,13 @@ internal class BattleEngine(
     private var time = 0.0
     val talking = Talking()
 
-    // The scenery, and the villain in three steps, are drawn on sheets of their own.
+    // The scenery, and the villain in three steps, are drawn on sheets of their own. The scenery stays, the villain moves.
     var sk = ""
         private set
     val sv = art.layer()
-    val c1 = art.layer()
-    val c2 = art.layer()
-    val c3 = art.layer()
+    val c1 = art.movingLayer()
+    val c2 = art.movingLayer()
+    val c3 = art.movingLayer()
 
     private var spots: List<Blob> = emptyList()
     private var spotted = -1
