@@ -26,6 +26,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -56,13 +59,34 @@ import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
+import com.littleheroes.core.pictures.KidTab
+import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.KidTone
 import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
 
-/** Boards 20 and 21: today's quests as stops on the island, done in any order. */
+/** Pages of the map. */
+private enum class MapTab(val words: Int, val icon: Int) {
+    Today(R.string.map_today, R.drawable.map_today),
+    Explore(R.string.map_explore, R.drawable.map_explore),
+}
+
+/** The island: today's stops, and what there is to find on it. */
 @Composable
 internal fun MapScreen(scope: KidScope) {
+    var tab by rememberSaveable { mutableStateOf(MapTab.Today) }
+    val tabs: @Composable () -> Unit = {
+        KidTabs(MapTab.entries.map { KidTab(it, stringResource(it.words), it.icon) }, tab, { tab = it }, Modifier.width(320.dp))
+    }
+    when (tab) {
+        MapTab.Today -> TodayPage(scope, tabs)
+        MapTab.Explore -> ExplorePage(scope, tabs)
+    }
+}
+
+/** Boards 20 and 21: today's quests as stops on the island, done in any order. */
+@Composable
+private fun TodayPage(scope: KidScope, tabs: @Composable () -> Unit) {
     val model = viewModel { MapViewModel(scope.services.kid) }
     val loaded by model.stops.collectAsStateWithLifecycle(null)
     val stops = loaded.orEmpty()
@@ -77,34 +101,64 @@ internal fun MapScreen(scope: KidScope) {
         done == stops.size -> stringResource(R.string.map_all_done)
         else -> pluralStringResource(R.plurals.map_done, stops.size, done, stops.size)
     }
+    MapPage(
+        scope, subtitle, isLoading = loaded == null, top = { tabs() },
+        island = { modifier ->
+            Box(modifier) {
+                IslandMap(pages.getOrElse(page) { emptyList() }, page * STOPS_ON_THE_MAP + 1, picked, model::pick, petOf(scope.kid.activePetId).picture, Modifier.fillMaxSize())
+                if (pages.size > 1) {
+                    Row(Modifier.align(Alignment.TopEnd).padding(12.dp).width(200.dp)) {
+                        KidQuietButton(stringResource(R.string.map_more), { model.pick(pages[(page + 1) % pages.size].first()) })
+                    }
+                }
+            }
+        },
+        panel = picked?.let { stop ->
+            PanelParts({ StopPicture(stop, it) }, { StopWords(stop, model) }, { StopActions(stop, model, scope) })
+        },
+    )
+}
+
+/** What is beside or below the island: something of the picked place, from top to bottom. */
+internal class PanelParts(
+    val picture: @Composable (Modifier) -> Unit,
+    val words: @Composable () -> Unit,
+    val actions: @Composable () -> Unit,
+)
+
+/** The frame of every page of the map, for wide, tall and small windows. [top] goes above the island. */
+@Composable
+internal fun MapPage(
+    scope: KidScope, subtitle: String?, isLoading: Boolean, top: @Composable () -> Unit, island: @Composable (Modifier) -> Unit, panel: PanelParts?,
+) {
     KidPage(scope, stringResource(R.string.map_title), onBack = null, subtitle = subtitle) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val island: @Composable (Modifier) -> Unit = { modifier ->
+            val map: @Composable (Modifier) -> Unit = { modifier ->
                 Box(modifier) {
-                    IslandMap(pages.getOrElse(page) { emptyList() }, page * STOPS_ON_THE_MAP + 1, picked, model::pick, petOf(scope.kid.activePetId).picture, Modifier.fillMaxSize())
-                    if (loaded == null) {
+                    island(Modifier.fillMaxSize())
+                    if (isLoading) {
                         val words = stringResource(R.string.map_loading)
                         CircularProgressIndicator(Modifier.align(Alignment.Center).semantics { contentDescription = words })
-                    }
-                    if (pages.size > 1) {
-                        Row(Modifier.align(Alignment.TopEnd).padding(12.dp).width(200.dp)) {
-                            KidQuietButton(stringResource(R.string.map_more), { model.pick(pages[(page + 1) % pages.size].first()) })
-                        }
                     }
                 }
             }
             when {
                 maxWidth >= 900.dp && maxHeight >= 480.dp -> Row(Modifier.fillMaxSize(), Arrangement.spacedBy(20.dp)) {
-                    island(Modifier.weight(1f).fillMaxHeight())
-                    if (picked != null) Panel(Modifier.width(330.dp).fillMaxHeight()) { StandingStop(picked, model, scope) }
+                    Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(14.dp)) {
+                        top()
+                        map(Modifier.weight(1f).fillMaxWidth())
+                    }
+                    if (panel != null) Panel(Modifier.width(330.dp).fillMaxHeight()) { Standing(panel) }
                 }
                 maxHeight >= 700.dp -> Column(Modifier.fillMaxSize(), Arrangement.spacedBy(16.dp)) {
-                    island(Modifier.weight(1f).fillMaxWidth())
-                    if (picked != null) Panel(Modifier.fillMaxWidth()) { LyingStop(picked, model, scope) }
+                    top()
+                    map(Modifier.weight(1f).fillMaxWidth())
+                    if (panel != null) Panel(Modifier.fillMaxWidth()) { Lying(panel) }
                 }
                 else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(16.dp)) {
-                    island(Modifier.fillMaxWidth().height(this@BoxWithConstraints.maxHeight.coerceIn(280.dp, 480.dp)))
-                    if (picked != null) Panel(Modifier.fillMaxWidth()) { StandingStop(picked, model, scope) }
+                    top()
+                    map(Modifier.fillMaxWidth().height(this@BoxWithConstraints.maxHeight.coerceIn(280.dp, 480.dp)))
+                    if (panel != null) Panel(Modifier.fillMaxWidth()) { Standing(panel) }
                 }
             }
         }
@@ -119,25 +173,43 @@ private fun Panel(modifier: Modifier, content: @Composable ColumnScope.() -> Uni
 )
 
 @Composable
-private fun ColumnScope.StandingStop(stop: MapStop, model: MapViewModel, scope: KidScope) {
+private fun ColumnScope.Standing(parts: PanelParts) {
     Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-        StopPicture(stop, Modifier.fillMaxWidth().height(210.dp))
-        StopWords(stop, model)
+        parts.picture(Modifier.fillMaxWidth().height(210.dp))
+        parts.words()
     }
-    StopActions(stop, model, scope, Modifier.padding(top = 14.dp))
+    Box(Modifier.padding(top = 14.dp)) { parts.actions() }
 }
 
 @Composable
-private fun LyingStop(stop: MapStop, model: MapViewModel, scope: KidScope) {
+private fun Lying(parts: PanelParts) {
     Row(Modifier.heightIn(min = 300.dp).height(IntrinsicSize.Min), Arrangement.spacedBy(20.dp)) {
-        StopPicture(stop, Modifier.weight(0.9f).fillMaxHeight())
+        parts.picture(Modifier.weight(0.9f).fillMaxHeight())
         Column(Modifier.weight(1f).fillMaxHeight(), Arrangement.spacedBy(14.dp)) {
-            StopWords(stop, model)
+            parts.words()
             Box(Modifier.weight(1f))
-            StopActions(stop, model, scope)
+            parts.actions()
         }
     }
 }
+
+/** The name of what was picked, with a small line above it and a button that reads [aloud]. */
+@Composable
+internal fun PanelTitle(above: String, title: String, aloud: String, hear: String) = Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.weight(1f)) {
+        Text(above, style = KidType.body.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(title, Modifier.semantics { heading() }, style = KidType.title.copy(fontSize = 25.sp, lineHeight = 30.sp))
+    }
+    ReadAloudButton(aloud, label = hear)
+}
+
+@Composable
+internal fun PanelText(text: String) = Text(text, style = KidType.body.copy(fontSize = 18.sp, lineHeight = 25.sp))
+
+/** Something that just changed. TalkBack says it by itself. */
+@Composable
+internal fun PanelNews(text: String) =
+    Text(text, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun StopPicture(stop: MapStop, modifier: Modifier) =
@@ -146,32 +218,28 @@ private fun StopPicture(stop: MapStop, modifier: Modifier) =
 @Composable
 private fun StopWords(stop: MapStop, model: MapViewModel) {
     val quest = stop.quest
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Column(Modifier.weight(1f)) {
-            Text(stringResource(stop.part.land), style = KidType.body.copy(fontSize = 16.sp), color = quiet)
-            Text(quest.title, Modifier.semantics { heading() }, style = KidType.title.copy(fontSize = 25.sp, lineHeight = 30.sp))
-        }
-        ReadAloudButton(listOf(quest.title, quest.description).filter { it.isNotEmpty() }.joinToString(". "), label = stringResource(R.string.map_hear, quest.title))
-    }
+    PanelTitle(
+        stringResource(stop.part.land), quest.title,
+        listOf(quest.title, quest.description).filter { it.isNotEmpty() }.joinToString(". "), stringResource(R.string.map_hear, quest.title),
+    )
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         if (quest.goldPoints > 0) Price(quest.goldPoints, Money.Points, 22.sp)
         if (quest.coins > 0) Price(quest.coins, Money.Coins, 22.sp)
     }
-    if (quest.description.isNotEmpty()) Text(quest.description, style = KidType.body.copy(fontSize = 18.sp, lineHeight = 25.sp))
+    if (quest.description.isNotEmpty()) PanelText(quest.description)
     val note = when {
         model.failed == quest.id -> R.string.map_failed
         quest.state == QuestState.TryAgain -> R.string.map_try_again
         else -> null
     }
-    if (note != null) Text(stringResource(note), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = quiet)
+    if (note != null) PanelNews(stringResource(note))
 }
 
 @Composable
-private fun StopActions(stop: MapStop, model: MapViewModel, scope: KidScope, modifier: Modifier = Modifier) {
+private fun StopActions(stop: MapStop, model: MapViewModel, scope: KidScope) {
     val quest = stop.quest
     val busy = model.finishing == quest.id
-    Column(modifier, Arrangement.spacedBy(10.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         when {
             quest.state == QuestState.Waiting -> Note(stringResource(R.string.map_waiting), KidIcons.Clock)
             quest.state == QuestState.Sending -> Note(stringResource(R.string.map_sending), KidIcons.Message)
@@ -192,7 +260,7 @@ private fun StopActions(stop: MapStop, model: MapViewModel, scope: KidScope, mod
 }
 
 @Composable
-private fun Note(text: String, icon: ImageVector) = Row(
+internal fun Note(text: String, icon: ImageVector) = Row(
     Modifier.fillMaxWidth().heightIn(min = 64.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest).padding(12.dp),
     Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
     Alignment.CenterVertically,

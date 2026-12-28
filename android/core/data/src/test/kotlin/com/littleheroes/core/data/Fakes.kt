@@ -150,6 +150,7 @@ internal class FakeDocuments : Documents {
         path[0] to when {
             path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
             value is Plus -> (number(path[0]) ?: 0) + value.amount
+            value is Also -> ((this[path[0]] as? List<*>).orEmpty() + value.items).distinct()
             else -> value
         }
         )
