@@ -90,7 +90,7 @@ No Claude team can do this. Use a test household, never the family's own.
 
 ### S1. Spelling Words
 
-**Asked for by the owner on 28 December.** Status: to sketch. Nobody builds it until the owner has approved the sketch.
+**Asked for by the owner on 28 December.** Status: sketched (boards 355 to 389, and Spelling Words on the map's Learn tab and under More), waiting for the owner's yes. Nobody builds it before that.
 
 A tool that helps kids practise their spelling words of the week. The parent types the words, and the games use exactly those.
 
@@ -113,9 +113,15 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - One list for the website and the Android app, in the family's own data. Only a parent changes it in the app.
 - What a parent types is shown as plain text and checked for length and number. No real list goes into this repository, its tests or its pictures.
 
-**Order:** the owner's answers, the sketch, then where the words are stored and the website's settings (lead), then the games on both.
+**Order:** the owner's yes to the sketch, then where the words are stored and the website's settings (lead), then the games on both.
 
-**Still to be answered by the owner:** a list for each kid or one for all; whether old words are kept for review; what a round pays; whether the website gets the games too.
+**The owner's answers, 28 December**
+
+- Each kid has an own list, and a list can be copied to another kid. A week has 10 to 15 words, without sentences.
+- A new week moves the old words to *Past weeks*. Kids have a separate section to review them, and a parent can delete a past week.
+- A round pays as the other learning games do: 25 coins, up to 20 rounds a day, all learning games together.
+- It is on the website and in the Android app, with the same lists.
+- There is a practice test with all words and no hints. The parent sees which words were missed, and what the kid wrote.
 
 ## To try on a real tablet
 
