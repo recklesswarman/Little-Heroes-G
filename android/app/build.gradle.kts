@@ -52,6 +52,7 @@ dependencies {
     implementation(project(":feature:brushing"))
     implementation(project(":feature:herohq"))
     implementation(project(":feature:inbox"))
+    implementation(project(":feature:insights"))
     implementation(project(":feature:learning"))
     implementation(project(":feature:map"))
     implementation(project(":feature:meals"))

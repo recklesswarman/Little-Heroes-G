@@ -46,6 +46,12 @@ internal interface Documents {
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
 
     /**
+     * Changes several existing documents at once, in a transaction. [change] gets them as they are now and
+     * returns the fields to change in each, named as for [update]. It may run more than once. Needs a connection.
+     */
+    suspend fun change(paths: List<String>, change: (List<Fields>) -> List<Fields>)
+
+    /**
      * Changes fields of an existing document, also without a connection: listeners see it at once and
      * it is sent later. Returns once the server has it, which can take days. A dot in a name leads
      * into a map, [Plus] adds to a number, and [Also] to a list.
