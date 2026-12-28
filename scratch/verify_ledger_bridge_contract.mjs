@@ -603,7 +603,7 @@ async function run() {
     {
       const inventory = async () => (await hRef.collection('inventory').get()).docs.map((d) => d.data());
       const entries = async (itemId) => (await hRef.collection('ledger_transactions').where('refs.itemId', '==', itemId).get()).docs.map((d) => d.data());
-      const reader = async (itemId = null) => (itemId ? entries(itemId) : inventory());
+      const reader = async (field, value) => (field ? (await hRef.collection('ledger_transactions').where(field, '==', value).get()).docs.map((d) => d.data()) : inventory());
       setGiftReaderForTest(reader);
       const qtyOf = async (kid, item) => (await hRef.collection('inventory').doc(`${kid}__${item}`).get()).data()?.qty || 0;
       const late = { id: 'hero_late', name: 'Late Kid' };
@@ -633,7 +633,7 @@ async function run() {
       for (const n of [1, 2]) {
         await revoke(n);
         assert.deepEqual(await waits('again_toy'), ['Late Kid']);
-        const kids = kidsWithoutGift({ id: 'again_toy', deliveryMethod: 'instant_gift' }, [late.id], await inventory(), await entries('again_toy'));
+        const kids = kidsWithoutGift({ id: 'again_toy', deliveryMethod: 'instant_gift' }, [late.id], await inventory(), await entries('again_toy'), await reader('type', 'BACKFILL'));
         const otherPhone = parent('grantItem', { heroId: late.id, kind: 'studio_item', itemId: 'again_toy', reason: 'parent_gift', uniqueSuffix: kids[0].uniqueSuffix });
         await Promise.all([giveAgain('again_toy'), otherPhone]);
         assert.equal(await qtyOf(late.id, 'again_toy'), 1, `round ${n}: one, not two`);

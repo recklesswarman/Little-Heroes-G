@@ -13,13 +13,20 @@ import { kidsWithoutGift, wrapAgain } from '../src/utils/giftDelivery.js';
 const gift = { id: 'g', deliveryMethod: 'instant_gift', targetChildProfile: 'all' };
 const has = (ownerId, qty = 1) => ({ ownerId, itemId: 'g', qty });
 const entry = (heroId, type, walletVersionAfter) => ({ heroId, type, walletVersionAfter, refs: { itemId: 'g' } });
-const without = (item, inventory, entries) => kidsWithoutGift(item, ['a', 'b'], inventory, entries).map((k) => k.uniqueSuffix);
+const without = (item, inventory, entries, backfills = []) => kidsWithoutGift(item, ['a', 'b'], inventory, entries, backfills).map((k) => k.uniqueSuffix);
 assert.deepEqual(without(gift, [has('a')], []), ['gift_b_g']);
 assert.deepEqual(without({ ...gift, targetChildProfile: 'a' }, [], []), ['gift_a_g']);
 assert.deepEqual(without({ ...gift, targetChildProfile: 'gone' }, [], []), []);
 assert.deepEqual(without({ ...gift, deliveryMethod: 'hero_shop' }, [], []), []);
 assert.deepEqual(without({ ...gift, deliveryMethod: 'taken_back' }, [], []), []);
 assert.deepEqual(without(gift, [has('a', 0)], [entry('a', 'GIFT_GRANT', 3), entry('a', 'CONSUME', 5), entry('b', 'ITEM_REVOKE', 9), entry('b', 'GIFT_GRANT', 4)]), ['gift_b_g_9']);
+// A family whose older records were taken over: what was used up before that left no trace.
+const takenOver = [{ heroId: 'a', type: 'BACKFILL', createdAt: '2026-10-01T10:00:00Z' }];
+assert.deepEqual(without({ ...gift, createdAt: '2026-09-30T10:00:00Z' }, [], [], takenOver), ['gift_b_g'], 'maybe used up: nothing is said');
+assert.deepEqual(without(gift, [], [], takenOver), ['gift_b_g'], 'nor without a date');
+assert.deepEqual(without({ ...gift, createdAt: '2026-10-02T10:00:00Z' }, [], [], takenOver), ['gift_a_g', 'gift_b_g'], 'a later gift would be on record');
+assert.deepEqual(without(gift, [], [entry('a', 'ITEM_REVOKE', 7)], takenOver), ['gift_a_g_7', 'gift_b_g'], 'and so is one that went back');
+assert.deepEqual(without(gift, [has('a', 0)], []), ['gift_b_g'], 'an empty record means it was there');
 console.log('  ✅ a gift is missing only for a kid who never got it, or gave it back');
 
 // 2. The boxes.
@@ -51,12 +58,12 @@ ledgerClient.setActiveHouseholdCode('GIVE01');
 state.parentCustomToys = [{ ...gift, name: 'Moon Ball' }];
 const page = () => { document.body.innerHTML = renderParentStudioContent(); return document.body.innerHTML; };
 assert.ok(!page().includes('Not received'), 'nothing is said before the server has answered');
-setGiftReaderForTest(async (itemId) => (itemId ? [] : [has('a')]));
+setGiftReaderForTest(async (field) => (field ? [] : [has('a')]));
 await findMissingGifts();
 const html = page();
 assert.ok(html.includes('Not received: Otis &lt;b&gt;') && html.includes('Give again'));
 assert.equal(html.split('give-again-btn').length, 2);
-setGiftReaderForTest(async () => [has('a'), has('b')]);
+setGiftReaderForTest(async (field) => (field ? [] : [has('a'), has('b')]));
 await findMissingGifts();
 assert.ok(!page().includes('Not received'));
 console.log('  ✅ the parent sees who is still waiting');

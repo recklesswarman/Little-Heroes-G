@@ -316,6 +316,19 @@ class StudioTest {
     }
 
     @Test
+    fun `a gift from before the records began may be used up, so nothing is said about it`() = runTest {
+        for ((made, missing) in mapOf("2026-09-30T10:00:00Z" to emptyList(), "2026-10-02T10:00:00Z" to listOf("hero_2"))) {
+            val setup = givenHome(ball + ("createdAt" to made))
+            setup.documents.put("$HOME/ledger_transactions/backfill_v1_hero_2", "heroId" to "hero_2", "type" to "BACKFILL", "createdAt" to "2026-10-01T10:00:00Z")
+            runCurrent()
+            val seen = withTimeoutOrNull(1_000) { setup.services.studio.notReceived.first { it.isNotEmpty() } }
+            assertEquals(made, missing, seen.orEmpty()["ball"].orEmpty())
+            setup.services.studio.giveAgain(setup.thing("ball"))
+            assertEquals(made, missing, setup.server.calls.filter { it.action == "grantItem" }.map { it.args["heroId"] })
+        }
+    }
+
+    @Test
     fun `nothing is said about gifts before the server has answered, and a failed try can be made again`() = runTest {
         val setup = givenHome(ball)
         setup.documents.offline.value = true

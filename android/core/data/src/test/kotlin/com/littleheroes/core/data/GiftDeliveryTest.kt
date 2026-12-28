@@ -17,7 +17,8 @@ class GiftDeliveryTest {
             fun texts(at: Int) = (args[at] as List<*>).map { it as String }
             val mine: Any? = when (case["fn"]) {
                 "wrapAgain" -> wrapAgain(args[0], item, args[2] as String, texts(3), args[4] as String)
-                else -> kidsWithoutGift(item, texts(1), listOfFields(args[2]), listOfFields(args[3])).map { mapOf("heroId" to it.heroId, "uniqueSuffix" to it.uniqueSuffix) }
+                "kidsNotHolding" -> kidsNotHolding(item, texts(1), listOfFields(args[2]))
+                else -> kidsWithoutGift(item, texts(1), listOfFields(args[2]), listOfFields(args[3]), listOfFields(args[4])).map { mapOf("heroId" to it.heroId, "uniqueSuffix" to it.uniqueSuffix) }
             }
             assertEquals("${case["fn"]} $args", case["result"], mine)
         }

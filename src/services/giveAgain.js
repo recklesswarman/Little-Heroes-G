@@ -3,17 +3,20 @@ import { store } from '../state/store.js';
 import { ledgerClient } from './ledgerClient.js';
 import { walletService } from './walletService.js';
 import { ignoreExpectedError } from './telemetryService.js';
-import { kidsWithoutGift, wrapAgain } from '../utils/giftDelivery.js';
+import { kidsNotHolding, kidsWithoutGift, wrapAgain } from '../utils/giftDelivery.js';
 
 const LISTS = { parentCustomWeapons: 'weapon', parentCustomGear: 'gear', parentCustomFurniture: 'furniture', parentCustomToys: 'toy', parentCustomFood: 'food' };
 
-/** From the server alone: an old copy could say a gift is missing that has arrived. */
-async function readFromServer(itemId = null) {
+/**
+ * The inventory, or the ledger entries where this field has this value. From the server alone: an old copy could
+ * say a gift is missing that has arrived.
+ */
+async function readFromServer(field = null, value = null) {
   const [fs, { db, isFirebaseAvailable }] = await Promise.all([import('firebase/firestore'), import('../config/firebase.js')]);
   const household = ledgerClient.getActiveHouseholdCode();
   if (!isFirebaseAvailable || !db || !household) throw new Error('No connection to the family account');
   const all = (name) => fs.collection(db, 'households', household, name);
-  const found = await fs.getDocsFromServer(itemId ? fs.query(all('ledger_transactions'), fs.where('refs.itemId', '==', itemId)) : all('inventory'));
+  const found = await fs.getDocsFromServer(field ? fs.query(all('ledger_transactions'), fs.where(field, '==', value)) : all('inventory'));
   return found.docs.map((d) => d.data());
 }
 
@@ -34,9 +37,10 @@ const gifts = () => Object.entries(LISTS).flatMap(([list, category]) => (store.g
   .filter((item) => item?.id && item.deliveryMethod === 'instant_gift').map((item) => ({ item, category })));
 
 async function whoMisses(item, inventory) {
-  const without = kidsWithoutGift(item, kidIds(), inventory, []);
   // Most gifts have arrived, and then the ledger isn't asked.
-  return without.length ? kidsWithoutGift(item, kidIds(), inventory, await read(item.id)) : [];
+  if (!kidsNotHolding(item, kidIds(), inventory).length) return [];
+  const [entries, backfills] = await Promise.all([read('refs.itemId', item.id), read('type', 'BACKFILL')]);
+  return kidsWithoutGift(item, kidIds(), inventory, entries, backfills);
 }
 
 /** Looks again. The page is drawn again only when the answer is another one. */

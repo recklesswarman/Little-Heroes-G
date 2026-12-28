@@ -59,16 +59,17 @@ internal class HouseholdStudio(
         val inventory = documents.watchAll("$path/inventory").filterNot { it.fromCache }.map { all -> all.value.map { it.fields } }
         combine(gifts, inventory, kids) { all, owned, family -> Triple(all, owned, family.map { it.id }) }.flatMapLatest { (all, owned, family) ->
             // Most gifts have arrived, and then the ledger isn't asked.
-            val open = all.filter { kidsWithoutGift(it, family, owned, emptyList()).isNotEmpty() }
+            val open = all.filter { kidsNotHolding(it, family, owned).isNotEmpty() }
             if (open.isEmpty()) return@flatMapLatest flowOf(emptyMap())
-            combine(open.map { gift -> entriesOf(path, gift.text("id").orEmpty()).map { gift to kidsWithoutGift(gift, family, owned, it) } }) { found ->
+            val backfills = entries(path, BACKFILLS)
+            combine(open.map { gift -> combine(entries(path, "refs.itemId" to gift.text("id").orEmpty()), backfills) { about, old -> gift to kidsWithoutGift(gift, family, owned, about, old) } }) { found ->
                 found.filter { it.second.isNotEmpty() }.associate { (gift, missing) -> gift.text("id").orEmpty() to missing.map { it.heroId } }
             }.onStart { emit(emptyMap()) }
         }.distinctUntilChanged()
     }
 
-    private fun entriesOf(path: String, itemId: String): Flow<List<Fields>> =
-        documents.watchAll("$path/ledger_transactions", where = "refs.itemId" to itemId).filterNot { it.fromCache }.map { all -> all.value.map { it.fields } }
+    private fun entries(path: String, where: Pair<String, String>): Flow<List<Fields>> =
+        documents.watchAll("$path/ledger_transactions", where = where).filterNot { it.fromCache }.map { all -> all.value.map { it.fields } }
 
     override suspend fun giveAgain(thing: StudioThing) {
         val code = account.ready().householdCode
@@ -78,7 +79,8 @@ internal class HouseholdStudio(
         val kids = currentKids()
         session.withParent(WaitingTask(ParentTask.GiveAgain, thing.name)) {
             val inventory = fromServer { documents.watchAll("$home/inventory", where = "itemId" to thing.id) }
-            val missing = kidsWithoutGift(item, kids, inventory, fromServer { documents.watchAll("$home/ledger_transactions", where = "refs.itemId" to thing.id) })
+            val about = fromServer { documents.watchAll("$home/ledger_transactions", where = "refs.itemId" to thing.id) }
+            val missing = kidsWithoutGift(item, kids, inventory, about, fromServer { documents.watchAll("$home/ledger_transactions", where = BACKFILLS) })
             if (missing.isEmpty()) return@withParent
             // The box first: until the kid has the gift, no page shows it, and trying again finishes the rest.
             heroErrors { documents.edit(home, BOXES) { wrapAgain(it, item, thing.kind.boxCategory, missing.map { kid -> kid.heroId }, now().toString()) } }
@@ -220,6 +222,9 @@ internal class HouseholdStudio(
     }
 
     private companion object {
+        /** Written when a family's older records were taken over. */
+        val BACKFILLS = "type" to "BACKFILL"
+
         const val GEAR = "digitalGear"
         const val DELETED = "deletedCustomItemIds"
         const val BOXES = "$SNAPSHOT.$CRATES"

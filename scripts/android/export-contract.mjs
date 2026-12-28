@@ -462,12 +462,19 @@ function giftFixtures(module) {
   const entry = (heroId, type, walletVersionAfter, itemId = 'g') => ({ heroId, type, walletVersionAfter, refs: { itemId } });
   const box = (more) => ({ id: 'c1', item: gift, category: 'toy', targetChildProfile: 'all', openedByHeroIds: ['a', 'b'], grantedHeroIds: ['a', 'b'], isOpened: true, unboxed: true, ...more });
   const now = '2026-12-28T10:00:00Z';
+  const takenOver = [{ heroId: 'a', type: 'BACKFILL', createdAt: '2026-10-01T10:00:00Z' }];
   return runCases(module, {
+    kidsNotHolding: [
+      [gift, ['a', 'b'], [has('a'), has('b', 0)]], [{ ...gift, targetChildProfile: 'a' }, ['a', 'b'], []], [{ ...gift, deliveryMethod: 'hero_shop' }, ['a'], []]
+    ],
     kidsWithoutGift: [
-      [gift, ['a', 'b'], [has('a')], []], [{ ...gift, targetChildProfile: 'a' }, ['a', 'b'], [], []], [{ ...gift, targetChildProfile: 'gone' }, ['a', 'b'], [], []],
-      [{ ...gift, deliveryMethod: 'hero_shop' }, ['a'], [], []], [{ ...gift, deliveryMethod: 'taken_back' }, ['a'], [], []], [gift, [], [], []],
-      [gift, ['a', 'b'], [has('a', 0), has('b', 1, 'x')], [entry('a', 'GIFT_GRANT', 3), entry('a', 'CONSUME', 5), entry('b', 'ITEM_REVOKE', 9), entry('b', 'GIFT_GRANT', 4)]],
-      [gift, ['a'], [], [entry('a', 'GIFT_GRANT', 2, 'x'), entry('b', 'GIFT_GRANT', 3)]], [gift, ['a'], [has('a')], [entry('a', 'ITEM_REVOKE', 3)]]
+      [gift, ['a', 'b'], [has('a')], [], []], [{ ...gift, targetChildProfile: 'a' }, ['a', 'b'], [], [], []], [{ ...gift, targetChildProfile: 'gone' }, ['a', 'b'], [], [], []],
+      [{ ...gift, deliveryMethod: 'hero_shop' }, ['a'], [], [], []], [{ ...gift, deliveryMethod: 'taken_back' }, ['a'], [], [], []], [gift, [], [], [], []],
+      // Kid `a` comes from older records, where something used up left no trace.
+      ...['2026-09-30T10:00:00Z', '2026-10-01T10:00:00Z', '2026-10-01T12:30:00+02:00', '2026-10-01T10:00:00.001Z', 'long ago', '', undefined].map((createdAt) => [{ ...gift, ...(createdAt === undefined ? {} : { createdAt }) }, ['a', 'b'], [], [], takenOver]),
+      [gift, ['a', 'b'], [], [entry('a', 'ITEM_REVOKE', 7)], takenOver], [gift, ['a', 'b'], [has('a', 0)], [], []],
+      [gift, ['a', 'b'], [has('a', 0), has('b', 1, 'x')], [entry('a', 'GIFT_GRANT', 3), entry('a', 'CONSUME', 5), entry('b', 'ITEM_REVOKE', 9), entry('b', 'GIFT_GRANT', 4)], []],
+      [gift, ['a'], [], [entry('a', 'GIFT_GRANT', 2, 'x'), entry('b', 'GIFT_GRANT', 3)], []], [gift, ['a'], [has('a')], [entry('a', 'ITEM_REVOKE', 3)], []]
     ],
     wrapAgain: [
       [[box()], gift, 'toy', ['b'], now], [null, gift, 'food', ['a', 'b'], now], [[box({ targetChildProfile: 'a', openedByHeroIds: ['a'] })], gift, 'toy', ['a', 'b'], now],
