@@ -218,7 +218,7 @@ private fun Day(day: MealDay, isToday: Boolean, isEnabled: Boolean, onAdd: () ->
 @Composable
 private fun MealRow(meal: DayMeal, isEnabled: Boolean, onRemove: (Meal) -> Unit) {
     // With large text the meal's name goes above, so "Breakfast" doesn't break in a narrow column.
-    val isStacked = LocalDensity.current.fontScale > 1.3f
+    val isStacked = LocalDensity.current.fontScale > 1.15f
     val name = @Composable { modifier: Modifier ->
         Text(stringResource(meal.type.words), modifier, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium)
     }

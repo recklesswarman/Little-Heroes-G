@@ -7,6 +7,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -25,7 +26,10 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.text.TextLayoutResult
+import com.littleheroes.core.contract.Meal
 import com.littleheroes.core.contract.MealType
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
@@ -106,6 +110,25 @@ class MealPlannerPageTest {
     @Test
     @Config(qualifiers = TABLET)
     fun everyPageOnATablet() = everyPage("tablet")
+
+    private fun mealNamesKeepToOneLine(picture: String) {
+        meals.plan.value = meals.plan.value.let { it.copy(meals = it.meals + Meal("m4", meals.monday, MealType.Breakfast, "Pancakes")) }
+        open()
+        savePicture(picture)
+        for (name in listOf("Breakfast", "Dinner")) {
+            val results = mutableListOf<TextLayoutResult>()
+            compose.onAllNodesWithText(name).onFirst().performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+            assertEquals(name, 1, results.single().lineCount)
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 1.3f)
+    fun largerText() = mealNamesKeepToOneLine("week-small-larger-text")
+
+    @Test
+    @Config(qualifiers = "w320dp-h568dp-xhdpi", fontScale = 2f)
+    fun largestText() = mealNamesKeepToOneLine("week-small-largest-text")
 
     @Test
     fun showsTheSchoolsAndTheFamilysMeals() {

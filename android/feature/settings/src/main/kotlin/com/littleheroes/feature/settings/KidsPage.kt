@@ -4,7 +4,9 @@ import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -27,9 +29,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.input.KeyboardType
@@ -143,18 +147,26 @@ private fun KidCard(row: KidRow, index: Int, onOpen: () -> Unit) = Panel(Modifie
             if (kid.title.isNotBlank()) Quiet(kid.title)
         }
     }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-        Fact(R.string.kids_level, kid.level.toLong())
-        Fact(R.string.kids_streak, kid.streak)
-        Fact(R.string.kids_coins, kid.wallet.coins)
-        Fact(R.string.kids_points, kid.wallet.goldPoints)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        // With large text there are two in a row, so no word or number breaks.
+        val isNarrow = maxWidth / LocalDensity.current.fontScale < 240.dp
+        FlowRow(
+            Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp),
+            maxItemsInEachRow = if (isNarrow) 2 else 4,
+        ) {
+            val place = if (isNarrow) Modifier.weight(1f) else Modifier
+            Fact(R.string.kids_level, kid.level.toLong(), place)
+            Fact(R.string.kids_streak, kid.streak, place)
+            Fact(R.string.kids_coins, kid.wallet.coins, place)
+            Fact(R.string.kids_points, kid.wallet.goldPoints, place)
+        }
     }
     Quiet(stringResource(R.string.kids_learning, stringResource(row.level.label)))
 }
 
 @Composable
-private fun Fact(@StringRes name: Int, value: Long) =
-    Column(Modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Fact(@StringRes name: Int, value: Long, modifier: Modifier) =
+    Column(modifier.semantics(mergeDescendants = true) {}, horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value.toString(), style = MaterialTheme.typography.titleLarge)
         Quiet(stringResource(name))
     }
@@ -246,7 +258,8 @@ private fun HouseholdPage(state: KidsState, model: KidsViewModel, onAdd: () -> U
             return@SettingsPage
         }
         Panel {
-            Text(household.code, style = MaterialTheme.typography.headlineMedium)
+            // Screen readers say it; other accessibility services don't get it.
+            Text(household.code, Modifier.semantics { isSensitiveData = true }, style = MaterialTheme.typography.headlineMedium)
             Quiet(stringResource(R.string.household_code))
             SideButton(stringResource(if (copied) R.string.household_copied else R.string.household_copy), {
                 clipboard.setText(AnnotatedString(household.code))
