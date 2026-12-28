@@ -25,7 +25,9 @@ import com.littleheroes.core.design.ReadAloud
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidEntry
 import com.littleheroes.core.kid.KidPlace
+import com.littleheroes.core.push.PushDestination
 import androidx.compose.runtime.CompositionLocalProvider
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
@@ -42,6 +44,7 @@ class KidFrameTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var otisPlays by mutableStateOf(false)
+    private var alert by mutableStateOf<PushDestination?>(null)
     private val voice = object : ReadAloud {
         var stops = 0
         override val speaking: String? = null
@@ -67,7 +70,7 @@ class KidFrameTest {
             CompositionLocalProvider(LocalReadAloud provides voice) {
                 val now = if (otisPlays) kid.otis else kid.juniper
                 key(now.id) {
-                    KidFrame(compose.activity.family, now, {}, { if (it == KidArea.Pets) KidEntry(false) { _, _ -> Text("unfinished") } else standIn })
+                    KidFrame(compose.activity.family, now, {}, { if (it == KidArea.Pets) KidEntry(false) { _, _ -> Text("unfinished") } else standIn }, alert, { alert = null })
                 }
             }
         }
@@ -93,6 +96,15 @@ class KidFrameTest {
         compose.onNodeWithText("Juniper at start, 0 taps").performClick()
         compose.runOnUiThread { otisPlays = true }
         compose.onNodeWithText("Otis at start, 0 taps").assertIsDisplayed()
+    }
+
+    @Test
+    fun aTappedAlertWaitsForItsOwnKid() {
+        compose.runOnUiThread { alert = PushDestination.KidShop(compose.activity.family.kid.otis.id) }
+        tab("Quests").assertIsSelected()
+        compose.runOnUiThread { otisPlays = true }
+        tab("Shop").assertIsSelected()
+        compose.runOnIdle { assertNull(alert) }
     }
 
     @Test

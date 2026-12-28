@@ -115,6 +115,12 @@ interface StudioRepository {
     /** Newest first. Without what was taken back. */
     val things: Flow<List<StudioThing>>
 
+    /** By the ID of a gift, the kids who never got it, such as one who joined later. Empty while that isn't known. */
+    val notReceived: Flow<Map<String, List<String>>>
+
+    /** Gives a gift to exactly the kids who haven't got it, in a wrapped box. */
+    suspend fun giveAgain(thing: StudioThing)
+
     /** Nobody can get it any more. Kids keep what they have, and a gift that is still wrapped goes back. */
     suspend fun takeBack(thing: StudioThing)
 }

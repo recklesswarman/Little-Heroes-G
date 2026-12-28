@@ -86,6 +86,43 @@ No Claude team can do this. Use a test household, never the family's own.
 - Measure the battle's frame times with `adb shell dumpsys gfxinfo com.littleheroes.app.debug`.
 - Do it again after each larger merge.
 
+## New features
+
+### S1. Spelling Words
+
+**Asked for by the owner on 28 December.** Status: sketched (boards 355 to 389, and Spelling Words on the map's Learn tab and under More), waiting for the owner's yes. Nobody builds it before that.
+
+A tool that helps kids practise their spelling words of the week. The parent types the words, and the games use exactly those.
+
+**For parents, in the Parent Portal**
+
+- Add this week's words: one at a time, or a whole list pasted at once.
+- Correct or remove one word, and clear out the old words to start a new week. Clearing asks first.
+- Settings for the tool: at least on or off, and which games are used.
+
+**For kids, among the learning games**
+
+- Several short games with the same words. Ideas for the sketch: hear it and spell it, find the missing letter, put the letters in order, look, cover and spell, and find the right spelling.
+- Each word can be heard, and words that went wrong come back sooner.
+- With no words entered, it says so in a friendly way, and nothing is made up.
+
+**What to build on**
+
+- Today there is no spelling game and no list that a parent can fill in. The Word Wall (`src/data/wordWallData.js`, `shared/phonics.js`) uses its own fixed words.
+- Speech, rewards, screen time, bedtime and the learning record work as in the other learning games. No new wallet rules without the lead.
+- One list for the website and the Android app, in the family's own data. Only a parent changes it in the app.
+- What a parent types is shown as plain text and checked for length and number. No real list goes into this repository, its tests or its pictures.
+
+**Order:** the owner's yes to the sketch, then where the words are stored and the website's settings (lead), then the games on both.
+
+**The owner's answers, 28 December**
+
+- Each kid has an own list, and a list can be copied to another kid. A week has 10 to 15 words, without sentences.
+- A new week moves the old words to *Past weeks*. Kids have a separate section to review them, and a parent can delete a past week.
+- A round pays as the other learning games do: 25 coins, up to 20 rounds a day, all learning games together.
+- It is on the website and in the Android app, with the same lists.
+- There is a practice test with all words and no hints. The parent sees which words were missed, and what the kid wrote.
+
 ## To try on a real tablet
 
 No automatic test covers these. Tick them off with the date.

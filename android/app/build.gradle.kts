@@ -13,11 +13,26 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = 1
+        // A phone only installs a higher number over a lower one, so each release gets the next.
+        System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.let { versionCode = it }
         versionName = "0.1.0"
     }
 
     // The app is in English only; this leaves out the libraries' other languages.
     androidResources { localeFilters += "en" }
+
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    if (keystorePath != null && keystorePassword != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = keystorePath
+                storePassword = keystorePassword
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "littleheroes"
+                keyPassword = keystorePassword
+            }
+        }
+    }
 
     buildTypes {
         debug {
@@ -25,10 +40,11 @@ android {
             applicationIdSuffix = ".debug"
         }
         release {
-            // Unsigned on purpose: the release workflow signs with the one permanent key.
+            // Unsigned unless ANDROID_KEYSTORE_PATH and ANDROID_KEYSTORE_PASSWORD are provided.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
@@ -51,6 +67,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
+    implementation(project(":core:push"))
     implementation(project(":feature:arcade"))
     implementation(project(":feature:brushing"))
     implementation(project(":feature:gifts"))
