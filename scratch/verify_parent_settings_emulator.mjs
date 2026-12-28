@@ -166,6 +166,20 @@ assert.deepEqual(
   "a tablet that still has the old log can't bring it back"
 );
 
+// --- Brushing, reminders and timers ---
+for (const patch of [{ arBattleDuration: 90 }, { motionSensitivity: 'max' }, { timerMode: 'slow' }]) await rejects(save({ patch }), 'invalid-argument');
+const remind = (heroId, type, date) => ({ map: 'hygieneReminderDates', heroId, type, date });
+await rejects(save({ ops: [remind('set_a', 'brush', null)] }), 'invalid-argument');
+await rejects(save({ ops: [remind('set_a', 'floss', 'today')] }), 'invalid-argument');
+await rejects(save({ ops: [remind('nobody', 'floss', null)] }), 'not-found');
+await save({ patch: { arBattleDuration: 180, motionSensitivity: 'high', timerMode: 'off' }, ops: [remind('set_a', 'floss', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', 'Fri Dec 25 2026')] });
+await save({ ops: [remind('set_a', 'mouthwash', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', null)] });
+now = await settings();
+assert.deepEqual([now.arBattleDuration, now.motionSensitivity, now.timerMode], [180, 'high', 'off']);
+assert.equal(now.rexVoice, 'kept', 'other settings stay');
+assert.deepEqual(now.hygieneReminderDates, { set_a: { floss: 'Fri Dec 25 2026', mouthwash: 'Fri Dec 25 2026' }, set_b: { mouthwash: null } });
+assert.equal(now.fieldStamps.timerMode >= NOW, true);
+
 // --- A kid's tablet adds to the log, and never reads it ---
 const log = (events, { nowMs = NOW + 1000, auth = KID, heroId = 'set_a' } = {}) => call(auth, 'logStorySafety', { heroId, events }, nowMs);
 const book = { kind: 'library-book-filtered', reason: 'avoid-topic' };

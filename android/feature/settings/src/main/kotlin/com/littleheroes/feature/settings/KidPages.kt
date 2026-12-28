@@ -318,7 +318,7 @@ internal fun LikesPage(
 }
 
 @Composable
-private fun Chip(label: String, isOn: Boolean, hasRoom: Boolean, onClick: () -> Unit) =
+internal fun Chip(label: String, isOn: Boolean, hasRoom: Boolean, onClick: () -> Unit) =
     FilterChip(isOn, onClick, { Text(label) }, Modifier.heightIn(min = 48.dp), enabled = isOn || hasRoom)
 
 @Composable
@@ -387,7 +387,7 @@ private fun ReadingChoices(picked: ReadingLevel, onPick: (ReadingLevel) -> Unit)
 
 /** Three boxes side by side, one of them on. */
 @Composable
-private fun <T> Choices(@StringRes title: Int, choices: List<Triple<T, Int, Int>>, picked: T, onPick: (T) -> Unit) {
+internal fun <T> Choices(@StringRes title: Int, choices: List<Triple<T, Int, Int>>, picked: T, onPick: (T) -> Unit) {
     val name = stringResource(title)
     Text(name, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
     Row(

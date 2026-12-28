@@ -38,7 +38,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littleheroes.core.data.HeroException
@@ -63,35 +62,26 @@ import com.littleheroes.feature.settings.BrushingSongsPage
 import com.littleheroes.feature.settings.KidsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
+import com.littleheroes.feature.settings.TasksPage
 import com.littleheroes.feature.signin.signOut
 import kotlinx.coroutines.launch
 
-/** The web app's one address, from CLAUDE.md. */
-private const val WEB_APP_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
-private const val PARENT_PORTAL_URL = "$WEB_APP_URL/parent-portal"
+/** The family board stays on the website: its one address from CLAUDE.md, and the `fridge` route in src/routing/routeManifest.js. */
+private const val FRIDGE_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge"
 
-/** The family board stays on the website (the `fridge` route in src/routing/routeManifest.js). */
-private const val FRIDGE_URL = "$WEB_APP_URL/fridge"
+private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex }
 
-/** Pages this app has itself. The others open on the web. */
-private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex }
-
-/** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
-private class MoreRow(
-    @param:StringRes val name: Int,
-    @param:DrawableRes val icon: Int,
-    val page: MorePage? = null,
-    val isHidden: Boolean = false,
-)
+/** Without a [page] it isn't built yet, and only keeps its place. */
+private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage?)
 
 private val SECTIONS = listOf(
     R.string.more_family to listOf(
         MoreRow(R.string.more_kids, R.drawable.ic_more_kids, MorePage.Kids),
         MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
-        MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
+        MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MorePage.Tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
-        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, isHidden = true),
+        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, page = null),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time, MorePage.ScreenTime),
@@ -125,6 +115,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
     when (trail.lastOrNull()) {
         null -> MoreList(services, email, scroll, open, onOpenKids, modifier)
         MorePage.Kids -> KidsPage(services, back, modifier, firstKid)
+        MorePage.Tasks -> TasksPage(services, back, { open(MorePage.BrushingSongs) }, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, back, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, back, modifier)
         MorePage.Meals -> MealPlannerPage(services, back, modifier)
@@ -167,31 +158,20 @@ private fun MoreList(
     onOpenKids: () -> Unit,
     modifier: Modifier,
 ) {
-    val browser = LocalUriHandler.current
-    var noBrowser by remember { mutableStateOf(false) }
-    val openWeb = {
-        noBrowser = try {
-            browser.openUri(PARENT_PORTAL_URL)
-            false
-        } catch (_: IllegalArgumentException) {
-            true
-        }
-    }
     ScrollingPage(modifier.fillMaxSize(), scroll) {
-        PageHeader(stringResource(R.string.tab_more), detail = stringResource(R.string.more_some_on_web))
+        PageHeader(stringResource(R.string.tab_more))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
             SECTIONS.forEach { (title, rows) ->
                 SectionTitle(title)
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                        rows.filterNot { it.isHidden }.forEachIndexed { index, row ->
+                        rows.filter { it.page != null }.forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
-                            RowButton(row) { if (row.page != null) onOpen(row.page) else openWeb() }
+                            RowButton(row) { row.page?.let(onOpen) }
                         }
                     }
                 }
             }
-            if (noBrowser) Notice(stringResource(R.string.more_no_browser), isError = true)
             SectionTitle(R.string.more_kid_side)
             SideButton(stringResource(R.string.more_open_kid_side), onOpenKids, Modifier.fillMaxWidth())
             SectionTitle(R.string.more_account)
@@ -202,13 +182,10 @@ private fun MoreList(
 
 @Composable
 private fun RowButton(row: MoreRow, onClick: () -> Unit) {
-    val isHere = row.page != null
     val colors = MaterialTheme.colorScheme
-    val onWeb = stringResource(R.string.more_on_web)
     Row(
         Modifier.fillMaxWidth()
             .clickable(role = Role.Button, onClick = onClick)
-            .semantics { if (!isHere) stateDescription = onWeb }
             .heightIn(min = 52.dp).padding(vertical = 8.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -216,7 +193,7 @@ private fun RowButton(row: MoreRow, onClick: () -> Unit) {
         Icon(painterResource(row.icon), null, Modifier.size(24.dp), tint = colors.tertiary)
         Text(stringResource(row.name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
         Icon(
-            painterResource(if (isHere) R.drawable.ic_more_next else R.drawable.ic_more_web),
+            painterResource(R.drawable.ic_more_next),
             null,
             Modifier.size(20.dp),
             tint = colors.onSurfaceVariant,

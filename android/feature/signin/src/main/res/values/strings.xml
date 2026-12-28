@@ -79,6 +79,9 @@
     <string name="unlock_for_remove_kid">This removes %s and their balances.</string>
     <string name="unlock_for_add_kid">This adds %s.</string>
     <string name="unlock_for_kid">This changes settings for %s.</string>
+    <string name="unlock_for_chore">This saves the task %s.</string>
+    <string name="unlock_for_chore_removal">This deletes the task %s.</string>
+    <string name="unlock_for_routines">This changes brushing and timer settings.</string>
     <string name="unlock_for_balance">This changes what %s has.</string>
     <string name="unlock_for_parent_side">This opens the parent side.</string>
     <string name="unlock_for_other">A change is waiting for your PIN.</string>
