@@ -48,7 +48,7 @@ interface AccountRepository {
 }
 
 enum class ParentTask {
-    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, ChangeShopItem, ChangeGearBonus,
+    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, GiveAgain, ChangeShopItem, ChangeGearBonus,
     ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangeScreenTime, TabletInternet, SendReport, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
     AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid, ChangeChore, RemoveChore, ChangeRoutines, ChangeRex,
 }

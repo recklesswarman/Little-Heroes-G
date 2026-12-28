@@ -37,6 +37,7 @@ dependencies {
     implementation(libs.kotlinx.coroutines.play.services)
 
     testImplementation(libs.androidx.work.testing)
+    testImplementation(project(path = ":core:contract", configuration = "webFixtures"))
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.kotlinx.coroutines.test)
