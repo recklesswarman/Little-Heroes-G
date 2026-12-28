@@ -33,14 +33,14 @@ data class KidScreenTime(
 }
 
 /**
- * Each kid's play time. Changes need the parent's PIN, show at once, and return true when the
- * server has them or false while they are still waiting on this device for a connection.
+ * Each kid's play time. Changes need the parent's PIN and a connection, and each leaves a line in the
+ * parents' history.
  */
 interface ScreenTimeRepository {
     val kids: Flow<List<KidScreenTime>>
 
     /** [minutes] may be negative. The saved minutes never go below 0. */
-    suspend fun addMinutes(kid: Kid, minutes: Int): Boolean
-    suspend fun setPaused(kid: Kid, paused: Boolean): Boolean
-    suspend fun setRules(kid: Kid, rules: ScreenRules): Boolean
+    suspend fun addMinutes(kid: Kid, minutes: Int)
+    suspend fun setPaused(kid: Kid, paused: Boolean)
+    suspend fun setRules(kid: Kid, rules: ScreenRules)
 }
