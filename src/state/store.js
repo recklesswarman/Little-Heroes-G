@@ -8384,11 +8384,6 @@ class Store {
       currentScores.push(score);
       currentScores.sort((a, b) => b - a);
       h.arcadeHighScores[gameId] = currentScores.slice(0, 3);
-      // Sync deep-cloned high scores into this.state.heroes as well
-      const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-      if (matchedHero && matchedHero !== h) {
-        matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
-      }
     }
 
     // Base coins: 5–15 coins based on performance/options
@@ -8480,12 +8475,11 @@ class Store {
     // Trigger dynamic companion voice cheers
     try {
       const petId = activePet ? activePet.id : 'rex';
-      if (isNewHighScore) {
-        speakCompanion("New High Score! You're an arcade superstar!", petId).catch((err) => {
-          reportError(err, { service: 'store', op: 'speakArcadeScore' });
-        });
-      } else if (options.cleared || score > 0) {
-        speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch((err) => {
+      if (isNewHighScore || options.cleared || score > 0) {
+        speakCompanion(
+          isNewHighScore ? "New High Score! You're an arcade superstar!" : "Awesome job, Little Hero! That was so much fun!",
+          petId
+        ).catch((err) => {
           reportError(err, { service: 'store', op: 'speakArcadeScore' });
         });
       }
