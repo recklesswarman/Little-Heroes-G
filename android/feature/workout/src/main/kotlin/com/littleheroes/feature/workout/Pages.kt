@@ -8,7 +8,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -32,9 +30,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -44,7 +42,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -62,11 +59,12 @@ import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
 
-private val night = Color(0xFF0A1420)
 private val label = Color(0xFF09141E)
 private val waterBlue = Color(0xFF12456B)
 private val meadow = Color(0xFF1F5F38)
@@ -147,9 +145,8 @@ internal class Pages(
             border = if (isChosen) BorderStroke(4.dp, colors.primary) else null,
         ) {
             Column(Modifier.clearAndSetSemantics {}) {
-                Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().background(night)) {
-                    // A little larger, because some pictures have light corners.
-                    WebPicture(each.picture, null, Modifier.fillMaxSize().scale(1.1f), ContentScale.Crop)
+                Box(Modifier.weight(1f).fillMaxWidth().background(looks[each.index].ground)) {
+                    Coach(each, Modifier.align(Alignment.BottomCenter).padding(start = 8.dp, top = 30.dp, end = 8.dp, bottom = 8.dp))
                     Mark(Modifier.padding(10.dp)) { Text("${each.index + 1}", color = Color.White, style = kidTitle(18.sp)) }
                     when {
                         isDone -> Mark(Modifier.align(Alignment.TopEnd).padding(10.dp), colors.primary) {
@@ -300,9 +297,8 @@ internal class Pages(
     @Composable
     private fun CoachAndKid(isMoving: Boolean) = Row(Modifier.fillMaxSize(), Arrangement.spacedBy(14.dp)) {
         val coach = stringResource(R.string.workout_coach, move.coach)
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight().clip(big).background(night), Alignment.Center) {
-            // Larger than its half, so the dinosaur is as tall as the kid.
-            WebPicture(move.picture, null, Modifier.requiredSize(maxOf(maxWidth * 1.28f, maxHeight)), ContentScale.Crop)
+        Box(Modifier.weight(1f).fillMaxHeight().clip(big).background(look.ground), BiasAlignment(0f, 0.3f)) {
+            Coach(move, Modifier.padding(8.dp))
             NameTag(coach)
         }
         Box(Modifier.weight(1f).fillMaxHeight().clip(big).background(look.ground), Alignment.Center) {
@@ -313,6 +309,10 @@ internal class Pages(
             NameTag(stringResource(R.string.workout_you))
         }
     }
+
+    /** The dinosaur that shows the move, standing on the ground of its card. */
+    @Composable
+    private fun Coach(move: Move, modifier: Modifier) = PetPicture(move.picture, modifier.aspectRatio(1f).groundShadow())
 
     @Composable
     private fun BoxScope.NameTag(text: String) = Text(
@@ -422,7 +422,7 @@ internal class Pages(
                 Text(next.name, Modifier.semantics { heading() }, style = kidTitle(30.sp))
             }
             Row(Modifier.fillMaxWidth().height(if (isWide) 230.dp else 260.dp), Arrangement.spacedBy(12.dp)) {
-                WebPicture(next.picture, null, Modifier.weight(1f).fillMaxHeight().clip(medium).background(night), ContentScale.Crop)
+                Box(Modifier.weight(1f).fillMaxHeight().clip(medium).background(nextLook.ground), Alignment.Center) { Coach(next, Modifier.padding(8.dp)) }
                 HeroFigure(
                     poses[next.index], true, stringResource(R.string.workout_how_to, next.name),
                     Modifier.weight(1f).fillMaxHeight().clip(medium).background(nextLook.ground).padding(8.dp),
@@ -453,11 +453,11 @@ internal class Pages(
             for (row in moves.chunked(4)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     for (each in row) {
-                        WebPicture(
-                            each.picture, null,
-                            Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).border(5.dp, MaterialTheme.colorScheme.secondary, CircleShape),
-                            ContentScale.Crop,
-                        )
+                        Box(
+                            Modifier.weight(1f).aspectRatio(1f).clip(CircleShape).background(looks[each.index].ground)
+                                .border(5.dp, MaterialTheme.colorScheme.secondary, CircleShape),
+                            Alignment.Center,
+                        ) { Coach(each, Modifier.fillMaxSize(0.74f)) }
                     }
                 }
             }

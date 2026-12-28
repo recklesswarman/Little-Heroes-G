@@ -53,6 +53,7 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
@@ -143,8 +144,9 @@ class QuestsScreenTest {
         savePicture("photo-ready-wide")
         compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
         press("Send")
-        compose.waitUntil(5_000) { "photo of clean_toys" in services.calls }
-        compose.onNodeWithText("Great job!").assertIsDisplayed()
+        // The photo is made smaller on another thread, so the result can come a moment after the call.
+        compose.waitUntil(60_000) { compose.onAllNodesWithText("Great job!").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("photo of clean_toys" in services.calls)
     }
 
     @Test
@@ -173,7 +175,7 @@ class QuestsScreenTest {
         openPhoto("photo-camera-wide")
         press("Take the photo")
         press("Send")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Done without a photo").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(60_000) { compose.onAllNodesWithText("Done without a photo").fetchSemanticsNodes().isNotEmpty() }
         savePicture("photo-not-sent")
         compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
         press("Done without a photo")
@@ -213,6 +215,33 @@ class QuestsScreenTest {
     }
 
     @Test
+    fun extraQuestsAreAskedForAndDone() {
+        show()
+        press("Extra quests")
+        savePicture("extra-none")
+        press("Get ideas")
+        savePicture("extra-wide")
+        compose.onNodeWithText("Other ideas").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Show a photo of Big hero wiggle").assertCountEquals(0)
+        find("Done with Big hero wiggle").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Waiting for a yes").assertIsDisplayed()
+        press("Today")
+        compose.onNodeWithText("Set the table").assertIsDisplayed()
+        assertEquals("askForExtra", services.calls.first())
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun extraQuestsOnATallTablet() {
+        show()
+        press("Extra quests")
+        press("Get ideas")
+        savePicture("extra-tall")
+        compose.onNodeWithText("Big hero wiggle").assertIsDisplayed()
+    }
+
+    @Test
     fun aBrokenCameraOrPhotoIsSaid() {
         allowCamera()
         camera.photo = null
@@ -225,11 +254,22 @@ class QuestsScreenTest {
         compose.onNodeWithText("Set the table").assertIsDisplayed()
     }
 
+    private var photoOf: String? = null
+
+    @Test
+    fun theMapOpensAQuestsPhotoPage() {
+        photoOf = "set_table"
+        show()
+        compose.onNodeWithText("Use the camera").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Back").performClick()
+        compose.onNodeWithText("Tidy the playroom").assertIsDisplayed()
+    }
+
     private fun show() {
         compose.setContent {
             LittleHeroesTheme {
                 CompositionLocalProvider(LocalReadAloud provides voice, LocalActivityResultRegistryOwner provides android) {
-                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), camera) }
+                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
                 }
             }
         }

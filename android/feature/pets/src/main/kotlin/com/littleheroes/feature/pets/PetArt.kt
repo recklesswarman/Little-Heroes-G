@@ -25,6 +25,8 @@ import com.littleheroes.core.data.PetSnack
 import com.littleheroes.core.data.PetToy
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.groundShadow
+import com.littleheroes.core.pictures.isCutOut
 import com.littleheroes.core.pictures.WebPicture
 
 /** Behind a pet's picture, which has a dark edge of its own. */
@@ -60,7 +62,9 @@ internal fun PetGear.art() = Art.Thing(if (id in drawnGear) drawn(id) else pictu
 @Composable
 internal fun ArtBox(art: Art, modifier: Modifier = Modifier, space: Dp = 10.dp) {
     when (art) {
-        is Art.Animal -> Box(modifier.background(petBack), Alignment.Center) { PetPicture(art.picture, Modifier.fillMaxSize()) }
+        is Art.Animal -> Box(modifier.background(if (isCutOut(art.picture)) KidColors.pictureBack else petBack), Alignment.Center) {
+            PetPicture(art.picture, Modifier.fillMaxSize().padding(if (isCutOut(art.picture)) space else 0.dp))
+        }
         is Art.Thing -> Box(modifier.background(KidColors.pictureBack).padding(space), Alignment.Center) {
             WebPicture(art.picture, null, Modifier.fillMaxSize())
         }
@@ -98,8 +102,13 @@ internal fun BoxScope.NightField() {
     }
 }
 
+/** Where the pet stands. A pet that parents made has a picture with a back of its own, so it gets [petShade]. */
+@Composable
+internal fun Modifier.petGround(picture: String, space: Dp): Modifier =
+    if (isCutOut(picture)) padding(space).groundShadow() else petShade()
+
 /** Night around the pet, a little larger than its picture. */
-internal fun Modifier.petShade(): Modifier = drawWithContent {
+private fun Modifier.petShade(): Modifier = drawWithContent {
     drawCircle(
         Brush.radialGradient(0.56f to Color(0xFF0B1422), 1f to Color.Transparent, center = center, radius = size.minDimension * 0.56f),
         radius = size.minDimension * 0.56f,

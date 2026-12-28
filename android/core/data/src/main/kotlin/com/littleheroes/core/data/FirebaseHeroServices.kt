@@ -19,25 +19,29 @@ import java.time.Instant
 import java.util.Base64
 import kotlin.coroutines.CoroutineContext
 
-/** The web app's ID, until the Android app is registered in Firebase and has its own. */
-private const val FIREBASE_APPLICATION_ID = "1:592754457115:web:ba8b65d9f22a6ab78e16be"
+/** The Android app's registered Firebase App ID. */
+private const val FIREBASE_APPLICATION_ID = "1:592754457115:android:e98a94428f126cbb8e16be"
 
 /** Call once, when the app starts, and keep the result for as long as the app runs. */
 fun createHeroServices(context: Context): HeroServices {
     val app = context.applicationContext
     val firebase = firebaseApp(app)
     val functions = FirebaseFunctions.getInstance(firebase, "us-central1")
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     return FirebaseHeroServices(
         signIn = FirebaseSignIn(FirebaseAuth.getInstance(firebase)),
         documents = FirestoreDocuments { FirebaseFirestore.getInstance(firebase) },
         transport = FunctionsTransport(functions),
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
-        scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        scope = scope,
         outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
+        looks = LooksFile(File(app.noBackupFilesDir, "story_looks.json")),
         online = onlineState(app),
         disk = Dispatchers.IO,
-        photos = StoredChorePhotos(FirebaseStorage.getInstance(firebase), functions),
+        helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
+        sendLater = { sendOutboxLater(app) },
+        switches = FirebaseSwitches(firebase, scope),
     )
 }
 
@@ -49,7 +53,7 @@ class FirebaseHeroServices internal constructor(
     device: DeviceStore,
     passkeyOrigin: () -> String,
     scope: CoroutineScope,
-    photos: ChorePhotos,
+    helpers: QuestHelpers,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
@@ -58,6 +62,10 @@ class FirebaseHeroServices internal constructor(
     outbox: OutboxStore = MemoryOutbox(),
     online: StateFlow<Boolean> = MutableStateFlow(true),
     disk: CoroutineContext = background,
+    sendLater: () -> Unit = {},
+    looks: LookStore = MemoryLooks(),
+    override val switches: SwitchesRepository = FixedSwitches,
+    menus: PublicWeb = PlainWeb(MENU_CHARS),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -71,16 +79,29 @@ class FirebaseHeroServices internal constructor(
     override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, householdFamily.kids, ledger, session, now, scope, stopTimeoutMillis)
     override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
     override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val screenTime: ScreenTimeRepository = HouseholdScreenTime(documents, household.account, session, now, scope, stopTimeoutMillis)
+    override val tabletInternet: TabletInternetRepository = HomeTabletInternet(server, household.account, signIn::idToken, session)
+    override val insights: InsightsRepository = HouseholdInsights(documents, household.account, householdFamily, now, scope, stopTimeoutMillis)
+    private val week = HouseholdWeeklyReport(documents, server, household.account, signIn::idToken, session, householdFamily, now, scope, stopTimeoutMillis)
+    override val weeklyReport: WeeklyReportRepository = week
+    override val coach: CoachRepository = HouseholdCoach(week, documents, server, household.account, signIn::idToken, session, ledger, now)
     override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
+    override val meals: MealsRepository = HouseholdMeals(documents, household.account, menus, background, now, scope, stopTimeoutMillis)
+    override val studio: StudioRepository = HouseholdStudio(documents, household.account, ledger, session, householdFamily.kids, now, server, signIn::idToken, helpers, background, scope = scope, stopTimeoutMillis = stopTimeoutMillis)
+
+    override val chores: ChoresRepository = HouseholdChores(documents, household.account, ledger, session, now, scope, stopTimeoutMillis)
+    override val people: PeopleRepository = HouseholdPeople(documents, household.account, streams, ledger, session, scope, stopTimeoutMillis)
+    override val rex: RexRepository = HouseholdRex(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
+    override val gifts: GiftRepository = HouseholdGifts(documents, household.account)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
     override val kidHq: KidHqRepository = HouseholdKidHq(documents, household.account, ledger, background, now, kidPets, kidShop)
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), photos, outbox, online, disk, server)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks)
     }
 }
 

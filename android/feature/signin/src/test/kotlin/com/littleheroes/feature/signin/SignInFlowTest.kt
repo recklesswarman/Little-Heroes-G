@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
@@ -53,6 +54,16 @@ class SignInFlowTest {
     fun startSignedOut() {
         runBlocking { family.account.signOut() }
         family.calls.clear()
+    }
+
+    /** What an accessibility service is handed for the page, read from the real nodes. */
+    private fun handedToServices(): String {
+        val nodes = compose.onAllNodes(SemanticsMatcher("below the root") { it.parent != null }, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+        return compose.runOnUiThread {
+            nodes.mapNotNull { (it.root as ViewRootForTest).view.accessibilityNodeProvider.createAccessibilityNodeInfo(it.id) }
+                .joinToString("\n") { listOf(it.text, it.hintText, it.error, it.stateDescription, it.contentDescription).joinToString("|") }
+        }
     }
 
     @Test
@@ -115,6 +126,38 @@ class SignInFlowTest {
         )
         compose.onNodeWithText("Password").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.Password))
         compose.onNodeWithText("Email").assert(SemanticsMatcher.keyIsDefined(SemanticsProperties.ContentType))
+    }
+
+    @Test
+    fun aHiddenPasswordIsDotsToAccessibilityServices() {
+        show()
+        compose.onNodeWithText("Password").performTextInput("made-up-secret")
+        handedToServices().let {
+            assertFalse("made-up-secret" in it)
+            assertTrue("\u2022".repeat(14) in it)
+        }
+        // What a password manager saves is still the password.
+        val filled = compose.onNodeWithText("Password").fetchSemanticsNode().config[SemanticsProperties.FillableData]
+        assertEquals("made-up-secret", filled.textValue.toString())
+
+        compose.onNodeWithText("Show password").performClick()
+        assertTrue("made-up-secret" in handedToServices())
+        compose.onNodeWithText("Hide password").performClick()
+        assertFalse("made-up-secret" in handedToServices())
+    }
+
+    @Test
+    fun codesAreOnlyForScreenReaders() {
+        show()
+        signIn()
+        compose.onNodeWithText("Household code").performTextInput("TESTFAM")
+        compose.onNodeWithText("I have a pairing code").performScrollTo().performClick()
+        compose.onNodeWithText("Pairing code").performTextInput("made-up-pairing")
+        handedToServices().let {
+            assertTrue("Join" in it)
+            assertFalse("TESTFAM" in it)
+            assertFalse("made-up-pairing" in it)
+        }
     }
 
     @Test

@@ -64,10 +64,10 @@ internal class HouseholdKidHq(
             documents.watch("$path/wallets/$heroId", "heroLevel").map { it.value.orEmpty() },
             documents.watchAll("$path/inventory", "ownerId" to heroId),
             documents.watchAll("$path/catalog", "kind" to "hq_furniture"),
-            documents.watch(path, "parentCustomFurniture").map { it.value.orEmpty() },
+            documents.watchHousehold(path, "parentCustomFurniture", CRATES).map { it.value.orEmpty() },
         ) { profile, wallet, owned, catalog, household ->
             if (catalog.value.isEmpty() && catalog.fromCache) null
-            else Room(heroId, profile, wallet, owned.value.map { it.fields }, catalog.value.map { it.fields }, household["parentCustomFurniture"])
+            else Room(heroId, profile, wallet, owned.value.unwrapped(heroId, household[CRATES]).map { it.fields }, catalog.value.map { it.fields }, household["parentCustomFurniture"])
         }.mapNotNull { it }
         val logs = documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = LOGS)
             .map { all -> all.value.map { it.fields }.filter { it.text("heroId") == heroId } }

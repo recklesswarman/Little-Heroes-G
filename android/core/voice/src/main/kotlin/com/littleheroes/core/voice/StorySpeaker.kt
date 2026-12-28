@@ -18,6 +18,7 @@ import java.io.IOException
 import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
+import kotlin.time.Duration
 
 /** Neither a recording nor a voice on this device. */
 class NoVoiceException : Exception()
@@ -29,11 +30,16 @@ interface StorySpeaker {
 }
 
 /** As on the web: the family Pi's recording when it is ready soon enough, and otherwise the device's own voice. */
-class AndroidStorySpeaker(context: Context, private val readings: StoryReadingRepository) : StorySpeaker {
+class AndroidStorySpeaker(
+    context: Context,
+    private val readings: StoryReadingRepository,
+    /** How long to wait for the recording before the device reads. */
+    private val patience: Duration = SAMPLE_PATIENCE,
+) : StorySpeaker {
     private val app = context.applicationContext
 
     override suspend fun read(text: String, voice: StoryVoice) {
-        val recording = readings.recording(text, voice, SAMPLE_PATIENCE)
+        val recording = readings.recording(text, voice, patience)
         withContext(Dispatchers.Main) {
             if (recording == null || !play(recording)) speak(text, voice)
         }

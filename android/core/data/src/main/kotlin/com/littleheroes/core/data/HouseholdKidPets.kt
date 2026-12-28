@@ -44,7 +44,7 @@ private val tripLengths by lazy {
     }
 }
 private val starterPets: Set<Any?> by lazy { (fromJson(WebData.load("starter_pets")) as List<*>).toSet() }
-private val petClothes: List<Pair<GearPart, Fields>> by lazy {
+internal val petClothes: List<Pair<GearPart, Fields>> by lazy {
     val byPart = fromJson(WebData.load("pet_gear")).asFields().orEmpty()
     GearPart.entries.flatMap { part -> (byPart[part.slot] as? List<*>).orEmpty().mapNotNull { it.asFields() }.map { part to it } }
 }
@@ -53,7 +53,7 @@ private fun percent(chance: Double) = (chance * 100).roundToInt()
 
 private fun Fields.decimal(key: String): Double? = (this[key] as? Number)?.toDouble()
 
-private val HOUSEHOLD_FIELDS = arrayOf("digitalGear", "customPets", "parentCustomFood", "parentCustomToys")
+private val HOUSEHOLD_FIELDS = arrayOf("digitalGear", "parentCustomFood", "parentCustomToys", CRATES, *HOMEMADE_PETS)
 
 private const val TRIP_SNACK = "expedition_snack"
 private const val ROOM = "habitat_slot"
@@ -78,7 +78,7 @@ internal class HouseholdKidPets(
 
     private fun petsOf(path: String, heroId: String): Flow<KidPets> {
         val family = combine(
-            documents.watch(path, *HOUSEHOLD_FIELDS),
+            documents.watchHousehold(path, *HOUSEHOLD_FIELDS),
             documents.watchAll("$path/catalog"),
             documents.watchAll("$path/reward_rules", "activityType" to "expedition"),
         ) { household, catalog, rules ->
@@ -94,7 +94,7 @@ internal class HouseholdKidPets(
             if (profile.value == null || wallet.value == null) null else Triple(profile.value, wallet.value, owned.value)
         }
         return combine(family.mapNotNull { it }, mine.mapNotNull { it }) { (household, catalog, rules), (profile, wallet, owned) ->
-            Page(heroId, household, catalog, rules, profile, wallet, owned, now()).pets()
+            Page(heroId, household, catalog, rules, profile, wallet, owned.unwrapped(heroId, household[CRATES]), now()).pets()
         }.distinctUntilChanged().flowOn(background)
     }
 
@@ -218,10 +218,15 @@ internal class HouseholdKidPets(
     override suspend fun buyRoom(heroId: String, tryId: String) = buy(heroId, ROOM, ROOM, tryId)
 
     override suspend fun hatch(heroId: String, egg: MagicEgg) {
-        run(
-            "grantItem", "heroId" to heroId, "kind" to "pet", "itemId" to egg.petId, "reason" to "egg_hatch",
-            "eggItemId" to egg.id, "uniqueSuffix" to "egg_hatch_${heroId}_${egg.id}",
-        )
+        try {
+            run(
+                "grantItem", "heroId" to heroId, "kind" to "pet", "itemId" to egg.petId, "reason" to "egg_hatch",
+                "eggItemId" to egg.id, "uniqueSuffix" to "egg_hatch_${heroId}_${egg.id}",
+            )
+        } catch (e: HeroException) {
+            // Older eggs gave the pet when the parent made them, and one may have hatched on another tablet.
+            if (!e.isAlreadyOwned) throw e
+        }
         pick(heroId, egg.petId)
         heroErrors {
             documents.edit(profile(heroId), "petSanctuary") { saved ->
@@ -413,7 +418,7 @@ private class Page(
     private val mine = owned.map { it.fields }.filter { (it.number("qty") ?: 0) > 0 }
     private val petId = profile.text("activePetId") ?: FIRST_PET
     private val stuff = Stuff(heroId, profile, petId, owned.associateBy({ it.fields.text("itemId").orEmpty() }, { it.fields }))
-    private val made = byId(household["customPets"])
+    private val made = byId(homemadePetsIn(household))
     private val sanctuary = profile["petSanctuary"]
 
     private fun price(kind: String, id: String) = prices[kind to id]?.number("costCoins")?.takeIf { it > 0 }
@@ -428,7 +433,7 @@ private class Page(
             coins = Doc(heroId, wallet).toWallet().coins,
             buddy = buddy,
             pets = pets.filter { it.isOwned || it.price != null },
-            eggs = eggs(),
+            eggs = eggs(pets.filter { it.isOwned }.mapTo(mutableSetOf()) { it.id }),
             hasRoom = pets.count { it.isOwned } < places,
             roomPrice = price(ROOM, ROOM),
             snacks = snacks(),
@@ -464,12 +469,14 @@ private class Page(
     }
 
     /** The server knows which eggs the kid has, and the profile or the family's list which pet is inside. */
-    private fun eggs(): List<MagicEgg> {
+    private fun eggs(ownedPets: Set<String>): List<MagicEgg> {
         val inside = (sanctuary.asFields()?.get("unhatchedEggs") as? List<*>).orEmpty().mapNotNull { it.asFields() }
             .associate { it.text("id") to it.text("petId") }
         return mine.filter { it.text("kind") == "egg" }.mapNotNull { egg ->
             val id = egg.text("itemId") ?: return@mapNotNull null
-            val pet = inside[id] ?: id.takeIf { it in made } ?: return@mapNotNull null
+            val pet = inside[id] ?: listOf(id, id.removePrefix("egg_")).find { it in made } ?: return@mapNotNull null
+            // It can't hatch a pet the kid already has.
+            if (pet in ownedPets) return@mapNotNull null
             MagicEgg(id, pet)
         }
     }
@@ -513,9 +520,9 @@ private class Page(
                 name = toy.text("name") ?: toy.text("title") ?: return@mapNotNull null,
                 description = toy.text("desc") ?: toy.text("description").orEmpty(),
                 picture = toy.picture("thumbnail") ?: toy.itemPicture(),
-                tummy = if (need == "hunger") amount else 0,
-                clean = if (need == "hygiene") amount else 0,
-                energy = if (need == "energy") amount else 0,
+                tummy = if (need == "hunger" || need == "all") amount else 0,
+                clean = if (need == "hygiene" || need == "all") amount else 0,
+                energy = if (need == "energy" || need == "all") amount else 0,
                 happy = if (need !in setOf("hunger", "hygiene", "energy")) amount else 0,
             )
         }.distinctBy { it.id }
@@ -574,7 +581,7 @@ private class Page(
         val stories = (postcards[land.id]?.get("stories") as? List<*>).orEmpty().size
         return PetTrip(
             id = id, petId = tripPet,
-            petName = pets.find { it.id == tripPet }?.name ?: petName(tripPet, household["customPets"]),
+            petName = pets.find { it.id == tripPet }?.name ?: petName(tripPet, homemadePetsIn(household)),
             landId = land.id, minutes = minutes,
             endsAt = Instant.ofEpochMilli(saved.number("endTime") ?: 0),
             pay = land.pays(length, isLoved, hasSnack),

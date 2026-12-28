@@ -9,6 +9,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assert
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -16,6 +17,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -46,7 +48,7 @@ class MoreTabTest {
     fun pagesOpenInTheAppAndBackReturnsToTheList() {
         show()
         compose.onRoot().savePicture("more-with-pages")
-        for ((row, words) in mapOf("Learning level" to "Every level can win the battle", "Brushing songs" to "Your list", "Story controls" to "Whole family")) {
+        for ((row, words) in mapOf("Kids and household" to "Your family", "Tasks and routines" to "At a set time", "Learning level" to "Every level can win the battle", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family", "Rex companion" to "How Rex talks")) {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
@@ -56,8 +58,63 @@ class MoreTabTest {
     }
 
     @Test
-    fun rowsOnTheWebSaySo() {
+    fun pagesOpenFromScreenTimeAndBackReturnsThere() {
         show()
-        compose.onNodeWithText("Meal planner").assert(onWeb)
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Screen time and bedtime").assert(!onWeb).performScrollTo().performClick()
+        for (link in listOf("Bedtime", "Tablet internet", "Rex's bedtime")) {
+            compose.onNodeWithText(link).performScrollTo().performClick()
+            compose.onNodeWithText("Screen time").assertDoesNotExist()
+            back()
+            compose.onNodeWithText("Screen time").assertExists()
+        }
+        back()
+        compose.onNodeWithText("Family and habits").assertExists()
+    }
+
+    @Test
+    fun theInsightPagesOpenAndBackGoesWhereTheParentCameFrom() {
+        show()
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        for ((row, title) in mapOf(
+            "Progress overview" to "Progress", "Learning standards" to "Learning skills", "Activity and ledger" to "Activity",
+            "AI coaching and reports" to "Coaching", "Sunday report" to "Sunday report",
+        )) {
+            compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
+            compose.onNodeWithText(title).assertExists()
+            back()
+            compose.onNodeWithText("Family and habits").assertExists()
+        }
+        compose.onNodeWithText("Progress overview").performScrollTo().performClick()
+        compose.onNodeWithText("Coaching").performScrollTo().performClick()
+        compose.onNodeWithText("Ask a question").performScrollTo().performClick()
+        back()
+        compose.onNodeWithText("Write it").assertExists()
+        back()
+        compose.onNodeWithText("Tasks and habits done").assertExists()
+    }
+
+    @Test
+    fun theFridgeDisplayOpensOnTheWebsite() {
+        show()
+        compose.onNodeWithText("Sunday report").performScrollTo().performClick()
+        compose.onNodeWithText("Fridge display").assert(onWeb).performScrollTo().performClick()
+        assertEquals(
+            "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge",
+            shadowOf(compose.activity).nextStartedActivity.dataString,
+        )
+    }
+
+    @Test
+    fun theWayBackIsKept() {
+        val restoring = StateRestorationTester(compose)
+        restoring.setContent { LittleHeroesTheme { MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {}) } }
+        for (link in listOf("Screen time and bedtime", "Rex's bedtime", "Blocked topics")) compose.onNodeWithText(link).performScrollTo().performClick()
+        compose.onNodeWithText("Bedtime stories").assertExists()
+        restoring.emulateSavedInstanceStateRestore()
+        for (page in listOf("Bedtime stories", "How Rex talks", "Rex's bedtime", "Family and habits")) {
+            compose.onNodeWithText(page).assertExists()
+            compose.onNodeWithText("Back").takeIf { page != "Family and habits" }?.performScrollTo()?.performClick()
+        }
     }
 }

@@ -9,11 +9,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.Base64
 import kotlin.math.roundToInt
 
 /** The web's size in `compressImage` (src/services/aiVisionChoreService.js). */
 private const val LONGEST_SIDE = 1024
 private const val QUALITY = 82
+private const val HERO_SIDE = 256
+private const val HERO_QUALITY = 85
 
 /** A picked photo, upright and no larger than needed. Fails with an [IOException] when it can't be read. */
 suspend fun loadPhoto(context: Context, uri: Uri): Bitmap = withContext(Dispatchers.IO) {
@@ -36,6 +39,14 @@ fun Bitmap.fitted(): Bitmap {
 /** Encoded again, so nothing the camera wrote into the file, such as the place, goes along. */
 suspend fun Bitmap.toJpeg(): ByteArray = withContext(Dispatchers.Default) {
     ByteArrayOutputStream().also { fitted().compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }.toByteArray()
+}
+
+/** The middle of the photo as a hero picture, small enough to keep in the profile: `processProfilePhoto` in src/utils/photoUploader.js. */
+suspend fun Bitmap.toHeroPicture(): String = withContext(Dispatchers.Default) {
+    val side = minOf(width, height)
+    val square = Bitmap.createBitmap(this@toHeroPicture, (width - side) / 2, (height - side) / 2, side, side).scale(HERO_SIDE, HERO_SIDE)
+    val jpeg = ByteArrayOutputStream().also { square.compress(Bitmap.CompressFormat.JPEG, HERO_QUALITY, it) }.toByteArray()
+    "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg)
 }
 
 private fun fitted(width: Int, height: Int): Pair<Int, Int> {

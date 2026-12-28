@@ -56,7 +56,7 @@ const brushTaskId = (slot) => (slot === 'morning_brush' ? 'morning_brush' : 'bru
 export function isBrushPaidToday(store, heroId, slot) {
   const taskId = brushTaskId(slot);
   const hasPendingHabitBrush = (store.state.pendingApprovals || []).some(
-    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending'
+    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending' && !store.isEarlierBrushRequest(r)
   );
   return store.isTaskPendingApproval(taskId, heroId) || hasPendingHabitBrush || store.hasTaskPaidOutToday(taskId, heroId);
 }
@@ -211,7 +211,8 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
       eveningDate: !isMorning ? todayKey : (prevStreak.eveningDate || null)
     };
     currentHero.brushStreak = nextCount;
-    currentHero.streak = (currentHero.streak || 0) + 1;
+    // A second brush on the same day does not make the streak longer.
+    if (isNewStreakDay) currentHero.streak = (currentHero.streak || 0) + 1;
   }
   const streakMult = store.getBrushStreakMultiplier(currentHero);
 
@@ -329,7 +330,12 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     // 2. Active Companion Pet Sparks & Max 100% Hygiene Boost (skipSave = true so single saveState at end; addPetSparks already grants addPetCareXp)
     if (finalSparksEarned > 0) {
       petTrainingXpAwarded = finalSparksEarned * 2;
-      store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      store._quietPetLevelUp = Boolean(stats.quietCelebration);
+      try {
+        store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      } finally {
+        store._quietPetLevelUp = false;
+      }
     }
   }
   const pStats = store.ensurePetStats(petId);

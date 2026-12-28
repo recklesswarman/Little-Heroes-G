@@ -125,7 +125,7 @@ private fun BoxScope.Animal(pet: Pet, choices: Choices) {
     val turn by animateFloatAsState(if (mood == PetMood.Tickle) 170f else if (mood == PetMood.Pat) -5f else if (mood == PetMood.Play) 6f else 0f, spring(0.6f, 200f), label = "turn")
     val up by animateFloatAsState(if (mood == PetMood.Whistle || mood == PetMood.New) -22f else 0f, spring(0.4f, 400f), label = "up")
     val side by animateFloatAsState(if (mood == PetMood.Play) 26f else 0f, spring(0.5f, 300f), label = "side")
-    Box(Modifier.align(Alignment.TopCenter).offset(x = (-25).dp).size(340.dp).petShade()) {
+    Box(Modifier.align(Alignment.TopCenter).offset(x = (-25).dp).size(340.dp).petGround(pet.picture, 34.dp)) {
         PetPicture(
             pet.picture,
             Modifier.matchParentSize().graphicsLayer {

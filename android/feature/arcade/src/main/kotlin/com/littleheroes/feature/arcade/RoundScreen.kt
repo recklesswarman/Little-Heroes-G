@@ -292,11 +292,16 @@ private fun Overlay(
             KidButton(stringResource(R.string.arcade_try_again), model::pay)
             KidQuietButton(stringResource(R.string.round_leave_unpaid), onClose)
         }
-        Phase.Locked -> {
+        is Phase.Locked -> {
             val lock = model.lock
             Dialog(
                 lock?.let { stringResource(it.titles.second) }.orEmpty(), lock?.let { stringResource(it.titles.first) }, R.drawable.arcade_scene_moon,
-            ) { KidButton(stringResource(R.string.lock_close), onClose) }
+            ) {
+                val kept = phase.kept
+                val words = if (kept.onItsWay) stringResource(R.string.lock_kept_later) else if (kept.coins > 0) pluralStringResource(R.plurals.lock_kept, kept.coins, kept.coins) else null
+                if (words != null) Text(words, color = MaterialTheme.colorScheme.secondary, style = kidTitle(20.sp), textAlign = TextAlign.Center)
+                KidButton(stringResource(R.string.lock_close), onClose)
+            }
         }
         is Phase.Done -> DoneDialog(phase, model, playing, kidName, pet, say, onClose)
     }

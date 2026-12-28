@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -19,6 +20,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -86,6 +89,8 @@ internal class Outbox(
     online: StateFlow<Boolean>,
     private val scope: CoroutineScope,
     private val disk: CoroutineContext,
+    /** Called while something waits, so that it is also sent if the app closes now. */
+    private val sendLater: () -> Unit = {},
 ) {
     private val entries = MutableStateFlow(store.load())
     private val sending = ConcurrentHashMap<String, Mutex>()
@@ -95,7 +100,7 @@ internal class Outbox(
 
     val unsent: Flow<List<UnsentActivity>> = combine(entries, account) { all, now ->
         val home = (now as? Account.Ready)?.householdCode
-        all.filter { it.householdCode == home }.map { UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed) }
+        all.filter { it.householdCode == home }.map { UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed, (it.args["taskId"] as? JsonPrimitive)?.contentOrNull) }
     }.distinctUntilChanged()
 
     init {
@@ -107,6 +112,7 @@ internal class Outbox(
                 val (home, kids) = waiting ?: return@collectLatest
                 while (kids.isNotEmpty()) {
                     kids.forEach { scope.launch { flush(home, it) } }
+                    sendLater()
                     delay(TRY_AGAIN_MS)
                 }
             }
@@ -121,6 +127,7 @@ internal class Outbox(
         listeners[entry.key] = answer
         try {
             withContext(disk) { change { it + entry } }
+            sendLater()
             // Not tied to the screen, so leaving it doesn't stop the call.
             scope.launch { flush(entry.householdCode, entry.kidId) }
             return withTimeoutOrNull(PATIENCE_MS) { answer.await() }
@@ -129,6 +136,18 @@ internal class Outbox(
         } finally {
             listeners.remove(entry.key)
         }
+    }
+
+    /** Sends all there is, without a screen. False when it has to be tried again later. */
+    suspend fun sendAll(): Boolean {
+        val home = when (val now = account.first { it != Account.Loading }) {
+            is Account.Ready -> now.householdCode
+            is Account.CantLoad -> return false
+            // It waits until this tablet is in its household again. Trying before that is no use.
+            else -> return true
+        }
+        entries.value.waitingIn(home).map(OutboxEntry::kidId).distinct().forEach { flush(home, it) }
+        return entries.value.waitingIn(home).isEmpty()
     }
 
     fun dismiss(key: String) {
