@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -159,7 +160,11 @@ fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifie
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     if (tab.icon != null && hasIcons) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
-                    Text(tab.text, color = ink, style = kidTitle(18.sp), textAlign = TextAlign.Center)
+                    // A word never breaks in two: with very large text it gets a little smaller instead.
+                    Text(
+                        tab.text, color = ink, style = kidTitle(18.sp), textAlign = TextAlign.Center,
+                        maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 18.sp, stepSize = 0.5.sp),
+                    )
                 }
             }
         }

@@ -55,13 +55,13 @@ private const val LEARNING = "learning"
 private const val LIKES = "likes"
 private const val PICTURE = "picture"
 
-/** The parent's "Kids and household": the list, each kid, and the household with its parents. Handles its own Back. */
+/** The parent's "Kids and household": the list, each kid, and the household with its parents. Handles its own Back. Starts with [kidId]'s page when there is one. */
 @Composable
-fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier, kidId: String? = null) {
     val model = viewModel { KidsViewModel(services) }
     val state by model.state.collectAsStateWithLifecycle()
     // "", "household", "add-parent", "add", "add:likes", or a kid's ID with the page after it.
-    var open by rememberSaveable { mutableStateOf(LIST) }
+    var open by rememberSaveable { mutableStateOf(kidId ?: LIST) }
     val goTo = { page: String ->
         model.leftPage()
         open = page

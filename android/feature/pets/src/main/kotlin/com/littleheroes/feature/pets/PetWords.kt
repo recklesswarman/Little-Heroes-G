@@ -1,37 +1,14 @@
 package com.littleheroes.feature.pets
 
 import com.littleheroes.core.data.PetKind
+import com.littleheroes.core.kid.petAbout
 
 /*
  * Short words for the pets, snacks, gear, lands and moves the app knows. PetWordsTest checks that
  * none is missing. Something newer than this app shows the web's own words.
  */
 
-internal val aboutWords: Map<String, Int> = mapOf(
-    "1" to R.string.pets_about_1,
-    "2" to R.string.pets_about_2,
-    "3" to R.string.pets_about_3,
-    "4" to R.string.pets_about_4,
-    "5" to R.string.pets_about_5,
-    "6" to R.string.pets_about_6,
-    "7" to R.string.pets_about_7,
-    "8" to R.string.pets_about_8,
-    "9" to R.string.pets_about_9,
-    "10" to R.string.pets_about_10,
-    "11" to R.string.pets_about_11,
-    "12" to R.string.pets_about_12,
-    "13" to R.string.pets_about_13,
-    "14" to R.string.pets_about_14,
-    "15" to R.string.pets_about_15,
-    "16" to R.string.pets_about_16,
-    "17" to R.string.pets_about_17,
-    "18" to R.string.pets_about_18,
-    "19" to R.string.pets_about_19,
-    "20" to R.string.pets_about_20,
-    "21" to R.string.pets_about_21,
-    "22" to R.string.pets_about_22,
-    "23" to R.string.pets_about_23,
-    "24" to R.string.pets_about_24,
+internal val aboutWords: Map<String, Int> = petAbout + mapOf(
     "crunchy_apple" to R.string.pets_about_crunchy_apple,
     "star_berry" to R.string.pets_about_star_berry,
     "honey_crunch" to R.string.pets_about_honey_crunch,
@@ -70,33 +47,6 @@ internal val aboutWords: Map<String, Int> = mapOf(
     "brachiosaurus_stretch" to R.string.pets_about_brachiosaurus_stretch,
     "diplodocus" to R.string.pets_about_diplodocus,
     "spinosaurus_stretch" to R.string.pets_about_spinosaurus_stretch,
-)
-
-internal val helpWords: Map<String, Int> = mapOf(
-    "1" to R.string.pets_help_1,
-    "2" to R.string.pets_help_2,
-    "3" to R.string.pets_help_3,
-    "4" to R.string.pets_help_4,
-    "5" to R.string.pets_help_5,
-    "6" to R.string.pets_help_6,
-    "7" to R.string.pets_help_7,
-    "8" to R.string.pets_help_8,
-    "9" to R.string.pets_help_9,
-    "10" to R.string.pets_help_10,
-    "11" to R.string.pets_help_11,
-    "12" to R.string.pets_help_12,
-    "13" to R.string.pets_help_13,
-    "14" to R.string.pets_help_14,
-    "15" to R.string.pets_help_15,
-    "16" to R.string.pets_help_16,
-    "17" to R.string.pets_help_17,
-    "18" to R.string.pets_help_18,
-    "19" to R.string.pets_help_19,
-    "20" to R.string.pets_help_20,
-    "21" to R.string.pets_help_21,
-    "22" to R.string.pets_help_22,
-    "23" to R.string.pets_help_23,
-    "24" to R.string.pets_help_24,
 )
 
 internal val shortSnackNames: Map<String, Int> = mapOf(

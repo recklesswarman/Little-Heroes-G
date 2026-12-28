@@ -73,11 +73,11 @@ internal fun KidApp(services: HeroServices, idleLock: IdleLock, onParentIsHere: 
 }
 
 @Composable
-private fun KidSide(services: HeroServices, openParents: () -> Unit) {
+private fun KidSide(services: HeroServices, openParents: (kidId: String?) -> Unit) {
     val player by services.kid.players.player.collectAsStateWithLifecycle()
     when (val now = player) {
         Player.Loading -> Loading()
-        is Player.Nobody -> WhoIsPlaying(now.kids, services.kid.players::choose, openParents)
+        is Player.Nobody -> WhoIsPlaying(now.kids, services.kid.players::choose) { openParents(null) }
         is Player.Playing -> key(now.kid.id) { KidFrame(services, now.kid, openParents) }
     }
 }

@@ -253,6 +253,7 @@ private fun WaitingTask.words(): String = when (task) {
     ParentTask.TabletInternet -> stringResource(R.string.unlock_for_internet)
     ParentTask.SendReport -> stringResource(R.string.unlock_for_report)
     ParentTask.ChangeStories -> stringResource(R.string.unlock_for_stories)
+    ParentTask.ChangeRex -> stringResource(R.string.unlock_for_rex)
     ParentTask.ChangePin -> stringResource(R.string.unlock_for_pin)
     ParentTask.Pair -> stringResource(R.string.unlock_for_pair)
     ParentTask.AddPasskey -> stringResource(R.string.unlock_for_passkey)

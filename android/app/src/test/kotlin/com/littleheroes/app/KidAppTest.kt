@@ -123,6 +123,24 @@ class KidAppTest {
     }
 
     @Test
+    fun changeMyDetailsLeadsToThatKidsPageAndOnlyOnce() {
+        compose.onNodeWithText("Juniper").performClick()
+        compose.onNodeWithText("Change my details").performScrollTo().performClick()
+        compose.onAllNodesWithText("Kids and household").assertCountEquals(0)
+        typePin()
+        tab("More").assertIsSelected()
+        compose.onRoot().savePicture("kid-details-on-the-parents-side")
+        compose.onNodeWithText("Dragon Explorer", substring = true).assertExists()
+        compose.onAllNodesWithText("Otis").assertCountEquals(0)
+        back()
+        compose.onNodeWithText("Otis").assertExists()
+        back()
+        compose.onNodeWithText("Family and habits").assertExists()
+        compose.onNodeWithText("Kids and household").performScrollTo().performClick()
+        compose.onNodeWithText("Otis").assertExists()
+    }
+
+    @Test
     fun turningTheTabletKeepsThePinQuestionAndTheVisit() {
         compose.onNodeWithContentDescription("Parents").performClick()
         compose.activityRule.scenario.recreate()

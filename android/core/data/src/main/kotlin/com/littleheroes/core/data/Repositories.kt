@@ -50,7 +50,7 @@ interface AccountRepository {
 enum class ParentTask {
     Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, ChangeShopItem, ChangeGearBonus,
     ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangeScreenTime, TabletInternet, SendReport, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
-    AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid,
+    AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid, ChangeRex,
 }
 
 /** An action that waits for the PIN, so the parent can see what entering it will do. */
@@ -174,4 +174,5 @@ interface HeroServices {
     val kid: KidServices
     val switches: SwitchesRepository
     val people: PeopleRepository
+    val rex: RexRepository
 }

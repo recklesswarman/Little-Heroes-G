@@ -70,12 +70,13 @@ private data class TabKey(val tab: ParentTab, val owner: String, val visit: Int 
 @Composable
 fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLock, onOpenKids: () -> Unit) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
-    TabFrame(owner = account.uid, securityVisit = timesLocked) { tab ->
+    val kid by rememberSaveable { mutableStateOf(idleLock.takeKidToShow()) }
+    TabFrame(owner = account.uid, securityVisit = timesLocked, first = if (kid == null) ParentTab.Inbox else ParentTab.More) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(services)
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)
-            ParentTab.More -> MoreTab(services, account.email, onOpenKids)
+            ParentTab.More -> MoreTab(services, account.email, onOpenKids, kidId = kid)
         }
     }
 }
@@ -85,8 +86,8 @@ fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLoc
  * A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
  */
 @Composable
-internal fun TabFrame(owner: String, securityVisit: Int, content: @Composable (ParentTab) -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(ParentTab.Inbox) }
+internal fun TabFrame(owner: String, securityVisit: Int, first: ParentTab = ParentTab.Inbox, content: @Composable (ParentTab) -> Unit) {
+    var tab by rememberSaveable { mutableStateOf(first) }
     val currentContent by rememberUpdatedState(content)
     val entries = ParentTab.entries.associateWith { each ->
         rememberDecoratedNavEntries(
