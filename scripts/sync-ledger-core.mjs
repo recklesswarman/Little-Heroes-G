@@ -7,7 +7,7 @@ import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** The website's rules that saveParentSettings and saveKidLearning also follow. */
+/** The website's rules that saveParentSettings, saveKidLearning and saveSpelling also follow. */
 export const WEB_RULES = [
   'src/data/battleVideos.js',
   'src/data/kidAvatars.js',
@@ -19,6 +19,7 @@ export const WEB_RULES = [
   'src/data/weeklyChallengesData.js',
   'shared/heroPersonalization.js',
   'shared/heroPersonalizationPresets.js',
+  'shared/spelling.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];
