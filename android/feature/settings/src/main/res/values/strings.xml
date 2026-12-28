@@ -236,7 +236,6 @@
     <string name="kids_name_hint">Their first name or nickname</string>
     <string name="kids_hero_title">Hero title</string>
     <string name="kids_change_picture">Change picture</string>
-    <string name="kids_picture">Picture</string>
     <string name="kids_take_photo">Take a photo</string>
     <string name="kids_choose_photo">Choose a photo</string>
     <string name="kids_photo">Photo</string>
@@ -267,8 +266,7 @@
     <string name="kids_interests_detail">Used in stories, quests and learning games. Up to %d.</string>
     <string name="kids_add_interest">Add another</string>
     <string name="kids_add_interest_yes">Add</string>
-    <string name="kids_balance_summary">%1$d coins, %2$d points, level %3$d</string>
+    <string name="kids_balance_summary">Coins: %1$d, points: %2$d, level: %3$d</string>
     <string name="kids_starting_coins">Starting coins</string>
     <string name="kids_starting_points">Starting points</string>
-    <string name="kids_cancel">Cancel</string>
 </resources>

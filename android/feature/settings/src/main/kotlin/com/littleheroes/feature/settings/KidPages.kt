@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.graphics.scale
 import com.littleheroes.core.camera.loadPhoto
 import com.littleheroes.core.contract.KidChoices
 import com.littleheroes.core.contract.LearningLevel
@@ -256,7 +257,7 @@ private fun Hero(picture: String, label: String, isOn: Boolean, modifier: Modifi
 internal fun avatarPhoto(photo: Bitmap): String {
     val side = minOf(photo.width, photo.height)
     val square = Bitmap.createBitmap(photo, (photo.width - side) / 2, (photo.height - side) / 2, side, side)
-    val small = if (side > PHOTO_SIDE) Bitmap.createScaledBitmap(square, PHOTO_SIDE, PHOTO_SIDE, true) else square
+    val small = if (side > PHOTO_SIDE) square.scale(PHOTO_SIDE, PHOTO_SIDE) else square
     val bytes = ByteArrayOutputStream().also { small.compress(Bitmap.CompressFormat.JPEG, PHOTO_QUALITY, it) }.toByteArray()
     return "data:image/jpeg;base64," + Base64.encodeToString(bytes, Base64.NO_WRAP)
 }
