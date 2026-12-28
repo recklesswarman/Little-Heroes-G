@@ -11,8 +11,8 @@ const MAX_KIDS = 20;
 /** What each change may say, besides `op` and the kid. */
 const CHANGES: Record<string, string[]> = {
   addWords: ["words"],
-  changeWord: ["wordId", "text", "hint"],
-  removeWord: ["wordId"],
+  changeWord: ["weekId", "wordId", "text", "hint"],
+  removeWord: ["weekId", "wordId"],
   startNewWeek: ["weekId", "keepTricky"],
   restoreWeek: ["weekId"],
   deleteWeek: ["weekId"],
@@ -31,6 +31,7 @@ function heroIdsOf(args: Fields): string[] {
 
 /**
  * Changes a kid's spelling words or their settings, one change at a time: { heroId, op, ... }.
+ * `changeWord` and `removeWord` are about this week, or about a past one with its `weekId`.
  * `addWords` takes `heroIds` for several kids, and then all of them get the words or none does.
  * The rules, and what each change needs, are the website's own (shared/spelling.js).
  */
@@ -44,7 +45,8 @@ export async function handleSaveSpelling(
   await requireParentSession(db, code, auth, nowMs);
   const op = Object.keys(CHANGES).find((name) => name === args.op);
   if (!op) throw invalid(`op must be one of: ${Object.keys(CHANGES).join(", ")}`);
-  const allowed = ["op", op === "addWords" ? "heroIds" : "heroId", "heroId", ...CHANGES[op]];
+  // The app and the website say with every call which device it comes from.
+  const allowed = ["op", "deviceId", op === "addWords" ? "heroIds" : "heroId", "heroId", ...CHANGES[op]];
   const unknown = Object.keys(args).find((key) => !allowed.includes(key));
   if (unknown !== undefined) throw invalid(`Unknown field: ${unknown.slice(0, 40)}`);
   const heroIds = heroIdsOf(args);

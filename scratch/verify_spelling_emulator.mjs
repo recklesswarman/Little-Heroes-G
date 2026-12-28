@@ -23,7 +23,7 @@ const NOW = Date.parse('2026-12-25T12:00:00.000Z');
 const db = getFirestore(getApps()[0] || initializeApp({ projectId: 'little-heroes-quest-8842' }));
 const hRef = db.collection('households').doc(CODE);
 const call = (auth, action, args = {}, nowMs = NOW) => dispatchLedgerAction(db, auth, { action, code: CODE, args }, { nowMs });
-const spell = (op, args = {}, nowMs = NOW) => call(PARENT, 'saveSpelling', { heroId: 'sp_a', op, ...args }, nowMs);
+const spell = (op, args = {}, nowMs = NOW) => call(PARENT, 'saveSpelling', { heroId: 'sp_a', op, deviceId: 'phone', ...args }, nowMs);
 const rejects = (promise, code) => assert.rejects(promise, (err) => err.code === code || assert.fail(`${err.code}: ${err.message}`));
 const profile = async (id = 'sp_a') => (await hRef.collection('heroes').doc(id).get()).data();
 const texts = (week) => week.words.map((word) => word.text);
@@ -76,7 +76,7 @@ assert.deepEqual(kid.spelling.week.words, [garden]);
 assert.deepEqual(Object.keys(kid.spellingKnown).sort(), [garden.id, their.id].sort());
 
 // --- Results go with the last week that uses them; the rest of the profile stays ---
-await spell('removeWord', { wordId: garden.id });
+await spell('removeWord', { weekId: (await profile()).spelling.week.id, wordId: garden.id });
 assert.ok((await profile()).spellingKnown[garden.id], 'the past week still has it');
 await spell('deleteWeek', { weekId: week });
 kid = await profile();

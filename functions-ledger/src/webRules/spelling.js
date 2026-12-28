@@ -197,6 +197,19 @@ function closeWeek({ week, past }, nowMs) {
   return week && week.words.length > 0 ? [{ ...week, endedAt: nowMs }, ...past].slice(0, MAX_PAST_WEEKS) : past;
 }
 
+/** The week a change is about: a past one when it says so, and otherwise the current one. */
+function weekOf({ week, past }, { weekId }) {
+  if (weekId === undefined) return week;
+  const id = checkedId(weekId, 'weekId');
+  return week?.id === id ? week : past.find((old) => old.id === id) ?? null;
+}
+
+/** The same lists with other words in one week. A past week without words is gone. */
+function withList(now, list, words) {
+  if (list === now.week) return { ...now, week: { ...list, words } };
+  return { ...now, past: now.past.map((old) => (old === list ? { ...old, words } : old)).filter((old) => old.words.length > 0) };
+}
+
 function changeSettings(settings, raw) {
   if (!isMap(raw)) throw new SpellingError('settings must be an object');
   const next = { ...settings, games: { ...settings.games } };
@@ -243,8 +256,9 @@ export function changeSpelling(profile, change, { nowMs, newId }) {
     case 'changeWord': {
       const id = checkedId(change.wordId, 'wordId');
       const { text, hint } = checkedWord(change);
-      const old = week?.words.find((word) => word.id === id);
-      const twin = week?.words.find((word) => word.id !== id && spellingKey(word.text) === spellingKey(text));
+      const list = weekOf(now, change);
+      const old = list?.words.find((word) => word.id === id);
+      const twin = list?.words.find((word) => word.id !== id && spellingKey(word.text) === spellingKey(text));
       if (twin && old) throw new SpellingError('That word is on the list already', 'already-exists');
       // The first tap gave the corrected word a new ID.
       if (twin) return now;
@@ -252,12 +266,13 @@ export function changeSpelling(profile, change, { nowMs, newId }) {
       // What the kid knows of the misspelled word says nothing about the right one.
       const same = spellingKey(old.text) === spellingKey(text);
       const word = { id: same ? id : newId(), text, ...(hint ? { hint } : {}) };
-      return { ...now, week: { ...week, words: week.words.map((each) => (each === old ? word : each)) } };
+      return withList(now, list, list.words.map((each) => (each === old ? word : each)));
     }
 
     case 'removeWord': {
       const id = checkedId(change.wordId, 'wordId');
-      return week ? { ...now, week: { ...week, words: week.words.filter((word) => word.id !== id) } } : now;
+      const list = weekOf(now, change);
+      return list ? withList(now, list, list.words.filter((word) => word.id !== id)) : now;
     }
 
     case 'startNewWeek': {

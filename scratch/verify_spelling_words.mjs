@@ -58,6 +58,23 @@ fails(() => change(kid, 'changeWord', { wordId: 'gone', text: 'planet' }), 'not-
 const removed = change(kid, 'removeWord', { wordId: garden.id });
 assert.deepEqual(texts(removed.spelling.week), ['their']);
 assert.deepEqual(change(removed, 'removeWord', { wordId: garden.id }).spelling, removed.spelling);
+
+// --- The same on a past week ---
+const twoWeeks = change(change(kid, 'startNewWeek', { weekId: kid.spelling.week.id }), 'addWords', { words: ['planet'] });
+const oldWeek = { weekId: kid.spelling.week.id };
+const fixedOld = change(twoWeeks, 'changeWord', { ...oldWeek, wordId: garden.id, text: 'gardens' });
+assert.deepEqual(texts(fixedOld.spelling.past[0]), ['gardens', 'their']);
+assert.deepEqual(fixedOld.spelling.week, twoWeeks.spelling.week, 'this week stays as it is');
+assert.deepEqual(change(fixedOld, 'changeWord', { ...oldWeek, wordId: garden.id, text: 'gardens' }).spelling, fixedOld.spelling);
+fails(() => change(twoWeeks, 'changeWord', { ...oldWeek, wordId: garden.id, text: 'their' }), 'already-exists');
+fails(() => change(twoWeeks, 'changeWord', { wordId: garden.id, text: 'gardens' }), 'not-found');
+fails(() => change(twoWeeks, 'changeWord', { weekId: 'gone', wordId: garden.id, text: 'gardens' }), 'not-found');
+fails(() => change(twoWeeks, 'removeWord', { weekId: '../x', wordId: garden.id }), 'invalid-argument');
+assert.deepEqual(change(twoWeeks, 'removeWord', { weekId: 'gone', wordId: garden.id }).spelling, twoWeeks.spelling);
+const oneLeft = change(twoWeeks, 'removeWord', { ...oldWeek, wordId: garden.id });
+assert.deepEqual(texts(oneLeft.spelling.past[0]), ['their']);
+assert.deepEqual(change(oneLeft, 'removeWord', { ...oldWeek, wordId: their.id }).spelling.past, [], 'a past week without words is gone');
+assert.deepEqual(change(kid, 'removeWord', { ...oldWeek, wordId: garden.id }).spelling.week, removed.spelling.week, 'it may name this week too');
 for (const words of [undefined, [], 'garden', ['two words'], [{}], [null], [{ text: 'a', hint: '<' }], Array(21).fill('a')]) fails(() => change(kid, 'addWords', { words }), 'invalid-argument');
 fails(() => change(change({}, 'addWords', { words: numbered(0, 20) }), 'addWords', { words: ['extra'] }), 'failed-precondition');
 assert.equal(MAX_WEEK_WORDS, 20);
