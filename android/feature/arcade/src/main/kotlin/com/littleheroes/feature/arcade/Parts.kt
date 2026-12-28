@@ -1,16 +1,6 @@
 package com.littleheroes.feature.arcade
 
 import android.content.Context
-import android.content.res.AssetManager
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.PorterDuff
-import android.graphics.PorterDuffXfermode
-import android.graphics.RadialGradient
-import android.graphics.Rect
-import android.graphics.Shader
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -45,7 +35,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
@@ -60,12 +49,10 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
+import com.littleheroes.core.pictures.PetPicture as CutOutPet
 import com.littleheroes.core.pictures.kidTitle
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
-import java.io.IOException
+import com.littleheroes.core.pictures.loadPetPicture
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
@@ -226,49 +213,18 @@ private fun sprite(context: Context, @DrawableRes id: Int, pixels: Int): ImageBi
     return drawing.toBitmap(max(1, pixels), max(1, pixels * drawing.intrinsicHeight / drawing.intrinsicWidth)).asImageBitmap()
 }
 
-/** The pet, fading out at the edges of its photo. Null for the moment it takes to load. */
+/** The pet, cut out, with its feet on the lower edge. Null for the moment it takes to load. */
 @Composable
 internal fun rememberPet(pet: ArcadePet, size: Dp): ImageBitmap? {
-    val assets = LocalContext.current.assets
+    val context = LocalContext.current
     val pixels = with(LocalDensity.current) { size.roundToPx() }
     val picture by produceState<ImageBitmap?>(null, pet, pixels) {
-        value = withContext(Dispatchers.Default) { petPicture(assets, pet.picture, pixels) }
+        value = loadPetPicture(context, "/${pet.picture}", max(1, pixels))?.asImageBitmap()
     }
     return picture
 }
 
+/** The pet, with some air around it to jump and turn in. */
 @Composable
-internal fun PetPicture(pet: ArcadePet, size: Dp, modifier: Modifier = Modifier) {
-    val picture = rememberPet(pet, size)
-    Box(modifier.size(size)) {
-        if (picture != null) androidx.compose.foundation.Image(picture, null, Modifier.size(size), contentScale = ContentScale.Fit)
-    }
-}
-
-private fun petPicture(assets: AssetManager, path: String, pixels: Int): ImageBitmap? = try {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    assets.open("web/$path").use { BitmapFactory.decodeStream(it, null, bounds) }
-    val options = BitmapFactory.Options().apply {
-        inSampleSize = Integer.highestOneBit(max(1, bounds.outWidth / max(1, pixels)))
-    }
-    assets.open("web/$path").use { BitmapFactory.decodeStream(it, null, options) }?.let { faded(it, pixels).asImageBitmap() }
-} catch (_: IOException) {
-    null
-}
-
-private fun faded(photo: Bitmap, pixels: Int): Bitmap {
-    val out = createBitmap(pixels, pixels)
-    val half = pixels / 2f
-    Canvas(out).apply {
-        drawBitmap(photo, null, Rect(0, 0, pixels, pixels), Paint(Paint.FILTER_BITMAP_FLAG))
-        val fade = Paint().apply {
-            shader = RadialGradient(
-                half, half, half, intArrayOf(android.graphics.Color.BLACK, android.graphics.Color.BLACK, android.graphics.Color.TRANSPARENT),
-                floatArrayOf(0f, 0.66f, 0.98f), Shader.TileMode.CLAMP,
-            )
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-        }
-        drawRect(0f, 0f, pixels.toFloat(), pixels.toFloat(), fade)
-    }
-    return out
-}
+internal fun PetPicture(pet: ArcadePet, size: Dp, modifier: Modifier = Modifier) =
+    CutOutPet("/${pet.picture}", modifier.size(size).padding(size / 10))

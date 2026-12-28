@@ -1,7 +1,11 @@
 package com.littleheroes.feature.brushing
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
@@ -9,11 +13,14 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +28,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -39,6 +47,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.max
+import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.graphics.withScale
 import androidx.lifecycle.Lifecycle
@@ -46,6 +55,9 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.littleheroes.core.camera.MotionCamera
+import com.littleheroes.core.camera.TabletMotionCamera
+import com.littleheroes.core.contract.MotionRules
 import com.littleheroes.core.data.Brush
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
@@ -86,10 +98,13 @@ internal fun BrushingScreen(scope: KidScope, detail: String?) {
                 work.cancel()
                 speaker.close()
             },
+            hasCamera = context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY),
         ) { onPartyOver ->
             BattleEngine(art, sound, isCalm, onPartyOver = onPartyOver).also { sound.onHeard = it::heard }
         }
     }
+    val ask = rememberLauncherForActivityResult(RequestPermission(), model::cameraAllowed)
+    val camera = remember(context) { TabletMotionCamera(context, MotionRules.WIDTH, MotionRules.HEIGHT) }
     val nav = scope.nav
     val ways = Ways(
         back = nav::back,
@@ -97,7 +112,12 @@ internal fun BrushingScreen(scope: KidScope, detail: String?) {
         trophy = if (!nav.isReady(KidArea.HeroHq)) null else ({ if (!model.isForVillain) nav.back(); nav.open(KidArea.HeroHq) }),
         story = if (model.isForVillain || !nav.isReady(KidArea.Stories)) null else ({ nav.back(); nav.open(KidArea.Stories) }),
     )
-    BrushingPages(model, ways, isCalm)
+    BrushingPages(
+        model, ways, isCalm, camera,
+        askCamera = {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) model.cameraAllowed(true) else ask.launch(Manifest.permission.CAMERA)
+        },
+    )
 }
 
 /** Where a kid can go from here. */
@@ -115,6 +135,9 @@ private class SavedChoices(context: Context) : SoundChoices {
     override var beat: Boolean
         get() = saved.getBoolean("beat", true)
         set(value) = saved.edit { putBoolean("beat", value) }
+    override var songVolume: Int
+        get() = saved.getInt("songVolume", 100).coerceIn(0, 100)
+        set(value) = saved.edit { putInt("songVolume", value) }
     override var lastSong: String?
         get() = saved.getString("lastSong", null)
         set(value) = saved.edit { putString("lastSong", value) }
@@ -125,7 +148,7 @@ private const val FRAME_NANOS = 30_000_000L
 
 @Composable
 internal fun BrushingPages(
-    model: BrushingViewModel, ways: Ways, isCalm: Boolean = false,
+    model: BrushingViewModel, ways: Ways, isCalm: Boolean = false, camera: MotionCamera? = null, askCamera: () -> Unit = {},
     song: @Composable (id: String, isWanted: Boolean, volume: Int, events: SongEvents) -> Unit = { id, isWanted, volume, events ->
         SongVideo(id, isWanted, volume, events, Modifier.fillMaxSize())
     },
@@ -158,10 +181,12 @@ internal fun BrushingPages(
         CompositionLocalProvider(LocalUnits provides units) {
             BattlePicture(model, maxWidth.value.toDouble(), maxHeight.value.toDouble())
             SongPlace(model, stage, isCalm, song)
+            // Draws nothing: nobody has to see themselves brush.
+            if (model.screen == Screen.Play && model.isCameraOn) camera?.Watch(model.isFront, model::cameraIs, model::see)
             when (model.screen) {
-                Screen.Ready -> if (model.setup != null && model.villain != null) ReadyPage(model, ways.backText, ways.back)
+                Screen.Ready -> if (model.setup != null && model.villain != null) ReadyPage(model, ways.backText, ways.back, askCamera)
                 Screen.Song -> SongPage(model, stage, ways.back)
-                Screen.Play -> if (model.isOptionsOpen) OptionsPage(model) else PlayPage(model, leave)
+                Screen.Play -> if (model.isOptionsOpen) OptionsPage(model, askCamera) else PlayPage(model, leave)
                 Screen.Ending -> Unit
                 Screen.Win -> WinPage(model, ways)
                 Screen.Away -> AwayPage(model, ways)
@@ -245,10 +270,15 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, s
         Modifier.offset(x, y).size(between(big.width, small.width), high).alpha(if (isShown) 1f else 0f)
             .clip(shape).background(Color.Black).border(4.dp, Color.White, shape).clearAndSetSemantics {},
     ) {
-        // Quieter while somebody talks.
-        song(id, model.isSongWanted, if (model.isSongMuted) 0 else if (model.hud.isTalking) 25 else 100, events)
+        song(id, model.isSongWanted, model.songLoudness, events)
     }
-    if (isShown) SongMute(model, Modifier.offset(x, y + high + 6.dp))
+    if (isShown) {
+        Row(Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width)), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            SongMute(model)
+            // During the battle it is in the options.
+            if (model.screen == Screen.Song) SongVolume(model, Modifier.weight(1f), Inks.glass)
+        }
+    }
 }
 
 /** Bedtime in the web's battle: the next thing is a story. */

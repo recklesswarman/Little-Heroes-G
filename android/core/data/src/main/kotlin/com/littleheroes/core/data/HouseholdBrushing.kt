@@ -84,7 +84,7 @@ internal class HouseholdBrushing(
     private val random: Random = Random.Default,
 ) : BrushingRepository {
     private val household: Flow<Fields> = home.forPlayer { path, _ ->
-        home.documents.watch(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
+        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
             .filterNot { it.value == null && it.fromCache }.map { it.value.orEmpty() }
     }
 
@@ -99,6 +99,7 @@ internal class HouseholdBrushing(
             villains = villainsFor(household, kid),
             seconds = settings.number("arBattleDuration")?.takeIf { it in 30..600 }?.toInt() ?: 120,
             songs = settings.toSongSettings(),
+            sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
@@ -126,7 +127,7 @@ internal class HouseholdBrushing(
     override fun rinsed() = did("mouthwash")
 
     private fun did(what: String) {
-        home.update("", mapOf("hygieneReminders.${home.playingKid().id}.${what}AckDate" to webDate(home.now())))
+        home.update("", mapOf("$SNAPSHOT.hygieneReminders.${home.playingKid().id}.${what}AckDate" to webDate(home.now())))
     }
 
     override fun brushFor(questId: String?, isBedtime: Boolean): Brush {
@@ -298,7 +299,8 @@ internal class HouseholdBrushing(
                 val brushed = if (isMorning) "morningDate" else "eveningDate"
                 put("brushStreakData", mapOf("morningDate" to null, "eveningDate" to null) + streak + mapOf("count" to days, "lastDate" to day.toString(), brushed to day.toString()))
                 put("brushStreak", days)
-                put("streak", (hero.number("streak") ?: 0) + 1)
+                // A second brush on the same day does not make the streak longer.
+                if (isNewDay) put("streak", (hero.number("streak") ?: 0) + 1)
                 if (winsWeek) {
                     val done = mapOf("challengeId" to week.id, "progress" to week.target, "target" to week.target, "completed" to true, "completedAt" to now.toString(), "claimedAt" to now.toString())
                     put("weeklyChallenges", weeks + (week.week to done))

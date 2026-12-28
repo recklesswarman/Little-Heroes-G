@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.FirebaseFunctionsException.Code
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,10 +58,15 @@ internal class FakeDocuments : Documents {
 
     fun put(path: String, vararg fields: Pair<String, Any?>) = saved.update { it + (path to mapOf(*fields)) }
 
-    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
+    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline.also { WebHousehold.checkRead(path, only) }) { all, cached ->
         watchError(path)?.let { throw it }
-        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
+        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc.at(it) } }, cached)
     }.trackListener(path)
+
+    var timesWaited = 0
+    override suspend fun waitUntilSent() {
+        timesWaited++
+    }
 
     /** True until the server answers, or without a connection. */
     val offline = MutableStateFlow(false)
@@ -124,12 +130,15 @@ internal class FakeDocuments : Documents {
         forgotten++
     }
 
-    override suspend fun get(path: String): Fields? {
+    override suspend fun get(path: String, vararg only: String): Fields? {
+        WebHousehold.checkRead(path, only)
         getError(path)?.let { error -> throw error }
-        return saved.value[path]
+        val doc = saved.value[path]
+        return if (only.isEmpty()) doc else doc?.let { only.associateWith { name -> it.at(name) } }
     }
 
     override suspend fun merge(path: String, fields: Fields) {
+        WebHousehold.checkWrite(path, fields.keys)
         merged += path
         saved.update { it + (path to it[path].orEmpty().mergedWith(fields)) }
     }
@@ -141,7 +150,14 @@ internal class FakeDocuments : Documents {
         if (before != null && after != null) before.mergedWith(after) else value
     }
 
+    /** While set, writes wait, as they do without a connection. */
+    var sent: CompletableDeferred<Unit>? = null
+    var updateError: Exception? = null
+
     override suspend fun update(path: String, fields: Fields) {
+        updateError?.let { throw it }
+        sent?.await()
+        WebHousehold.checkWrite(path, fields.keys)
         val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
         saved.update { it + (path to after) }
     }
@@ -150,17 +166,21 @@ internal class FakeDocuments : Documents {
         path[0] to when {
             path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
             value is Plus -> (number(path[0]) ?: 0) + value.amount
+            value is Also -> ((this[path[0]] as? List<*>).orEmpty() + value.items).distinct()
             else -> value
         }
         )
 
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
+        WebHousehold.checkWrite(path, setOf(field))
         editError?.let { throw it }
         val before = saved.value.getValue(path)
         // Firestore runs a transaction again when someone else wrote in between.
-        edit(before[field])
-        saved.update { it + (path to before + (field to edit(before[field]))) }
+        edit(before.at(field))
+        saved.update { it + (path to before.with(field.split('.'), edit(before.at(field)))) }
     }
+
+    private fun Fields.at(field: String): Any? = field.split('.').fold(this as Any?) { value, key -> value.asFields()?.get(key) }
 }
 
 internal data class Call(val action: String, val code: String, val args: Fields)
@@ -259,9 +279,12 @@ internal class Setup(
     val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
     val helpers: FakeHelpers = FakeHelpers(),
 ) {
+    var timesAskedLater = 0
+
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, helpers,
         EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
+        sendLater = { timesAskedLater++ }, menus = web,
     )
 
     init {

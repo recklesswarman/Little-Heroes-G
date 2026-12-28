@@ -1,6 +1,7 @@
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 android {
@@ -24,10 +25,13 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:camera"))
+    implementation(project(":core:contract"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
 

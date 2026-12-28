@@ -237,6 +237,35 @@ class HouseholdKidTest {
     }
 
     @Test
+    fun `what waits is sent without a screen, and says when to try again`() = runTest {
+        val setup = juniperPlays()
+        val activities = setup.services.kid.activities
+        setup.server.answer = { throw offline() }
+        activities.record(Activity.habit("make_bed", "Bed"))
+        assertTrue(setup.timesAskedLater > 0)
+        assertEquals(false, activities.sendWaiting())
+        assertEquals(0, setup.documents.timesWaited)
+
+        setup.server.answer = { emptyMap<String, Any?>() }
+        assertEquals(true, activities.sendWaiting())
+        assertEquals(1, setup.documents.timesWaited)
+        assertEquals(emptyList<OutboxEntry>(), setup.outbox.saved)
+        assertEquals(true, activities.sendWaiting())
+    }
+
+    @Test
+    fun `a tablet that left its household stops trying and keeps what waits`() = runTest {
+        val setup = juniperPlays()
+        val activities = setup.services.kid.activities
+        setup.server.answer = { throw offline() }
+        activities.record(Activity.habit("make_bed", "Bed"))
+        setup.services.account.signOut()
+        runCurrent()
+        assertEquals(true, activities.sendWaiting())
+        assertEquals(1, setup.outbox.saved.size)
+    }
+
+    @Test
     fun `an answer that got lost sends the same thing again`() = runTest {
         val setup = juniperPlays()
         setup.server.answer = { throw offline() }

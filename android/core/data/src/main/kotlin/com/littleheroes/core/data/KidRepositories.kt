@@ -175,6 +175,9 @@ interface ActivityRepository {
 
     /** A parent has seen a failed one. */
     fun dismiss(key: String)
+
+    /** Sends what waits, for when the app is closed. False when something has to be tried again later. */
+    suspend fun sendWaiting(): Boolean
 }
 
 /** Everything kids' screens share. */
@@ -190,8 +193,11 @@ interface KidServices {
     val quests: QuestRepository
     val arcade: ArcadeRepository
     val learning: LearningRepository
+    val island: IslandRepository
+    val profile: ProfileRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
     val storybook: StorybookRepository
     val storyMaker: StoryMakerRepository
+    val words: WordHelpRepository
 }

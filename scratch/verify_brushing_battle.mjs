@@ -20,8 +20,9 @@ import {
   isBrushPaidToday,
   isGoldenBattle
 } from '../src/state/workflows/battleWorkflow.js';
+import { battleMediaController } from '../src/services/battleMediaController.js';
 import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../shared/ledger/goldenVillain.js';
-import { battleHudHtml, battleTip, formatBattleTime } from '../src/battle/battleHud.js';
+import { battleHudHtml, battleHudKey, battleTip, formatBattleTime } from '../src/battle/battleHud.js';
 
 let failed = 0;
 async function test(name, fn) {
@@ -142,11 +143,46 @@ await test('pause and options stop the clock; the battle goes on after', () => {
   byId('battle-voices-btn').click();
   assert.match(hud(), /Voices off/);
   byId('battle-voices-btn').click();
+  assert.doesNotMatch(hud(), /battle-song-volume/, 'no slider without songs');
   brush(5);
   assert.equal(getBattleTelemetryState().secondsRemaining, left);
   byId('battle-options-close-btn').click();
   brush(1);
   assert.equal(getBattleTelemetryState().secondsRemaining, left - 1);
+});
+
+await test('the song volume slider is there before and during the battle', () => {
+  store.state.parentSettings.battleVideoEnabled = true;
+  window.YT = { PlayerState: { PLAYING: 1, PAUSED: 2 }, Player: class { destroy() {} } };
+  const { search } = window.location;
+  window.location.search = '';
+  try {
+    open();
+    byId('battle-preflight-fallback-btn').click();
+    assert.match(hud(), /id="battle-song-volume"[^>]*value="100"/);
+    byId('battle-skip-intro-btn').click();
+    byId('battle-options-toggle-btn').click();
+    const slider = byId('battle-song-volume');
+    slider.value = '30';
+    slider.dispatchEvent({ type: 'input' });
+    assert.equal(battleMediaController.getVolume(), 30);
+    assert.match(byId('battle-song-volume-text').textContent, /30%/);
+    assert.equal(slider.getAttribute('aria-valuetext'), '30 percent');
+    byId('battle-voices-btn').click();
+    byId('battle-voices-btn').click();
+    byId('battle-voices-btn').click();
+    assert.match(hud(), /id="battle-song-volume"[^>]*value="30"/);
+    byId('rhythm-toggle-btn').click();
+    assert.doesNotMatch(hud(), /battle-song-volume/, 'no slider while the song is off');
+    byId('rhythm-toggle-btn').click();
+    const model = { screen: 'play', songVolume: 30 };
+    assert.equal(battleHudKey(model), battleHudKey({ ...model, songVolume: 80 }), 'the slider stays under the finger');
+  } finally {
+    store.state.parentSettings.battleVideoEnabled = false;
+    battleMediaController.setVolume(100);
+    delete window.YT;
+    window.location.search = search;
+  }
 });
 
 await test('without a camera the teeth never stop shooting', () => {

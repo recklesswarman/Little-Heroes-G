@@ -544,7 +544,7 @@ console.log('🧪 Running ledgerClient concurrency & bulk settlement tests...');
       return { ok: true, heroId: payload.args.heroId };
     });
 
-    mock.publishCustomAIFurniture({ id: 'custom_sofa', name: 'Sofa', deliveryMode: 'instant_gift', targetChildProfile: 'all' });
+    mock.publishCustomAIFurniture({ id: 'custom_sofa', name: 'Sofa', deliveryMethod: 'instant_gift', targetChildProfile: 'all' });
     const furnRes = await mock.__lastLedgerOp;
     assert.equal(furnRes.filter((r) => r.status === 'fulfilled').length, 1);
     assert.equal(furnRes.filter((r) => r.status === 'rejected').length, 1);
@@ -558,12 +558,12 @@ console.log('🧪 Running ledgerClient concurrency & bulk settlement tests...');
 
     mock.deleteCustomAIFurniture('custom_sofa');
     const delFurnRes = await mock.__lastLedgerOp;
-    assert.equal(delFurnRes.length, 2);
+    assert.equal(delFurnRes.length, 1, 'kids keep what they have: only the catalog entry is switched off');
     assert.equal(mock.notifyCalls, 0, 'deleteCustomAIFurniture partial failure must not call shadow.revert()');
 
     mock.deleteCustomAIFood('custom_snack');
     const delFoodRes = await mock.__lastLedgerOp;
-    assert.equal(delFoodRes.length, 2);
+    assert.equal(delFoodRes.length, 1);
     assert.equal(mock.notifyCalls, 0, 'deleteCustomAIFood partial failure must not call shadow.revert()');
   }
 

@@ -7,8 +7,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -22,6 +24,13 @@ import com.littleheroes.feature.signin.UnlockScreen
 @Composable
 fun HeroApp(services: HeroServices, device: DeviceRoleStore, idleLock: IdleLock) {
     val askAgain = { device.role = null }
+    val switches by services.switches.switches.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }
+    if (version < switches.oldestVersion) {
+        Surface(Modifier.fillMaxSize()) { TooOldScreen(services.switches::refresh) }
+        return
+    }
     Surface(Modifier.fillMaxSize()) {
         when (device.role) {
             null -> WelcomeScreen(onPick = { device.role = it })

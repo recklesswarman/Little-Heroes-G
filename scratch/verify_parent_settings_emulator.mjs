@@ -176,5 +176,65 @@ for (const args of [
 ]) await rejects(saveKid(args), 'invalid-argument');
 await rejects(saveKid({ heroId: 'nobody', gameDifficulty: 'easy' }), 'not-found');
 
+// --- "Adjust by itself" and "Start again" ---
+const progressOf = async (id) => (await hRef.get()).data().gameProgress?.[id];
+await rejects(call(KID, 'saveKidLearning', { heroId: 'set_a', autoAdaptive: false }), 'permission-denied');
+for (const args of [{ autoAdaptive: 'off' }, { resetAdaptive: false }]) await rejects(saveKid(args), 'invalid-argument');
+await hRef.set({ gameProgress: { set_a: { tiers: { math: 'hard' }, autoAdaptiveUpdatedAt: future, tiersResetAt: future } } }, { merge: true });
+const before = await kid();
+await saveKid({ autoAdaptive: false });
+assert.equal((await progressOf('set_a')).autoAdaptive, false);
+assert.equal((await progressOf('set_a')).autoAdaptiveUpdatedAt, future + 1);
+assert.equal((await progressOf('set_a')).tiers.math, 'hard', 'the switch resets nothing');
+await saveKid({ resetAdaptive: true });
+assert.deepEqual((await progressOf('set_a')).tiers, { math: null, reading: null, general: null });
+assert.equal((await progressOf('set_a')).tiersResetAt, future + 1);
+assert.deepEqual(await kid(), before, 'neither touches the profile');
+
+// --- Name, picture and likes ---
+const profile = (args, auth = PARENT) => call(auth, 'saveKidProfile', { heroId: 'set_a', ...args });
+await rejects(profile({ name: 'Zed' }, KID), 'permission-denied');
+const jpeg = (bytes) => `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}`;
+for (const args of [
+  {}, { name: '  ' }, { name: 'x'.repeat(61) }, { role: 7 }, { interests: 'trains' }, { interests: Array(9).fill('a') },
+  { focusHabits: Array(7).fill('reading') }, { readingLevel: 'expert' }, { avatar: 'https://example.com/me.jpg' },
+  { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' }, { avatar: jpeg([1, 2, 3, 4]) },
+  { avatar: jpeg(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(100_001)])) }, { heroId: 'a/b', name: 'Zed' }
+]) await rejects(profile(args), 'invalid-argument');
+await rejects(profile({ heroId: 'nobody', name: 'Zed' }), 'not-found');
+assert.deepEqual(await kid(), before, 'a refused change saves nothing');
+
+const photo = jpeg([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+await profile({ name: ' Juniper ', role: 'Dragon Explorer', avatar: photo, interests: ['Trains', 'trains', '<b>Space'], focusHabits: ['Reading'] });
+a = await kid();
+assert.deepEqual([a.name, a.role, a.avatar], ['Juniper', 'Dragon Explorer', photo]);
+assert.deepEqual([a.interests, a.focusHabits], [['Trains', 'bSpace'], ['reading']]);
+assert.ok(a.profileFieldStamps.interests >= NOW && a.profileFieldStamps.focusHabits >= NOW);
+await profile({ avatar: 'assets/avatars/super-pup.svg' });
+await profile({ readingLevel: 'independent' });
+a = await kid();
+assert.deepEqual([a.readingLevel, a.gameDifficulty, a.storyProfile.ageBand], ['independent', 'easy', '7-8'], 'the game level stays');
+assert.equal(a.pictureBookLibrary.preferredLevel, '3');
+assert.equal((await progressOf('set_a')).tiers.reading, null);
+assert.equal(a.coins, 12);
+
+// --- A removed kid stays removed on the website ---
+await hRef.set({ deletedHeroIds: ['gone_before'], heroesMap: { set_a: { id: 'set_a' }, set_b: { id: 'set_b', name: 'Kid B' } } }, { merge: true });
+await call(PARENT, 'closeWallet', { heroId: 'set_b', clientUuid: 'remove-1' });
+await call(PARENT, 'closeWallet', { heroId: 'set_b', clientUuid: 'remove-1' });
+const home = (await hRef.get()).data();
+assert.deepEqual(home.deletedHeroIds, ['gone_before', 'set_b']);
+assert.deepEqual(Object.keys(home.heroesMap), ['set_a']);
+assert.equal((await hRef.collection('wallets').doc('set_b').get()).data().archived, true);
+assert.equal((await hRef.collection('heroes').doc('set_b').get()).exists, true, 'history stays');
+
+// A tablet that still shows the kid takes the household's word, also with the kid's own profile in hand.
+const stale = { id: 'set_b', name: 'Kid B' };
+store.state.heroes = [{ id: 'set_a', name: 'Kid A' }, stale];
+store.state.deletedHeroIds = [];
+await store.hydrateFromCloud({ ...home, heroes: [stale] });
+assert.equal(store.state.heroes.some((h) => h.id === 'set_b'), false);
+assert.ok(store.state.deletedHeroIds.includes('set_b'), 'and what it saves next says so too');
+
 console.log('Parent and kid settings: all checks passed.');
 process.exit(0);

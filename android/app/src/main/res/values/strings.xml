@@ -7,6 +7,11 @@
     <string name="role_parent_detail">Approvals, rewards and settings</string>
     <string name="kid_not_ready">Not here yet</string>
     <string name="kid_not_ready_detail">This part is still being built. For now, open Little Heroes in the browser on this device.</string>
+    <string name="kid_resting">Taking a little rest</string>
+    <string name="kid_resting_detail">We\'re fixing something here. Try another place, and come back soon!</string>
+    <string name="too_old">Little Heroes needs an update</string>
+    <string name="too_old_detail">This version is too old. Ask a parent to install the newest one. Nothing you earned is lost.</string>
+    <string name="too_old_check">Check again</string>
     <string name="kid_cant_load">Looking for your family</string>
     <string name="kid_cant_load_detail">This tablet needs internet to start. It keeps trying by itself.</string>
     <string name="who_is_playing">Who is playing?</string>
@@ -56,6 +61,8 @@
     <string name="more_standards">Learning standards</string>
     <string name="more_activity">Activity and ledger</string>
     <string name="more_reports">AI coaching and reports</string>
+    <string name="more_studio">Reward studio</string>
+    <string name="more_week">Sunday report</string>
     <string name="more_kid_side">Kids\' side</string>
     <string name="more_open_kid_side">Open the kids\' screens</string>
     <string name="more_account">Account</string>

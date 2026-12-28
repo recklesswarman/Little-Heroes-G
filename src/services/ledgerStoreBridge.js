@@ -287,7 +287,7 @@ function _runBulkParentApprovals(store, methodName) {
  * household changes are put back. Nothing is sent when the app's code did nothing
  * (already done today, not enough Tokens, ...), unless `always` is set.
  */
-function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) {
+function _wrapShadow(store, methodName, serverHandler, { always = false, undo = null } = {}) {
   const original = store[methodName];
   if (typeof original !== 'function') return;
   store[methodName] = function (...args) {
@@ -317,6 +317,7 @@ function _wrapShadow(store, methodName, serverHandler, { always = false } = {}) 
       (err) => {
         if (!suppressRevert) {
           _revertShadow(this, shadow);
+          undo?.(shadow);
         }
         throw err;
       }
@@ -379,7 +380,7 @@ function _projectBalances(store) {
   for (const hero of [store.state?.selectedHero, ...(store.state?.heroes || [])]) {
     if (!hero?.id || seen.has(hero)) continue;
     seen.add(hero);
-    projectHeroFromServer(hero);
+    projectHeroFromServer(hero, store);
   }
 }
 
@@ -1452,35 +1453,55 @@ export function attachLedgerBridge(store) {
     }), 'checkHQMilestoneUnlocks');
   });
 
-  _wrapShadow(store, 'publishCustomAIFurniture', function (shadow, item) {
-    if (!item) return null;
-    const itemId = item.id || `furn_${Date.now()}`;
-    const promises = [];
-    if (item.deliveryMode === 'instant_gift') {
-      const targets = item.targetChildProfile === 'all'
-        ? (this.state.heroes || []).map((h) => h.id)
-        : [item.targetChildProfile || _heroId(this)];
-      for (const hid of targets) {
-        const clientTxnId = `gift_furn_${hid}_${itemId}`;
-        promises.push(ledgerClient.run('grantItem', {
-          heroId: hid,
-          kind: 'hq_furniture',
-          itemId,
-          reason: 'parent_gift',
-          uniqueSuffix: clientTxnId
-        }, { idemId: clientTxnId }));
-      }
-    } else {
-      promises.push(ledgerClient.run('upsertCatalog', {
+  // Things a parent makes in the Studio, by the kind the Shop sells them as.
+  const heroIdsFor = (item) => (!item.targetChildProfile || item.targetChildProfile === 'all'
+    ? (store.state.heroes || []).map((h) => h.id)
+    : [item.targetChildProfile]);
+  for (const [name, kind] of [['Weapon', 'digital_gear'], ['Gear', 'digital_gear'], ['Toy', 'digital_gear'], ['Food', 'digital_gear'], ['Furniture', 'hq_furniture']]) {
+    const publish = `publishCustomAI${name}`;
+    _wrapShadow(store, publish, (shadow) => {
+      const item = shadow.result;
+      if (!item?.id) return null;
+      const itemId = String(item.id);
+      const isForAll = !item.targetChildProfile || item.targetChildProfile === 'all';
+      const entry = (more) => ledgerClient.run('upsertCatalog', {
         itemId,
-        kind: 'hq_furniture',
         title: item.name || item.title || itemId,
-        costCoins: Math.max(0, Math.trunc(Number(item.costCoins) || 50)),
-        active: true
-      }));
-    }
-    return _settleBatch(promises, 'publishCustomAIFurniture');
-  }, { always: true });
+        heroIds: isForAll ? [] : heroIdsFor(item),
+        ...(name === 'Food' ? { servingsPerPurchase: Math.max(1, Math.trunc(Number(item.quantityPerPurchase)) || 1) } : {}),
+        active: true,
+        ...more
+      });
+      if (item.deliveryMethod === 'hero_shop') return entry({ kind, costCoins: Math.max(1, Math.trunc(Number(item.costCoins)) || 1) });
+      if (item.deliveryMethod !== 'instant_gift') return null;
+      // The parent's session gives it now; the gift box only unwraps it.
+      const giftKind = name === 'Furniture' ? kind : 'studio_item';
+      const give = () => _settleBatch(heroIdsFor(item).map((heroId) => {
+        const uniqueSuffix = `gift_${heroId}_${itemId}`;
+        return ledgerClient.run('grantItem', { heroId, kind: giftKind, itemId, reason: 'parent_gift', uniqueSuffix }, { idemId: uniqueSuffix });
+      }), publish);
+      return name === 'Furniture' ? give() : entry({ kind: giftKind, costCoins: 0 }).then(give);
+    }, { always: true, undo: (shadow) => store[`deleteCustomAI${name}`]?.(shadow.result?.id) });
+
+    // Kids keep what they have. A gift nobody unwrapped yet goes back.
+    const takeBack = `deleteCustomAI${name}`;
+    const original = store[takeBack];
+    if (typeof original !== 'function') continue;
+    let waiting = [];
+    store[takeBack] = function (itemId) {
+      waiting = (this.state.heroes || []).map((h) => h.id)
+        .filter((id) => this.getGiftCratesForHero?.(id).some((c) => c.item?.id === itemId) && walletService.heroOwnsItem(id, null, itemId));
+      return original.call(this, itemId);
+    };
+    _wrapShadow(store, takeBack, (shadow, id) => {
+      if (!shadow.result) return null;
+      const itemId = String(id);
+      return _settleBatch([
+        ledgerClient.run('upsertCatalog', { kind, itemId, active: false }),
+        ...waiting.map((heroId) => ledgerClient.run('revokeItem', { heroId, itemId, clientUuid: `delete_${itemId}` }, { queueOnNetworkError: false }))
+      ], takeBack, { allowAllFailed: true });
+    }, { always: true });
+  }
 
   _wrapShadow(store, 'startPetExpedition', function (shadow, petId, biomeId = 'fern_woods', durationMinutes = 15, snackPacked = false) {
     // Expeditions are free; only a packed snack costs 5 Tokens (as in legacy mode).
@@ -1575,7 +1596,8 @@ export function attachLedgerBridge(store) {
     const info = shadow.heroes?.[heroId];
     const petIds = _listAdded(info?.ledgerBefore?.unlockedPetIds, info?.ledgerAfter?.unlockedPetIds);
     const petId = petIds[0] || (shadow.result && shadow.result.petId) || null;
-    if (!petId) return null;
+    // An egg made before December 2026 came with its pet: hatching only shows it.
+    if (!petId || walletService.heroOwnsItem(heroId, 'pet', petId)) return null;
     const clientTxnId = `egg_hatch_${heroId}_${eggId}`;
     return ledgerClient.run('grantItem', {
       heroId,
@@ -1595,13 +1617,8 @@ export function attachLedgerBridge(store) {
     const pet = [...pets].reverse().find((p) => p && (p.id === petConfig.id || (petConfig.name && p.name === petConfig.name)));
     const petId = pet?.id || petConfig.id;
     if (!petId) return null;
-    let itemId = String(petId);
-    const kind = deliveryMode === 'egg' ? 'egg' : 'pet';
-    if (kind === 'egg') {
-      const eggs = this.getPetSanctuaryState?.()?.unhatchedEggs || [];
-      const egg = [...eggs].reverse().find((e) => e && String(e.petId) === String(petId));
-      if (egg?.id) itemId = String(egg.id);
-    }
+    const kind = deliveryMode === 'egg' || deliveryMode === 'magic_egg' ? 'egg' : 'pet';
+    const itemId = kind === 'egg' ? `egg_${petId}` : String(petId);
     const target = petConfig.targetChildProfile || pet?.targetChildProfile || 'all';
     const targets = target === 'all' ? (this.state.heroes || []).map((h) => h.id) : [target];
     return _settleBatch(targets.map((hid) => {
@@ -1614,26 +1631,6 @@ export function attachLedgerBridge(store) {
         uniqueSuffix: clientTxnId
       }, { idemId: clientTxnId });
     }), 'addCustomAIPet');
-  }, { always: true });
-
-  _wrapShadow(store, 'deleteCustomAIFurniture', function (shadow, furnitureId) {
-    const heroes = this.state.heroes || [];
-    return _settleBatch(heroes.map((h) => ledgerClient.run('revokeItem', {
-      heroId: h.id,
-      kind: 'hq_furniture',
-      itemId: String(furnitureId),
-      clientUuid: `delete_${furnitureId}`
-    }, { queueOnNetworkError: false })), 'revokeItem.hq_furniture', { allowAllFailed: true });
-  }, { always: true });
-
-  _wrapShadow(store, 'deleteCustomAIFood', function (shadow, foodId) {
-    const heroes = this.state.heroes || [];
-    return _settleBatch(heroes.map((h) => ledgerClient.run('revokeItem', {
-      heroId: h.id,
-      kind: 'treat',
-      itemId: String(foodId),
-      clientUuid: `delete_${foodId}`
-    }, { queueOnNetworkError: false })), 'revokeItem.treat', { allowAllFailed: true });
   }, { always: true });
 
   _wrapShadow(store, 'deductPetSparks', function (shadow, petId, amount = 100, heroIdArg = null) {
@@ -1703,6 +1700,8 @@ export function attachLedgerBridge(store) {
   _wrapShadow(store, 'grantStudioItemToHero', function (shadow, item, category, heroIdArg) {
     const heroId = heroIdArg || _heroId(this);
     const itemId = typeof item === 'string' ? item : (item?.id || `studio_${Date.now()}`);
+    // Already the kid's since the parent gave it: this only unwraps it.
+    if (walletService.heroOwnsItem(heroId, null, itemId)) return null;
     const kind = category === 'furniture' ? 'hq_furniture' : 'studio_item';
     const clientTxnId = _nextNonce(`gift_${heroId}_${itemId}`);
     return ledgerClient.run('grantItem', {
@@ -1796,40 +1795,8 @@ export function attachLedgerBridge(store) {
   });
 
   // =========================================================================
-  // 5. CATALOG & REWARD RULE WRITERS
+  // 5. CATALOG WRITERS (reward rules: rewardRules.js)
   // =========================================================================
-
-  _wrap(store, 'addNewTask', function (orig, taskData) {
-    const res = orig.call(this, taskData);
-    const id = taskData?.id || res?.id;
-    const isHabit = taskData?.zone === 'habit' || taskData?.zone === 'habits';
-    if (id) {
-      ledgerClient.run('upsertRewardRules', {
-        activityType: isHabit ? 'habit' : 'task',
-        activityId: String(id),
-        tokens: Math.max(0, Math.trunc(Number(taskData?.coins) || 0)),
-        xp: Math.max(0, Math.trunc(Number(taskData?.xp) || 0)),
-        sparks: Math.max(0, Math.trunc(Number(taskData?.sparks) || 0)),
-        points: Math.max(0, Math.trunc(Number(taskData?.points) || 0)),
-        approvalGated: true,
-        active: true
-      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.addNewTask' }));
-    }
-    return res;
-  });
-
-  _wrap(store, 'deleteTask', function (orig, taskId, zone) {
-    const res = orig.call(this, taskId, zone);
-    const isHabit = zone === 'habit' || zone === 'habits';
-    if (taskId) {
-      ledgerClient.run('upsertRewardRules', {
-        activityType: isHabit ? 'habit' : 'task',
-        activityId: String(taskId),
-        active: false
-      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.deleteTask' }));
-    }
-    return res;
-  });
 
   // The saved title, so a reward the server doesn't have yet gets its real name.
   const rewardTitle = (rewardId) => {

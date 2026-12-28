@@ -135,6 +135,27 @@ class TonightTest {
     }
 
     @Test
+    fun aFunnyLookCanBeDrawnAgain() {
+        val maker = family.kid.storyMaker
+        show()
+        compose.onNodeWithText("Draw me again").assertDoesNotExist()
+        maker.lookNeedsAnother.value = true
+        compose.waitForIdle()
+        picture("look-wide")
+        maker.looksWork = false
+        compose.onNodeWithText("Draw me again").performClick()
+        compose.onNodeWithText("The picture maker is busy. Try again in a minute.").assertIsDisplayed()
+        maker.looksWork = true
+        compose.onNodeWithText("Draw me again").performClick()
+        compose.onNodeWithText("Draw me again").assertDoesNotExist()
+        maker.lookNeedsAnother.value = true
+        compose.waitForIdle()
+        compose.onNodeWithText("Not now").performClick()
+        compose.onNodeWithText("Draw me again").assertDoesNotExist()
+        assertEquals(listOf("paintLookAgain", "paintLookAgain", "keepLook"), family.calls)
+    }
+
+    @Test
     fun brushingOpensTheEveningBattle() {
         book.evening.update { it.copy(teeth = EveningStep(isDone = false)) }
         show()

@@ -302,6 +302,32 @@ function safeVerifiedPayload(overrides = {}) {
   };
 }
 
+test("two chores on one day make one streak day, and the next day makes another", async () => {
+  harness.reset();
+  harness.seedOwnedHero("hero_leo", { streak: 4 });
+  harness.setNextGenerateContent(async () => safeVerifiedPayload());
+  const noon = Date.parse("2027-01-10T17:00:00Z");
+  const submit = async (nowMs, taskId) => {
+    const realNow = Date.now;
+    Date.now = () => nowMs;
+    try {
+      await subagentsMod.verifyChoreSubmission.run({
+        auth: AUTH_PARENT,
+        data: { heroId: "hero_leo", taskId, taskTitle: taskId, evidenceText: "Done!" },
+      });
+    } finally {
+      Date.now = realNow;
+    }
+  };
+  const streak = () => harness.getFirestoreState().docs.get("heroes/hero_leo").streak;
+
+  await submit(noon, "clean_toys");
+  await submit(noon + 3_600_000, "make_bed");
+  assert.equal(streak(), 5);
+  await submit(noon + 86_400_000, "clean_toys");
+  assert.equal(streak(), 6);
+});
+
 test("executes exactly one Gemini call with one inlineData photo attachment and updates Firestore", async () => {
   harness.reset();
   harness.seedOwnedHero("hero_leo");

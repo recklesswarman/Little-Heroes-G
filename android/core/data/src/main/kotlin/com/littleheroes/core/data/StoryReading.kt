@@ -36,7 +36,12 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
         val connection = URI(WEB_ORIGIN + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = if (path == STORY_PATH) STORY_TIMEOUT_MS else TIMEOUT_MS
+            connection.readTimeout = when (path) {
+                STORY_PATH -> STORY_TIMEOUT_MS
+                PAINT_PATH -> PAINT_TIMEOUT_MS
+                NETGUARD_PATH -> RELAY_TIMEOUT_MS
+                else -> TIMEOUT_MS
+            }
             // The sign-in token must not follow a redirect to another address.
             connection.instanceFollowRedirects = false
             headers.forEach(connection::setRequestProperty)
@@ -46,7 +51,9 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
                 connection.outputStream.use { it.write(json.encodeToByteArray()) }
             }
             val status = connection.responseCode
-            ServerAnswer(status, if (status in 200..299) connection.inputStream.use { it.readBytes() } else ByteArray(0))
+            // A refusal says why in its body.
+            val answer = if (status in 200..299) connection.inputStream else connection.errorStream
+            ServerAnswer(status, answer?.use { it.readBytes() } ?: ByteArray(0))
         } finally {
             connection.disconnect()
         }
@@ -55,8 +62,12 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
     private companion object {
         const val TIMEOUT_MS = 15_000
 
+        /** The web app's server waits up to 20 seconds for the family Pi. */
+        const val RELAY_TIMEOUT_MS = 25_000
+
         /** The first chapter is planned, written and checked before anything comes back. */
         const val STORY_TIMEOUT_MS = 90_000
+        const val PAINT_TIMEOUT_MS = 45_000
     }
 }
 

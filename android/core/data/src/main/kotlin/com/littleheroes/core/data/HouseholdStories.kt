@@ -25,14 +25,14 @@ internal class HouseholdStories(
     }
 
     override val family = account.sharedLive(scope, stopTimeoutMillis) { home ->
-        val household = documents.watch("households/${home.householdCode}", SETTINGS, PETS)
+        val household = documents.watchHousehold("households/${home.householdCode}", SETTINGS, *HOMEMADE_PETS)
         combine(household, documents.watchAll("households/${home.householdCode}/heroes")) { seen, kids ->
             // The household always exists on the server, so nothing there means it hasn't loaded.
             seen.value?.let { saved ->
                 val settings = saved[SETTINGS].asFields()
                 settings.toFamilyStories().copy(
                     voices = settings.voicesFor(kids.value.map { it.id }),
-                    homemadePets = saved.entries(PETS).mapNotNull { it.toHomemadePet() }.distinctBy { it.id },
+                    homemadePets = homemadePetsIn(saved).mapNotNull { it.toHomemadePet() },
                 )
             }
         }.filterNotNull()
@@ -83,7 +83,6 @@ internal class HouseholdStories(
 
     private companion object {
         const val SETTINGS = "parentSettings"
-        const val PETS = "pets"
     }
 }
 

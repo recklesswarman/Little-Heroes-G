@@ -73,11 +73,13 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         awaitClose { listener.remove() }
     }.conflate().listenAgain { refusals.tryEmit(Unit) }
 
+    private fun fieldPath(field: String) = FieldPath.of(*field.split('.').toTypedArray())
+
     /** The household document is large, so its other fields aren't unpacked. */
     private fun DocumentSnapshot.read(only: Array<out String>): Fields? = when {
         !exists() -> null
         only.isEmpty() -> data
-        else -> only.associateWith { get(FieldPath.of(it)) }
+        else -> only.associateWith { get(fieldPath(it)) }
     }
 
     override fun watchAll(
@@ -110,7 +112,7 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         awaitClose { listener.remove() }
     }.conflate().listenAgain { refusals.tryEmit(Unit) }
 
-    override suspend fun get(path: String): Fields? = db.document(path).get().await().data
+    override suspend fun get(path: String, vararg only: String): Fields? = db.document(path).get().await().read(only)
 
     override suspend fun merge(path: String, fields: Fields) {
         db.document(path).set(fields, SetOptions.merge()).await()
@@ -118,7 +120,7 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
 
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
         val document = db.document(path)
-        val fieldPath = FieldPath.of(field)
+        val fieldPath = fieldPath(field)
         db.runTransaction { transaction ->
             val before = transaction.get(document).get(fieldPath)
             val after = edit(before)
@@ -128,7 +130,18 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
     }
 
     override suspend fun update(path: String, fields: Fields) {
-        db.document(path).update(fields.mapValues { (_, value) -> if (value is Plus) FieldValue.increment(value.amount) else value }).await()
+        val changes = fields.mapValues { (_, value) ->
+            when (value) {
+                is Plus -> FieldValue.increment(value.amount)
+                is Also -> FieldValue.arrayUnion(*value.items.toTypedArray())
+                else -> value
+            }
+        }
+        db.document(path).update(changes).await()
+    }
+
+    override suspend fun waitUntilSent() {
+        db.waitForPendingWrites().await()
     }
 
     override suspend fun forget() {

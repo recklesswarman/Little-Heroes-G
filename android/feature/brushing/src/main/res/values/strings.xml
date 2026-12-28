@@ -8,6 +8,18 @@
     <string name="brushing_floss_first">Floss first today. Then the battle!</string>
     <string name="brushing_start">Start brushing</string>
     <string name="brushing_start_how">The teeth shoot while you brush along.</string>
+    <string name="brushing_with_camera">Brush with the camera</string>
+    <string name="brushing_with_camera_how">Rex can tell when you brush. Nothing is shown, saved or sent.</string>
+    <string name="brushing_without_camera">Brush without the camera</string>
+    <string name="brushing_camera_refused">The camera is off</string>
+    <string name="brushing_camera_refused_how">Ask a grown-up to turn it on. Or play without it. You win just the same!</string>
+    <string name="brushing_play_without">Play without the camera</string>
+    <string name="brushing_camera_again">Try the camera again</string>
+    <string name="brushing_camera">Camera, so Rex can tell you are brushing</string>
+    <string name="brushing_camera_on">Camera on</string>
+    <string name="brushing_camera_off">Camera off</string>
+    <string name="brushing_front">Front camera</string>
+    <string name="brushing_back">Back camera</string>
     <string name="brushing_together">Brush together</string>
     <string name="brushing_together_how">Two heroes, one tablet. You both win.</string>
     <string name="brushing_both">%1$s and %2$s</string>
@@ -22,6 +34,7 @@
     <string name="brushing_battle_in">Battle in %1$d</string>
     <string name="brushing_skip">Skip</string>
     <string name="brushing_song_mute">Turn the song’s sound off</string>
+    <string name="brushing_song_volume">Song volume</string>
     <string name="brushing_song_loud">Turn the song’s sound on</string>
     <string name="brushing_stop">Stop brushing</string>
     <string name="brushing_bugs">Sugar bugs</string>

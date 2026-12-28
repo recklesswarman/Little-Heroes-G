@@ -25,6 +25,7 @@ export const DATASETS = Object.freeze({
   rewards: ['src/data/digitalRewardsCatalog.js', 'DIGITAL_REWARDS_CATALOG'],
   bosses: ['src/data/hygieneBossesData.js', 'HYGIENE_BOSSES'],
   brushing_zones: ['src/data/hygieneBossesData.js', 'DENTAL_QUADRANTS'],
+  motion_presets: ['src/services/brushVisionTracker.js', 'VISION_SENSITIVITY_PRESETS'],
   pets: ['src/data/petsData.js', 'PETS_DATABASE'],
   pet_gear: ['src/data/petGearStudioData.js', 'PET_GEAR_CATALOG'],
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
@@ -34,9 +35,15 @@ export const DATASETS = Object.freeze({
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   learning_games: ['src/data/learningGamesData.js', 'ADVENTURE_GAMES'],
+  learning_standards: ['src/data/gradeLevelSkillsData.js', 'STANDARD_DESCRIPTIONS'],
+  interest_words: ['src/services/offlinePersonalization.js', 'INTEREST_SYNONYMS'],
   letter_sounds: ['shared/phonics.js', 'LETTER_SOUNDS'],
   math_quick_checks: ['src/data/mathQuickChecks.js', 'MATH_QUICK_CHECKS'],
   math_sim_standards: ['src/services/adaptiveMasteryEngine.js', 'MATH_SIM_STANDARDS'],
+  meal_emoji: ['shared/mealPlan.js', 'MEAL_EMOJI'],
+  meal_limit: ['shared/mealPlan.js', 'MAX_ENTRIES'],
+  meal_school: ['shared/schoolMenu.js', 'DEFAULT_SCHOOL'],
+  meal_viewer: ['shared/schoolMenu.js', 'MEALVIEWER_API'],
   phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
   game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
   message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
@@ -100,7 +107,7 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
 }
 
@@ -108,11 +115,23 @@ export async function buildData() {
 async function buildStoryRules() {
   const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
   const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
+  const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { HERO_INTEREST_QUICK_PICKS, HERO_FOCUS_HABIT_OPTIONS } = await load('shared/heroPersonalizationPresets.js');
+  const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
   const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
   return {
     story_lessons: BEDTIME_MORALS.map(({ id, seasonId }) => ({ id, ...(seasonId ? { season: seasonId } : {}) })),
     story_places: ALL_BEDTIME_REALMS.map(({ id, name }) => ({ id, name })),
     story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
+    // Where a picture used to load from still counts as that picture.
+    story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
+    // What a parent picks from for a kid.
+    kid_choices: {
+      avatars: KID_AVATARS.map(({ url, label }) => ({ url, label })),
+      interests: HERO_INTEREST_QUICK_PICKS,
+      habits: HERO_FOCUS_HABIT_OPTIONS.map(({ id, label }) => ({ id, label }))
+    },
+    story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
     story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
   };
 }
@@ -315,7 +334,25 @@ const COMMIT_CASES = {
     [{ ...MEMORY, removedFriends: { moss: 80000 } }, STORY, NOW]
   ]
 };
+const SHEETS = [
+  { heroId: 'hero_1', heroLook: 'in a golden lion-mane hood', petId: '1', petSpecies: 'T-Rex' }, { heroId: 'Kid_2', heroLook: '', petId: '9', petSpecies: 'Lion' },
+  { heroId: 'k', heroLook: 'in a <red> coat', petId: 'custom_1', petSpecies: '' }
+];
+const VERDICT = { characters: 2, standingFacingViewer: false, hasLettering: false, hasPinkOrPurple: false, petColour: 'green', hasAnimal: true };
+const VERDICTS = [
+  null, VERDICT, { ...VERDICT, standingFacingViewer: true }, { ...VERDICT, hasLettering: true }, { ...VERDICT, hasPinkOrPurple: true }, { ...VERDICT, petColour: 'blue' },
+  { ...VERDICT, petColour: 'other' }, { ...VERDICT, petColour: null }, { ...VERDICT, hasAnimal: false }, { ...VERDICT, characters: 1 }, { ...VERDICT, characters: null, hasAnimal: null }
+];
+const SKINS = ['soft emerald green', 'sunny golden yellow', ''];
+const CHECKS = VERDICTS.flatMap((verdict) => SKINS.map((petSkin) => [verdict, { petSkin }]));
+const PICTURE_CASES = {
+  shouldRedrawForPose: CHECKS, sheetRejected: CHECKS,
+  petColourMismatch: VERDICTS.flatMap((verdict) => SKINS.map((skin) => [verdict, skin])),
+  redrawLine: [...CHECKS, [VERDICT, { petSkin: SKINS[0], petNoun: 'sea <lion>' }]]
+};
 const LOOK_CASES = {
+  characterSheetSignature: SHEETS.map((look) => [look]), characterSheetPrompt: SHEETS.map((look) => [look]), characterSheetSeed: [['v1|a', 0], ['v1|a', 2]],
+
   heroHairFor: [['hero_1'], ['hero_2'], ['otis'], [''], ['kid 🦖']],
   petSkinFor: [['hero_1', '1', 'T-Rex'], ['hero_2', '9', 'Lion'], ['hero_1', '4', 'baby bear'], ['', '', ''], ['otis', '3', 'Stegosaurus'], ['otis', '3', 'Dandelion']]
 };
@@ -346,6 +383,91 @@ const SHELF_CASES = {
 };
 
 /** Runs only the listed functions: for web modules where Android needs just a few. */
+const MEALS_NOW = Date.UTC(2026, 11, 28, 15);
+const MEAL_DAY = 86400000;
+
+/** Family meals as the web, the fridge and a recipe app may have saved them. */
+const SAVED_MEALS = {
+  version: 1,
+  settings: { showSchoolMenu: true, showAllSchoolItems: true, schoolSlug: 'MapleStreetSchool', tomorrowLunchAlert: 'no', updatedAt: 5 },
+  entries: {
+    tacos: { date: '2026-12-28', mealType: 'dinner', title: '  Fish \n tacos ', notes: 'Extra guacamole', updatedAt: MEALS_NOW - 10 },
+    'api:soup.1': { id: 'api:soup.1', date: '2026-12-29', mealType: 'lunch', title: 'Soup', items: ['Bread', ' ', 4], heroIds: ['kid_1'], replacesSchool: true, emoji: '🍲', recipeId: 'r1', recipeUrl: 'https://recipes.example/soup', source: 'Vault', updatedAt: MEALS_NOW - 20 },
+    dinner: { date: '2026-12-29', mealType: 'dinner', title: 'x'.repeat(90), replacesSchool: true, recipeUrl: 'http://plain.example', updatedAt: 0 },
+    old: { date: '2026-10-28', mealType: 'dinner', title: 'Too old' },
+    edge: { date: '2026-10-29', mealType: 'snack', title: 'Just kept' },
+    gone: { deleted: true, updatedAt: MEALS_NOW - 29 * MEAL_DAY },
+    forgotten: { deleted: true, updatedAt: MEALS_NOW - 30 * MEAL_DAY },
+    'not an id': { date: '2026-12-28', mealType: 'dinner', title: 'No' },
+    untitled: { date: '2026-12-28', mealType: 'dinner', title: ' ' },
+    odd: { date: '28-12-2026', mealType: 'brunch', title: 'Odd' },
+    text: 'soup'
+  }
+};
+const MANY_MEALS = { entries: Object.fromEntries(Array.from({ length: 303 }, (_, i) => [`m${i}`, { date: '2026-12-28', mealType: 'snack', title: `Snack ${i}`, updatedAt: i + 1 }])) };
+
+const food = (item_Name, item_Type) => ({ item_Name, item_Type });
+const block = (blockName, ...items) => ({ blockName, cafeteriaLineList: { data: [{ foodItemList: { data: items } }] } });
+const SCHOOL_WEEK = {
+  physicalLocation: { name: ' Maple Street School ' },
+  menuSchedules: [
+    { dateInformation: { dateFull: '2026-12-29T00:00:00' }, menuBlocks: [
+      block('Lunch', food('MILK, 1% LOW FAT', 'MILK'), food('Turkey Sandwich IW', 'ENTREES'), food('CHICKEN & RICE BOWL - WPS 27', 'ENTREES'), food('turkey sandwich', 'ENTREES'), food('Carrots, Frozen', 'VEGETABLES'),
+        food('Yellow Mustart', 'SAUCE'), food('Hummus USDA Bean', 'MISCELLANEOUS'), food('APPLES,RAW,WITH SKIN', ' fruit '), food('USDA', 'FRUIT'), food(7, 'FRUIT')),
+      block('After School Supper', food('Pizza', 'ENTREES')), block('Recess', food('Ball', 'ENTREES'))
+    ] },
+    { dateInformation: { dateFull: '2026-12-28T00:00:00' }, menuBlocks: [block('Breakfast K-6', food('WG Trix Cereal', 'BREAKFAST'), food('ele Bagel (ED) Bulk', 'BREAKFAST')), block('Lunch')] },
+    { dateInformation: { dateFull: '2026-12-28T00:00:00' }, menuBlocks: [block('LUNCH', ...Array.from({ length: 14 }, (_, i) => food(`Dish ${i}`, 'Entrees')))] },
+    { dateInformation: { dateFull: '2026-12-30T00:00:00' }, menuBlocks: [] },
+    { dateInformation: { dateFull: 'soon' }, menuBlocks: [block('Lunch', food('Pizza', 'ENTREES'))] }
+  ]
+};
+
+/** Without the emojis, which the Android app doesn't show. */
+const plainMenu = (menu) => menu && {
+  school: menu.school,
+  days: menu.days.map((d) => ({ ...d, ...Object.fromEntries(['breakfast', 'lunch'].map((k) => [k, d[k] && { ...d[k], main: d[k].main.map((m) => m.name) }])) }))
+};
+
+async function mealFixtures() {
+  const [plan, school] = [await load('shared/mealPlan.js'), await load('shared/schoolMenu.js')];
+  const at = { now: MEALS_NOW };
+  const menu = school.parseMealViewer(SCHOOL_WEEK);
+  const added = { id: 'new', date: '2026-12-31', mealType: 'lunch', title: 'Wrap', notes: 'No nuts', replacesSchool: true };
+  const cases = {
+    normalizeMealPlan: [[null, at], [SAVED_MEALS, at], [MANY_MEALS, at], [{ settings: { schoolSlug: 'no good', schoolName: 'Ours', updatedAt: -3 }, entries: [] }, at]],
+    upsertMealEntry: [[SAVED_MEALS, added, at], [null, { ...added, mealType: 'dinner' }, at], [SAVED_MEALS, { ...added, title: ' ' }, at], [SAVED_MEALS, { ...added, id: 'gone' }, at], [SAVED_MEALS, { ...added, date: '2026-01-01' }, at], [MANY_MEALS, added, at]],
+    removeMealEntry: [[SAVED_MEALS, 'tacos', at], [SAVED_MEALS, 'nothing', at], [SAVED_MEALS, 'gone', at]],
+    updateMealSettings: [[SAVED_MEALS, { showSchoolMenu: false }, at], [null, { schoolSlug: 'OakSchool' }, at], [null, { schoolSlug: 'no good' }, at], [SAVED_MEALS, { tomorrowLunchAlert: false, showAllSchoolItems: false }, at]]
+  };
+  const days = [[true, true], [true, false], [false, true]].map(([show, all]) => {
+    const p = plan.updateMealSettings(plan.normalizeMealPlan(SAVED_MEALS, at), { showSchoolMenu: show, showAllSchoolItems: all }, at).plan;
+    return { p, args: { plan: p, school: menu, from: '2026-12-28', days: 7 } };
+  });
+  return {
+    meals: runSome(plan, cases, 'shared/mealPlan.js').map((c) => (c.error ? c : { ...c, result: c.result.plan ?? c.result })),
+    meal_days: days.map(({ p, args }) => ({
+      fn: 'buildMealDays',
+      args: [p, SCHOOL_WEEK, args.from],
+      result: plan.buildMealDays(args).map((d) => ({
+        date: d.date,
+        noSchool: d.noSchool,
+        meals: Object.entries(d.meals).map(([type, m]) => [type, m.school ? m.school.names : null, m.family.map((e) => e.id)])
+      }))
+    })),
+    school_menus: [
+      ...runSome(school, {
+        parseMealViewer: [[null], [SCHOOL_WEEK]],
+        sanitizeSchoolMenu: [[null], [menu], [{ school: 4, days: [{ date: 'x' }, { date: '2026-12-28', lunch: { main: [{ name: '' }, {}], extras: [{ name: 'Peas', group: 'odd' }] } }] }]]
+      }, 'shared/schoolMenu.js').map(({ fn, args, result }) => ({ fn, args, result: plainMenu(result) })),
+      ...runSome(school, {
+        schoolSlugFrom: [[''], [' https://schools.mealviewer.com/school/MapleStreet/menu?x=1 '], ['Maple Street School'], ['a'], ['maple/street']],
+        mealViewerUrl: [['MapleStreet', '2026-12-28', '2027-01-03'], ['no good', '2026-12-28', '2027-01-03']]
+      }, 'shared/schoolMenu.js').map((c) => (c.result === '' ? { ...c, result: null } : c))
+    ]
+  };
+}
+
 const runSome = (module, cases, file) =>
   runCases(Object.fromEntries(Object.keys(cases).map((fn) => [fn, module[fn]])), cases, file);
 
@@ -383,6 +505,34 @@ const FOCUS_CASES = {
     [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
   ]
 };
+const MAP_CASES = {
+  buildDynamicWaypoints: [
+    {}, { gameDifficulty: 'easy' }, { focusHabits: ['reading_homework', 'cleaning_toys'] }, { focusHabits: ['bedtime_rest', 'practice_piano'], gameDifficulty: 'hard' }
+  ].map((hero) => [{
+    hero: { id: 'hero_1', ...hero },
+    todayKey: '2026-12-25',
+    taskForest: [
+      { id: 'homework', title: 'Homework' }, { id: 'custom_1', title: 'Practice piano', timeWindow: 'After school' },
+      { id: 'cal_2', title: 'Pack for the zoo', fromCalendar: true, timeWindow: 'Morning' }, { id: 'set_table', title: 'Set the table', timeWindow: 'Dinner' },
+      { id: 'clean_room', title: 'Clean room' }, { id: 'clean_toys', title: 'Tidy the toys' }, { id: 'task_9', title: 'Read a book', timeWindow: '8:15 PM' },
+      { id: 'custom_3', title: 'Water plants', timeWindow: '7:00 am' }, { id: 'custom_4', title: 'Lunch box', timeWindow: '1:30 PM' },
+      { id: 'homework_reading', title: 'Reading', heroIds: ['hero_1'] }, { id: 'custom_1', title: 'Twice' }
+    ],
+    habitIslands: [
+      { id: 'sleep_on_time', title: 'Bedtime' }, { id: 'bedtime_brush', title: 'Brush teeth', timeWindow: 'Morning' }, { id: 'morning_brush', title: 'Brush' },
+      { id: 'make_bed', title: 'Make the bed', timeWindow: 'Bedtime' }, { id: 'drink_water', title: 'Drink water' }, { id: 'custom_5', title: 'Be kind' }
+    ]
+  }])
+};
+
+/** A level, a kid's skills as the web saves them, and what they like. The web gets its own games with these. */
+const LEARNING_CASES = [
+  ['easy', {}, []], ['medium', {}, ['Space', 'animals']], ['hard', {}, ['Trains', 'rhymes']],
+  ['medium', { 'K.OA.A.5': { m: 30, a: 3 }, 'K.OA.A.4': { m: 60, a: 2 }, 'realm:number_galaxy': { m: 80, a: 4 } }, []],
+  ['easy', { 'K.CC.B.5': { m: 90, a: 5, nr: 900 }, 'K.CC.A.3': { m: 70, a: 2, nr: 5000 }, 'realm:science_lab': { m: 100, a: 9 } }, ['Dragons']],
+  ['hard', { 'RF.2.4.b': { m: 64, a: 1 }, 'RF.2.3.a': { m: 12, lp: 400 }, 'realm:emotion_safari': { m: 66, a: 3, nr: 1000 } }, ['music', 'soccer']]
+];
+
 /** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
 const petHabitCases = (getTaskAliasGroup) => {
   const pets = [
@@ -409,8 +559,31 @@ const WEEK_CASES = {
   getCurrentWeeklyChallenge: ['2026-12-27', '2026-12-28', '2027-01-03', '2027-01-04', '2024-12-30', '2021-01-01', '2028-02-29', ...DAYS].map((day) => [`${day}T12:00:00Z`])
 };
 
+// What moved between two tiny pictures: boxes of [left, top, width, height, how much lighter].
+const MOTION_BOXES = [
+  [], [[0, 0, 64, 48, 200]], [[0, 0, 64, 48, 18]], [[0, 0, 64, 48, 19]], [[0, 0, 64, 48, 25]], [[0, 0, 64, 48, 26]], [[0, 0, 64, 48, 35]],
+  [[34, 14, 6, 6, 60]], [[34, 14, 7, 5, 60]], [[34, 14, 4, 6, 60]], [[34, 14, 4, 5, 60]], [[34, 14, 8, 7, 60]], [[22, 22, 7, 7, 60]],
+  [[0, 0, 7, 48, 90]], [[0, 0, 64, 4, 90]], [[0, 0, 3, 48, 90]], [[57, 0, 7, 48, 90]], [[0, 45, 64, 3, 90]], [[8, 12, 2, 2, 90], [50, 40, 3, 3, 90]]
+];
+
+/** Whether the web sees brushing in each. The app keeps three colors for a dot, and the web four numbers. */
+async function motionCases() {
+  const { analyzeFrameDelta, VISION_SENSITIVITY_PRESETS } = await load('src/services/brushVisionTracker.js');
+  const before = new Uint8ClampedArray(64 * 48 * 4).fill(100);
+  return MOTION_BOXES.flatMap((boxes) => {
+    const now = before.slice();
+    for (const [left, top, width, height, lighter] of boxes)
+      for (let y = top; y < top + height; y++) now.fill(100 + lighter, (y * 64 + left) * 4, (y * 64 + left + width) * 4);
+    return Object.keys(VISION_SENSITIVITY_PRESETS).map((level) => ({
+      fn: 'analyzeFrameDelta', args: [boxes, level], result: analyzeFrameDelta(before, now, 64, 48, 'q1', level).hasMotion
+    }));
+  });
+}
+
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
+  const { getRecommendedNextQuest } = await load('src/services/adaptiveMasteryEngine.js');
+  const { ADVENTURE_GAMES } = await load('src/data/learningGamesData.js');
   const fixtures = {
     ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
     curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
@@ -431,19 +604,30 @@ export async function buildFixtures() {
     story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
     story_memory: runSome(await load('shared/storyEngine/memory.js'), COMMIT_CASES, 'shared/storyEngine/memory.js'),
+    picture_check: runSome(await load('shared/storyEngine/picturePose.js'), PICTURE_CASES, 'shared/storyEngine/picturePose.js'),
     story_look: [
       ...runSome(await load('shared/storyEngine/characterSheet.js'), LOOK_CASES, 'shared/storyEngine/characterSheet.js'),
       ...runSome(await load('shared/storyEngine/engine.js'), { petSpeciesFromName: [['Rex the T-Rex'], ['Luna'], ['Theo THE  Big Lion '], ['']] }, 'shared/storyEngine/engine.js')
     ],
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
+    motion: await motionCases(),
     golden: runSome(await load('shared/ledger/goldenVillain.js'), GOLDEN_CASES, 'shared/ledger/goldenVillain.js'),
     weeks: runSome(await load('src/data/weeklyChallengesData.js'), WEEK_CASES, 'src/data/weeklyChallengesData.js')
       .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),
     school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
+    map_order: runSome(await load('src/utils/dynamicWaypoints.js'), MAP_CASES, 'src/utils/dynamicWaypoints.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.map((stop) => [stop.choreId, stop.category, stop.isBedtimeStory]) })),
+    learning_order: LEARNING_CASES.map(([level, skills, interests]) => ({
+      fn: 'getRecommendedNextQuest',
+      args: [level, skills, interests],
+      result: getRecommendedNextQuest(ADVENTURE_GAMES, level, { skills }, {}, { now: 1000, interests, activePet: { name: 'Rex' } })
+        .realms.map((realm) => [realm.gameId, realm.masteryPercent, realm.isDue, realm.focusStandard])
+    })),
     pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
+    ...(await mealFixtures()),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,

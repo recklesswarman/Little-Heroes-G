@@ -16,7 +16,7 @@ internal data class Seen<T>(val value: T, val fromCache: Boolean)
 internal data class Doc(val id: String, val fields: Fields)
 
 internal interface Documents {
-    /** Null while the document doesn't exist. With [only], just those fields are read. */
+    /** Null while the document doesn't exist. With [only], just those fields are read. A dot leads into a map. */
     fun watch(path: String, vararg only: String): Flow<Seen<Fields?>>
 
     /**
@@ -33,13 +33,14 @@ internal interface Documents {
     /** The server turned a listener down, for example because this device was logged out elsewhere. */
     val refusals: Flow<Unit>
 
-    suspend fun get(path: String): Fields?
+    /** With [only], just those fields. A dot leads into a map. */
+    suspend fun get(path: String, vararg only: String): Fields?
 
     /** Writes these fields and leaves the document's other fields alone. */
     suspend fun merge(path: String, fields: Fields)
 
     /**
-     * Changes one field of an existing document in a transaction, so nobody else's edit is lost.
+     * Changes one field of an existing document in a transaction, so nobody else's edit is lost. A dot leads into a map.
      * [edit] may run more than once. Nothing is written when it returns its input.
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
@@ -47,9 +48,12 @@ internal interface Documents {
     /**
      * Changes fields of an existing document, also without a connection: listeners see it at once and
      * it is sent later. Returns once the server has it, which can take days. A dot in a name leads
-     * into a map, and [Plus] adds to a number.
+     * into a map, [Plus] adds to a number, and [Also] to a list.
      */
     suspend fun update(path: String, fields: Fields)
+
+    /** Returns once the server has every change made on this device so far. */
+    suspend fun waitUntilSent()
 
     /** Deletes the copy kept on this device. */
     suspend fun forget()
@@ -69,6 +73,9 @@ internal interface QuestHelpers {
 
 /** Adds [amount] to whatever the server has, so two devices can both count. */
 internal data class Plus(val amount: Long)
+
+/** Adds these to whatever list the server has. Nothing gets in twice. */
+internal data class Also(val items: List<String>)
 
 internal interface LedgerTransport {
     suspend fun call(payload: Fields): Any?

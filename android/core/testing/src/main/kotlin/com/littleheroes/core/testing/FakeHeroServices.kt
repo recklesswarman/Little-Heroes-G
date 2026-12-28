@@ -15,6 +15,12 @@ import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
+import com.littleheroes.core.data.PeopleRepository
+import com.littleheroes.core.data.Parent
+import com.littleheroes.core.data.NewKid
+import com.littleheroes.core.data.ProfileChange
+import com.littleheroes.core.data.Household
+import com.littleheroes.core.data.FamilyKid
 import com.littleheroes.core.data.FamilyReward
 import com.littleheroes.core.data.FamilyStories
 import com.littleheroes.core.data.GearBonus
@@ -22,9 +28,14 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
+import com.littleheroes.core.data.InternetAnswer
+import com.littleheroes.core.data.InternetReason
+import com.littleheroes.core.data.InternetSettings
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
+import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.KidStories
+import com.littleheroes.core.data.ManagedTablet
 import com.littleheroes.core.data.NewReward
 import com.littleheroes.core.data.PairingCode
 import com.littleheroes.core.data.ParentUnlock
@@ -33,7 +44,10 @@ import com.littleheroes.core.data.PhotoProof
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
+import com.littleheroes.core.data.ScreenRules
+import com.littleheroes.core.data.ScreenTimeRepository
 import com.littleheroes.core.data.SecurityRepository
+import com.littleheroes.core.data.SeenDevice
 import com.littleheroes.core.data.SettingsRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
@@ -43,6 +57,11 @@ import com.littleheroes.core.data.StoryControlsRepository
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryProfileChange
 import com.littleheroes.core.data.StoryReadingRepository
+import com.littleheroes.core.data.Switches
+import com.littleheroes.core.data.SwitchesRepository
+import com.littleheroes.core.data.TabletAction
+import com.littleheroes.core.data.TabletInternet
+import com.littleheroes.core.data.TabletInternetRepository
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import java.time.Instant
@@ -66,6 +85,14 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     private fun record(call: String) {
         calls += call
         failWith?.let { throw HeroException(it, "The server said no") }
+    }
+
+    override val switches = object : SwitchesRepository {
+        override val switches = MutableStateFlow(Switches())
+        override suspend fun refresh(): Boolean {
+            calls += "refreshSwitches"
+            return failWith == null
+        }
     }
 
     override val account = object : AccountRepository {
@@ -268,6 +295,98 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     override val kidPets = FakeKidPets({ now }, ::record)
     override val kidHq = FakeKidHq(kidPets.pets.value.buddy, ::record)
 
+    /** When true, a change behaves as one made without a connection. */
+    var waitingToSend = false
+
+    override val screenTime = object : ScreenTimeRepository {
+        override val kids = MutableStateFlow(
+            listOf(
+                KidScreenTime(Kid("hero_1", "Juniper"), 45, 15, false, ScreenRules(60, 2, "")),
+                KidScreenTime(Kid("hero_2", "Otis"), 30, 25, false, ScreenRules(45, 2, "")),
+            ),
+        )
+        private fun change(kid: Kid, to: (KidScreenTime) -> KidScreenTime): Boolean {
+            kids.update { all -> all.map { if (it.kid.id == kid.id) to(it) else it } }
+            return !waitingToSend
+        }
+        override suspend fun addMinutes(kid: Kid, minutes: Int): Boolean {
+            record("addMinutes ${kid.id} $minutes")
+            return change(kid) { it.copy(savedMinutes = (it.savedMinutes + minutes).coerceAtLeast(0)) }
+        }
+        override suspend fun setPaused(kid: Kid, paused: Boolean): Boolean {
+            record("setPaused ${kid.id} $paused")
+            return change(kid) { it.copy(paused = paused) }
+        }
+        override suspend fun setRules(kid: Kid, rules: ScreenRules): Boolean {
+            record("setRules ${kid.id} ${rules.dayLimit} ${rules.minutesPerPoint} ${rules.message}")
+            return change(kid) { it.copy(rules = rules) }
+        }
+    }
+
+    /** What the next call answers. Changes made through this fake show in it. */
+    var internetAnswer: InternetAnswer = InternetAnswer.Ready(
+        TabletInternet(
+            tablets = listOf(
+                ManagedTablet(
+                    "juniper-1", "Juniper's tablet", "hero_1", "AA:BB:CC:00:00:01",
+                    offAt = LocalTime.of(21, 0), onAt = LocalTime.of(7, 0),
+                    until = now.plusSeconds(3600), lastSeen = now,
+                ),
+                ManagedTablet(
+                    "otis-1", "Otis's tablet", "hero_2", "AA:BB:CC:00:00:02",
+                    offAt = LocalTime.of(21, 0), onAt = LocalTime.of(7, 0),
+                    online = false, reason = InternetReason.ParentOff, until = now.plusSeconds(7200),
+                    lastSeen = now.minusSeconds(240),
+                ),
+            ),
+            settings = InternetSettings(alerts = false),
+            devices = listOf(
+                SeenDevice("AA:BB:CC:00:00:01", "Galaxy Tab S10", now),
+                SeenDevice("AA:BB:CC:00:00:02", "Galaxy Tab A9+", now.minusSeconds(240)),
+                SeenDevice("AA:BB:CC:00:00:03", "Unknown device", now.minusSeconds(120)),
+            ),
+        ),
+    )
+
+    override val tabletInternet = object : TabletInternetRepository {
+        private fun change(to: (TabletInternet) -> TabletInternet): InternetAnswer {
+            (internetAnswer as? InternetAnswer.Ready)?.let { internetAnswer = InternetAnswer.Ready(to(it.internet)) }
+            return internetAnswer
+        }
+
+        override suspend fun look(withDevices: Boolean): InternetAnswer {
+            record("look $withDevices")
+            return internetAnswer
+        }
+
+        override suspend fun act(action: TabletAction, tabletId: String): InternetAnswer {
+            record("$action $tabletId")
+            return change { internet ->
+                internet.copy(
+                    tablets = internet.tablets.map {
+                        when {
+                            it.id != tabletId -> it
+                            action == TabletAction.Off -> it.copy(online = false, reason = InternetReason.ParentOff)
+                            action == TabletAction.On -> it.copy(online = true, reason = InternetReason.ParentOn)
+                            action == TabletAction.Extend -> it.copy(online = true, reason = InternetReason.ExtraTime)
+                            else -> it.copy(online = true, reason = InternetReason.Daytime)
+                        }
+                    },
+                )
+            }
+        }
+
+        override suspend fun save(tablets: List<ManagedTablet>, settings: InternetSettings): InternetAnswer {
+            record("saveTablets ${tablets.joinToString { "${it.name}/${it.kidId}/${it.client}/${it.offAt}-${it.onAt}" }} ${settings.youtube} ${settings.safeSearch} ${settings.alerts}")
+            return change { it.copy(tablets = tablets, settings = settings) }
+        }
+
+        override suspend fun removeAll(): InternetAnswer {
+            record("removeAllTablets")
+            return change { it.copy(tablets = emptyList()) }
+        }
+    }
+
     override val settings = object : SettingsRepository {
         override val levels = MutableStateFlow(mapOf("hero_1" to LearningLevel.Medium, "hero_2" to LearningLevel.Easy))
         override val songs = MutableStateFlow(SongSettings())
@@ -300,6 +419,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             songs.update { all -> all.copy(songs = (all.songs + BrushingSongs.starters).distinctBy { it.id }) }
         }
     }
+
+    override val meals = FakeMeals(now, ::record)
 
     override val storyControls = object : StoryControlsRepository {
         override val kids = MutableStateFlow(
@@ -383,6 +504,48 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
 
     override val storyReading = object : StoryReadingRepository {
         override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
+    }
+
+    override val people = object : PeopleRepository {
+        override val kids = MutableStateFlow(
+            listOf(
+                FamilyKid(Kid("hero_1", "Juniper"), "Dragon Explorer", 5, Wallet("hero_1", 85, 0, 640, 4200)),
+                FamilyKid(Kid("hero_2", "Otis"), "Super Pup", 3, Wallet("hero_2", 40, 0, 310, 1500)),
+            ),
+        )
+        override val household = MutableStateFlow(
+            Household("HERO-0000", listOf(Parent("uid_parent", "parent@example.com", "Alex", isOwner = true, isPending = false))),
+        )
+
+        override suspend fun addParent(email: String, name: String) {
+            record("addParent $email")
+            household.update { it.copy(parents = it.parents + Parent(null, email, name.ifBlank { email.substringBefore('@') }, isOwner = false, isPending = true)) }
+        }
+
+        override suspend fun removeParent(parent: Parent) {
+            record("removeParent ${parent.email}")
+            household.update { it.copy(parents = it.parents - parent) }
+        }
+
+        override suspend fun addKid(kid: NewKid, clientId: String) {
+            record("addKid ${kid.name} ${kid.level.key} ${kid.readingLevel.key} ${kid.habits} ${kid.interests} ${kid.coins} ${kid.points}")
+            val id = "hero_${kids.value.size + 1}"
+            kids.update { it + FamilyKid(Kid(id, kid.name), kid.title, 0, Wallet(id, kid.points, 0, kid.coins, 0)) }
+        }
+
+        override suspend fun saveProfile(kid: Kid, change: ProfileChange) = record("saveProfile ${kid.id} $change")
+
+        override suspend fun setAdjustsItself(kid: Kid, on: Boolean) = record("setAdjustsItself ${kid.id} $on")
+
+        override suspend fun startLearningAgain(kid: Kid) = record("startLearningAgain ${kid.id}")
+
+        override suspend fun removeKid(kid: Kid, clientId: String) {
+            record("removeKid ${kid.id}")
+            kids.update { all -> all.filterNot { it.kid.id == kid.id } }
+        }
+
+        override suspend fun setBalances(kid: Kid, seen: Wallet, coins: Long, points: Long, level: Int, clientId: String) =
+            record("setBalances ${kid.id} $coins $points $level")
     }
 
     override val kid = FakeKidServices(::record)

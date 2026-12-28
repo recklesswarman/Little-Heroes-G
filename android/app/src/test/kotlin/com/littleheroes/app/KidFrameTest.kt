@@ -17,6 +17,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.key
+import com.littleheroes.core.data.Switches
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.MainButton
@@ -99,6 +100,31 @@ class KidFrameTest {
         tab("Pets").performClick()
         compose.onNodeWithText("Not here yet").assertIsDisplayed()
         compose.onAllNodesWithText("unfinished").assertCountEquals(0)
+    }
+
+    @Test
+    fun aRestingAreaClosesOnceItsBattleEnded() {
+        compose.onNodeWithText("Juniper at start, 0 taps").performClick()
+        compose.onNodeWithText("Juniper at quiz, 0 taps").performClick()
+        rest("learning", "quests")
+        compose.onNodeWithText("Juniper at battle, 0 taps").assertIsDisplayed()
+        back()
+        compose.onNodeWithText("Taking a little rest").assertIsDisplayed()
+        // The daily screen never rests.
+        back()
+        back()
+        compose.onNodeWithText("Juniper at start, 1 taps").assertIsDisplayed()
+
+        tab("Map").performClick()
+        compose.onNodeWithText("Juniper at start, 0 taps").assertIsDisplayed()
+        rest("map")
+        compose.onNodeWithText("Taking a little rest").assertIsDisplayed()
+        rest()
+        compose.onNodeWithText("Juniper at start, 0 taps").assertIsDisplayed()
+    }
+
+    private fun rest(vararg areas: String) = compose.runOnUiThread {
+        compose.activity.family.switchesAre(Switches(restingAreas = areas.toSet()))
     }
 
     private fun tab(label: String) = compose.onNode(hasText(label) and isSelectable())

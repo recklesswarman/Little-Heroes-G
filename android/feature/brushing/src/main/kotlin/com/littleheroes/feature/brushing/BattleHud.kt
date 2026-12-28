@@ -25,7 +25,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -62,11 +65,19 @@ import kotlin.math.roundToInt
 // Before
 
 @Composable
-internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBack: () -> Unit) {
+internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBack: () -> Unit, askCamera: () -> Unit) {
     val setup = model.setup ?: return
     val villain = model.villain ?: return
     val u = LocalUnits.current
     Box(Modifier.safeDrawingPadding().padding(u.of(20, 10), u.of(18, 10))) { RoundButton(KidIcons.Back, backText, onBack) }
+    if (model.isCameraRefused) {
+        Panel(stringResource(R.string.brushing_camera_refused)) {
+            Words(stringResource(R.string.brushing_camera_refused_how))
+            WideButton(stringResource(R.string.brushing_play_without), model::startWithoutCamera, Modifier.fillMaxWidth(), BattleIcons.Play, Tone.Go, true)
+            WideButton(stringResource(R.string.brushing_camera_again), askCamera, Modifier.fillMaxWidth(), KidIcons.Camera)
+        }
+        return
+    }
     Panel(stringResource(R.string.brushing_beat, villain.name)) {
         Words(stringResource(R.string.brushing_how))
         if (setup.floss) Words(stringResource(R.string.brushing_floss_first), Inks.gold)
@@ -74,7 +85,11 @@ internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBa
             Villains(model)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(u.of(12, 8))) {
-                Choice(BattleIcons.Play, stringResource(R.string.brushing_start), stringResource(R.string.brushing_start_how), Tone.Go, model::start)
+                if (model.hasCamera) Choice(KidIcons.Camera, stringResource(R.string.brushing_with_camera), stringResource(R.string.brushing_with_camera_how), Tone.Go, askCamera)
+                Choice(
+                    BattleIcons.Play, stringResource(if (model.hasCamera) R.string.brushing_without_camera else R.string.brushing_start), stringResource(R.string.brushing_start_how),
+                    if (model.hasCamera) Tone.Plain else Tone.Go, model::startWithoutCamera,
+                )
                 val isTogether = model.mateId != null
                 Choice(
                     BattleIcons.Pair,
@@ -141,12 +156,41 @@ internal fun BoxScope.SongPage(model: BrushingViewModel, stage: Stage, onStop: (
 }
 
 @Composable
-internal fun SongMute(model: BrushingViewModel, modifier: Modifier) {
+internal fun SongMute(model: BrushingViewModel) {
     val isOff = model.isSongMuted
     RoundButton(
         if (isOff) BattleIcons.SoundOff else BattleIcons.Sound, stringResource(if (isOff) R.string.brushing_song_loud else R.string.brushing_song_mute),
-        { model.isSongMuted = !isOff }, modifier,
+        model::muteSong,
     )
+}
+
+/** How loud the song is, in steps of 5. */
+@Composable
+internal fun SongVolume(model: BrushingViewModel, modifier: Modifier, back: Color) {
+    val u = LocalUnits.current
+    val name = stringResource(R.string.brushing_song_volume)
+    val slider = rememberSliderState(model.songVolume.toFloat(), trackRange = 0f..100f)
+    // The mute button moves it too.
+    LaunchedEffect(model.songVolume) { slider.value = model.songVolume.toFloat() }
+    Row(
+        modifier.clip(CircleShape).background(back).heightIn(min = u.of(62, 48)).padding(horizontal = u.of(20, 14)),
+        Arrangement.spacedBy(u.of(12, 8)), Alignment.CenterVertically,
+    ) {
+        Text(name, Modifier.clearAndSetSemantics {}, Color.White, style = title(17, 13), maxLines = 1)
+        Slider(
+            slider,
+            {
+                model.turnSong((it / 5).roundToInt() * 5)
+                slider.value = model.songVolume.toFloat()
+            },
+            Modifier.weight(1f).semantics { contentDescription = name },
+            colors = SliderDefaults.colors(thumbColor = Inks.go, activeTrackColor = Inks.go, inactiveTrackColor = Color(0xFF4A5865)),
+        )
+        Text(
+            stringResource(R.string.brushing_percent, model.songVolume), Modifier.widthIn(min = u.of(56, 38)).clearAndSetSemantics {}, Color.White,
+            style = title(17, 13).copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End, maxLines = 1,
+        )
+    }
 }
 
 // During
@@ -281,7 +325,7 @@ private fun StarBox(hud: Hud, modifier: Modifier) {
 }
 
 @Composable
-internal fun BoxScope.OptionsPage(model: BrushingViewModel) {
+internal fun BoxScope.OptionsPage(model: BrushingViewModel, askCamera: () -> Unit) {
     Panel(
         stringResource(R.string.brushing_options),
         corner = { RoundButton(BattleIcons.Close, stringResource(R.string.brushing_close_options), { model.openOptions(false) }, back = Inks.plain) },
@@ -289,10 +333,20 @@ internal fun BoxScope.OptionsPage(model: BrushingViewModel) {
         val gap = Arrangement.spacedBy(LocalUnits.current.of(10, 6))
         SmallTitle(stringResource(R.string.brushing_song_and_sounds))
         if (model.hasSongs) Row { Toggle(BattleIcons.Note, stringResource(if (model.isSongOn) R.string.brushing_song_on else R.string.brushing_song_off), model.isSongOn, onClick = model::toggleSong) }
+        if (model.hasSongs && model.isSongOn) SongVolume(model, Modifier.fillMaxWidth(), Inks.plain)
         Row(Modifier.fillMaxWidth(), gap) {
             Loudness(R.array.brushing_voices, model.voice, model::nextVoice)
             Loudness(R.array.brushing_sounds, model.loud, model::nextLoud)
             Toggle(BattleIcons.Drum, stringResource(if (model.hasBeat) R.string.brushing_beat_on else R.string.brushing_beat_off), model.hasBeat, onClick = model::toggleBeat)
+        }
+        if (model.hasCamera) {
+            SmallTitle(stringResource(R.string.brushing_camera))
+            Row(Modifier.fillMaxWidth(), gap) {
+                val isOn = model.isCameraOn
+                Toggle(KidIcons.Camera, stringResource(if (isOn) R.string.brushing_camera_on else R.string.brushing_camera_off), isOn, onClick = if (isOn) model::stopCamera else askCamera)
+                if (model.canFlip) Toggle(BattleIcons.Flip, stringResource(if (model.isFront) R.string.brushing_front else R.string.brushing_back), false, onClick = model::flipCamera)
+            }
+            if (model.isCameraRefused) Words(stringResource(R.string.brushing_camera_refused_how))
         }
         SmallTitle(stringResource(R.string.brushing_switch))
         Villains(model)

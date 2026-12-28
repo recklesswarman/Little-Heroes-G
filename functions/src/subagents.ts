@@ -914,6 +914,15 @@ interface ChoreReservation {
   previousCallerTimestamp: unknown;
   previousHeroTimestamp: unknown;
   heroId: string | null;
+  /** The last day this hero's streak grew, as YYYY-MM-DD. */
+  streakDay: string | null;
+  /** From the household's ledger settings, with the ledger's default without one. */
+  timeZone: string;
+}
+
+/** A day as YYYY-MM-DD where the family is. */
+function familyDay(timeZone: string, nowMs: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(nowMs));
 }
 
 async function reserveChoreCooldown(
@@ -933,11 +942,17 @@ async function reserveChoreCooldown(
 
   let previousCallerTimestamp: unknown = null;
   let previousHeroTimestamp: unknown = null;
+  let streakDay: string | null = null;
+  let timeZone = "America/New_York";
+  const configRef = heroRef && authorizedHouseholdCode
+    ? db.collection("households").doc(authorizedHouseholdCode).collection("ledger_config").doc("household")
+    : null;
 
   await db.runTransaction(async (t) => {
-    const [callerSnap, heroSnap] = heroRef
-      ? await t.getAll(callerLimitRef, heroRef)
+    const [callerSnap, heroSnap, configSnap] = heroRef
+      ? await t.getAll(callerLimitRef, heroRef, ...(configRef ? [configRef] : []))
       : [await t.get(callerLimitRef), null];
+    timeZone = String(configSnap?.data()?.timeZone || timeZone);
 
     // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
     // check two children's chores back to back (a refusal here falls back to an unchecked reward).
@@ -953,6 +968,7 @@ async function reserveChoreCooldown(
         throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
       }
       previousHeroTimestamp = heroSnap.data()?.lastChoreSubmissionAt ?? null;
+      streakDay = heroSnap.data()?.streakDay ?? null;
     }
 
     previousCallerTimestamp = callerSnap.exists ? (callerSnap.data()?.lastRequestAt ?? null) : null;
@@ -1002,7 +1018,9 @@ async function reserveChoreCooldown(
     limitDocId,
     previousCallerTimestamp,
     previousHeroTimestamp,
-    heroId
+    heroId,
+    streakDay,
+    timeZone
   };
 }
 
@@ -1178,11 +1196,13 @@ export async function handleVerifyChoreSubmission(
     if (heroId) {
       const heroRef = db.collection("heroes").doc(heroId);
       const completedAt = Timestamp.fromMillis((deps.nowMs || Date.now)());
+      const today = familyDay(reservation.timeZone, completedAt.toMillis());
       const batch = db.batch();
       batch.update(heroRef, {
         xp: FieldValue.increment(evaluation.xpEarned),
         coins: FieldValue.increment(evaluation.coinsEarned),
-        streak: FieldValue.increment(1),
+        // One streak day however many chores are done on it.
+        ...(reservation.streakDay === today ? {} : { streak: FieldValue.increment(1), streakDay: today }),
         pendingReservationToken: FieldValue.delete()
       });
       const logRef = heroRef.collection("questHistory").doc();

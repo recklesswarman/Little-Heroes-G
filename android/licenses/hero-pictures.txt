@@ -1,0 +1,11 @@
+The faces in "Design your hero" (feature/profile/src/main/assets/faces) are made with DiceBear
+(https://www.dicebear.com, MIT code), as on the web:
+  Adventurer  by Lisa Wischofsky, CC BY 4.0      Big Smile  by Ashley Seo, CC BY 4.0
+  Fun Emoji   by Davis Uche, CC BY 4.0           Bottts     by Pablo Stanley, free for personal and commercial use
+  Pixel Art   by DiceBear, CC0 1.0
+The page itself names the maker of each style.
+
+Five ready-made pictures (core/kid/src/main/assets/avatars/*.svg) are emojis from Twemoji.
+Copyright 2019 Twitter, Inc and other contributors. License: CC BY 4.0
+https://github.com/twitter/twemoji
+https://creativecommons.org/licenses/by/4.0/

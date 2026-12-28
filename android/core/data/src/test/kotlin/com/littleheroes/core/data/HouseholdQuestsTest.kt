@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.DayPart
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -92,6 +93,25 @@ class HouseholdQuestsTest {
     }
 
     @Test
+    fun `a brush that still waits from yesterday doesn't close today's`() = runTest {
+        val documents = family()
+        val setup = plays(documents)
+        fun ask(id: String, task: String, at: java.time.Instant) = documents.put(
+            "$HOME/approval_requests/$id", "heroId" to "hero_1", "kind" to "task_points", "taskId" to task, "status" to "pending",
+            "createdAt" to at.toString(),
+        )
+        ask("req_1", "morning_brush", START.minusSeconds(86_400))
+        ask("req_2", "clean_toys", START.minusSeconds(86_400))
+        runCurrent()
+        assertEquals(setOf("clean_room"), (setup.services.kid.quests as HouseholdQuests).waiting.first())
+        assertEquals(QuestState.ToDo, (setup.services.kid.quests as HouseholdQuests).stateOf("morning_brush").first())
+
+        ask("req_3", "morning_brush", START)
+        runCurrent()
+        assertEquals(QuestState.Waiting, (setup.services.kid.quests as HouseholdQuests).stateOf("morning_brush").first())
+    }
+
+    @Test
     fun `a finished quest without a connection waits on the tablet`() = runTest {
         val server = FakeServer().apply { answer = { if (it.action == "recordActivity") throw refusal(Code.UNAVAILABLE, "UNAVAILABLE") else emptyMap<String, Any?>() } }
         val setup = plays(server = server)
@@ -115,6 +135,13 @@ class HouseholdQuestsTest {
             listOf<Any?>("set_table", "Set the table", "Task Forest", 15L, "pending", "req_act_x"),
             listOf("taskId", "taskTitle", "zone", "pointsAwarded", "status", "approvalRequestId").map { log[it] },
         )
+    }
+
+    @Test
+    fun `the map has today's quests in the order of the day`() = runTest {
+        val stops = plays().services.kid.quests.stops.first()
+        assertEquals(listOf("drink_water", "clean_toys", "set_table", "bedtime_brush"), stops.map { it.quest.id })
+        assertEquals(listOf(DayPart.Afternoon, DayPart.Bedtime), listOf(stops.first().part, stops.last().part))
     }
 
     private val jpeg = byteArrayOf(1, 2, 3)
