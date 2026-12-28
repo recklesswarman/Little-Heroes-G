@@ -308,6 +308,11 @@ class HqScreenTest {
         compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
     }
 
+    private fun assertNoWindow() {
+        compose.waitForIdle()
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
     private fun assertFits(shape: String) {
         open()
         assertShown("Welcome to your Hero HQ, Juniper!")
@@ -322,7 +327,8 @@ class HqScreenTest {
         pick("Cozy Bunk Bed")
         compose.onAllNodes(hasText("Get it") and hasClickAction()).onLast().assertIsDisplayed()
         savePicture("hq-buy-$shape", isWindow = true)
-        press("Not now")
+        compose.onNodeWithText("Not now").performScrollTo().performClick()
+        assertNoWindow()
         touch("Back to Hero HQ")
         compose.onNodeWithText("Trophy room").performScrollTo().performClick()
         savePicture("hq-trophies-$shape")
@@ -330,7 +336,9 @@ class HqScreenTest {
         pick("Golden Candy Crown")
         savePicture("hq-trophy-$shape", isWindow = true)
         for (i in 1..4) compose.onNodeWithContentDescription("Shelf spot $i").performScrollTo().assertIsDisplayed()
-        touch("Close")
+        // Low windows scroll, and the shelf spots stand below this button.
+        compose.onNodeWithContentDescription("Close").performScrollTo().performClick()
+        assertNoWindow()
         touch("Back to Hero HQ")
         compose.onNodeWithText("Battle gear").performScrollTo().performClick()
         savePicture("hq-gear-$shape")

@@ -3,6 +3,7 @@ package com.littleheroes.feature.profile
 import android.Manifest
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -91,7 +92,10 @@ class ProfileScreenTest {
     }
 
     private fun show(picture: String? = null, page: @Composable () -> Unit = { ProfileScreen(scope) }) {
-        compose.setContent { LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { page() } } }
+        // Not the rule's own, which takes only one page in a test.
+        compose.activityRule.scenario.onActivity {
+            it.setContent { LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { page() } } }
+        }
         compose.waitForIdle()
         if (picture != null) savePicture(picture)
     }

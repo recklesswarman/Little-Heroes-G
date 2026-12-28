@@ -149,8 +149,14 @@ private fun PhoneShelf(
 ) {
     val scroll = rememberScrollState()
     val panel = remember { BringIntoViewRequester() }
+    val button = remember { BringIntoViewRequester() }
     var picks by remember { mutableIntStateOf(0) }
-    LaunchedEffect(picks) { if (picks > 0) panel.bringIntoView() }
+    LaunchedEffect(picks) {
+        if (picks == 0) return@LaunchedEffect
+        panel.bringIntoView()
+        // On a phone on its side the panel can be higher than the page: then its button counts.
+        button.bringIntoView()
+    }
     LaunchedEffect(open.side) { if (picks == 0) scroll.scrollTo(0) }
     Column(modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
         Sides(open, model, Modifier.fillMaxWidth())
@@ -160,7 +166,7 @@ private fun PhoneShelf(
         } else {
             PhoneDances(open, pet, kidName, onWorkout) { model.pick(it); picks++ }
         }
-        PhonePicked(open, pet, model, onPlay, Modifier.bringIntoViewRequester(panel))
+        PhonePicked(open, pet, model, onPlay, button, Modifier.bringIntoViewRequester(panel))
     }
 }
 
@@ -486,7 +492,9 @@ private fun pick(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (P
 }
 
 @Composable
-private fun PhonePicked(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit, modifier: Modifier) {
+private fun PhonePicked(
+    open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit, button: BringIntoViewRequester, modifier: Modifier,
+) {
     var showsTip by remember(open.dance, open.side) { mutableStateOf(false) }
     val lock = open.lock.takeIf { open.side == ArcadeSide.Games }
     val pick = pick(open, pet, model, onPlay, showsTip)
@@ -509,7 +517,7 @@ private fun PhonePicked(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onP
             }
             About(pick, showsTip)
             if (lock == null && open.side == ArcadeSide.Games) HowHard(open, model)
-            KidButton(pick.act, pick.onAct)
+            KidButton(pick.act, pick.onAct, Modifier.bringIntoViewRequester(button))
         }
     }
 }
