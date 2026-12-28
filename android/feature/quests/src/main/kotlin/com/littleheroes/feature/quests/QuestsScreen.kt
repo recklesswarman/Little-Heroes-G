@@ -45,6 +45,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -124,7 +125,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
     Column(Modifier.fillMaxSize().padding(start = edge, top = if (isPhone) 10.dp else 24.dp, end = edge), Arrangement.spacedBy(if (isPhone) 10.dp else 16.dp)) {
         KidHomeHeader(scope)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            if (maxWidth >= 900.dp && maxHeight >= 560.dp) {
+            if (maxWidth >= 840.dp && maxHeight >= 440.dp * LocalDensity.current.fontScale) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
                         NewsStrip(model)
