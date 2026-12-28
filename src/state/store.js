@@ -10719,7 +10719,8 @@ class Store {
     const selectedMatch = (this.state.selectedHero?.id === targetHeroId) ? this.state.selectedHero : null;
     const hero = heroInArray || selectedMatch || this.state.selectedHero || {};
 
-    const validIds = getHygieneBosses().map((b) => b.id).filter(Boolean);
+    // A villain that a parent made for one kid never comes to another.
+    const validIds = getHygieneBosses().filter((b) => b?.id && this.isItemTargetedToHero(b, targetHeroId)).map((b) => b.id);
     const validSet = new Set(validIds);
     let queue = Array.isArray(hero.bossRotationQueue)
       ? Array.from(new Set(hero.bossRotationQueue.filter((id) => validSet.has(id))))

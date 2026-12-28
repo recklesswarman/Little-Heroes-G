@@ -31,7 +31,7 @@ private const val FIRST_LOOK = "theme_dragon_emerald"
 internal const val FIRST_PET = "1"
 
 /** The household's fields the shop reads. */
-private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "worldAdventureMap", *HOMEMADE_PETS)
+private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "worldAdventureMap", CRATES, "parentCustomToys", *HOMEMADE_PETS)
 
 /**
  * Prices come from the server's catalog, which is what it charges and what the parent panel sets.
@@ -68,7 +68,7 @@ internal class HouseholdKidShop(
             if (profile.value == null || wallet.value == null) null else Triple(profile.value, wallet.value, owned.value)
         }
         return combine(family.mapNotNull { it }, mine.mapNotNull { it }) { (household, catalog, requests), (profile, wallet, owned) ->
-            shopFor(Doc(heroId, profile), Doc(heroId, wallet), household, catalog, owned, requests)
+            shopFor(Doc(heroId, profile), Doc(heroId, wallet), household, catalog, owned.unwrapped(heroId, household[CRATES]), requests)
         }.distinctUntilChanged().flowOn(background) // The web's built-in list is large to read.
     }
 
@@ -161,7 +161,7 @@ internal val HeroException.isAlreadyOwned: Boolean
 internal val webSocket = mapOf("masks" to "head", "capes" to "back", "armor" to "chest", "boots" to "feet")
 
 /** Port of normalizeGearSlot in src/data/petGearStudioData.js. */
-private fun petSlot(socket: String?): String = when (socket?.lowercase()) {
+internal fun petSlot(socket: String?): String = when (socket?.lowercase()) {
     "back", "capes", "cape" -> "capes"
     "chest", "armor" -> "armor"
     "feet", "boots", "boot" -> "boots"
@@ -213,13 +213,15 @@ internal class Stuff(val heroId: String, val profile: Fields, petId: String, val
 }
 
 internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season: String): List<KidItem> {
-    val changedGear = byId(household["digitalGear"])
+    // The web keeps toys that parents made in a list of their own.
+    val changedGear = byId(household["parentCustomToys"]) + byId(household["digitalGear"])
     val changedLooks = byId(household["profileThemes"])
     val looks = builtInLooks.associateBy { it.text("id").orEmpty() }
     val items = catalog.mapNotNull { entry ->
         val price = entry.fields
-        if (price["active"] == false) return@mapNotNull null
         val id = price.text("itemId") ?: return@mapNotNull null
+        // Taken back or no longer sold. A kid who has it keeps it.
+        if (price["active"] == false && !stuff.has(id)) return@mapNotNull null
         when (val kind = price.text("kind")) {
             "digital_gear", "studio_item" -> {
                 val known = builtInGear[id].orEmpty() + changedGear[id].orEmpty()

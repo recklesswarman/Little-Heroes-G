@@ -63,6 +63,7 @@ import com.littleheroes.feature.settings.KidsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
 import com.littleheroes.feature.signin.signOut
+import com.littleheroes.feature.studio.RewardStudioPage
 import kotlinx.coroutines.launch
 
 /** The web app's one address, from CLAUDE.md. */
@@ -73,7 +74,7 @@ private const val PARENT_PORTAL_URL = "$WEB_APP_URL/parent-portal"
 private const val FRIDGE_URL = "$WEB_APP_URL/fridge"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport }
+private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport }
 
 /** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
 private class MoreRow(
@@ -90,7 +91,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
-        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, isHidden = true),
+        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, MorePage.RewardStudio),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time, MorePage.ScreenTime),
@@ -135,6 +136,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.Meals -> MealPlannerPage(services, home, modifier)
+        MorePage.RewardStudio -> RewardStudioPage(services, home, modifier)
         MorePage.ScreenTime -> ScreenTimePage(
             services,
             home,

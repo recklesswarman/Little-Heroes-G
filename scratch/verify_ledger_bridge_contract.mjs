@@ -456,6 +456,17 @@ async function run() {
       const battle = await paid('toothbrush_battle', HYGIENE_BOSSES[0].id, 'bedtime_brush', { taskId: 'bedtime_brush' });
       assert.deepEqual(battle, [62, 9], 'a battle pays what the parent set');
 
+      // A villain a parent made: the rule the app writes is the one the server pays by.
+      store.state.parentCustomBosses = [{ id: 'villain_amount', name: 'Crumb Goblin', rewardCoins: 95 }];
+      await addMissingRewardRules();
+      const [ofVillain, ofAll] = await Promise.all(['toothbrush_battle:villain_amount', 'toothbrush_battle'].map(async (id) => (await hRef.collection('reward_rules').doc(id).get()).data()));
+      assert.equal(ofVillain.tokens, 95);
+      for (const field of ['xp', 'sparks', 'points', 'dailyCap', 'maxBuffPercent', 'approvalGated', 'active']) assert.equal(ofVillain[field], ofAll[field], `${field} is as in all battles`);
+      // This kid brushed this morning in an earlier test, so it has to be a new morning.
+      for (const claim of (await hRef.collection('daily_claims').get()).docs) if (claim.data().lockKey === 'morning_brush') await claim.ref.delete();
+      assert.deepEqual(await paid('toothbrush_battle', 'villain_amount', 'morning_brush', { taskId: 'morning_brush' }), [95, 9], 'a homemade villain pays what the parent chose');
+      store.state.parentCustomBosses = [];
+
       const map = store.getWorldAdventureMapState();
       map.parentHiddenChests = [{ id: 'chest_amount', rewardCoins: 120, rewardSparks: 40 }];
       map.customLandmarks = [{ id: 'landmark_amount', rewardCoins: 85, rewardSparks: 20 }];

@@ -1,4 +1,5 @@
 import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../shared/ledger/goldenVillain.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -676,6 +677,65 @@ async function run() {
       await answer('rejectTask', requestOf(fourth), 3);
       assert.equal((await brush(3, 'h')).alreadyDone, false, "rejecting today's brush does reopen it");
       console.log('  ✅ Brushing approvals are kept apart by day');
+    }
+
+    // Villains that a parent made have a rule of their own, for the coins alone.
+    {
+      const DAY = 86_400_000;
+      const MORNING = Date.parse('2026-12-14T13:00:00.000Z');
+      const at = (day) => ({ nowMs: MORNING + day * DAY });
+      const dayName = (day) => new Date(MORNING + day * DAY).toISOString().slice(0, 10);
+      const parentSaves = async (ruleId, rule, day) => {
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at(day));
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'upsertRewardRules', code: CODE, args: { ruleId, activityType: 'toothbrush_battle', ...rule } }, at(day));
+      };
+      const allBattles = { tokens: 50, xp: 75, sparks: 15, points: 15, dailyCap: 2, maxBuffPercent: 50, approvalGated: true };
+      const ofVillain = (id, tokens, day) => parentSaves(`toothbrush_battle:${id}`, { ...allBattles, tokens }, day);
+      const walletOf = async (kid) => (await adminDb.doc(`households/${CODE}/wallets/${kid}`).get()).data();
+      /** The coins of one brush, without what a new level gives. */
+      const brush = async (kid, villain, taskId, day, golden = false) => {
+        const before = await walletOf(kid);
+        await dispatchLedgerAction(adminDb, KID_AUTH, {
+          action: 'recordActivity', code: CODE,
+          args: {
+            heroId: kid, petId: '1', activityType: 'toothbrush_battle', activityId: villain, taskId, cycleId: `${kid}_${villain}_${taskId}_${day}_${Math.random()}`,
+            metadata: { bossId: villain, combatStats: { goldenVillain: golden } }
+          }
+        }, at(day));
+        const after = await walletOf(kid);
+        return after.balances.HABIT_TOKENS - before.balances.HABIT_TOKENS - 50 * (after.heroLevel - before.heroLevel);
+      };
+      await parentSaves('toothbrush_battle', allBattles, 0);
+      for (const [id, tokens] of [['made_a', 90], ['made_b', 120], ['made_c', 20]]) await ofVillain(id, tokens, 0);
+
+      // Two brushes a day, however many villains there are, as with the built-in ones.
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', 0), 90, 'a homemade villain pays what the parent chose');
+      assert.equal(await brush('hero_a', 'made_b', 'morning_brush', 0), 0, 'another villain in the same morning pays nothing');
+      assert.equal(await brush('hero_a', 'made_b', 'bedtime_brush', 0), 120);
+      for (const villain of ['made_a', 'made_c', 'sugar_bandit', 'made_without_rule']) {
+        for (const brushTask of ['morning_brush', 'bedtime_brush', 'another_task']) assert.equal(await brush('hero_a', villain, brushTask, 0), 0, `${villain} at ${brushTask}: no third battle`);
+      }
+      assert.equal((await walletOf('hero_a')).activityCounts.toothbrush_battle.count, 2);
+
+      // Without a rule it pays what all battles pay. The rule that comes later pays the next brush, not this one again.
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 1), 50);
+      await ofVillain('made_later', 110, 1);
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 1), 0, 'a new rule does not pay the same brush twice');
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 2), 110);
+
+      // A golden one adds its 50, and only on a golden brush.
+      let golden = 3;
+      while (!isGoldenVillain(dayName(golden), 'morning_brush')) golden += 1;
+      let plain = golden + 1;
+      while (isGoldenVillain(dayName(plain), 'morning_brush')) plain += 1;
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', golden, true), 90 + GOLDEN_VILLAIN_BONUS_TOKENS);
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', plain, true), 90);
+
+      // Brush together: the same villain pays both kids in full.
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at(plain + 1));
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'openWallet', code: CODE, args: { heroId: 'hero_mate', starting: {} } }, at(plain + 1));
+      assert.deepEqual([await brush('hero_a', 'made_b', 'bedtime_brush', plain + 1), await brush('hero_mate', 'made_b', 'bedtime_brush', plain + 1)], [120, 120]);
+      console.log('  ✅ Homemade villains pay their own coins, two brushes a day at most');
     }
 
     // 12. revokeDevice removes read access immediately

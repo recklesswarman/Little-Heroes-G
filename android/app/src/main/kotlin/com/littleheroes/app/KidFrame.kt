@@ -70,6 +70,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.feature.gifts.GiftNote
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
 @Stable
@@ -152,6 +153,7 @@ internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -
             // A full-screen area draws up to the edges and keeps clear of them itself.
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
+                if (here.area.isTab && !fullScreen) GiftNote(scope)
                 NavDisplay(
                     entries = entries,
                     modifier = Modifier.weight(1f),

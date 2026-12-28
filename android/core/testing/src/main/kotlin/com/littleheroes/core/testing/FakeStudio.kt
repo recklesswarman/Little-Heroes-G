@@ -1,0 +1,43 @@
+package com.littleheroes.core.testing
+
+import com.littleheroes.core.data.NewThing
+import com.littleheroes.core.data.StudioKind
+import com.littleheroes.core.data.StudioRepository
+import com.littleheroes.core.data.StudioThing
+import com.littleheroes.core.data.StudioWay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+
+/** One thing of most kinds. */
+class FakeStudio internal constructor(private val record: (String) -> Unit) : StudioRepository {
+    override val things = MutableStateFlow(
+        listOf(
+            StudioThing("t1", StudioKind.PetGear, "Cyber Visor", "/assets/rewards/boots_rocket_jump.svg", StudioWay.Gift, 150),
+            StudioThing("t2", StudioKind.Villain, "Plaque Sugar King", "/assets/bosses/sugar_bandit.jpg", null, 65),
+            StudioThing("t3", StudioKind.Furniture, "Cozy Starlight Bed", "", StudioWay.Shop, 200, heroId = "hero_1"),
+            StudioThing("t4", StudioKind.Snack, "Orchard Harvest", "", StudioWay.Goal, 20, heroId = "hero_2"),
+        ),
+    )
+
+    override val blockedTopics = MutableStateFlow(listOf("spiders"))
+
+    /** What was made, newest last. */
+    val given = mutableListOf<NewThing>()
+
+    /** What the server paints, or null when it can't. */
+    var painting: String? = "/assets/rewards/boots_rocket_jump.svg"
+
+    override suspend fun paint(kind: StudioKind, idea: String) = painting.also { record("paint $idea") }
+    override suspend fun pictureOf(photo: ByteArray) = "/assets/rewards/astro_belt.svg"
+
+    override suspend fun give(thing: NewThing) {
+        record("give ${thing.id}")
+        given += thing
+        things.update { all -> listOf(StudioThing(thing.id, thing.kind, thing.name, thing.picture, thing.way.takeIf { thing.kind != StudioKind.Villain }, thing.coins, thing.heroId)) + all.filter { it.id != thing.id } }
+    }
+
+    override suspend fun takeBack(thing: StudioThing) {
+        record("takeBack ${thing.id}")
+        things.update { all -> all.filter { it.id != thing.id } }
+    }
+}

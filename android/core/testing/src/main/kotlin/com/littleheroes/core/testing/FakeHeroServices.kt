@@ -308,6 +308,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val kidShop = FakeKidShop(::record)
+    override val gifts = FakeGifts(::record)
     override val kidPets = FakeKidPets({ now }, ::record)
     override val kidHq = FakeKidHq(kidPets.pets.value.buddy, ::record)
 
@@ -513,6 +514,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val meals = FakeMeals(now, ::record)
+    override val studio = FakeStudio(::record)
 
     override val storyControls = object : StoryControlsRepository {
         override val kids = MutableStateFlow(
