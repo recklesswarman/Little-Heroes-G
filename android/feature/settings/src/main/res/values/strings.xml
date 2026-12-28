@@ -269,4 +269,12 @@
     <string name="kids_balance_summary">Coins: %1$d, points: %2$d, level: %3$d</string>
     <string name="kids_starting_coins">Starting coins</string>
     <string name="kids_starting_points">Starting points</string>
+    <string name="join_title">Join another household</string>
+    <string name="join_warning">This moves only this phone: you will see that family\'s kids here instead of yours. The kids\' tablets stay where they are.</string>
+    <string name="join_invite">Invite code, if you have one</string>
+    <string name="join_yes">Join</string>
+    <string name="join_stay">Stay here</string>
+    <string name="join_question">Move this phone to %s?</string>
+    <string name="join_done">This phone joined the household.</string>
+    <string name="join_wrong_code">That code didn\'t work. Check it and try again.</string>
 </resources>

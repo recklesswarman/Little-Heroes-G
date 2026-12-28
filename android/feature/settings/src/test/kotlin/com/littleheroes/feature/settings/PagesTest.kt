@@ -29,6 +29,7 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -116,6 +117,20 @@ class PagesTest {
         picture("kids-learning")
         compose.onNodeWithText("Save").performScrollTo().performClick()
         assertEquals("setAdjustsItself hero_1 false", family.calls.last())
+    }
+
+    @Test
+    fun joiningAnotherHouseholdWarnsFirst() {
+        show { KidsPage(family, {}) }
+        compose.onNodeWithText("Household").performScrollTo().performClick()
+        compose.onNodeWithText("Join another household").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("Family code")).performTextInput("hero-4821")
+        picture("kids-join")
+        compose.onNodeWithText("Join").performScrollTo().performClick()
+        compose.onNodeWithText("Move this phone to HERO-4821?").assertIsDisplayed()
+        assert(family.calls.none { it.startsWith("joinHousehold") })
+        compose.onAllNodesWithText("Join")[1].performClick()
+        assertEquals("joinHousehold HERO-4821", family.calls.last())
     }
 
     @Test
