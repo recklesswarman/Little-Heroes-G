@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -75,6 +76,10 @@ import org.robolectric.annotation.GraphicsMode
 /** The room inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
 private const val WIDE = "w1172dp-h776dp-land-mdpi"
 private const val TALL = "w800dp-h1160dp-port-mdpi"
+
+/** A tablet of 1340 by 800 dots at 213 dpi, and the edges that the kids' frame and Android take from it. */
+private const val SMALL = "w1007dp-h601dp-land-mdpi"
+private val smallFrame = Modifier.padding(start = 108.dp, top = 24.dp, bottom = 20.dp)
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -267,11 +272,11 @@ class QuestsScreenTest {
         compose.onNodeWithText("Tidy the playroom").assertIsDisplayed()
     }
 
-    private fun show() {
+    private fun show(frame: Modifier = Modifier) {
         compose.setContent {
             LittleHeroesTheme {
                 CompositionLocalProvider(LocalReadAloud provides voice, LocalActivityResultRegistryOwner provides android) {
-                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
+                    Surface(Modifier.fillMaxSize().then(frame)) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
                 }
             }
         }
@@ -446,4 +451,15 @@ class QuestsScreenTest {
     @Test
     @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
     fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
+
+    @Test
+    @Config(sdk = [36], qualifiers = SMALL)
+    fun aSmallTabletShowsAnEmptyDayWhole() {
+        quests.today.value = emptyList()
+        show(smallFrame)
+        savePicture("quests-empty-small-tablet")
+        val detail = compose.onNodeWithText("Enjoy your free time! New quests show up here.").assertIsDisplayed()
+        // Not cut: as much is on the screen as it needs.
+        assertEquals(detail.fetchSemanticsNode().size.height.toFloat(), detail.fetchSemanticsNode().boundsInRoot.height, 0.5f)
+    }
 }

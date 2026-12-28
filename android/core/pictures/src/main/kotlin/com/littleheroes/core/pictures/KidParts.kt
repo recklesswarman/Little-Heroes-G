@@ -224,10 +224,9 @@ fun <T> KidCards(items: List<T>, cell: Dp, modifier: Modifier = Modifier, gap: D
     }
 }
 
-/** The end of a page fades out while there is more below it, so that a card is not cut off hard above the navigation. */
+/** The end of a page fades out while there is more below it, so that a card is not cut off hard above the navigation. [page] is the color behind it. */
 @Composable
-fun Modifier.softEnd(scroll: ScrollableState): Modifier {
-    val page = MaterialTheme.colorScheme.background
+fun Modifier.softEnd(scroll: ScrollableState, page: Color = MaterialTheme.colorScheme.background): Modifier {
     return drawWithContent {
         drawContent()
         if (scroll.canScrollForward) {

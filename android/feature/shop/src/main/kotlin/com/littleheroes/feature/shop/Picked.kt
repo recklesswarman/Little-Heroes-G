@@ -3,6 +3,7 @@ package com.littleheroes.feature.shop
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -27,6 +28,7 @@ import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -48,6 +50,7 @@ import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.SpeakButton
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.core.pictures.R as Parts
 
 /** What the kid picked, large, with the one thing to do about it. */
@@ -66,16 +69,17 @@ internal fun Picked(state: ShopUiState.Open, model: ShopViewModel, speak: (Strin
         val description = treat?.description ?: item!!.description
         val words = @Composable { at: Modifier ->
             Column(at, Arrangement.spacedBy(12.dp)) {
-                // The button stays in sight; a long text scrolls above it.
+                // The name, the price and the button stay in sight; a long text scrolls between them.
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                        Text(title, Modifier.semantics { heading() }, style = kidTitle(25.sp))
+                        if (treat != null) Price(treat.costPoints, Money.Points, 26.sp) else ItemPrice(item!!, 26.sp)
+                    }
+                    SpeakButton(stringResource(R.string.shop_hear, title), { speak("$title. $description") })
+                }
                 key(title) {
-                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
-                                Text(title, Modifier.semantics { heading() }, style = kidTitle(25.sp))
-                                if (treat != null) Price(treat.costPoints, Money.Points, 26.sp) else ItemPrice(item!!, 26.sp)
-                            }
-                            SpeakButton(stringResource(R.string.shop_hear, title), { speak("$title. $description") })
-                        }
+                    val scroll = rememberScrollState()
+                    Column(Modifier.weight(1f).softEnd(scroll, MaterialTheme.colorScheme.surfaceContainer).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
                         if (description.isNotEmpty()) Text(description, style = kidText(18.sp))
                         if (item != null) Extras(item)
                     }
@@ -84,9 +88,13 @@ internal fun Picked(state: ShopUiState.Open, model: ShopViewModel, speak: (Strin
             }
         }
         if (isWide) {
-            Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
-                picture(Modifier.fillMaxWidth().height(210.dp))
-                words(Modifier.weight(1f))
+            BoxWithConstraints {
+                // On a small tablet the words come first, and the picture gets what is left.
+                val high = (maxHeight - 340.dp * LocalDensity.current.fontScale).coerceIn(72.dp, 210.dp)
+                Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
+                    picture(Modifier.fillMaxWidth().height(high))
+                    words(Modifier.weight(1f))
+                }
             }
         } else {
             Row(Modifier.padding(14.dp), Arrangement.spacedBy(20.dp)) {

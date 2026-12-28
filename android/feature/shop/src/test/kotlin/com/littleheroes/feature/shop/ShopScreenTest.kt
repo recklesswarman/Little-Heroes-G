@@ -18,6 +18,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
@@ -61,6 +62,10 @@ private const val TALL = "w800dp-h1080dp-port-mdpi"
 private const val PHONE = "w360dp-h792dp-port-mdpi"
 private const val PHONE_ON_ITS_SIDE = "w792dp-h360dp-land-mdpi"
 
+/** A tablet of 1340 by 800 dots at 213 dpi, and the edges that the kids' frame and Android take from it. */
+private const val SMALL = "w1007dp-h601dp-land-mdpi"
+private val smallFrame = Modifier.padding(start = 108.dp, top = 24.dp, bottom = 20.dp)
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36, 37], qualifiers = WIDE)
@@ -72,11 +77,11 @@ class ShopScreenTest {
     private val shop get() = services.kidShop.shop
     private val spoken = mutableListOf<String>()
 
-    private fun open(services: HeroServices = this.services) {
+    private fun open(services: HeroServices = this.services, frame: Modifier = Modifier) {
         compose.activityRule.scenario.onActivity {
             it.setContent {
                 LittleHeroesTheme {
-                    Surface(Modifier.fillMaxSize()) {
+                    Surface(Modifier.fillMaxSize().then(frame)) {
                         ShopScreen(services, "hero_1", { text -> spoken += text }, Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
                     }
                 }
@@ -320,5 +325,21 @@ class ShopScreenTest {
         compose.waitForIdle()
         compose.onAllNodesWithText("Ask a parent").assertCountEquals(0)
         assertShown("6 to choose from")
+    }
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun aSmallTabletShowsEveryFilterAndThePrice() {
+        open(frame = smallFrame)
+        savePicture("shop-small-tablet-treats")
+        compose.onNode(hasText("Ask a parent") and hasClickAction()).assertIsDisplayed()
+        press("Digital items")
+        savePicture("shop-small-tablet-items")
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val button = compose.onNode(hasText("Get it") and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+        for (filter in listOf("All", "Battle", "Hero and pet", "Snacks", "Trophies and stickers", "Looks")) {
+            val pill = compose.onNode(hasText(filter) and hasClickAction()).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue("$filter $pill", pill.right <= button.left)
+        }
     }
 }
