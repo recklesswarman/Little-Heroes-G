@@ -8,6 +8,7 @@
  *  4. server.js configures app.set('trust proxy', ...) and removes validate: { xForwardedForHeader: false }.
  *  5. Live server.js resists rotating leftmost X-Forwarded-For bypass on /api/report/weekly in both direct and 1-hop modes.
  */
+import net from 'node:net';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -51,8 +52,20 @@ function rawRequest(port, { method = 'GET', path: reqPath = '/healthz', headers 
   });
 }
 
+// A random port can already be in use, and then server.js exits right away.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, '0.0.0.0', () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
 async function startServer(extraEnv = {}) {
-  const port = 39100 + Math.floor(Math.random() * 800);
+  const port = await freePort();
   const env = { ...process.env, PORT: String(port), GEMINI_API_KEY: '', NTFY_ENABLED: 'false', ...extraEnv };
   delete env.K_SERVICE;
   delete env.FUNCTION_TARGET;
