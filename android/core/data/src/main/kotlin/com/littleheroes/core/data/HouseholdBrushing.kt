@@ -99,6 +99,7 @@ internal class HouseholdBrushing(
             villains = villainsFor(household, kid),
             seconds = settings.number("arBattleDuration")?.takeIf { it in 30..600 }?.toInt() ?: 120,
             songs = settings.toSongSettings(),
+            sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
@@ -298,7 +299,8 @@ internal class HouseholdBrushing(
                 val brushed = if (isMorning) "morningDate" else "eveningDate"
                 put("brushStreakData", mapOf("morningDate" to null, "eveningDate" to null) + streak + mapOf("count" to days, "lastDate" to day.toString(), brushed to day.toString()))
                 put("brushStreak", days)
-                put("streak", (hero.number("streak") ?: 0) + 1)
+                // A second brush on the same day does not make the streak longer.
+                if (isNewDay) put("streak", (hero.number("streak") ?: 0) + 1)
                 if (winsWeek) {
                     val done = mapOf("challengeId" to week.id, "progress" to week.target, "target" to week.target, "completed" to true, "completedAt" to now.toString(), "claimedAt" to now.toString())
                     put("weeklyChallenges", weeks + (week.week to done))

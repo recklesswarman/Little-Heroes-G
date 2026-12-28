@@ -65,11 +65,19 @@ import kotlin.math.roundToInt
 // Before
 
 @Composable
-internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBack: () -> Unit) {
+internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBack: () -> Unit, askCamera: () -> Unit) {
     val setup = model.setup ?: return
     val villain = model.villain ?: return
     val u = LocalUnits.current
     Box(Modifier.safeDrawingPadding().padding(u.of(20, 10), u.of(18, 10))) { RoundButton(KidIcons.Back, backText, onBack) }
+    if (model.isCameraRefused) {
+        Panel(stringResource(R.string.brushing_camera_refused)) {
+            Words(stringResource(R.string.brushing_camera_refused_how))
+            WideButton(stringResource(R.string.brushing_play_without), model::startWithoutCamera, Modifier.fillMaxWidth(), BattleIcons.Play, Tone.Go, true)
+            WideButton(stringResource(R.string.brushing_camera_again), askCamera, Modifier.fillMaxWidth(), KidIcons.Camera)
+        }
+        return
+    }
     Panel(stringResource(R.string.brushing_beat, villain.name)) {
         Words(stringResource(R.string.brushing_how))
         if (setup.floss) Words(stringResource(R.string.brushing_floss_first), Inks.gold)
@@ -77,7 +85,11 @@ internal fun BoxScope.ReadyPage(model: BrushingViewModel, backText: String, onBa
             Villains(model)
         } else {
             Column(verticalArrangement = Arrangement.spacedBy(u.of(12, 8))) {
-                Choice(BattleIcons.Play, stringResource(R.string.brushing_start), stringResource(R.string.brushing_start_how), Tone.Go, model::start)
+                if (model.hasCamera) Choice(KidIcons.Camera, stringResource(R.string.brushing_with_camera), stringResource(R.string.brushing_with_camera_how), Tone.Go, askCamera)
+                Choice(
+                    BattleIcons.Play, stringResource(if (model.hasCamera) R.string.brushing_without_camera else R.string.brushing_start), stringResource(R.string.brushing_start_how),
+                    if (model.hasCamera) Tone.Plain else Tone.Go, model::startWithoutCamera,
+                )
                 val isTogether = model.mateId != null
                 Choice(
                     BattleIcons.Pair,
@@ -313,7 +325,7 @@ private fun StarBox(hud: Hud, modifier: Modifier) {
 }
 
 @Composable
-internal fun BoxScope.OptionsPage(model: BrushingViewModel) {
+internal fun BoxScope.OptionsPage(model: BrushingViewModel, askCamera: () -> Unit) {
     Panel(
         stringResource(R.string.brushing_options),
         corner = { RoundButton(BattleIcons.Close, stringResource(R.string.brushing_close_options), { model.openOptions(false) }, back = Inks.plain) },
@@ -326,6 +338,15 @@ internal fun BoxScope.OptionsPage(model: BrushingViewModel) {
             Loudness(R.array.brushing_voices, model.voice, model::nextVoice)
             Loudness(R.array.brushing_sounds, model.loud, model::nextLoud)
             Toggle(BattleIcons.Drum, stringResource(if (model.hasBeat) R.string.brushing_beat_on else R.string.brushing_beat_off), model.hasBeat, onClick = model::toggleBeat)
+        }
+        if (model.hasCamera) {
+            SmallTitle(stringResource(R.string.brushing_camera))
+            Row(Modifier.fillMaxWidth(), gap) {
+                val isOn = model.isCameraOn
+                Toggle(KidIcons.Camera, stringResource(if (isOn) R.string.brushing_camera_on else R.string.brushing_camera_off), isOn, onClick = if (isOn) model::stopCamera else askCamera)
+                if (model.canFlip) Toggle(BattleIcons.Flip, stringResource(if (model.isFront) R.string.brushing_front else R.string.brushing_back), false, onClick = model::flipCamera)
+            }
+            if (model.isCameraRefused) Words(stringResource(R.string.brushing_camera_refused_how))
         }
         SmallTitle(stringResource(R.string.brushing_switch))
         Villains(model)

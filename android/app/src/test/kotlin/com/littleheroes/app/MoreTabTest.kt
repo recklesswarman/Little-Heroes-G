@@ -58,6 +58,6 @@ class MoreTabTest {
     @Test
     fun rowsOnTheWebSaySo() {
         show()
-        compose.onNodeWithText("Meal planner").assert(onWeb)
+        compose.onNodeWithText("Activity and ledger").assert(onWeb)
     }
 }

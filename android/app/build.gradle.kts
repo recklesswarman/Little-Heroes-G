@@ -54,6 +54,7 @@ dependencies {
     implementation(project(":feature:inbox"))
     implementation(project(":feature:learning"))
     implementation(project(":feature:map"))
+    implementation(project(":feature:meals"))
     implementation(project(":feature:pets"))
     implementation(project(":feature:profile"))
     implementation(project(":feature:quests"))

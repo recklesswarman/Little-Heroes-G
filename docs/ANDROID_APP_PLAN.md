@@ -283,6 +283,7 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 **Milestone 6 progress**
 
 - Done: the brushing battle (`:feature:brushing`). The engine is the web's, checked step by step against `src/battle` by `BattleParityTest`; the pictures and voices are copied into the app, so it plays without a connection. It has the song video before and during the battle, Brush together, flossing first, golden villains, all options, and prizes that are kept and sent later when the tablet is offline. Checked with automatic tests only: nobody has heard its sound or measured its speed on a tablet.
+- Done: the camera in the brushing battle. A kid can pick "Brush with the camera", and only then the tablet asks for it. The teeth stop shooting for a few seconds when the camera sees no brushing, with the web's own numbers and the parent's sensitivity setting. The kid never sees the picture, and the tiny frames (64 by 48) stay in memory and are never saved or sent. It can be turned off or to the other side in Options, and the battle works the same without it. The microphone isn't used yet. Checked with made-up frames only; a real camera on a real tablet is still to be tried.
 - Different from the web for now: no camera, so the battle goes along with the clock. It comes with `:core:camera`. The kid's interests aren't mentioned before the battle, and battle music from the shop isn't played.
 - YouTube's player runs in a web view that can't be touched or leave its page.
 
@@ -299,6 +300,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
 - Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pets are cut out of their pictures (`core/pictures/src/main/assets/cutouts`), so they stand in the room. A new pet on the web needs a cut-out with the same file name. A pet that parents made has none and keeps a round frame. Checked with automatic tests only.
 - Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
+- Done: the parent's Meal planner (`:feature:meals`). It shows a week of the school's menu and the family's meals, adds and removes meals, and has the meal settings. It changes the same plan as the web, one edit at a time, so nothing another device or recipe app adds is lost. The school's menu comes from MealViewer, or from our own server when that doesn't answer, and is kept in memory for three hours; unlike the web, it isn't kept after the app closes.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 

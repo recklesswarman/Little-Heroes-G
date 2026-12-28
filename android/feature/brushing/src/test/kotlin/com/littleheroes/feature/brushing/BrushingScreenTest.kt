@@ -8,6 +8,9 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
@@ -25,6 +28,9 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
+import com.littleheroes.core.camera.CameraState
+import com.littleheroes.core.camera.MotionCamera
+import com.littleheroes.core.contract.MotionRules
 import com.littleheroes.core.data.Brush
 import com.littleheroes.core.data.BrushingReward.Pay
 import com.littleheroes.core.contract.BrushingSongs
@@ -81,16 +87,43 @@ class BrushingScreenTest {
     private var isSongWanted = false
     private var volume = -1
 
+    private var time = 0L
+
+    /** A camera whose pictures the test makes up. */
+    private class FakeCamera(val hasFront: Boolean = true, val hasBack: Boolean = true) : MotionCamera {
+        var isOn = false
+        var isFront = false
+        lateinit var show: (ByteArray) -> Unit
+
+        @Composable
+        override fun Watch(isFront: Boolean, onState: (CameraState) -> Unit, onPicture: (ByteArray) -> Unit) {
+            this.isFront = isFront
+            show = onPicture
+            DisposableEffect(isFront) {
+                isOn = true
+                onDispose { isOn = false }
+            }
+            LaunchedEffect(isFront) { onState(if (if (isFront) hasFront else hasBack) CameraState.Ready else CameraState.Missing) }
+        }
+    }
+
+    private var camera: FakeCamera? = null
+    private var isAllowed = true
+    private var asked = 0
+
     private fun open(detail: String? = null) {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val art = AssetArt(context, MainScope())
         compose.activityRule.scenario.onActivity {
-            model = BrushingViewModel(hero.kid, detail, choices) { onPartyOver ->
+            model = BrushingViewModel(hero.kid, detail, choices, hasCamera = camera != null, now = { time }) { onPartyOver ->
                 BattleEngine(art, Silent, onPartyOver = onPartyOver, chance = Seeded(4)::next)
             }
             it.setContent {
                 LittleHeroesTheme {
-                    BrushingPages(model, Ways({ closed++ }, "Back to quests", trophy = {}, story = { stories++ }), isCalm = true) { _, isWanted, loudness, events ->
+                    BrushingPages(
+                        model, Ways({ closed++ }, "Back to quests", trophy = {}, story = { stories++ }), isCalm = true, camera = camera,
+                        askCamera = { asked++; model.cameraAllowed(isAllowed) },
+                    ) { _, isWanted, loudness, events ->
                         song = events
                         isSongWanted = isWanted
                         volume = loudness
@@ -418,5 +451,99 @@ class BrushingScreenTest {
         press("Start brushing")
         assertEquals(Screen.Play, model.screen)
         assertNull(model.songId)
+    }
+
+    /** Seconds in front of the camera, with a new picture for each when the kid [moves]. */
+    private fun watched(count: Int, moves: Boolean) {
+        repeat(count) {
+            time += 1000
+            val light = if (moves && it % 2 == 0) 200 else 20
+            compose.runOnUiThread { camera?.show?.invoke(ByteArray(MotionRules.WIDTH * MotionRules.HEIGHT * 3) { light.toByte() }) }
+            seconds(1, moves = true)
+        }
+    }
+
+    private fun cameraPages(shape: String) {
+        camera = FakeCamera()
+        isAllowed = false
+        open()
+        shown("Rex can tell when you brush. Nothing is shown, saved or sent.")
+        assertEquals("only when the kid picks it", 0, asked)
+        savePicture("camera-ready-$shape")
+        press("Brush with the camera")
+        shown("Ask a grown-up to turn it on. Or play without it. You win just the same!")
+        savePicture("camera-refused-$shape")
+        isAllowed = true
+        press("Try the camera again")
+        assertEquals(Screen.Play, model.screen)
+        assertTrue(camera!!.isOn)
+        tap("Options")
+        reads("Front camera")
+        savePicture("camera-options-$shape")
+        press("Front camera")
+        reads("Back camera")
+        assertFalse(camera!!.isFront)
+        press("Camera on")
+        reads("Camera off")
+        assertFalse(camera!!.isOn)
+    }
+
+    @Test
+    fun theCameraOnItsSide() = cameraPages("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun theCameraUpright() = cameraPages("tall")
+
+    @Test
+    fun theTeethWaitForAKidWhoStops() {
+        camera = FakeCamera()
+        open()
+        press("Brush with the camera")
+        watched(20, moves = true)
+        assertTrue(model.hud.isBrushing)
+        watched(7, moves = false)
+        assertFalse(model.hud.isBrushing)
+        shown("Uh oh! Keep brushing! That's what loads the blasters!")
+        savePicture("camera-stopped-wide")
+        watched(2, moves = true)
+        assertTrue(model.hud.isBrushing)
+        watched(91, moves = true)
+        assertFalse(camera!!.isOn)
+        assertEquals(3, fake.wins.single().cleanQuarters)
+    }
+
+    @Test
+    fun withoutTheCameraNobodyIsWatched() {
+        camera = FakeCamera()
+        open()
+        press("Brush without the camera")
+        time += 200_000
+        seconds(60, moves = true)
+        assertFalse(camera!!.isOn)
+        assertEquals(0, asked)
+        assertTrue(model.hud.isBrushing)
+        seconds(60)
+        assertEquals(4, fake.wins.single().cleanQuarters)
+    }
+
+    @Test
+    fun triesTheOtherCameraAndThenGoesOnWithout() {
+        camera = FakeCamera(hasFront = false)
+        open()
+        press("Brush with the camera")
+        assertFalse(camera!!.isFront)
+        assertTrue(model.isCameraOn)
+        tap("Options")
+        compose.onNodeWithText("Back camera").assertDoesNotExist()
+
+        camera = FakeCamera(hasFront = false, hasBack = false)
+        open()
+        press("Brush with the camera")
+        assertEquals(Screen.Play, model.screen)
+        assertFalse(model.isCameraOn)
+        time += 60_000
+        seconds(30, moves = true)
+        assertTrue(model.hud.isBrushing)
     }
 }

@@ -58,7 +58,7 @@ class BrushingTest {
         val setup = setup(
             household = mapOf(
                 "parentSettings" to mapOf(
-                    "arBattleDuration" to 60L, "battleVideoEnabled" to false,
+                    "arBattleDuration" to 60L, "battleVideoEnabled" to false, "motionSensitivity" to "high",
                     "hygieneReminderDates" to mapOf("hero_1" to mapOf("floss" to today, "mouthwash" to today)),
                 ),
                 "hygieneReminders" to mapOf("hero_1" to mapOf("mouthwashAckDate" to today)),
@@ -72,6 +72,7 @@ class BrushingTest {
         assertEquals(BrushingKid("hero_1", "Juniper", LearningLevel.Medium), now.kid)
         assertEquals(listOf(BrushingKid("hero_2", "Otis", LearningLevel.Hard)), now.others)
         assertEquals(60, now.seconds)
+        assertEquals("high", now.sensitivity)
         assertFalse(now.songs.showVideo)
         assertEquals(WebData.load("bosses").jsonArray.size + 1, now.villains.size)
         val own = now.villains.last()
@@ -157,6 +158,23 @@ class BrushingTest {
         assertNull(reward.daysInARow)
         assertEquals(9L, setup.hero()["streak"])
         assertEquals(4L, setup.hero()["brushStreakData"].asFields()!!["count"])
+    }
+
+    @Test
+    fun `the second brush of a day is paid but makes no second streak day`() = runTest {
+        val setup = setup("brushStreakData" to mapOf("count" to 3L, "lastDate" to here.toString()), "streak" to 7L)
+        setup.brushing.won(win()).single()
+        runCurrent()
+        assertEquals(7L, setup.hero()["streak"])
+        assertEquals(3L, setup.hero()["brushStreakData"].asFields()!!["count"])
+    }
+
+    @Test
+    fun `a brush on a new day adds one to the streak, missed days or not`() = runTest {
+        val setup = setup("brushStreakData" to mapOf("count" to 3L, "lastDate" to here.minusDays(4).toString()), "streak" to 7L)
+        setup.brushing.won(win()).single()
+        runCurrent()
+        assertEquals(8L, setup.hero()["streak"])
     }
 
     @Test

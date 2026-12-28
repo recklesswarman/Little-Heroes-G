@@ -332,10 +332,11 @@ function stopStudioVoiceRecognition({ abort = true } = {}) {
 export function renderParentStudioContent() {
   const state = store.getState();
   const heroes = state.heroes || [];
-              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }) : [];
+              const notTakenBack = (item) => item?.deliveryMethod !== 'taken_back';
+              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons().filter(notTakenBack) : [];
+              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear().filter(notTakenBack) : [];
+              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture().filter(notTakenBack) : [];
+              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }).filter(notTakenBack) : [];
               const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses({ includeAll: true }) : [];
               const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
               const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
@@ -344,7 +345,7 @@ export function renderParentStudioContent() {
                 ...customPetsList.map((p) => p?.id).filter(Boolean)
               ]);
               const publishedCustomPetsCount = Math.max(unhatchedPetEggs.length, publishedPetIds.size);
-              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
+              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood().filter(notTakenBack) : [];
               const worldMapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
               const publishedMapStashesCount =
                 (worldMapState.parentHiddenChests || []).length +
