@@ -73,6 +73,17 @@ class HouseholdArcadeTest {
     }
 
     @Test
+    fun `the web learns that a lock ended the round`() = runTest {
+        val setup = juniperPlays(answer = paid("HABIT_TOKENS" to 10))
+        setup.arcade.finishBigGame(round.copy(stoppedByLock = true))
+        runCurrent()
+        setup.arcade.finishBigGame(round.copy(roundId = "r9"))
+        runCurrent()
+        val history = (setup.juniper["arcadeSessionHistory"] as List<*>).map { it.asFields()!!["stoppedByLock"] }
+        assertEquals(listOf(null, true), history)
+    }
+
+    @Test
     fun `when today's coins are gone a round pays nothing`() = runTest {
         val setup = juniperPlays { mapOf("alreadyDone" to true, "alreadyPaidToday" to true) }
         assertEquals(Earned(), setup.arcade.finishQuickGame("memory_match", "r2", 25, 25))

@@ -216,14 +216,29 @@ const QUICK_GAME_MODES = ['treat_catch', 'memory_match', 'disco_party', 'color_d
 const LOCK_CHECK_MS = 30000;
 let lockTimer = null;
 
+// Coins that a running round has counted so far. The other quick games pay only for a win.
+function coinsSoFar() {
+  if (arcadeMode === 'treat_catch' && treatGameActive) return Math.floor(treatScore / 2);
+  if (arcadeMode === 'color_dash' && colorDashActive) return colorDashScore * 5;
+  return 0;
+}
+
 // The quick games lock when the big ones do (paused, used up or bedtime), and show the same lock screen.
 function stopIfLocked() {
   if (!store.isScreenTimeLocked()) return false;
+  // The kid keeps those coins, once: the round is over after this.
+  const isSameKid = sessionHeroId === store.getState().selectedHero?.id;
+  const keptCoins = isSameKid ? Math.min(coinsSoFar(), store.getGameCoinsLeft()) : 0;
+  if (keptCoins > 0) {
+    store.awardDancePartyRewards(keptCoins, arcadeMode === 'treat_catch' ? 'treat_catcher' : 'color_dash', sessionHeroId);
+  }
+  treatGameActive = false;
+  colorDashActive = false;
   cleanupMovementSession();
   cleanupTimers();
   arcadeMode = 'hub';
   store.notify();
-  launchArcadeGame('starlight_runner'); // opens the lock screen while games are locked
+  launchArcadeGame('starlight_runner', { keptCoins }); // opens the lock screen while games are locked
   return true;
 }
 

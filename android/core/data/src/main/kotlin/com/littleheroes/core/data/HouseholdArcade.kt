@@ -97,7 +97,8 @@ internal fun askedForBigGame(score: Int) = Earned(
     sparks = 5 + minOf(5, score.coerceAtLeast(0) / 100),
 )
 
-private fun BigRound.toHistory(at: Instant): Fields = mapOf(
+private fun BigRound.toHistory(at: Instant): Fields = listOfNotNull(
+    if (stoppedByLock) "stoppedByLock" to true else null,
     "gameId" to game,
     "score" to score,
     "difficulty" to level.key,
@@ -106,7 +107,7 @@ private fun BigRound.toHistory(at: Instant): Fields = mapOf(
     "timestamp" to at.toEpochMilli(),
     "dateIso" to at.toString(),
     "roundId" to roundId,
-)
+).toMap()
 
 private val HeroException.isDailyLimit get() = serverMessage.orEmpty().startsWith("daily cap reached")
 
