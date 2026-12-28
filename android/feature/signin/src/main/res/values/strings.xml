@@ -57,6 +57,7 @@
     <string name="unlock_for_reject">This rejects “%s”.</string>
     <string name="unlock_for_message">This sends your message to the kids.</string>
     <string name="unlock_for_new_reward">This adds the reward “%s”.</string>
+    <string name="unlock_for_thing">This makes “%s” for the kids.</string>
     <string name="unlock_for_change">This changes “%s”.</string>
     <string name="unlock_for_removal">This removes “%s”.</string>
     <string name="unlock_for_bedtime">This changes bedtime.</string>

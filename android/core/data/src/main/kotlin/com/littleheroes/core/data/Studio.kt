@@ -29,7 +29,52 @@ data class StudioThing(
     val heroId: String? = null,
 )
 
+/** Where pet gear sits. [key] is the web's name. */
+enum class GearPlace(internal val key: String, internal val icon: String) { Head("head", "crown"), Back("back", "shield"), Chest("chest", "security"), Feet("feet", "sprint") }
+
+/** What gear and weapons help with. */
+enum class GearHelp(internal val key: String, internal val label: String) {
+    Hits("damage_boost", "AR Boss Damage"), Coins("coin_boost", "Habit Coins"), Xp("xp_boost", "Quest XP"), Speed("speed_boost", "Runway & Habit Speed"), Defense("defense_boost", "Pet Defense & Vitality")
+}
+
+enum class HqPlace(internal val key: String, internal val icon: String) { Bed("bed", "🛏️"), Desk("desk", "💻"), PetLounge("petLounge", "🛋️"), Rug("rug", "🌈"), Decor("decor", "🏆") }
+
+/** Something new for the kids. [id] stays the same when giving it is tried again. */
+data class NewThing(
+    val id: String,
+    val kind: StudioKind,
+    val name: String,
+    val story: String,
+    /** What Rex says about it. */
+    val voice: String,
+    val madeBy: String,
+    val picture: String,
+    /** A gift or for the shop. Rewards for a habit don't reach the kids yet. */
+    val way: StudioWay,
+    /** The price in the shop. */
+    val coins: Long,
+    /** Null for all kids. */
+    val heroId: String?,
+    val color: String = "#06b6d4",
+    val glow: String = "none",
+    val place: GearPlace = GearPlace.Head,
+    val help: GearHelp = GearHelp.Hits,
+    val percent: Int = 25,
+    val hqPlace: HqPlace = HqPlace.Bed,
+    /** The web's name for its shape. */
+    val shape: String = "",
+)
+
 interface StudioRepository {
+    /** Topics the family doesn't want to talk about. */
+    val blockedTopics: Flow<List<String>>
+
+    /**
+     * Gives it to the kids or puts it in the shop. [Reason.Refused] when a kid shouldn't read its words, for
+     * a kind the app can't make yet, or for a price below 1.
+     */
+    suspend fun give(thing: NewThing)
+
     /** Newest first. Without what was taken back. */
     val things: Flow<List<StudioThing>>
 

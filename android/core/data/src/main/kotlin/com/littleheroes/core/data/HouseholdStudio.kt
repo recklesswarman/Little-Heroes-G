@@ -1,10 +1,14 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.KidWords
+import com.littleheroes.core.contract.StoryRules
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.Instant
 
 /** What parents make for the kids. Port of the Studio's part of src/state/store.js and ledgerStoreBridge.js. */
 internal class HouseholdStudio(
@@ -12,12 +16,58 @@ internal class HouseholdStudio(
     private val account: StateFlow<Account>,
     private val ledger: Ledger,
     private val session: ParentSession,
+    private val kids: Flow<List<Kid>>,
+    private val now: () -> Instant,
     scope: CoroutineScope,
     stopTimeoutMillis: Long,
 ) : StudioRepository {
     override val things = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", *LISTS, DELETED).mapNotNull { seen -> seen.value?.let(::thingsIn) }
     }
+
+    override val blockedTopics = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        documents.watch("households/${home.householdCode}", "parentSettings").mapNotNull { seen -> seen.value?.let(::topicsIn) }
+    }
+
+    override suspend fun give(thing: NewThing) {
+        val code = account.ready().householdCode
+        val home = "households/$code"
+        val soldAs = thing.kind.soldAs
+        if (thing.kind !in CAN_MAKE || soldAs == null || thing.way == StudioWay.Goal || (thing.way == StudioWay.Shop && thing.coins < 1)) throw HeroException(Reason.Refused)
+        val household = heroErrors { documents.get(home) } ?: throw HeroException(Reason.NoLongerThere)
+        if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
+        val kids = thing.heroId?.let(::listOf) ?: currentKids()
+        if (kids.isEmpty()) throw HeroException(Reason.NoLongerThere)
+        val saved = thing.toSaved(now())
+
+        // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
+        session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) {
+            val entry = arrayOf("itemId" to thing.id, "title" to thing.name, "heroIds" to listOfNotNull(thing.heroId), "active" to true)
+            if (thing.way == StudioWay.Shop) {
+                ledger.run(code, "upsertCatalog", *entry, "kind" to soldAs, "costCoins" to thing.coins)
+            } else {
+                val kind = if (thing.kind == StudioKind.Furniture) soldAs else "studio_item"
+                if (thing.kind != StudioKind.Furniture) ledger.run(code, "upsertCatalog", *entry, "kind" to kind, "costCoins" to 0)
+                kids.forEach { kid ->
+                    ledger.run(code, "grantItem", "heroId" to kid, "kind" to kind, "itemId" to thing.id, "reason" to "parent_gift", "uniqueSuffix" to "gift_${kid}_${thing.id}")
+                }
+            }
+        }
+        heroErrors {
+            if (thing.way == StudioWay.Gift) documents.edit(home, CRATES) { it.withFirst(crate(thing, saved)) }
+            documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) }
+            if (thing.kind != StudioKind.Furniture) documents.edit(home, GEAR) { it.withFirst(saved) }
+        }
+    }
+
+    private suspend fun currentKids(): List<String> =
+        withTimeoutOrNull(10_000) { kids.first() }?.map { it.id } ?: throw HeroException(Reason.Offline)
+
+    private fun crate(thing: NewThing, saved: Fields): Fields = mapOf(
+        "id" to "crate_${thing.id}", "item" to saved, "targetChildProfile" to (thing.heroId ?: "all"), "isOpened" to false, "unboxed" to false,
+        "category" to when (thing.kind) { StudioKind.Weapon -> "weapon"; StudioKind.Furniture -> "furniture"; else -> "gear" },
+        "openedByHeroIds" to emptyList<String>(), "createdAt" to now().toString(),
+    )
 
     override suspend fun takeBack(thing: StudioThing) {
         val code = account.ready().householdCode
@@ -54,6 +104,7 @@ internal class HouseholdStudio(
         const val CRATES = "stateSnapshot.pendingGiftCrates"
         const val BOUNTIES = "stateSnapshot.pendingBounties"
         const val TAKEN_BACK = "taken_back"
+        val CAN_MAKE = setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture)
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
 
         fun thingsIn(household: Fields): List<StudioThing> {
@@ -72,6 +123,44 @@ internal class HouseholdStudio(
                 coins = saved.number(if (isVillain) "rewardCoins" else "costCoins") ?: 0,
                 heroId = saved.text("targetChildProfile").takeIf { it != "all" },
             )
+        }
+
+        /** As householdAvoidTopics in src/services/companionSafety.js: the story topics and the ones for Rex. */
+        fun topicsIn(household: Fields): List<String> {
+            val settings = household["parentSettings"].asFields().orEmpty()
+            val lists = listOf(settings["storyControls"].asFields()?.get("avoidTopics"), settings["restrictedTopics"])
+            return lists.flatMap { (it as? List<*>).orEmpty() }.mapNotNull { (it as? String)?.let(StoryRules::cleanTopic) }.distinct().take(StoryRules.MAX_TOPICS)
+        }
+
+        fun NewThing.isKind(topics: List<String>) = KidWords.problem(name, topics) == null &&
+            (story.isBlank() || KidWords.problem(story, topics) == null) && (voice.isBlank() || KidWords.problem(voice, topics, isSpoken = true) == null)
+
+        /** The same fields as publishStudioItem in src/views/ParentStudioView.js. */
+        fun NewThing.toSaved(now: Instant): Fields = mapOf(
+            "id" to id, "name" to KidWords.tidy(name), "title" to KidWords.tidy(name), "desc" to KidWords.tidy(story), "craftedBy" to KidWords.tidy(madeBy).ifEmpty { "Mom & Dad" },
+            "deliveryMethod" to way.key, "targetChildProfile" to (heroId ?: "all"), "costCoins" to coins, "isParentCrafted" to true, "isCustomAI" to true, "unlocked" to false,
+            "createdAt" to now.toString(),
+        ) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
+            StudioKind.Weapon -> mapOf(
+                "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(),
+                "statBonusLabel" to "+$percent% Boss Attack Power", "voiceLine" to KidWords.tidy(voice), "icon" to "swords",
+            )
+            StudioKind.Furniture -> mapOf(
+                "slot" to hqPlace.key, "furnitureType" to hqPlace.key, "themeId" to "custom", "comfortBuffPercent" to percent.toLong(),
+                "comfortBuffLabel" to "+$percent% HQ Room Comfort & Focus", "petVoiceLine" to KidWords.tidy(voice), "icon" to hqPlace.icon, "isCustom" to true,
+            )
+            else -> mapOf(
+                "category" to "Pet Gear", "socket" to place.key, "targetPetSocket" to place.key, "meshArchetype" to shape, "defaultColor" to color, "primaryColor" to color,
+                "secondaryColor" to "#fbbf24", "aura" to glow, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% ${help.label}",
+                "petVoiceLine" to KidWords.tidy(voice), "icon" to place.icon,
+            )
+        }
+
+        /** In place of the one with its ID, or before the others. */
+        fun Any?.withFirst(item: Fields): List<Any?> {
+            val list = (this as? List<*>).orEmpty()
+            val at = list.indexOfFirst { it.asFields()?.text("id") == item["id"] }
+            return if (at < 0) listOf(item) + list else list.toMutableList().also { it[at] = item }
         }
 
         fun Any?.items(): List<Fields> = (this as? List<*>).orEmpty().mapNotNull { it.asFields() }

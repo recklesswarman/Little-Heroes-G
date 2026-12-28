@@ -1,5 +1,6 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.data.NewThing
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioRepository
 import com.littleheroes.core.data.StudioThing
@@ -17,6 +18,17 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
             StudioThing("t4", StudioKind.Snack, "Orchard Harvest", "", StudioWay.Goal, 20, heroId = "hero_2"),
         ),
     )
+
+    override val blockedTopics = MutableStateFlow(listOf("spiders"))
+
+    /** What was made, newest last. */
+    val given = mutableListOf<NewThing>()
+
+    override suspend fun give(thing: NewThing) {
+        record("give ${thing.id}")
+        given += thing
+        things.update { all -> listOf(StudioThing(thing.id, thing.kind, thing.name, thing.picture, thing.way, thing.coins, thing.heroId)) + all.filter { it.id != thing.id } }
+    }
 
     override suspend fun takeBack(thing: StudioThing) {
         record("takeBack ${thing.id}")

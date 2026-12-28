@@ -258,6 +258,7 @@ private fun WaitingTask.words(): String = when (task) {
     ParentTask.Approve -> named(R.string.unlock_for_approve)
     ParentTask.Reject -> named(R.string.unlock_for_reject)
     ParentTask.AddReward -> named(R.string.unlock_for_new_reward)
+    ParentTask.GiveThing -> named(R.string.unlock_for_thing)
     ParentTask.RemoveReward, ParentTask.TakeBack -> named(R.string.unlock_for_removal)
     ParentTask.ChangeLevel -> named(R.string.unlock_for_level)
     ParentTask.ChangeStoryVoice -> named(R.string.unlock_for_story_voice)

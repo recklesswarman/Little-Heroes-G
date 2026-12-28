@@ -90,4 +90,58 @@ class StudioTest {
         assertTrue("upsertCatalog" !in setup.server.actions())
         assertTrue(setup.list("parentCustomBosses").isEmpty())
     }
+
+    private val blade = NewThing(
+        "parent_weapon_1", StudioKind.Weapon, " Comet  Blade ", "It shines.", "Zap! Ready for a super-fast adventure!", "", "/assets/x.webp", StudioWay.Shop, coins = 120, heroId = null,
+    )
+
+    private suspend fun Setup.reasonFor(thing: NewThing) = try {
+        services.studio.give(thing)
+        null
+    } catch (e: HeroException) {
+        e.reason
+    }
+
+    @Test
+    fun `something for the shop is sold at the parent's price`() = runTest {
+        val setup = home()
+        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        // Trying again changes nothing.
+        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        val sale = setup.server.last("upsertCatalog").args
+        assertEquals(listOf("digital_gear", "parent_weapon_1", " Comet  Blade ", 120, listOf("hero_1")), listOf("kind", "itemId", "title", "costCoins", "heroIds").map { sale[it] })
+        assertTrue("grantItem" !in setup.server.actions())
+        val saved = setup.list("parentCustomWeapons").single { it["id"] == "parent_weapon_1" }
+        assertEquals(listOf("Comet Blade", "hero_shop", 120L, "Weapons", "hero_1", "Mom & Dad"), listOf("name", "deliveryMethod", "costCoins", "category", "targetChildProfile", "craftedBy").map { saved[it] })
+        assertEquals(1, setup.gear().count { it["id"] == "parent_weapon_1" })
+        assertTrue(setup.list("pendingGiftCrates").isEmpty())
+    }
+
+    @Test
+    fun `a gift is given at once and waits in a box`() = runTest {
+        val setup = home()
+        val bed = blade.copy(id = "bed", kind = StudioKind.Furniture, way = StudioWay.Gift, heroId = "hero_2", hqPlace = HqPlace.PetLounge)
+        setup.services.studio.give(bed)
+        val grant = setup.server.last("grantItem").args
+        assertEquals(listOf("hero_2", "hq_furniture", "bed", "parent_gift", "gift_hero_2_bed"), listOf("heroId", "kind", "itemId", "reason", "uniqueSuffix").map { grant[it] })
+        assertTrue("a gift is not for sale", "upsertCatalog" !in setup.server.actions())
+        val box = setup.list("pendingGiftCrates").single()
+        assertEquals(listOf("hero_2", "furniture", emptyList<Any>()), listOf("targetChildProfile", "category", "openedByHeroIds").map { box[it] })
+        assertTrue("furniture isn't in the shop's list", setup.gear().none { it["id"] == "bed" })
+        assertEquals("petLounge", setup.list("parentCustomFurniture").single()["slot"])
+    }
+
+    @Test
+    fun `words that kids shouldn't see stay out`() = runTest {
+        val setup = home()
+        setup.documents.saved.value.getValue(HOME).let { setup.documents.put(HOME, *(it + ("parentSettings" to mapOf("restrictedTopics" to listOf("Spiders")))).toList().toTypedArray()) }
+        runCurrent()
+        assertEquals(listOf("spiders"), setup.services.studio.blockedTopics.first())
+        val bad = listOf(
+            blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(coins = 0),
+            blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Toy),
+        )
+        assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })
+        assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" })
+    }
 }
