@@ -32,6 +32,8 @@ internal data class ThingsState(
     /** Null until they have loaded. */
     val things: List<StudioThing>? = null,
     val kids: List<Kid> = emptyList(),
+    /** By the ID of a gift, the kids who never got it. */
+    val notReceived: Map<String, List<String>> = emptyMap(),
     val isOffline: Boolean = false,
     val shelf: Shelf = Shelf.All,
     val isBusy: Boolean = false,
@@ -47,6 +49,7 @@ internal class ThingsViewModel(private val services: HeroServices) : ViewModel()
 
     init {
         viewModelScope.launch { services.family.kids.catch { }.collect { kids -> _state.update { it.copy(kids = kids) } } }
+        viewModelScope.launch { services.studio.notReceived.catch { }.collect { missing -> _state.update { it.copy(notReceived = missing) } } }
         retry()
     }
 
@@ -65,13 +68,16 @@ internal class ThingsViewModel(private val services: HeroServices) : ViewModel()
 
     fun show(shelf: Shelf) = _state.update { it.copy(shelf = shelf, note = null) }
 
-    fun takeBack(thing: StudioThing) {
+    fun giveAgain(thing: StudioThing) = change { services.studio.giveAgain(thing); Note(R.string.studio_given_again, thing.name) }
+
+    fun takeBack(thing: StudioThing) = change { services.studio.takeBack(thing); Note(R.string.studio_taken_back, thing.name) }
+
+    private fun change(work: suspend () -> Note) {
         if (_state.value.isBusy) return
         _state.update { it.copy(isBusy = true, note = null) }
         viewModelScope.launch {
             val note = try {
-                services.studio.takeBack(thing)
-                Note(R.string.studio_taken_back, thing.name)
+                work()
             } catch (e: HeroException) {
                 e.toNote()
             }

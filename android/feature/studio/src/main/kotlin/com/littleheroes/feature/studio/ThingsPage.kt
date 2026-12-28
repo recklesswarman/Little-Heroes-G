@@ -15,6 +15,7 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -76,6 +77,8 @@ internal fun ThingsPage(services: HeroServices, onBack: () -> Unit, modifier: Mo
                         state.shown.forEachIndexed { index, thing ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
                             ThingRow(thing, state.kids, isEnabled = !state.isBusy) { leaving = thing }
+                            val missing = state.kids.filter { it.id in state.notReceived[thing.id].orEmpty() }
+                            if (missing.isNotEmpty()) NotReceived(thing, missing, isEnabled = !state.isBusy) { model.giveAgain(thing) }
                         }
                     }
                 }
@@ -145,6 +148,17 @@ private fun ThingRow(thing: StudioThing, kids: List<Kid>, isEnabled: Boolean, on
         IconButton(onTakeBack, enabled = isEnabled) {
             Icon(painterResource(R.drawable.studio_trash), stringResource(R.string.studio_take_back, thing.name), Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+    }
+}
+
+/** A gift that hasn't reached every kid it is for. */
+@Composable
+private fun NotReceived(thing: StudioThing, kids: List<Kid>, isEnabled: Boolean, onGive: () -> Unit) {
+    val names = kids.joinToString { it.name }
+    val spoken = stringResource(R.string.studio_give_again_spoken, thing.name, names)
+    Row(Modifier.fillMaxWidth().padding(start = 68.dp, end = 12.dp, bottom = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Text(stringResource(R.string.studio_not_received, names), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        FilledTonalButton(onGive, Modifier.heightIn(min = 48.dp).semantics { contentDescription = spoken }, enabled = isEnabled) { Text(stringResource(R.string.studio_give_again)) }
     }
 }
 

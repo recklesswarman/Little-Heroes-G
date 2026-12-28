@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -197,8 +199,11 @@ private fun Day(day: MealDay, isToday: Boolean, isEnabled: Boolean, onAdd: () ->
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(Modifier.padding(start = 16.dp, end = 4.dp, top = 6.dp, bottom = 12.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(title, Modifier.semantics { heading() }, style = RowTitle)
-                Quiet(day.date.short(), Modifier.weight(1f))
+                // The date goes under the day when large text leaves no room beside it.
+                FlowRow(Modifier.weight(1f), Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Text(title, Modifier.semantics { heading() }, style = RowTitle)
+                    Quiet(day.date.short())
+                }
                 IconButton(onAdd, enabled = isEnabled) {
                     Icon(painterResource(R.drawable.meals_plus), stringResource(R.string.meals_add_on, title), Modifier.size(24.dp), tint = MaterialTheme.colorScheme.primary)
                 }
@@ -212,11 +217,26 @@ private fun Day(day: MealDay, isToday: Boolean, isEnabled: Boolean, onAdd: () ->
 
 @Composable
 private fun MealRow(meal: DayMeal, isEnabled: Boolean, onRemove: (Meal) -> Unit) {
-    Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(12.dp)) {
-        Text(stringResource(meal.type.words), Modifier.width(80.dp).padding(top = 3.dp), color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium)
-        Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+    // With large text the meal's name goes above, so "Breakfast" doesn't break in a narrow column.
+    val isStacked = LocalDensity.current.fontScale > 1.15f
+    val name = @Composable { modifier: Modifier ->
+        Text(stringResource(meal.type.words), modifier, color = MaterialTheme.colorScheme.tertiary, style = MaterialTheme.typography.bodyMedium)
+    }
+    val dishes = @Composable { modifier: Modifier ->
+        Column(modifier, Arrangement.spacedBy(4.dp)) {
             meal.school?.let { FromSchool(it) }
             meal.family.forEach { FromFamily(it, isEnabled) { onRemove(it) } }
+        }
+    }
+    if (isStacked) {
+        Column(Modifier.padding(vertical = 4.dp)) {
+            name(Modifier)
+            dishes(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(12.dp)) {
+            name(Modifier.width(80.dp).padding(top = 3.dp))
+            dishes(Modifier.weight(1f))
         }
     }
 }
