@@ -329,7 +329,12 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     // 2. Active Companion Pet Sparks & Max 100% Hygiene Boost (skipSave = true so single saveState at end; addPetSparks already grants addPetCareXp)
     if (finalSparksEarned > 0) {
       petTrainingXpAwarded = finalSparksEarned * 2;
-      store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      store._quietPetLevelUp = Boolean(stats.quietCelebration);
+      try {
+        store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      } finally {
+        store._quietPetLevelUp = false;
+      }
     }
   }
   const pStats = store.ensurePetStats(petId);
