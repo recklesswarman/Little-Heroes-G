@@ -767,7 +767,7 @@ function renderThemesGrid(heroHQ) {
 }
 
 function renderFurnitureGrid(slotId, viewModel) {
-  const items = getFurnitureForSlot(slotId);
+  const items = getFurnitureForSlot(slotId).filter((item) => store.isHQFurnitureOwnedByHero(store.state.selectedHero?.id, item.id) || store.isShopItemVisibleToHero(item));
   const resolved = viewModel && viewModel.heroHQ ? viewModel : resolveHeroHQViewModel(store.getState());
   const selectedHeroId = resolved.heroId;
   const heroHQ = resolved.heroHQ;

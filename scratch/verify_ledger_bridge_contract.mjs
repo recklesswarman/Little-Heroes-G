@@ -97,7 +97,7 @@ async function run() {
         wallets: { hero_a: w },
         heroes: [{ id: 'hero_a', name: 'Hero A', activePetId: '1' }],
         approvals,
-        inventory: (await hRef.collection('inventory').get()).docs.map((d) => d.data()),
+        inventory: (await hRef.collection('inventory').get()).docs.map((d) => ({ docId: d.id, ...d.data() })),
         fromCache: false
       });
     };
@@ -417,6 +417,96 @@ async function run() {
       await parent('upsertRewardRules', { activityType: 'world_map', tokens: 3, xp: 0 });
       assert.equal((await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'))).coins, 3, "a parent's rule wins");
       console.log('  ✅ games, quizzes and exercises keep the coins they show, within the daily limits');
+    }
+
+    // --- The Parent Studio: sold at the parent's price, and each gift given once ---
+    {
+      const ownedQty = async (itemId) => (await hRef.collection('inventory').where('itemId', '==', itemId).get()).docs
+        .reduce((sum, d) => sum + (d.data().qty || 0), 0);
+      const catalogOf = async (docId) => (await hRef.collection('catalog').doc(docId).get()).data();
+      await parent('adjust', { heroId: 'hero_a', clientUuid: 'studio_money', reason: 'studio test', currency: 'HABIT_TOKENS', amount: 1000 });
+      const kinds = ['Weapon', 'Gear', 'Toy', 'Food', 'Furniture'];
+      const extras = { Gear: { socket: 'head', category: 'Pet Gear' }, Food: { quantityPerPurchase: 4 }, Furniture: { slot: 'bed' } };
+      let price = 31;
+      for (const kind of kinds) {
+        const id = `studio_shop_${kind.toLowerCase()}`;
+        price += 6;
+        await syncSnapshot();
+        await op(() => store[`publishCustomAI${kind}`]({ id, name: `Shop ${kind}`, deliveryMethod: 'hero_shop', costCoins: price, ...extras[kind] }));
+        assert.equal((await catalogOf(`${kind === 'Furniture' ? 'hq_furniture' : 'digital_gear'}:${id}`))?.costCoins, price, `${kind} is in the catalog at the parent's price`);
+        assert.equal(await ownedQty(id), 0, `${kind} for the Shop is given to nobody`);
+        const before = (await wallet()).balances.HABIT_TOKENS;
+        await op(() => (kind === 'Furniture' ? store.unlockHQFurniture(id) : store.buyDigitalGear(id)));
+        assert.equal((await wallet()).balances.HABIT_TOKENS, before - price, `${kind} costs the parent's price`);
+        assert.equal(await ownedQty(id), 1, `${kind} is the kid's`);
+        if (kind === 'Food') assert.equal((await hRef.collection('inventory').doc(`hero_a__${id}`).get()).data().servingsRemaining, 4, 'a pack has the parent\'s number of snacks');
+
+        await syncSnapshot();
+        await op(() => store[`deleteCustomAI${kind}`](id));
+        assert.equal((await catalogOf(`${kind === 'Furniture' ? 'hq_furniture' : 'digital_gear'}:${id}`)).active, false, `${kind} can't be bought after it is taken back`);
+        assert.equal(await ownedQty(id), 1, `the kid keeps the ${kind}`);
+      }
+      for (const kind of kinds) {
+        const id = `studio_gift_${kind.toLowerCase()}`;
+        await op(() => store[`publishCustomAI${kind}`]({ id, name: `Gift ${kind}`, deliveryMethod: 'instant_gift', targetChildProfile: 'hero_a', ...extras[kind] }));
+        assert.equal(await ownedQty(id), 1, `${kind} is given when the parent publishes it`);
+        await syncSnapshot();
+        await op(() => store.toggleHabitIsland('drink_water')); // any action puts the server's items on the kid
+        assert.ok(!(store.state.selectedHero.inventory || []).includes(id), `${kind} stays a surprise until it is unwrapped`);
+        assert.equal(kind === 'Furniture' && store.isHQFurnitureOwnedByHero('hero_a', id), false);
+
+        // A kid's tablet has no parent session.
+        const calls = results.length;
+        const crate = store.getGiftCratesForHero('hero_a').find((c) => c.item.id === id);
+        await op(() => store.openGiftCrate(crate.id, 'hero_a'));
+        await op(() => store.openGiftCrate(crate.id, 'hero_a'));
+        assert.equal(results.slice(calls).some((r) => r.payload.action === 'grantItem'), false, 'unwrapping asks the server for nothing');
+        assert.equal(await ownedQty(id), 1, `${kind} arrives once`);
+      }
+      // A gift that is still wrapped goes back; one for a habit isn't given yet.
+      await op(() => store.publishCustomAIToy({ id: 'studio_wrapped', name: 'Wrapped', deliveryMethod: 'instant_gift', targetChildProfile: 'hero_a' }));
+      await syncSnapshot();
+      await op(() => store.deleteCustomAIToy('studio_wrapped'));
+      assert.equal(await ownedQty('studio_wrapped'), 0, 'a gift nobody unwrapped goes back');
+      await op(() => store.publishCustomAIFurniture({ id: 'studio_goal', name: 'Goal', slot: 'bed', deliveryMethod: 'habit_bounty' }));
+      assert.equal(await ownedQty('studio_goal'), 0);
+      assert.equal(await catalogOf('hq_furniture:studio_goal'), undefined, 'and is not for sale');
+
+      // A magic egg is an egg until it hatches.
+      await op(() => store.addCustomAIPet({ id: 'studio_pet', name: 'Comet', targetChildProfile: 'hero_a' }, 'magic_egg'));
+      const egg = store.getPetSanctuaryState().unhatchedEggs.find((e) => e.petId === 'studio_pet');
+      assert.equal(await ownedQty('studio_pet'), 0, 'the pet is not there yet');
+      assert.equal(await ownedQty(egg.id), 1);
+      await parent('adjust', { heroId: 'hero_a', clientUuid: 'studio_slots', reason: 'studio test', currency: 'HABIT_TOKENS', amount: 1000 });
+      await syncSnapshot();
+      await parent('upsertCatalog', { kind: 'habitat_slot', itemId: 'habitat_slot', title: 'Pet place', costCoins: 250 });
+      await op(() => store.buyHabitatSlot());
+      await op(() => store.hatchMagicEgg(egg.id));
+      assert.equal(await ownedQty('studio_pet'), 1, 'hatching brings the pet');
+      assert.equal(await ownedQty(egg.id), 0, 'and uses the egg up');
+
+      // Eggs from before this were granted as the pet itself, under the pet's own ID.
+      await parent('grantItem', { heroId: 'hero_a', kind: 'pet', itemId: 'studio_old', reason: 'parent_pet', uniqueSuffix: 'parent_pet_hero_a_studio_old' });
+      store.getPetSanctuaryState().unhatchedEggs.push({ id: 'studio_old', petId: 'studio_old', petName: 'Old', targetChildProfile: 'all', tapsRemaining: 3 });
+      await syncSnapshot();
+      await op(() => store.hatchMagicEgg('studio_old'));
+      assert.equal(await ownedQty('studio_old'), 1, 'an older egg leaves its pet with the kid');
+      assert.ok(store.state.selectedHero.unlockedPetIds.includes('studio_old'));
+      assert.equal((await op(() => store.hatchMagicEgg('studio_old'))).success, false, 'and hatches once');
+
+      // An egg for all kids: one each, whoever is selected.
+      const others = [{ id: 'hero_egg', name: 'Egg Kid' }];
+      await parent('openWallet', { heroId: 'hero_egg', profile: { name: 'Egg Kid' }, starting: {} });
+      store.state.heroes.push(others[0]);
+      store.addCustomAIPet({ id: 'studio_all', name: 'All', targetChildProfile: 'all' }, 'magic_egg');
+      await store.__lastLedgerOp?.catch?.(() => {});
+      for (const kid of [store.state.selectedHero, store.state.heroes.find((h) => h.id === others[0].id)]) {
+        assert.equal(kid.petSanctuary.unhatchedEggs.filter((e) => e.petId === 'studio_all').length, 1, `${kid.id} has an egg`);
+        assert.equal((await hRef.collection('inventory').doc(`${kid.id}__egg_studio_all`).get()).data()?.kind, 'egg', `and the server knows ${kid.id}'s`);
+      }
+      store.state.heroes = store.state.heroes.filter((h) => h.id !== others[0].id);
+      await syncSnapshot();
+      console.log('  ✅ the Parent Studio sells at the parent\'s price, and gifts arrive once');
     }
 
     // Everything else the app can send: no call may be malformed for the server.
