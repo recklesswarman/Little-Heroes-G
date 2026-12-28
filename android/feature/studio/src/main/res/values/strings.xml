@@ -35,6 +35,10 @@
     <string name="studio_take_back_villain">It won\'t come to the brushing battle any more.</string>
     <string name="studio_take_back_yes">Take back</string>
     <string name="studio_keep">Keep it</string>
+    <string name="studio_not_received">Not received: %1$s</string>
+    <string name="studio_give_again">Give again</string>
+    <string name="studio_give_again_spoken">Give again: %1$s, to %2$s</string>
+    <string name="studio_given_again">A wrapped gift waits: %1$s.</string>
     <string name="studio_taken_back">%1$s is taken back.</string>
     <string name="studio_kids_keep">Taking something back removes it from the shop. Kids keep what they already have.</string>
     <string name="studio_problem_offline">Couldn\'t reach the server. Check your connection and try again.</string>

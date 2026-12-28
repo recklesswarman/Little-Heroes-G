@@ -85,7 +85,7 @@ internal class FakeDocuments : Documents {
             watchError(path)?.let { throw it }
             val filtered = all.filterKeys { it.substringBeforeLast('/') == path }
                 .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
-                .filter { where == null || it.fields[where.first] == where.second }
+                .filter { where == null || it.fields.at(where.first) == where.second }
             val ordered = if (orderBy == null) {
                 filtered.sortedBy { it.id }
             } else {

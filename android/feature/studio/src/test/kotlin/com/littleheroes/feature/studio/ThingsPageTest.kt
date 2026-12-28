@@ -110,4 +110,29 @@ class ThingsPageTest {
         open()
         shown("Nothing here yet")
     }
+
+    private fun givesAgain(shape: String) {
+        open()
+        gone("Give again")
+        family.studio.notReceived.value = mapOf("t1" to listOf("hero_2"))
+        compose.waitForIdle()
+        shown("Not received: Otis")
+        savePicture("things-again-$shape")
+        family.failWith = Reason.Offline
+        tap("Give again: Cyber Visor, to Otis")
+        shown("Couldn't reach the server. Check your connection and try again.")
+        shown("Not received: Otis")
+        family.failWith = null
+        tap("Give again: Cyber Visor, to Otis")
+        shown("A wrapped gift waits: Cyber Visor.")
+        gone("Not received: Otis")
+        assertTrue("giveAgain t1" in family.calls)
+    }
+
+    @Test
+    fun givesAGiftAgainOnAPhone() = givesAgain("phone")
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun givesAGiftAgainOnATablet() = givesAgain("tablet")
 }
