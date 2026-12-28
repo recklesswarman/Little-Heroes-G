@@ -19,7 +19,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The arcade on a phone: one page, and every button of a game whole and in sight. */
+/** The arcade on a phone and a small tablet: one page on the phone, and every button whole and in sight. */
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36, 37], qualifiers = PHONE)
@@ -84,5 +84,21 @@ class PhoneTest : ArcadeTest() {
         val playing = Playing.Dancing(Dance.Bedtime, LearningLevel.Easy)
         showRound(newModel(playing), playing)
         assertButtons("Next move", "Bounce", "Twirl")
+    }
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun aSmallTabletShowsPlayAndStartWithoutScrolling() {
+        showEntry(frame = smallFrame)
+        savePicture("shelf-games-small-tablet")
+        button("Play").assertIsDisplayed()
+        button("Dance").performClick()
+        idle()
+        savePicture("shelf-dance-small-tablet")
+        button("Start dancing").assertIsDisplayed()
+        // The way to the last dance leaves the button where it is.
+        compose.onNodeWithText("Pet Disco").performScrollTo().performClick()
+        idle()
+        button("Start dancing").assertIsDisplayed()
     }
 }
