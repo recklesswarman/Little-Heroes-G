@@ -153,7 +153,8 @@ private fun TopRow(open: Shelf, model: ArcadeViewModel) {
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+                    // The count is measured first, so large text wraps the words and never the number.
+                    Text(label, Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
                     Text(count, color = MaterialTheme.colorScheme.tertiary, style = kidTitle(16.sp))
                 }
                 Bar(coins.toFloat() / gameCoinsADay, MaterialTheme.colorScheme.tertiary, height = 10.dp)
