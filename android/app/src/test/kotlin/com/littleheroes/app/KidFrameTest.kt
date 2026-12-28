@@ -45,6 +45,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 private const val PHONE_SIZE = "w360dp-h792dp-port-xhdpi"
 
@@ -53,6 +54,7 @@ private val words = listOf("Quests", "Map", "Pets", "Shop", "Arcade")
 /** The frame around stand-in areas: each says where it is, and Learning opens a full-screen battle. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36, 37], qualifiers = TABLET, application = TestHeroApplication::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KidFrameTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()

@@ -87,28 +87,28 @@ private class MenuSize(
     val word: TextUnit,
     /** Where a word stops growing with large text, so that all five stay whole and equally large. */
     val largestWord: Dp,
-    /** The room above and below the row, or between the buttons of the side menu. */
-    val apart: Dp,
-    val sideWidth: Dp,
 )
 
-private val tabletMenu = MenuSize(DpSize(68.dp, 52.dp), 30.dp, 6.dp, PaddingValues(4.dp), 16.sp, 32.dp, 18.dp, 108.dp)
-private val phoneMenu = MenuSize(DpSize(56.dp, 32.dp), 24.dp, 2.dp, PaddingValues(horizontal = 2.dp, vertical = 5.dp), 14.sp, 19.dp, 2.dp, 80.dp)
+private val tabletMenu = MenuSize(DpSize(68.dp, 52.dp), 30.dp, 6.dp, PaddingValues(4.dp), 16.sp, 32.dp)
+private val phoneMenu = MenuSize(DpSize(56.dp, 32.dp), 24.dp, 2.dp, PaddingValues(horizontal = 2.dp, vertical = 5.dp), 14.sp, 19.dp)
+
+/** Flatter still, so that all five fit beside the page on a phone that lies on its side. */
+private val phoneSideMenu = MenuSize(phoneMenu.pill, phoneMenu.icon, phoneMenu.toWord, PaddingValues(horizontal = 2.dp, vertical = 4.dp), phoneMenu.word, phoneMenu.largestWord)
 
 @Composable
 internal fun SideNavigation(current: KidArea?, onPick: (KidPlace) -> Unit) {
-    val size = if (isPhoneWindow()) phoneMenu else tabletMenu
+    val isPhone = isPhoneWindow()
     Column(
         Modifier.fillMaxHeight().background(MaterialTheme.colorScheme.surfaceContainerLow)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical))
-            .widthIn(min = size.sideWidth)
+            .widthIn(min = if (isPhone) 80.dp else 108.dp)
             // All five fit a phone on its side. With large text they scroll.
             .verticalScroll(rememberScrollState())
             .selectableGroup(),
-        verticalArrangement = Arrangement.spacedBy(size.apart, Alignment.CenterVertically),
+        verticalArrangement = Arrangement.spacedBy(if (isPhone) 0.dp else 18.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        tabs().forEach { TabButton(it, it.area == current, size, onPick) }
+        tabs().forEach { TabButton(it, it.area == current, if (isPhone) phoneSideMenu else tabletMenu, onPick) }
     }
 }
 
@@ -147,7 +147,7 @@ private fun TabButton(tab: Tab, on: Boolean, size: MenuSize, onPick: (KidPlace) 
         val style = MaterialTheme.typography.titleMedium.copy(letterSpacing = 0.sp, fontWeight = FontWeight.Bold)
         Text(
             stringResource(tab.area.label),
-            style = if (size === phoneMenu) style.copy(lineHeight = 1.25.em) else style,
+            style = if (size === tabletMenu) style else style.copy(lineHeight = 1.25.em),
             maxLines = 1,
             autoSize = with(LocalDensity.current) {
                 TextAutoSize.StepBased(minOf(11.dp, 11.sp.toDp()).toSp(), minOf(size.largestWord, size.word.toDp()).toSp(), 0.5.sp)
