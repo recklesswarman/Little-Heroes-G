@@ -2,22 +2,28 @@ package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.FocusHabits
 import com.littleheroes.core.contract.PictureBooks
+import com.littleheroes.core.contract.PictureCheck
 import com.littleheroes.core.contract.StoryLesson
 import com.littleheroes.core.contract.StoryLook
 import com.littleheroes.core.contract.StoryMemory
 import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
+import java.time.Duration
 import java.time.LocalDate
+import kotlin.time.Duration.Companion.seconds
 
 /** Something real that can come into the story. */
 data class StorySpark(val kind: Kind, val text: String) {
@@ -87,6 +93,13 @@ interface StoryMakerRepository {
      * the story goes on without it. Can take a minute.
      */
     suspend fun paint(story: NewStory, scene: StoryScene): String?
+
+    /** The picture that all paintings follow didn't come out well, and the kid may want another. */
+    val lookNeedsAnother: Flow<Boolean>
+
+    /** False when it didn't work. Can take a minute. */
+    suspend fun paintLookAgain(): Boolean
+    suspend fun keepLook()
 }
 
 /** Follows src/services/bedtimeStoryService.js. The server writes the chapters and checks every word that is sent. */
@@ -99,8 +112,17 @@ internal class HouseholdStoryMaker(
     private val server: HomeServer,
     private val idToken: suspend () -> String?,
     private val dice: (Int) -> Int = { (0 until it).random() },
-    private val shrink: (ByteArray) -> String? = ::shrinkPicture,
+    lookStore: LookStore = MemoryLooks(),
+    private val shrink: Shrink = ::shrinkPicture,
 ) : StoryMakerRepository {
+    private val looks = StoryLooks(home, lookStore, shrink) { body, path -> ask(body, path) }
+
+    private fun lookOf(kidId: String, hero: Fields, house: Fields): LookOf {
+        val petId = hero.text("activePetId") ?: "1"
+        // Everyone wears pajamas until the web's table of avatars can be read here.
+        return LookOf(kidId, outfit = "", petId, StoryLook.species(petOf(petId, house).fullName))
+    }
+
     private val family: Flow<Fields> = home.forPlayer { path, _ -> home.documents.watch(path, "parentSettings", "pets").mapNotNull { it.value } }
 
     private val doneToday: Flow<List<String>> = home.forPlayer { path, kid ->
@@ -188,13 +210,13 @@ internal class HouseholdStoryMaker(
         val settings = house["parentSettings"].asFields()
         val rules = settings.toFamilyStories()
         val profile = Doc(kid, hero).toKidStories().profile
-        val species = StoryLook.species(pet.fullName)
+        val look = lookOf(kid, hero, house)
         val shelf = storybook.saved.first()
         fun chosen(kind: StorySpark.Kind) = plan.sparks.filter { it.kind == kind }.map { it.text }
         return mapOf(
             "householdCode" to home.account.ready().householdCode,
-            "heroName" to saved["heroName"], "heroId" to kid, "petId" to petId, "petName" to pet.name, "petSpecies" to species, "petBackstory" to pet.backstory,
-            "heroHair" to StoryLook.heroHair(kid), "petSkin" to StoryLook.petSkin(kid, petId, species),
+            "heroName" to saved["heroName"], "heroId" to kid, "petId" to petId, "petName" to pet.name, "petSpecies" to look.species, "petBackstory" to pet.backstory,
+            "heroLook" to look.outfit, "heroHair" to StoryLook.heroHair(kid), "petSkin" to look.petSkin,
             // What a parent decided.
             "ageBand" to profile.age.key, "tone" to profile.mood.key, "pronouns" to profile.kid.key, "petPronouns" to profile.pet.key,
             "avoidTopics" to rules.blockedTopics, "researchEnabled" to rules.freshIdeas, "parentIdeas" to rules.ideas,
@@ -267,16 +289,41 @@ internal class HouseholdStoryMaker(
     override suspend fun paint(story: NewStory, scene: StoryScene): String? {
         val index = story.chapters.lastIndex
         val act = (story.saved["acts"] as? List<*>)?.getOrNull(index).asFields() ?: return null
-        val answer = try {
-            ask(paintingOf(story.saved, act, scene, 1 + dice(Int.MAX_VALUE - 1)), PAINT_PATH)
-        } catch (_: HeroException) {
-            return null
-        }
-        val picture = paintedBytes(answer.text("imageUrl").takeIf { answer["isFallback"] != true })?.let { withContext(Dispatchers.Default) { shrink(it) } } ?: return null
+        val body = paintingOf(story.saved, act, scene, 1 + dice(Int.MAX_VALUE - 1))
+        val picture = withContext(Dispatchers.Default) { paintPage(story, body) } ?: return null
         val now = shelf.updateAndGet { if (it.story["id"] == story.id) Shelf(it.story, it.pictures + ((index to scene) to picture)) else it }
         if (now.story["id"] == story.id) write(now)
         return picture
     }
+
+    private suspend fun paintPage(story: NewStory, plain: Fields): String? {
+        fun request(key: String) = story.request.text(key).orEmpty()
+        val look = LookOf(request("heroId"), request("heroLook"), request("petId"), request("petSpecies"))
+        val follows = withTimeoutOrNull(LOOK_PATIENCE) { looks.reference(look) }
+        val body = if (follows == null) plain else plain + ("referenceImages" to listOf(follows))
+        val started = home.now()
+        val first = painted(body, ::ask) ?: return null
+        val isQuick = Duration.between(started, home.now()) < REPAINT_WITHIN
+        // The server looks at it. One more try, so a page never waits much longer.
+        val prompt = body.text("prompt")
+        val verdict = if (isQuick && prompt != null) shrink(first, StoryLooks.LOOK_SIDE, 1f)?.let { looks.verdictOn(it) } else null
+        val second = if (PictureCheck.needsAnother(verdict, look.petSkin)) {
+            val noun = look.species.lowercase().ifEmpty { "dinosaur" }
+            painted(body + mapOf("prompt" to "${PictureCheck.correction(verdict, look.petSkin, noun)} $prompt", "seed" to (body.number("seed") ?: 1) + NEXT_SEED), ::ask)
+        } else {
+            null
+        }
+        return second?.let { shrink(it, PAGE_SIDE, 1f) } ?: shrink(first, PAGE_SIDE, 1f)
+    }
+
+    private suspend fun lookNow() = lookOf(home.playingKid().id, home.playingKid().fields, family.first())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val lookNeedsAnother: Flow<Boolean> = home.forPlayer { _, kid -> combine(home.hero, family) { hero, house -> lookOf(kid, hero, house) }.distinctUntilChanged().flatMapLatest(looks::needsAnother) }
+
+    override suspend fun paintLookAgain(): Boolean = looks.paint(lookNow())
+
+    override suspend fun keepLook() = looks.keep(lookNow())
 
     private fun save(story: Fields) = write(shelf.updateAndGet { Shelf(story, if (it.story["id"] == story["id"]) it.pictures else emptyMap()) })
 
@@ -331,6 +378,9 @@ internal class HouseholdStoryMaker(
         const val MAX_SUMMARY = 220
         const val LOGS = 100L
         const val TOO_MANY = 429
+        const val NEXT_SEED = 7_919
+        val LOOK_PATIENCE = 25.seconds
+        val REPAINT_WITHIN: Duration = Duration.ofSeconds(20)
 
         fun catalog(name: String) = (fromJson(WebData.load(name)) as List<*>).mapNotNull { it.asFields() }
         val webPets by lazy { catalog("pets").associateBy { it.text("id").orEmpty() } }

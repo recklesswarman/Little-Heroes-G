@@ -40,17 +40,22 @@ internal fun paintedBytes(url: String?): ByteArray? = url?.let(inlinePicture::ma
     }
 }
 
-/** Small enough that a story's eight pictures fit in one document. Null when it isn't a picture. */
-internal fun shrinkPicture(bytes: ByteArray): String? {
-    val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-    val size = minOf(1f, MAX_SIDE / maxOf(picture.width, picture.height))
+/** A picture of at most `side` pixels, with only the upper `part` of it. Null when it isn't a picture. */
+internal typealias Shrink = (bytes: ByteArray, side: Int, part: Float) -> String?
+
+/** Small enough that a story's eight pictures fit in one document. */
+internal const val PAGE_SIDE = 768
+
+internal fun shrinkPicture(bytes: ByteArray, side: Int, part: Float): String? {
+    val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val picture = if (part < 1f) Bitmap.createBitmap(whole, 0, 0, whole.width, (whole.height * part).toInt().coerceAtLeast(1)) else whole
+    val size = minOf(1f, side.toFloat() / maxOf(picture.width, picture.height))
     val small = if (size < 1f) Bitmap.createScaledBitmap(picture, (picture.width * size).toInt().coerceAtLeast(1), (picture.height * size).toInt().coerceAtLeast(1), true) else picture
     val out = ByteArrayOutputStream()
     small.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
     return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(out.toByteArray())
 }
 
-private const val MAX_SIDE = 768f
 private const val QUALITY = 75
 
 /** [story] with its [pictures] by chapter, as many as fit. */

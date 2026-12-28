@@ -33,13 +33,21 @@ class StoryMakingTest {
     private val painted = mutableListOf<Fields>()
     private var painting = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png)
     private var isStandIn = false
+    private val looks = mutableListOf<Fields>()
+    private var checks = 0
+    private val verdicts = ArrayDeque<Fields?>()
+    private val good = mapOf("characters" to 2L, "standingFacingViewer" to false, "hasLettering" to false, "hasAnimal" to true)
 
     /** Answers like createBedtimeStoryHandler in shared/storyEngine/httpHandlers.js. */
     private val writer = HomeServer { path, sent, json ->
         if (isOffline) throw IOException("offline")
         val body = parseJsonObject(json!!)!!
+        if (path == "/api/gemini/picture-check") {
+            checks++
+            return@HomeServer ServerAnswer(200, toJson(mapOf("verdict" to verdicts.removeFirstOrNull())).toString().encodeToByteArray())
+        }
         if (path == "/api/story/illustration") {
-            painted += body
+            if ((body["sessionId"] as String).startsWith("look_")) looks += body else painted += body
             return@HomeServer ServerAnswer(200, toJson(mapOf("success" to true, "imageUrl" to painting, "isFallback" to isStandIn)).toString().encodeToByteArray())
         }
         assertEquals("/api/gemini/bedtime-story", path)
@@ -220,5 +228,62 @@ class StoryMakingTest {
         val (one, two) = (fitted["acts"] as List<*>).map { it.asFields()!! }
         assertEquals(listOf<Any?>("one", big, "tiny"), listOf(one["text"], one["imageUrl"], one["imageUrlB"]))
         assertEquals(mapOf("text" to "two"), two)
+    }
+
+    @Test
+    fun `every painting follows one picture of the kid and the pet`() = runTest {
+        val setup = home()
+        val story = setup.maker.begin(plan)
+        setup.maker.paint(story, StoryScene.Journey)
+        setup.maker.paint(story, StoryScene.BigMoment)
+        assertEquals(1, looks.size)
+        val followed = painted.map { (it["referenceImages"] as List<*>).single() as String }
+        assertEquals(1, followed.toSet().size)
+        // The upper part of a 1000 by 500 picture, at most 480 wide.
+        val look = paintedBytes(followed.first())!!.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        assertEquals(listOf(480, 172), listOf(look.width, look.height))
+        assertFalse("Juniper" in looks.single()["prompt"] as String)
+    }
+
+    @Test
+    fun `a painting with letters in it is painted once more`() = runTest {
+        val setup = home()
+        val story = setup.maker.begin(plan)
+        verdicts += good
+        verdicts += good + ("hasLettering" to true)
+        assertNotNull(setup.maker.paint(story, StoryScene.Journey))
+        assertEquals(2, painted.size)
+        assertTrue((painted[1]["prompt"] as String).let { it.startsWith("Pose: ") && it.endsWith("A child walks at night.") })
+        assertEquals(7L + 7_919, painted[1]["seed"])
+        // The second one is taken as it is.
+        assertEquals(2, checks)
+    }
+
+    @Test
+    fun `a look that keeps coming out wrong can be painted again or kept`() = runTest {
+        val setup = home()
+        val bad = good + ("hasAnimal" to false)
+        repeat(3) { verdicts += bad }
+        setup.maker.paint(setup.maker.begin(plan), StoryScene.Journey)
+        assertEquals(3, looks.map { it["seed"] }.toSet().size)
+        assertTrue(setup.maker.lookNeedsAnother.first())
+        repeat(3) { verdicts += bad }
+        assertTrue(setup.maker.paintLookAgain())
+        assertEquals(6, looks.map { it["sessionId"] }.toSet().size)
+        assertTrue(setup.maker.lookNeedsAnother.first())
+        setup.maker.keepLook()
+        assertFalse(setup.maker.lookNeedsAnother.first())
+        isOffline = true
+        assertFalse(setup.maker.paintLookAgain())
+    }
+
+    @Test
+    fun `looks are still there after a restart`() {
+        val file = java.io.File.createTempFile("looks", ".json")
+        val look = mapOf("hero_1" to SavedLook("v1|x", "data:", 2, isGood = false))
+        LooksFile(file).save(look)
+        assertEquals(look, LooksFile(file).load())
+        file.writeText("{broken")
+        assertEquals(emptyMap<String, SavedLook>(), LooksFile(file).load())
     }
 }

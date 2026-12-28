@@ -67,6 +67,21 @@ class FakeStoryMaker(private val online: StateFlow<Boolean>, private val record:
         return picture
     }
 
+    override val lookNeedsAnother = MutableStateFlow(false)
+    var looksWork = true
+
+    override suspend fun paintLookAgain(): Boolean {
+        record("paintLookAgain")
+        wait?.await()
+        if (looksWork) lookNeedsAnother.value = false
+        return looksWork
+    }
+
+    override suspend fun keepLook() {
+        record("keepLook")
+        lookNeedsAnother.value = false
+    }
+
     val painted = mutableListOf<Pair<Int, StoryScene>>()
 
     override suspend fun next(story: NewStory): NewStory {

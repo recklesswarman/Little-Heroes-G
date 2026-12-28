@@ -389,6 +389,7 @@ internal class HouseholdKid(
     disk: CoroutineContext,
     server: HomeServer,
     idToken: suspend () -> String?,
+    looks: LookStore,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -408,7 +409,7 @@ internal class HouseholdKid(
     override val quests: QuestRepository = daily
     override val brushing: BrushingRepository = HouseholdBrushing(home, recorder, daily)
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
-    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken)
+    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)
     override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
