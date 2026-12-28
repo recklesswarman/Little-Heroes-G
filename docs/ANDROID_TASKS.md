@@ -80,7 +80,7 @@ The app reads two values from Remote Config (`core/data/Switches.kt`): `min_andr
 
 No Claude team can do this. Use a test household, never the family's own.
 
-- Two emulators: a Galaxy Tab A9+ (1340 x 800, 4 GB, Android 16) as a kid and a OnePlus 13 sized phone as the parent.
+- Two emulators: a Galaxy Tab A9+ (1920 x 1200, 240 dpi, 4 GB, Android 16) as a kid and a OnePlus 13 sized phone as the parent.
 - Go through joining, choosing a kid, quests, the brushing battle (does the song play, is there sound, does it stutter?), Dino Workout, the shop, pets, Hero HQ, the arcade, and approving from the parent's phone.
 - Report each problem as one GitHub issue: what you did, what you saw, what you expected, a screenshot and the `logcat` lines. Give it the owner from the table above. Fix nothing in others' areas.
 - Measure the battle's frame times with `adb shell dumpsys gfxinfo com.littleheroes.app.debug`.
