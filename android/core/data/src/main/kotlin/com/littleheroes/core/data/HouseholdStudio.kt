@@ -48,7 +48,7 @@ internal class HouseholdStudio(
         val home = "households/$code"
         val soldAs = thing.kind.soldAs
         if (thing.kind !in CAN_MAKE || soldAs == null || thing.way == StudioWay.Goal || (thing.way == StudioWay.Shop && thing.coins < 1)) throw HeroException(Reason.Refused)
-        val household = heroErrors { documents.get(home) } ?: throw HeroException(Reason.NoLongerThere)
+        val household = heroErrors { documents.get(home, "parentSettings") } ?: throw HeroException(Reason.NoLongerThere)
         if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
         val kids = thing.heroId?.let(::listOf) ?: currentKids()
         if (kids.isEmpty()) throw HeroException(Reason.NoLongerThere)
@@ -68,7 +68,7 @@ internal class HouseholdStudio(
             }
         }
         heroErrors {
-            if (thing.way == StudioWay.Gift) documents.edit(home, CRATES) { it.withFirst(crate(thing, saved)) }
+            if (thing.way == StudioWay.Gift) documents.edit(home, BOXES) { it.withFirst(crate(thing, saved)) }
             documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) }
             if (thing.kind != StudioKind.Furniture) documents.edit(home, GEAR) { it.withFirst(saved) }
         }
@@ -120,7 +120,7 @@ internal class HouseholdStudio(
         val code = account.ready().householdCode
         val home = "households/$code"
         val owners = owners(home, thing.id)
-        val wrapped = heroErrors { documents.get(home) }?.get("stateSnapshot").asFields()?.get("pendingGiftCrates").items()
+        val wrapped = heroErrors { documents.get(home, BOXES) }?.get(BOXES).items()
             .filter { it.isAbout(thing.id) }
         val waiting = owners.filter { kid -> wrapped.any { it.waitsFor(kid) } }
         // The server first, so nothing is still for sale that the parent no longer sees. Trying again finishes it.
@@ -130,7 +130,7 @@ internal class HouseholdStudio(
         }
         val isKept = (owners - waiting.toSet()).isNotEmpty()
         heroErrors {
-            for (list in listOf(CRATES, BOUNTIES)) documents.edit(home, list) { saved -> saved.without { it.isAbout(thing.id) } }
+            for (list in listOf(BOXES, BOUNTIES)) documents.edit(home, list) { saved -> saved.without { it.isAbout(thing.id) } }
             for (list in listOf("stateSnapshot.${thing.kind.list}", GEAR)) documents.edit(home, list) { saved ->
                 if (isKept) saved.changed(thing.id) { it + ("deliveryMethod" to TAKEN_BACK) } else saved.without { it.text("id") == thing.id }
             }
@@ -148,7 +148,7 @@ internal class HouseholdStudio(
     private companion object {
         const val GEAR = "digitalGear"
         const val DELETED = "deletedCustomItemIds"
-        const val CRATES = "stateSnapshot.pendingGiftCrates"
+        const val BOXES = "$SNAPSHOT.$CRATES"
         const val BOUNTIES = "stateSnapshot.pendingBounties"
         const val TAKEN_BACK = "taken_back"
         val CAN_MAKE = setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture)
@@ -172,13 +172,6 @@ internal class HouseholdStudio(
                 coins = saved.number(if (isVillain) "rewardCoins" else "costCoins") ?: 0,
                 heroId = saved.text("targetChildProfile").takeIf { it != "all" },
             )
-        }
-
-        /** As householdAvoidTopics in src/services/companionSafety.js: the story topics and the ones for Rex. */
-        fun topicsIn(household: Fields): List<String> {
-            val settings = household["parentSettings"].asFields().orEmpty()
-            val lists = listOf(settings["storyControls"].asFields()?.get("avoidTopics"), settings["restrictedTopics"])
-            return lists.flatMap { (it as? List<*>).orEmpty() }.mapNotNull { (it as? String)?.let(StoryRules::cleanTopic) }.distinct().take(StoryRules.MAX_TOPICS)
         }
 
         fun NewThing.isKind(topics: List<String>) = KidWords.problem(name, topics) == null &&
@@ -224,12 +217,6 @@ internal class HouseholdStudio(
             (this as? List<*>)?.map { item -> item.asFields()?.takeIf { it.text("id") == id }?.let(change) ?: item }
 
         fun Fields.isAbout(itemId: String) = this["item"].asFields()?.text("id") == itemId
-
-        /** As getGiftCratesForHero in src/state/store.js. */
-        fun Fields.waitsFor(kid: String): Boolean {
-            val opened = this["openedByHeroIds"] as? List<*>
-            return (text("targetChildProfile") ?: "all") in setOf("all", kid) && if (opened != null) kid !in opened else this["unboxed"] != true
-        }
     }
 }
 
@@ -245,4 +232,11 @@ internal fun studioLooks(): List<StudioLook> = savedLooks.map { look ->
         hqPlace = when (val at = look.text("furnType")) { "lounge" -> HqPlace.PetLounge; else -> HqPlace.entries.find { it.key == at } ?: HqPlace.Decor },
         shape = look.text("archetype").orEmpty(),
     )
+}
+
+/** As householdAvoidTopics in src/services/companionSafety.js: the story topics and the ones for Rex. */
+internal fun topicsIn(household: Fields): List<String> {
+    val settings = household["parentSettings"].asFields().orEmpty()
+    val lists = listOf(settings["storyControls"].asFields()?.get("avoidTopics"), settings["restrictedTopics"])
+    return lists.flatMap { (it as? List<*>).orEmpty() }.mapNotNull { (it as? String)?.let(StoryRules::cleanTopic) }.distinct().take(StoryRules.MAX_TOPICS)
 }

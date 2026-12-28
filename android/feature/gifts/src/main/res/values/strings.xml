@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="gifts_waiting">A surprise for you!</string>
+    <string name="gifts_waiting_detail">Someone made this just for you.</string>
+    <string name="gifts_open">Open it</string>
+    <string name="gifts_later">Later</string>
+    <string name="gifts_from">Made by %1$s</string>
+    <string name="gifts_says">“%1$s”</string>
+    <string name="gifts_see_pets">See it on my pet</string>
+    <string name="gifts_see_hq">Go to Hero HQ</string>
+    <string name="gifts_done">Yay!</string>
+    <string name="gifts_offline">There\'s no internet right now. Your gift waits for you!</string>
+    <string name="gifts_problem">The box is stuck. Try again!</string>
+</resources>

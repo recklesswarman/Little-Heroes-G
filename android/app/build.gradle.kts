@@ -50,6 +50,7 @@ dependencies {
     implementation(project(":core:kid"))
     implementation(project(":feature:arcade"))
     implementation(project(":feature:brushing"))
+    implementation(project(":feature:gifts"))
     implementation(project(":feature:herohq"))
     implementation(project(":feature:inbox"))
     implementation(project(":feature:learning"))
