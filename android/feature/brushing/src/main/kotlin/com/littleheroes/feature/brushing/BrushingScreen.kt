@@ -9,11 +9,14 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
@@ -115,6 +119,9 @@ private class SavedChoices(context: Context) : SoundChoices {
     override var beat: Boolean
         get() = saved.getBoolean("beat", true)
         set(value) = saved.edit { putBoolean("beat", value) }
+    override var songVolume: Int
+        get() = saved.getInt("songVolume", 100).coerceIn(0, 100)
+        set(value) = saved.edit { putInt("songVolume", value) }
     override var lastSong: String?
         get() = saved.getString("lastSong", null)
         set(value) = saved.edit { putString("lastSong", value) }
@@ -245,10 +252,15 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, s
         Modifier.offset(x, y).size(between(big.width, small.width), high).alpha(if (isShown) 1f else 0f)
             .clip(shape).background(Color.Black).border(4.dp, Color.White, shape).clearAndSetSemantics {},
     ) {
-        // Quieter while somebody talks.
-        song(id, model.isSongWanted, if (model.isSongMuted) 0 else if (model.hud.isTalking) 25 else 100, events)
+        song(id, model.isSongWanted, model.songLoudness, events)
     }
-    if (isShown) SongMute(model, Modifier.offset(x, y + high + 6.dp))
+    if (isShown) {
+        Row(Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width)), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            SongMute(model)
+            // During the battle it is in the options.
+            if (model.screen == Screen.Song) SongVolume(model, Modifier.weight(1f), Inks.glass)
+        }
+    }
 }
 
 /** Bedtime in the web's battle: the next thing is a story. */

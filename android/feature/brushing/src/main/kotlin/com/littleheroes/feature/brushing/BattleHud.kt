@@ -25,7 +25,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -141,12 +144,41 @@ internal fun BoxScope.SongPage(model: BrushingViewModel, stage: Stage, onStop: (
 }
 
 @Composable
-internal fun SongMute(model: BrushingViewModel, modifier: Modifier) {
+internal fun SongMute(model: BrushingViewModel) {
     val isOff = model.isSongMuted
     RoundButton(
         if (isOff) BattleIcons.SoundOff else BattleIcons.Sound, stringResource(if (isOff) R.string.brushing_song_loud else R.string.brushing_song_mute),
-        { model.isSongMuted = !isOff }, modifier,
+        model::muteSong,
     )
+}
+
+/** How loud the song is, in steps of 5. */
+@Composable
+internal fun SongVolume(model: BrushingViewModel, modifier: Modifier, back: Color) {
+    val u = LocalUnits.current
+    val name = stringResource(R.string.brushing_song_volume)
+    val slider = rememberSliderState(model.songVolume.toFloat(), trackRange = 0f..100f)
+    // The mute button moves it too.
+    LaunchedEffect(model.songVolume) { slider.value = model.songVolume.toFloat() }
+    Row(
+        modifier.clip(CircleShape).background(back).heightIn(min = u.of(62, 48)).padding(horizontal = u.of(20, 14)),
+        Arrangement.spacedBy(u.of(12, 8)), Alignment.CenterVertically,
+    ) {
+        Text(name, Modifier.clearAndSetSemantics {}, Color.White, style = title(17, 13), maxLines = 1)
+        Slider(
+            slider,
+            {
+                model.turnSong((it / 5).roundToInt() * 5)
+                slider.value = model.songVolume.toFloat()
+            },
+            Modifier.weight(1f).semantics { contentDescription = name },
+            colors = SliderDefaults.colors(thumbColor = Inks.go, activeTrackColor = Inks.go, inactiveTrackColor = Color(0xFF4A5865)),
+        )
+        Text(
+            stringResource(R.string.brushing_percent, model.songVolume), Modifier.widthIn(min = u.of(56, 38)).clearAndSetSemantics {}, Color.White,
+            style = title(17, 13).copy(fontFeatureSettings = "tnum"), textAlign = TextAlign.End, maxLines = 1,
+        )
+    }
 }
 
 // During
@@ -289,6 +321,7 @@ internal fun BoxScope.OptionsPage(model: BrushingViewModel) {
         val gap = Arrangement.spacedBy(LocalUnits.current.of(10, 6))
         SmallTitle(stringResource(R.string.brushing_song_and_sounds))
         if (model.hasSongs) Row { Toggle(BattleIcons.Note, stringResource(if (model.isSongOn) R.string.brushing_song_on else R.string.brushing_song_off), model.isSongOn, onClick = model::toggleSong) }
+        if (model.hasSongs && model.isSongOn) SongVolume(model, Modifier.fillMaxWidth(), Inks.plain)
         Row(Modifier.fillMaxWidth(), gap) {
             Loudness(R.array.brushing_voices, model.voice, model::nextVoice)
             Loudness(R.array.brushing_sounds, model.loud, model::nextLoud)
