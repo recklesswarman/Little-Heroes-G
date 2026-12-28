@@ -15,6 +15,7 @@ import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
+import androidx.core.graphics.withClip
 import kotlin.math.PI
 import kotlin.math.min
 
@@ -420,14 +421,14 @@ internal class MovingLayer(typeface: Typeface?, private val hasChip: () -> Boole
     ) {
         finish()
         if (alpha <= 0 || fromWidth <= 0 || fromHeight <= 0) return
-        val count = canvas.save()
-        canvas.clipRect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
-        if (alpha < 1) canvas.saveLayerAlpha(null, (alpha * 255 + 0.5).toInt())
-        canvas.translate(x.toFloat(), y.toFloat())
-        canvas.scale((width / fromWidth).toFloat(), (height / fromHeight).toFloat())
-        canvas.translate(-fromX.toFloat(), -fromY.toFloat())
-        canvas.drawRenderNode(node)
-        canvas.restoreToCount(count)
+        val (wider, higher) = (width / fromWidth).toFloat() to (height / fromHeight).toFloat()
+        canvas.withClip(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat()) {
+            if (alpha < 1) saveLayerAlpha(null, (alpha * 255 + 0.5).toInt())
+            translate(x.toFloat(), y.toFloat())
+            scale(wider, higher)
+            translate(-fromX.toFloat(), -fromY.toFloat())
+            drawRenderNode(node)
+        }
     }
 }
 
