@@ -79,6 +79,12 @@ interface PlayTimeRepository {
     fun played(minutes: Int)
 }
 
+data class PetBonus(val coins: Int, val xp: Int) {
+    companion object {
+        val None = PetBonus(0, 0)
+    }
+}
+
 /** Something a kid finished. Make one with the functions below, so its ID matches the web's. */
 data class Activity(
     val type: String,
@@ -95,6 +101,8 @@ data class Activity(
     val photo: PhotoProof? = null,
     /** What a parent's yes will bring, for the log that the web's reports read. The server knows by itself. */
     val goldPoints: Long = 0,
+    /** What the pet adds, in percent. The server pays it up to its own limit. */
+    val petBonus: PetBonus = PetBonus.None,
 ) {
     companion object {
         fun habit(id: String, title: String, photo: PhotoProof? = null, goldPoints: Long = 0) =
@@ -130,6 +138,8 @@ sealed interface Recorded {
         val petXp: Long = 0,
         /** The new hero level, when this was enough for one. */
         val newLevel: Int? = null,
+        /** The part of [coins] that is for the new level. */
+        val levelCoins: Long = 0,
         /** It was already paid today, or the day's limit is reached, so nothing was added. */
         val alreadyPaid: Boolean = false,
     ) : Recorded
@@ -147,6 +157,8 @@ data class UnsentActivity(
     val title: String,
     /** True when the server can't take it any more, such as after three days. A parent sees those. */
     val failed: Boolean = false,
+    /** The chore this counts as, such as a brushing battle's morning or bedtime brush. */
+    val taskId: String? = null,
 )
 
 /** The one way anything a kid did reaches the server. */
@@ -163,6 +175,9 @@ interface ActivityRepository {
 
     /** A parent has seen a failed one. */
     fun dismiss(key: String)
+
+    /** Sends what waits, for when the app is closed. False when something has to be tried again later. */
+    suspend fun sendWaiting(): Boolean
 }
 
 /** Everything kids' screens share. */
@@ -174,8 +189,12 @@ interface KidServices {
     val playTime: PlayTimeRepository
     val activities: ActivityRepository
     val workouts: WorkoutRepository
+    val brushing: BrushingRepository
     val quests: QuestRepository
     val arcade: ArcadeRepository
+    val learning: LearningRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
+    val storybook: StorybookRepository
+    val storyMaker: StoryMakerRepository
 }

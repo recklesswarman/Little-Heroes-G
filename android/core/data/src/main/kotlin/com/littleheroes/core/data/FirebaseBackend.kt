@@ -38,7 +38,7 @@ internal class FunctionsTransport(private val functions: FirebaseFunctions) : Le
         functions.getHttpsCallable("ledger").call(payload).await().getData()
 }
 
-internal class StoredChorePhotos(private val storage: FirebaseStorage, private val functions: FirebaseFunctions) : ChorePhotos {
+internal class CloudQuestHelpers(private val storage: FirebaseStorage, private val functions: FirebaseFunctions) : QuestHelpers {
     init {
         // A kid is waiting. The SDK would try for ten minutes.
         storage.maxUploadRetryTimeMillis = 20_000
@@ -55,6 +55,9 @@ internal class StoredChorePhotos(private val storage: FirebaseStorage, private v
 
     override suspend fun check(chore: Fields): Fields? =
         functions.getHttpsCallable("verifyChoreSubmission").call(chore).await().getData().asFields()
+
+    override suspend fun newQuests(about: Fields): Fields? =
+        functions.getHttpsCallable("generateDailyMicroQuests").call(about).await().getData().asFields()
 }
 
 internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : Documents {
@@ -126,6 +129,10 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
 
     override suspend fun update(path: String, fields: Fields) {
         db.document(path).update(fields.mapValues { (_, value) -> if (value is Plus) FieldValue.increment(value.amount) else value }).await()
+    }
+
+    override suspend fun waitUntilSent() {
+        db.waitForPendingWrites().await()
     }
 
     override suspend fun forget() {

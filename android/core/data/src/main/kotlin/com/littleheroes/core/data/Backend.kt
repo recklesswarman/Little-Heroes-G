@@ -51,17 +51,23 @@ internal interface Documents {
      */
     suspend fun update(path: String, fields: Fields)
 
+    /** Returns once the server has every change made on this device so far. */
+    suspend fun waitUntilSent()
+
     /** Deletes the copy kept on this device. */
     suspend fun forget()
 }
 
-/** Photos of finished chores: where they are kept, and the check a parent gets as advice. */
-internal interface ChorePhotos {
+/** The web's helpers for quests: photos of finished ones, the check a parent gets as advice, and new ideas. */
+internal interface QuestHelpers {
     /** Returns the address a parent's device can load. */
     suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String
 
     /** `verifyChoreSubmission` in functions/src/subagents.ts. */
     suspend fun check(chore: Fields): Fields?
+
+    /** `generateDailyMicroQuests` in functions/src/subagents.ts. It keeps to the parent's blocked topics. */
+    suspend fun newQuests(about: Fields): Fields?
 }
 
 /** Adds [amount] to whatever the server has, so two devices can both count. */

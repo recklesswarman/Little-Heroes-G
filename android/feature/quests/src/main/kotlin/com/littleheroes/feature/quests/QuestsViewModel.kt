@@ -39,7 +39,32 @@ internal enum class PhotoProblem(@param:StringRes val words: Int) {
 
 internal class QuestsViewModel(private val kid: KidServices) : ViewModel() {
     val quests = kid.quests.today
+    val extra = kid.quests.extra
     val news = kid.quests.news
+
+    /** The Extra quests tab instead of Today. */
+    var isExtraOpen by mutableStateOf(false)
+        private set
+    var isAsking by mutableStateOf(false)
+        private set
+
+    fun openTab(extra: Boolean) {
+        isExtraOpen = extra
+    }
+
+    fun askForExtra() {
+        if (isAsking) return
+        isAsking = true
+        viewModelScope.launch {
+            try {
+                kid.quests.askForExtra()
+            } catch (_: HeroException) {
+                moment = Moment.DidNotWork
+            } finally {
+                isAsking = false
+            }
+        }
+    }
     val messages = kid.quests.messages
     val brushingDays = kid.quests.brushingDays
 
@@ -74,7 +99,7 @@ internal class QuestsViewModel(private val kid: KidServices) : ViewModel() {
             else -> Moment.Finished(quest, done.coins, done.newLevel)
         }
         // The button stays put until the list has caught up, or a kid would tap it again.
-        withTimeoutOrNull(CATCH_UP_MS) { quests.first { all -> all.none { it.id == quest.id && it.state == quest.state } } }
+        withTimeoutOrNull(CATCH_UP_MS) { (if (quest.isExtra) extra else quests).first { all -> all.none { it.id == quest.id && it.state == quest.state } } }
     }
 
     // The photo page

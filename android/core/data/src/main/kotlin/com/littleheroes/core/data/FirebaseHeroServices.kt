@@ -37,7 +37,8 @@ fun createHeroServices(context: Context): HeroServices {
         outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
         online = onlineState(app),
         disk = Dispatchers.IO,
-        photos = StoredChorePhotos(FirebaseStorage.getInstance(firebase), functions),
+        helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
+        sendLater = { sendOutboxLater(app) },
     )
 }
 
@@ -49,7 +50,7 @@ class FirebaseHeroServices internal constructor(
     device: DeviceStore,
     passkeyOrigin: () -> String,
     scope: CoroutineScope,
-    photos: ChorePhotos,
+    helpers: QuestHelpers,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
@@ -58,6 +59,7 @@ class FirebaseHeroServices internal constructor(
     outbox: OutboxStore = MemoryOutbox(),
     online: StateFlow<Boolean> = MutableStateFlow(true),
     disk: CoroutineContext = background,
+    sendLater: () -> Unit = {},
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -80,7 +82,7 @@ class FirebaseHeroServices internal constructor(
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), photos, outbox, online, disk, server)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater)
     }
 }
 

@@ -143,8 +143,9 @@ class QuestsScreenTest {
         savePicture("photo-ready-wide")
         compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
         press("Send")
-        compose.waitUntil(5_000) { "photo of clean_toys" in services.calls }
-        compose.onNodeWithText("Great job!").assertIsDisplayed()
+        // The photo is made smaller on another thread, so the result can come a moment after the call.
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Great job!").fetchSemanticsNodes().isNotEmpty() }
+        assertTrue("photo of clean_toys" in services.calls)
     }
 
     @Test
@@ -173,7 +174,7 @@ class QuestsScreenTest {
         openPhoto("photo-camera-wide")
         press("Take the photo")
         press("Send")
-        compose.waitUntil(5_000) { compose.onAllNodesWithText("Done without a photo").fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Done without a photo").fetchSemanticsNodes().isNotEmpty() }
         savePicture("photo-not-sent")
         compose.onNodeWithContentDescription("Your photo").assertIsDisplayed()
         press("Done without a photo")
@@ -210,6 +211,33 @@ class QuestsScreenTest {
         quests.today.update { it + quests.quest("clean_toys", "Tidy the playroom", 20) }
         compose.waitForIdle()
         compose.onAllNodesWithContentDescription("Your photo").assertCountEquals(0)
+    }
+
+    @Test
+    fun extraQuestsAreAskedForAndDone() {
+        show()
+        press("Extra quests")
+        savePicture("extra-none")
+        press("Get ideas")
+        savePicture("extra-wide")
+        compose.onNodeWithText("Other ideas").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Show a photo of Big hero wiggle").assertCountEquals(0)
+        find("Done with Big hero wiggle").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Waiting for a yes").assertIsDisplayed()
+        press("Today")
+        compose.onNodeWithText("Set the table").assertIsDisplayed()
+        assertEquals("askForExtra", services.calls.first())
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun extraQuestsOnATallTablet() {
+        show()
+        press("Extra quests")
+        press("Get ideas")
+        savePicture("extra-tall")
+        compose.onNodeWithText("Big hero wiggle").assertIsDisplayed()
     }
 
     @Test

@@ -151,7 +151,7 @@ internal enum class QuestPicture(private vararg val shapes: Shape) {
             Toys to "toy|tidy|clean|room|pick up|block|trash",
             Book to "read|book|homework|story|school|study|letter|math",
             Draw to "draw|paint|color|craft|\\bart\\b",
-            Move to "jump|exercise|workout|\\brun|dance|play outside|walk|stretch",
+            Move to "jump|hop|wiggle|exercise|workout|\\brun|dance|play outside|walk|stretch",
             Kind to "kind|gentle|share|help|hug|thank|sorry|love",
         ).map { (picture, pattern) -> picture to Regex(pattern, RegexOption.IGNORE_CASE) }
 
