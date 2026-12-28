@@ -1,6 +1,7 @@
 package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.LearningLevel
+import com.littleheroes.core.contract.PictureBooks
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
@@ -135,6 +136,7 @@ internal fun learnerOf(hero: Fields, progress: Fields, settings: Fields?): Learn
             (hero["practicedLetters"] as? List<*>).orEmpty().filterIsInstance<String>(),
         stars = progress["games"].asFields().orEmpty().mapValues { (_, game) -> game.asFields()?.number("stars")?.toInt() ?: 0 },
         blockedTopics = settings.toFamilyStories().blockedTopics,
+        interests = PictureBooks.interests((hero["interests"] as? List<*>).orEmpty().filterIsInstance<String>()),
     )
 }
 

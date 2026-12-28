@@ -36,6 +36,8 @@ data class Learner(
     val stars: Map<String, Int> = emptyMap(),
     /** What a parent doesn't want in stories and games. */
     val blockedTopics: List<String> = emptyList(),
+    /** What the kid likes, as their parent wrote it down. */
+    val interests: List<String> = emptyList(),
 )
 
 /** Learning games of the kid who is playing. They stay open at bedtime and use no play minutes. */
