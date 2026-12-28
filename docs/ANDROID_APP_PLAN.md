@@ -248,10 +248,16 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
+**Milestone 7 progress**
+
+- Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
+- Done: Explore. The web's secrets, with the ones of each season, the parent's chests and landmarks, and three toys, on the same flat island. Finding something pays once, at the server's price, and its gold points wait for a parent. The kid can change the season, and a hummed lullaby makes it night. Chests open by the web's own streak.
+- Still to do on the map: Learn.
+
 **Milestone 1 progress**
 
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
-- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. Sending in the background with WorkManager is still to do, and so is the page where a parent sees chores the server refused.
+- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. When something still waits, WorkManager sends it once there is internet, also with the app closed or after a restart; both use the same outbox, so nothing goes twice. Checked with automatic tests only. Still to do is the page where a parent sees chores the server refused.
 
 **Milestone 2 progress**
 
@@ -269,7 +275,10 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 - Done: the three steps to bed (teeth, pajamas, tonight's story), the lullaby, and the shelf of saved stories. Checked with automatic tests only.
 - Done: making a story, hearing it page by page and finishing it. The family's server writes and checks every chapter with the parent's own story settings, the story goes on the shelf after each page, and what the filters did goes to the parent's safety log. Pages turn by themselves unless the kid or the family's timer setting says no. Checked with automatic tests only.
 - Different from the web on purpose: without the internet no new story is made (the web writes a simpler one itself), and the lullaby is hummed, because the app has no bells or chimes.
-- Next: painted pictures for each chapter, the offer to draw a kid again after new gear, and tapping a word to hear what it means.
+- Done: tapping a word shows a short meaning and how to sound it out. Unlike on the web, the names of the kid and the pet are never looked up.
+- Done: two painted pictures for each chapter, through the family's own server. The words never wait for them, and the drawn place stays until they come. The app keeps them small enough to be saved with the story.
+- Done: one picture of the kid and the pet that every painting follows, the server's check of each painting with one more try, and the offer to draw the kid again when that picture came out wrong. The kid wears the outfit of their avatar. As on the web, new hero gear doesn't change it.
+- Next: a try on a real tablet with real paintings and voices. Then the area opens.
 
 **Milestone 6 progress**
 

@@ -45,7 +45,13 @@ class StoryMemoryTest {
 
     @Test
     fun picturesKeepTheSameLook() = assertMatchesWeb("story_look") { fn, args ->
+        if (args[0] is JsonObject) {
+            val look = args[0].jsonObject.mapValues { it.value.jsonPrimitive.content }
+            val make = if (fn == "characterSheetPrompt") StoryLook::prompt else StoryLook::signature
+            return@assertMatchesWeb JsonPrimitive(make(look.getValue("heroId"), look.getValue("heroLook"), look.getValue("petId"), look.getValue("petSpecies")))
+        }
         val words = args.map { it.jsonPrimitive.content }
+        if (fn == "characterSheetSeed") return@assertMatchesWeb JsonPrimitive(StoryLook.seed(words[0], words[1].toInt()))
         JsonPrimitive(
             when (fn) {
                 "heroHairFor" -> StoryLook.heroHair(words[0])
@@ -53,6 +59,32 @@ class StoryMemoryTest {
                 else -> StoryLook.species(words[0])
             },
         )
+    }
+
+    @Test
+    fun picturesAreJudgedLikeOnTheWeb() = assertMatchesWeb("picture_check") { fn, args ->
+        val verdict = (args[0] as? JsonObject)?.fields()?.let {
+            PictureVerdict(
+                (it["characters"] as Long?)?.toInt(), it["standingFacingViewer"] == true, it["hasLettering"] == true, it["hasPinkOrPurple"] == true,
+                it["petColour"] as String?, it["hasAnimal"] as Boolean?,
+            )
+        }
+        val options = args[1] as? JsonObject
+        val skin = (options?.get("petSkin") ?: args[1]).jsonPrimitive.content
+        when (fn) {
+            "shouldRedrawForPose" -> JsonPrimitive(PictureCheck.needsAnother(verdict, skin))
+            "sheetRejected" -> JsonPrimitive(PictureCheck.isBadLook(verdict, skin))
+            "petColourMismatch" -> JsonPrimitive(PictureCheck.wrongColor(verdict, skin).orEmpty())
+            else -> JsonPrimitive(PictureCheck.correction(verdict, skin, options?.get("petNoun")?.jsonPrimitive?.content.orEmpty()))
+        }
+    }
+
+    @Test
+    fun anAvatarBringsItsOutfit() {
+        assertEquals("in a green dragon-hood explorer outfit", StoryLook.outfitOf("assets/avatars/dragon-explorer.svg"))
+        assertEquals("in a green dragon-hood explorer outfit", StoryLook.outfitOf("assets/avatars/dragon-explorer.webp"))
+        assertEquals("", StoryLook.outfitOf("data:image/png;base64,AAAA"))
+        assertEquals("", StoryLook.outfitOf(null))
     }
 
     @Test

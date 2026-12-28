@@ -45,8 +45,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.NewStory
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.kid.KidScope
@@ -127,6 +129,7 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
     val at = story.chapters.lastIndex
     val chapter = story.chapters.last()
     val place = StoryPlace.of(story.placeId)
+    val voice = LocalReadAloud.current
     val isLargeText = LocalDensity.current.fontScale > 1.3f
     StoryPage(
         title = stringResource(place.title),
@@ -139,9 +142,13 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
             LullabyButton(isQuiet = model.isReading)
         },
         scene = {
-            Scene(place, Modifier.fillMaxSize(), chapter.pictureUrl)
+            val shown = model.pictures[model.scene]
+            val first = (model.pictures[StoryScene.Journey] as? Painted.Ready)?.url
+            Scene(place, Modifier.fillMaxSize(), (shown as? Painted.Ready)?.url ?: first)
             if (model.isReading) SceneLabel(stringResource(R.string.tell_reading, pet), Modifier.padding(14.dp))
             TapStars()
+            if (shown == Painted.Missing) MissingPicture(if (model.scene == StoryScene.Journey || first == null) R.string.scene_missing else R.string.scene_missing_big, model::paintAgain, Modifier.align(Alignment.TopCenter).padding(start = 14.dp, top = 62.dp, end = 14.dp))
+            ScenePicker(model.scene, { model.scene = it }, Modifier.align(Alignment.BottomCenter).padding(14.dp))
         },
         words = {
             key(at) {
@@ -156,11 +163,15 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
                             { if (model.isReading) model.stopReading() else model.read() }, icon = KidIcons.Speaker,
                         )
                     }
-                    StoryWords(chapter)
+                    StoryWords(chapter, model.tapped) { word ->
+                        model.tapped = word
+                        if (!model.isReading) voice.speak(word)
+                    }
                     // With large text the two don't fit under each other.
                     if (story.isDone && isLargeText) Finished(scope, model, story, onLeave)
                 }
             }
+            model.tapped?.let { word -> WordCard(word, isName(word, scope.kid.name, pet), scope.services.kid.words) { model.tapped = null } }
             if (model.hasNoVoice) Note(stringResource(R.string.reading_no_voice))
             val problem = model.problem
             when {

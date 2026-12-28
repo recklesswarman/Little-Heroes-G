@@ -44,15 +44,18 @@ object FocusHabits {
 
     /** The kid's own habits, or else the household's, or else the web's default. */
     fun of(kid: List<Any?>?, household: List<Any?>?): List<String> =
-        clean(kid).ifEmpty { clean(household) }.ifEmpty { listOf("brushing_teeth", "cleaning_toys") }
+        chosen(kid, household).ifEmpty { listOf("brushing_teeth", "cleaning_toys") }
+
+    /** Empty when no parent chose any. */
+    fun chosen(kid: List<Any?>?, household: List<Any?>?): List<String> = clean(kid).ifEmpty { clean(household) }
 
     private fun clean(list: List<Any?>?): List<String> =
         list.orEmpty().filterIsInstance<String>().map { it.trim().lowercase() }.filter { slug.matches(it) }.distinct().take(MOST)
 
-    /** The first of [focus] that this chore is about, or null. */
-    fun match(id: String?, title: String?, focus: List<String>): String? {
-        val aliases = LedgerIds.getTaskAliasGroup(id.orEmpty()) + listOfNotNull(id)
-        val text = "${id.orEmpty()} ${title.orEmpty()}  "
+    /** The first of [focus] that this chore is about, or null. [stop] is its usual place on the map. */
+    fun match(id: String?, title: String?, focus: List<String>, stop: MapStops.Usual? = null): String? {
+        val aliases = LedgerIds.getTaskAliasGroup(id.orEmpty()) + listOfNotNull(id, stop?.id, stop?.choreKey)
+        val text = "${id.orEmpty()} ${title.orEmpty()} ${stop?.id.orEmpty()} ${stop?.title.orEmpty()}"
         return focus.firstOrNull { habit ->
             val matcher = matchers[habit]
             if (matcher == null) {

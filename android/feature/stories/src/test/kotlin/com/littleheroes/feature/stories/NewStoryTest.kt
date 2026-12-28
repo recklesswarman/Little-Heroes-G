@@ -10,7 +10,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +27,7 @@ import androidx.compose.ui.test.performTextInput
 import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
@@ -42,8 +49,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
+import java.util.Base64
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
@@ -283,5 +292,74 @@ class NewStoryTest {
         repeat(3) { compose.onNodeWithText("Turn the page").performClick() }
         picture("end-large-text")
         compose.onNodeWithText("Good night").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun tapWord(sentence: String, word: String) {
+        val node = compose.onNodeWithText(sentence, substring = true)
+        val results = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val box = results.single().getBoundingBox(results.single().layoutInput.text.text.indexOf(word) + 1)
+        node.performTouchInput { click(box.center) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aTappedWordIsExplainedAndThePageWaits() {
+        start()
+        compose.onNodeWithText("Turn the page").performClick()
+        tapWord("Juniper lit a warm", "lantern")
+        compose.onNodeWithText("A light with a handle that you can carry around.").assertIsDisplayed()
+        compose.onNodeWithText("l·a·n·t·er·n").assertIsDisplayed()
+        picture("word-wide")
+        speaker.finish()
+        wait(Duration.ofSeconds(9))
+        compose.onNodeWithText("The lantern path").assertIsDisplayed()
+        press("Close the word")
+        compose.onNodeWithText("l·a·n·t·er·n").assertDoesNotExist()
+        assertEquals(1, family.calls.count { it == "explain lantern" })
+    }
+
+    @Test
+    fun namesAreNotLookedUp() {
+        start()
+        tapWord("Juniper and Rex walked", "Juniper")
+        compose.onNodeWithText("Tap the speaker to hear it again.").assertIsDisplayed()
+        tapWord("Juniper and Rex walked", "Rex")
+        assertTrue(family.calls.none { it.startsWith("explain") })
+        assertTrue(isName("Juniper’s", "Juniper") && !isName("jungle", "Juniper", "Rex"))
+        assertEquals(null, wordAt("so, yes", 2))
+    }
+
+    private fun painting(color: Int): String {
+        val bytes = ByteArrayOutputStream()
+        Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray())
+    }
+
+    @Test
+    fun aPageHasTwoPictures() {
+        maker.picture = painting(0xFF336699.toInt())
+        start()
+        assertEquals(StoryScene.entries.map { 1 to it }, maker.painted)
+        compose.onNodeWithText("1, the journey").assertIsSelected()
+        compose.onNodeWithText("2, the big moment").performClick()
+        compose.onNodeWithText("2, the big moment").assertIsSelected()
+        picture("painted-wide")
+        compose.onNodeWithText("Turn the page").performClick()
+        compose.onNodeWithText("1, the journey").assertIsSelected()
+        assertEquals(4, maker.painted.size)
+    }
+
+    @Test
+    fun aMissingPictureCanBePaintedAgain() {
+        start()
+        compose.onNodeWithText("This picture did not come.").assertIsDisplayed()
+        maker.picture = painting(0xFF336699.toInt())
+        picture("missing-picture-wide")
+        compose.onNodeWithText("Paint it again").performClick()
+        compose.onNodeWithText("This picture did not come.").assertDoesNotExist()
+        assertEquals(1 to StoryScene.Journey, maker.painted.last())
+        compose.onNodeWithText("2, the big moment").performClick()
+        compose.onNodeWithText("Picture 2 did not come. This is still picture 1.").assertIsDisplayed()
     }
 }

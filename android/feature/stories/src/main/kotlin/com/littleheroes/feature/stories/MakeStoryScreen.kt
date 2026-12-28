@@ -62,7 +62,7 @@ import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.WebPicture
 
 private val moon by lazy { kidIcon(filled = listOf("M14 4a8 8 0 1 0 6 12 7 7 0 0 1-6-12z")) }
-private val cross by lazy { kidIcon("M6 6l12 12M18 6L6 18", stroke = 2.5f) }
+internal val cross by lazy { kidIcon("M6 6l12 12M18 6L6 18", stroke = 2.5f) }
 
 /** The words of each lesson. The web's own are written for a parent. */
 private class LessonWords(@param:StringRes val title: Int, @param:StringRes val line: Int, val picture: String)

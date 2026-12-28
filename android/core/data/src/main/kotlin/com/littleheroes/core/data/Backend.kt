@@ -47,9 +47,12 @@ internal interface Documents {
     /**
      * Changes fields of an existing document, also without a connection: listeners see it at once and
      * it is sent later. Returns once the server has it, which can take days. A dot in a name leads
-     * into a map, and [Plus] adds to a number.
+     * into a map, [Plus] adds to a number, and [Also] to a list.
      */
     suspend fun update(path: String, fields: Fields)
+
+    /** Returns once the server has every change made on this device so far. */
+    suspend fun waitUntilSent()
 
     /** Deletes the copy kept on this device. */
     suspend fun forget()
@@ -69,6 +72,9 @@ internal interface QuestHelpers {
 
 /** Adds [amount] to whatever the server has, so two devices can both count. */
 internal data class Plus(val amount: Long)
+
+/** Adds these to whatever list the server has. Nothing gets in twice. */
+internal data class Also(val items: List<String>)
 
 internal interface LedgerTransport {
     suspend fun call(payload: Fields): Any?

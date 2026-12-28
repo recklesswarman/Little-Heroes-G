@@ -62,6 +62,11 @@ internal class FakeDocuments : Documents {
         Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
     }.trackListener(path)
 
+    var timesWaited = 0
+    override suspend fun waitUntilSent() {
+        timesWaited++
+    }
+
     /** True until the server answers, or without a connection. */
     val offline = MutableStateFlow(false)
 
@@ -150,6 +155,7 @@ internal class FakeDocuments : Documents {
         path[0] to when {
             path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
             value is Plus -> (number(path[0]) ?: 0) + value.amount
+            value is Also -> ((this[path[0]] as? List<*>).orEmpty() + value.items).distinct()
             else -> value
         }
         )
@@ -259,9 +265,12 @@ internal class Setup(
     val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
     val helpers: FakeHelpers = FakeHelpers(),
 ) {
+    var timesAskedLater = 0
+
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, helpers,
         EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
+        sendLater = { timesAskedLater++ },
     )
 
     init {

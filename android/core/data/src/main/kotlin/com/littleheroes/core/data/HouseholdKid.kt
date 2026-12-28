@@ -119,6 +119,7 @@ internal class KidHome(
     /**
      * Changes fields of the kid's profile. Shows at once and is sent when there is a connection.
      * Give the time in [stamped] for fields that the web merges by time (`HERO_PROFILE_STAMPED_FIELDS`).
+     * After waiting for something, give the [kidId] it was for: another kid can be playing by now.
      */
     fun updateHero(changes: Fields, stamped: Set<String> = emptySet(), kidId: String = playingKid().id) =
         update("heroes/$kidId", changes + stamped.associate { "profileFieldStamps.$it" to now().toEpochMilli() })
@@ -223,7 +224,7 @@ private const val DEFAULT_BANK = 45L
 private const val DEFAULT_DAY_LIMIT = 60L
 
 /** What gets a line in the parent's history besides chores. */
-private val LOGGED = setOf(TOOTHBRUSH_BATTLE, "pajamas_tidy", "bedtime_story", "ai_quest")
+private val LOGGED = setOf(TOOTHBRUSH_BATTLE, "pajamas_tidy", "bedtime_story", "ai_quest") + PlaceKind.entries.map { it.type }
 
 /** The web's Date.toDateString(), on this tablet's clock. */
 internal fun webDate(now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -267,6 +268,13 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
     override val unsent = outbox.unsent
 
     override fun dismiss(key: String) = outbox.dismiss(key)
+
+    override suspend fun sendWaiting(): Boolean {
+        if (!outbox.sendAll()) return false
+        // The lines for the reports, and anything else that was done without a connection.
+        home.documents.waitUntilSent()
+        return true
+    }
 
     override suspend fun record(activity: Activity): Recorded = record(activity, home.playingKid())
 
@@ -330,6 +338,9 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
                 "pajamas_tidy" -> "Bedtime Sanctuary"
                 "bedtime_story" -> "Today's Path"
                 "ai_quest" -> "AI Spark Quests"
+                "world_secret" -> "World Map Secrets"
+                "world_chest" -> "World Map Chests"
+                "custom_landmark" -> "World Map Landmarks"
                 else -> "Habit Islands"
             },
             "heroId" to kid.id,
@@ -389,6 +400,8 @@ internal class HouseholdKid(
     disk: CoroutineContext,
     server: HomeServer,
     idToken: suspend () -> String?,
+    sendLater: () -> Unit,
+    looks: LookStore,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -400,7 +413,7 @@ internal class HouseholdKid(
     override val wallet: Flow<KidWallet> = walletDoc.map { it.toKidWallet() }.distinctUntilChanged()
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
     private val recorder =
-        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk, sendLater))
     override val activities: ActivityRepository = recorder
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
@@ -408,9 +421,11 @@ internal class HouseholdKid(
     override val quests: QuestRepository = daily
     override val brushing: BrushingRepository = HouseholdBrushing(home, recorder, daily)
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
-    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken)
+    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)
+    override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
+    override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

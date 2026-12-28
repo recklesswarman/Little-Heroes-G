@@ -100,7 +100,7 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
 }
 
@@ -108,11 +108,16 @@ export async function buildData() {
 async function buildStoryRules() {
   const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
   const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
+  const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
   const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
   return {
     story_lessons: BEDTIME_MORALS.map(({ id, seasonId }) => ({ id, ...(seasonId ? { season: seasonId } : {}) })),
     story_places: ALL_BEDTIME_REALMS.map(({ id, name }) => ({ id, name })),
     story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
+    // Where a picture used to load from still counts as that picture.
+    story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
+    story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
     story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
   };
 }
@@ -315,7 +320,25 @@ const COMMIT_CASES = {
     [{ ...MEMORY, removedFriends: { moss: 80000 } }, STORY, NOW]
   ]
 };
+const SHEETS = [
+  { heroId: 'hero_1', heroLook: 'in a golden lion-mane hood', petId: '1', petSpecies: 'T-Rex' }, { heroId: 'Kid_2', heroLook: '', petId: '9', petSpecies: 'Lion' },
+  { heroId: 'k', heroLook: 'in a <red> coat', petId: 'custom_1', petSpecies: '' }
+];
+const VERDICT = { characters: 2, standingFacingViewer: false, hasLettering: false, hasPinkOrPurple: false, petColour: 'green', hasAnimal: true };
+const VERDICTS = [
+  null, VERDICT, { ...VERDICT, standingFacingViewer: true }, { ...VERDICT, hasLettering: true }, { ...VERDICT, hasPinkOrPurple: true }, { ...VERDICT, petColour: 'blue' },
+  { ...VERDICT, petColour: 'other' }, { ...VERDICT, petColour: null }, { ...VERDICT, hasAnimal: false }, { ...VERDICT, characters: 1 }, { ...VERDICT, characters: null, hasAnimal: null }
+];
+const SKINS = ['soft emerald green', 'sunny golden yellow', ''];
+const CHECKS = VERDICTS.flatMap((verdict) => SKINS.map((petSkin) => [verdict, { petSkin }]));
+const PICTURE_CASES = {
+  shouldRedrawForPose: CHECKS, sheetRejected: CHECKS,
+  petColourMismatch: VERDICTS.flatMap((verdict) => SKINS.map((skin) => [verdict, skin])),
+  redrawLine: [...CHECKS, [VERDICT, { petSkin: SKINS[0], petNoun: 'sea <lion>' }]]
+};
 const LOOK_CASES = {
+  characterSheetSignature: SHEETS.map((look) => [look]), characterSheetPrompt: SHEETS.map((look) => [look]), characterSheetSeed: [['v1|a', 0], ['v1|a', 2]],
+
   heroHairFor: [['hero_1'], ['hero_2'], ['otis'], [''], ['kid 🦖']],
   petSkinFor: [['hero_1', '1', 'T-Rex'], ['hero_2', '9', 'Lion'], ['hero_1', '4', 'baby bear'], ['', '', ''], ['otis', '3', 'Stegosaurus'], ['otis', '3', 'Dandelion']]
 };
@@ -383,6 +406,26 @@ const FOCUS_CASES = {
     [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
   ]
 };
+const MAP_CASES = {
+  buildDynamicWaypoints: [
+    {}, { gameDifficulty: 'easy' }, { focusHabits: ['reading_homework', 'cleaning_toys'] }, { focusHabits: ['bedtime_rest', 'practice_piano'], gameDifficulty: 'hard' }
+  ].map((hero) => [{
+    hero: { id: 'hero_1', ...hero },
+    todayKey: '2026-12-25',
+    taskForest: [
+      { id: 'homework', title: 'Homework' }, { id: 'custom_1', title: 'Practice piano', timeWindow: 'After school' },
+      { id: 'cal_2', title: 'Pack for the zoo', fromCalendar: true, timeWindow: 'Morning' }, { id: 'set_table', title: 'Set the table', timeWindow: 'Dinner' },
+      { id: 'clean_room', title: 'Clean room' }, { id: 'clean_toys', title: 'Tidy the toys' }, { id: 'task_9', title: 'Read a book', timeWindow: '8:15 PM' },
+      { id: 'custom_3', title: 'Water plants', timeWindow: '7:00 am' }, { id: 'custom_4', title: 'Lunch box', timeWindow: '1:30 PM' },
+      { id: 'homework_reading', title: 'Reading', heroIds: ['hero_1'] }, { id: 'custom_1', title: 'Twice' }
+    ],
+    habitIslands: [
+      { id: 'sleep_on_time', title: 'Bedtime' }, { id: 'bedtime_brush', title: 'Brush teeth', timeWindow: 'Morning' }, { id: 'morning_brush', title: 'Brush' },
+      { id: 'make_bed', title: 'Make the bed', timeWindow: 'Bedtime' }, { id: 'drink_water', title: 'Drink water' }, { id: 'custom_5', title: 'Be kind' }
+    ]
+  }])
+};
+
 /** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
 const petHabitCases = (getTaskAliasGroup) => {
   const pets = [
@@ -431,6 +474,7 @@ export async function buildFixtures() {
     story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
     story_memory: runSome(await load('shared/storyEngine/memory.js'), COMMIT_CASES, 'shared/storyEngine/memory.js'),
+    picture_check: runSome(await load('shared/storyEngine/picturePose.js'), PICTURE_CASES, 'shared/storyEngine/picturePose.js'),
     story_look: [
       ...runSome(await load('shared/storyEngine/characterSheet.js'), LOOK_CASES, 'shared/storyEngine/characterSheet.js'),
       ...runSome(await load('shared/storyEngine/engine.js'), { petSpeciesFromName: [['Rex the T-Rex'], ['Luna'], ['Theo THE  Big Lion '], ['']] }, 'shared/storyEngine/engine.js')
@@ -441,6 +485,8 @@ export async function buildFixtures() {
       .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),
     school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
+    map_order: runSome(await load('src/utils/dynamicWaypoints.js'), MAP_CASES, 'src/utils/dynamicWaypoints.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.map((stop) => [stop.choreId, stop.category, stop.isBedtimeStory]) })),
     pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
