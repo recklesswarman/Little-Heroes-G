@@ -5,7 +5,15 @@ import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.StoryRules
 import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
@@ -42,6 +50,54 @@ internal class HouseholdStudio(
 
     override val blockedTopics = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", "parentSettings").mapNotNull { seen -> seen.value?.let(::topicsIn) }
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val notReceived = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        val path = "households/${home.householdCode}"
+        val gifts = documents.watch(path, *LISTS).mapNotNull { seen -> seen.value?.let(::giftsIn) }.distinctUntilChanged()
+        val inventory = documents.watchAll("$path/inventory").filterNot { it.fromCache }.map { all -> all.value.map { it.fields } }
+        combine(gifts, inventory, kids) { all, owned, family -> Triple(all, owned, family.map { it.id }) }.flatMapLatest { (all, owned, family) ->
+            // Most gifts have arrived, and then the ledger isn't asked.
+            val open = all.filter { kidsNotHolding(it, family, owned).isNotEmpty() }
+            if (open.isEmpty()) return@flatMapLatest flowOf(emptyMap())
+            val backfills = entries(path, BACKFILLS)
+            combine(open.map { gift -> combine(entries(path, "refs.itemId" to gift.text("id").orEmpty()), backfills) { about, old -> gift to kidsWithoutGift(gift, family, owned, about, old) } }) { found ->
+                found.filter { it.second.isNotEmpty() }.associate { (gift, missing) -> gift.text("id").orEmpty() to missing.map { it.heroId } }
+            }.onStart { emit(emptyMap()) }
+        }.distinctUntilChanged()
+    }
+
+    private fun entries(path: String, where: Pair<String, String>): Flow<List<Fields>> =
+        documents.watchAll("$path/ledger_transactions", where = where).filterNot { it.fromCache }.map { all -> all.value.map { it.fields } }
+
+    override suspend fun giveAgain(thing: StudioThing) {
+        val code = account.ready().householdCode
+        val home = "households/$code"
+        val list = "stateSnapshot.${thing.kind.list}"
+        val item = heroErrors { documents.get(home, list) }?.get(list).items().find { it.text("id") == thing.id } ?: throw HeroException(Reason.NoLongerThere)
+        val kids = currentKids()
+        session.withParent(WaitingTask(ParentTask.GiveAgain, thing.name)) {
+            val inventory = fromServer { documents.watchAll("$home/inventory", where = "itemId" to thing.id) }
+            val about = fromServer { documents.watchAll("$home/ledger_transactions", where = "refs.itemId" to thing.id) }
+            val missing = kidsWithoutGift(item, kids, inventory, about, fromServer { documents.watchAll("$home/ledger_transactions", where = BACKFILLS) })
+            if (missing.isEmpty()) return@withParent
+            // The box first: until the kid has the gift, no page shows it, and trying again finishes the rest.
+            heroErrors { documents.edit(home, BOXES) { wrapAgain(it, item, thing.kind.boxCategory, missing.map { kid -> kid.heroId }, now().toString()) } }
+            val kind = if (thing.kind == StudioKind.Furniture) "hq_furniture" else "studio_item"
+            if (thing.kind != StudioKind.Furniture) {
+                val bites = if (thing.kind == StudioKind.Snack) arrayOf("servingsPerPurchase" to (item.number("quantityPerPurchase") ?: 1).coerceAtLeast(1)) else emptyArray()
+                ledger.run(code, "upsertCatalog", "kind" to kind, "itemId" to thing.id, "title" to thing.name, "heroIds" to listOfNotNull(thing.heroId), "costCoins" to 0, "active" to true, *bites)
+            }
+            missing.forEach { (kid, suffix) ->
+                ledger.run(code, "grantItem", "heroId" to kid, "kind" to kind, "itemId" to thing.id, "reason" to "parent_gift", "uniqueSuffix" to suffix)
+            }
+        }
+    }
+
+    private suspend fun fromServer(watch: () -> Flow<Seen<List<Doc>>>): List<Fields> {
+        val seen = withTimeoutOrNull(10_000) { heroErrors { watch().first { !it.fromCache } } } ?: throw HeroException(Reason.Offline)
+        return seen.value.map { it.fields }
     }
 
     override suspend fun give(thing: NewThing) {
@@ -133,7 +189,7 @@ internal class HouseholdStudio(
 
     private fun crate(thing: NewThing, saved: Fields): Fields = mapOf(
         "id" to "crate_${thing.id}", "item" to saved, "targetChildProfile" to (thing.heroId ?: "all"), "isOpened" to false, "unboxed" to false,
-        "category" to when (thing.kind) { StudioKind.Weapon -> "weapon"; StudioKind.Furniture -> "furniture"; StudioKind.Toy -> "toy"; StudioKind.Snack -> "food"; else -> "gear" },
+        "category" to thing.kind.boxCategory,
         "openedByHeroIds" to emptyList<String>(), "createdAt" to now().toString(),
     )
 
@@ -161,12 +217,14 @@ internal class HouseholdStudio(
 
     /** The kids who have it, as the server knows. */
     private suspend fun owners(home: String, itemId: String): List<String> {
-        val items = withTimeoutOrNull(10_000) { heroErrors { documents.watchAll("$home/inventory", where = "itemId" to itemId).first { !it.fromCache } } }
-            ?: throw HeroException(Reason.Offline)
-        return items.value.filter { (it.fields.number("qty") ?: 0) > 0 }.mapNotNull { it.fields.text("ownerId") }
+        val items = fromServer { documents.watchAll("$home/inventory", where = "itemId" to itemId) }
+        return items.filter { (it.number("qty") ?: 0) > 0 }.mapNotNull { it.text("ownerId") }
     }
 
     private companion object {
+        /** Written when a family's older records were taken over. */
+        val BACKFILLS = "type" to "BACKFILL"
+
         const val GEAR = "digitalGear"
         const val DELETED = "deletedCustomItemIds"
         const val BOXES = "$SNAPSHOT.$CRATES"
@@ -181,6 +239,17 @@ internal class HouseholdStudio(
             StudioKind.Snack to "pet food snack", StudioKind.Villain to "villain boss character, cartoonish and harmless-looking,",
         )
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
+
+        val StudioKind.boxCategory get() = when (this) {
+            StudioKind.Weapon -> "weapon"
+            StudioKind.Furniture -> "furniture"
+            StudioKind.Toy -> "toy"
+            StudioKind.Snack -> "food"
+            else -> "gear"
+        }
+
+        fun giftsIn(household: Fields): List<Fields> =
+            StudioKind.entries.flatMap { household["stateSnapshot.${it.list}"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
 
         fun thingsIn(household: Fields): List<StudioThing> {
             val deleted = (household[DELETED] as? List<*>).orEmpty().toSet()

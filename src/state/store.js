@@ -6235,10 +6235,15 @@ class Store {
   /** Unopened gift crates this hero should see (their own, or ones for all kids). */
   getGiftCratesForHero(heroId) {
     const id = heroId || this.state.selectedHero?.id || 'hero_1';
-    return (this.state.pendingGiftCrates || []).filter((c) =>
+    const waiting = (this.state.pendingGiftCrates || []).filter((c) =>
       (!c.targetChildProfile || c.targetChildProfile === 'all' || c.targetChildProfile === id) &&
       !this.isGiftCrateOpenFor(c, id)
     );
+    if (!waiting.length || walletService.isLegacyLedger()) return waiting;
+    // The parent's side gave the gift, and the box only unwraps it. A kid who hasn't got it finds no empty box.
+    // Few pages load what a kid has, so a box that waits asks for it. Until then there is none.
+    walletService.ensureInventory();
+    return waiting.filter((c) => walletService.heroOwnsItem(id, null, c.item?.id));
   }
 
   /**

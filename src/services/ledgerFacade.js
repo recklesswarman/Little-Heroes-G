@@ -140,6 +140,10 @@ export const walletFacade = {
     return _walletService ? _walletService.heroOwnsItem(heroId, kind, itemId) : false;
   },
 
+  ensureInventory() {
+    return _walletService?.ensureInventory?.() || false;
+  },
+
   getPetPrice(petId) {
     return _walletService ? _walletService.getPetPrice(petId) : null;
   },
