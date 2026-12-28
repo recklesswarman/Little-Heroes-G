@@ -31,7 +31,7 @@ private const val FIRST_LOOK = "theme_dragon_emerald"
 internal const val FIRST_PET = "1"
 
 /** The household's fields the shop reads. */
-private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "worldAdventureMap", CRATES, *HOMEMADE_PETS)
+private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "worldAdventureMap", CRATES, "parentCustomToys", *HOMEMADE_PETS)
 
 /**
  * Prices come from the server's catalog, which is what it charges and what the parent panel sets.
@@ -213,7 +213,8 @@ internal class Stuff(val heroId: String, val profile: Fields, petId: String, val
 }
 
 internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season: String): List<KidItem> {
-    val changedGear = byId(household["digitalGear"])
+    // The web keeps toys that parents made in a list of their own.
+    val changedGear = byId(household["parentCustomToys"]) + byId(household["digitalGear"])
     val changedLooks = byId(household["profileThemes"])
     val looks = builtInLooks.associateBy { it.text("id").orEmpty() }
     val items = catalog.mapNotNull { entry ->

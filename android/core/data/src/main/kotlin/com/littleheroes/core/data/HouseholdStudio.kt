@@ -1,6 +1,7 @@
 package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.KidWords
+import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.StoryRules
 import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.CoroutineScope
@@ -46,17 +47,22 @@ internal class HouseholdStudio(
     override suspend fun give(thing: NewThing) {
         val code = account.ready().householdCode
         val home = "households/$code"
-        val soldAs = thing.kind.soldAs
-        if (thing.kind !in CAN_MAKE || soldAs == null || thing.way == StudioWay.Goal || (thing.way == StudioWay.Shop && thing.coins < 1)) throw HeroException(Reason.Refused)
+        val isVillain = thing.kind == StudioKind.Villain
+        if (thing.way == StudioWay.Goal || (thing.way == StudioWay.Shop && thing.coins < 1) || (isVillain && thing.coins !in VILLAIN_COINS)) throw HeroException(Reason.Refused)
         val household = heroErrors { documents.get(home, "parentSettings") } ?: throw HeroException(Reason.NoLongerThere)
         if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
         val kids = thing.heroId?.let(::listOf) ?: currentKids()
         if (kids.isEmpty()) throw HeroException(Reason.NoLongerThere)
         val saved = thing.copy(picture = kept(code, thing)).toSaved(now())
 
+        if (isVillain) {
+            session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) { payFor(code, thing) }
+            return heroErrors { documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) } }
+        }
+        val soldAs = thing.kind.soldAs ?: throw HeroException(Reason.Refused)
         // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
         session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) {
-            val entry = arrayOf("itemId" to thing.id, "title" to thing.name, "heroIds" to listOfNotNull(thing.heroId), "active" to true)
+            val entry = arrayOf("itemId" to thing.id, "title" to thing.name, "heroIds" to listOfNotNull(thing.heroId), "active" to true, *bites(thing))
             if (thing.way == StudioWay.Shop) {
                 ledger.run(code, "upsertCatalog", *entry, "kind" to soldAs, "costCoins" to thing.coins)
             } else {
@@ -70,8 +76,23 @@ internal class HouseholdStudio(
         heroErrors {
             if (thing.way == StudioWay.Gift) documents.edit(home, BOXES) { it.withFirst(crate(thing, saved)) }
             documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) }
-            if (thing.kind != StudioKind.Furniture) documents.edit(home, GEAR) { it.withFirst(saved) }
+            // The web keeps toys and furniture in their own list only.
+            if (thing.kind != StudioKind.Furniture && thing.kind != StudioKind.Toy) documents.edit(home, GEAR) { it.withFirst(saved) }
         }
+    }
+
+    private fun bites(thing: NewThing) = if (thing.kind == StudioKind.Snack) arrayOf("servingsPerPurchase" to thing.servings) else emptyArray()
+
+    /**
+     * The server pays for a battle by its rules. This villain gets one of its own that differs from the family's
+     * rule for all battles in the coins alone, as in src/services/rewardRules.js.
+     */
+    private suspend fun payFor(code: String, villain: NewThing) {
+        val ruleId = "$BATTLE:${LedgerIds.sanitizeIdSegment(villain.id)}"
+        val rules = "households/$code/reward_rules"
+        val rule = heroErrors { documents.get("$rules/$ruleId") ?: documents.get("$rules/$BATTLE") } ?: FIRST_BATTLE_RULE
+        val same = RULE_FIELDS.filter { rule[it] != null }.map { it to rule[it] }.toTypedArray()
+        ledger.run(code, "upsertRewardRules", "ruleId" to ruleId, "activityType" to BATTLE, *same, "tokens" to villain.coins)
     }
 
     /** The household document has no room for pictures, so a new one goes to the family's folder. */
@@ -112,7 +133,7 @@ internal class HouseholdStudio(
 
     private fun crate(thing: NewThing, saved: Fields): Fields = mapOf(
         "id" to "crate_${thing.id}", "item" to saved, "targetChildProfile" to (thing.heroId ?: "all"), "isOpened" to false, "unboxed" to false,
-        "category" to when (thing.kind) { StudioKind.Weapon -> "weapon"; StudioKind.Furniture -> "furniture"; else -> "gear" },
+        "category" to when (thing.kind) { StudioKind.Weapon -> "weapon"; StudioKind.Furniture -> "furniture"; StudioKind.Toy -> "toy"; StudioKind.Snack -> "food"; else -> "gear" },
         "openedByHeroIds" to emptyList<String>(), "createdAt" to now().toString(),
     )
 
@@ -151,9 +172,14 @@ internal class HouseholdStudio(
         const val BOXES = "$SNAPSHOT.$CRATES"
         const val BOUNTIES = "stateSnapshot.pendingBounties"
         const val TAKEN_BACK = "taken_back"
-        val CAN_MAKE = setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture)
+        const val BATTLE = "toothbrush_battle"
+        val RULE_FIELDS = listOf("xp", "sparks", "petXp", "points", "dailyCap", "maxBuffPercent", "approvalGated", "active")
+        val FIRST_BATTLE_RULE: Fields = mapOf("xp" to 75L, "sparks" to 15L, "points" to 15L, "dailyCap" to 2L, "approvalGated" to true)
         const val PICTURE_SIDE = 384
-        val THINGS = mapOf(StudioKind.Weapon to "AR battle weapon", StudioKind.PetGear to "pet gear", StudioKind.Furniture to "furniture")
+        val THINGS = mapOf(
+            StudioKind.Weapon to "AR battle weapon", StudioKind.PetGear to "pet gear", StudioKind.Furniture to "furniture", StudioKind.Toy to "pet toy",
+            StudioKind.Snack to "pet food snack", StudioKind.Villain to "villain boss character, cartoonish and harmless-looking,",
+        )
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
 
         fun thingsIn(household: Fields): List<StudioThing> {
@@ -191,7 +217,21 @@ internal class HouseholdStudio(
                 "slot" to hqPlace.key, "furnitureType" to hqPlace.key, "themeId" to "custom", "comfortBuffPercent" to percent.toLong(),
                 "comfortBuffLabel" to "+$percent% HQ Room Comfort & Focus", "petVoiceLine" to KidWords.tidy(voice), "icon" to hqPlace.icon, "isCustom" to true,
             )
-            else -> mapOf(
+            StudioKind.Toy -> mapOf(
+                "category" to "Pet Toys", "subCategory" to "toy", "toyType" to "ball", "statRefillType" to need.key, "statRefillTarget" to need.key,
+                "statRefillAmount" to percent.toLong(), "statRefillLabel" to "+$percent% Pet ${need.name} Refill", "cheerVoiceLine" to KidWords.tidy(voice), "isCustom" to true,
+            )
+            StudioKind.Snack -> mapOf(
+                "category" to "Snacks", "hungerFill" to tummy.toLong(), "energyFill" to energy.toLong(), "joyBoost" to happy.toLong(), "xpBoost" to 20L,
+                "quantityPerPurchase" to servings.toLong(), "quantity" to servings.toLong(), "maxServings" to servings.toLong(), "usageType" to if (servings == 1) "single_use" else "multi_use",
+                "voiceLine" to KidWords.tidy(voice), "petVoiceLine" to KidWords.tidy(voice), "isCustom" to true,
+            )
+            StudioKind.Villain -> mapOf(
+                "domain" to "dental", "hp" to 200L, "maxHp" to 200L, "currentHp" to 200L, "rewardCoins" to coins, "rewardXP" to 120L, "rewardSparks" to 20L,
+                "shieldHp" to 8L, "shieldMilestones" to listOf(70L, 30L), "shieldName" to "Sugar Shield", "attackName" to "Sugar Wave Blast",
+                "taunt" to KidWords.tidy(voice), "battleDurationSec" to seconds.toLong(), "attackType" to "caramel_bomb", "focusQuadrant" to "all", "emoji" to "👾", "isCustom" to true,
+            )
+            StudioKind.PetGear -> mapOf(
                 "category" to "Pet Gear", "socket" to place.key, "targetPetSocket" to place.key, "meshArchetype" to shape, "defaultColor" to color, "primaryColor" to color,
                 "secondaryColor" to "#fbbf24", "aura" to glow, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% ${help.label}",
                 "petVoiceLine" to KidWords.tidy(voice), "icon" to place.icon,
@@ -223,16 +263,24 @@ internal class HouseholdStudio(
 private val savedLooks: List<Fields> by lazy { (fromJson(WebData.load("studio_looks")) as List<*>).mapNotNull { it.asFields() } }
 
 internal fun studioLooks(): List<StudioLook> = savedLooks.map { look ->
-    val kind = when (look.text("category")) { "weapon" -> StudioKind.Weapon; "furniture" -> StudioKind.Furniture; else -> StudioKind.PetGear }
-    val part = if (kind == StudioKind.Furniture) look.number("comfort")?.toDouble() else (look["defaultMultiplier"] as? Number)?.let { (it.toDouble() - 1) * 100 }
+    val kind = when (look.text("category")) {
+        "weapon" -> StudioKind.Weapon
+        "furniture" -> StudioKind.Furniture
+        "toy" -> StudioKind.Toy
+        "food" -> StudioKind.Snack
+        "boss" -> StudioKind.Villain
+        else -> StudioKind.PetGear
+    }
+    val part = (look.number("comfort") ?: look.number("refillPotency"))?.toDouble() ?: (look["defaultMultiplier"] as? Number)?.let { (it.toDouble() - 1) * 100 }
     StudioLook(
-        id = look.text("id").orEmpty(), kind = kind, name = look.text("name").orEmpty(), story = look.text("description").orEmpty(), voice = look.text("defaultVoiceLine").orEmpty(),
-        picture = look.text("thumbnail").orEmpty(), coins = look.number("defaultPrice") ?: 150, percent = (part ?: 25.0).div(5).roundToInt().times(5).coerceIn(5, 50),
+        id = look.text("id").orEmpty(), kind = kind, name = look.text("name").orEmpty(), story = look.text("description").orEmpty(), voice = (look.text("taunt") ?: look.text("defaultVoiceLine")).orEmpty().removePrefix("Rex says: "),
+        picture = look.text("thumbnail").orEmpty(), coins = look.number("rewardCoins") ?: look.number("defaultPrice") ?: if (kind == StudioKind.Toy) 120 else 150, percent = (part ?: 25.0).div(5).roundToInt().times(5).coerceIn(5, 50),
         place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, help = GearHelp.entries.find { it.key == look.text("defaultStat") } ?: GearHelp.Hits,
         hqPlace = when (val at = look.text("furnType")) { "lounge" -> HqPlace.PetLounge; else -> HqPlace.entries.find { it.key == at } ?: HqPlace.Decor },
-        shape = look.text("archetype").orEmpty(),
+        shape = look.text("archetype").orEmpty(), need = PetNeed.entries.find { it.key == look.text("statRefillTarget") } ?: PetNeed.Joy,
     )
-}
+    // A few of the web's villains have words that the app wouldn't take from a parent either.
+}.filter { look -> listOf(look.name, look.story).all { KidWords.problem(it) == null } && KidWords.problem(look.voice, isSpoken = true) == null }
 
 /** As householdAvoidTopics in src/services/companionSafety.js: the story topics and the ones for Rex. */
 internal fun topicsIn(household: Fields): List<String> {

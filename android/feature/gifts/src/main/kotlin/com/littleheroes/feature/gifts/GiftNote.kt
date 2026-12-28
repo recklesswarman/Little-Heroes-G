@@ -126,7 +126,12 @@ private fun GiftBox(scope: KidScope, gift: Gift, onClose: () -> Unit) {
                 ReadAloudButton(gift.voice)
             }
         }
-        val (place, words) = if (gift.kind == StudioKind.Weapon || gift.kind == StudioKind.Furniture) KidArea.HeroHq to R.string.gifts_see_hq else KidArea.Pets to R.string.gifts_see_pets
+        val (place, words) = when (gift.kind) {
+            StudioKind.Weapon, StudioKind.Furniture -> KidArea.HeroHq to R.string.gifts_see_hq
+            StudioKind.Toy -> KidArea.Pets to R.string.gifts_play
+            StudioKind.Snack -> KidArea.Pets to R.string.gifts_feed
+            else -> KidArea.Pets to R.string.gifts_see_pets
+        }
         if (scope.nav.isReady(place)) {
             KidButton(stringResource(words), {
                 close()

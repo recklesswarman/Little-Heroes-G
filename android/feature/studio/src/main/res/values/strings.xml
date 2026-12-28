@@ -47,6 +47,27 @@
     <string name="studio_weapon_for">For battles</string>
     <string name="studio_pet_gear_for">Capes, boots, visors</string>
     <string name="studio_furniture_for">For Hero HQ</string>
+    <string name="studio_toy_for">For the play pen</string>
+    <string name="studio_snack_for">Limited treats</string>
+    <string name="studio_villain_for">For brushing battles</string>
+    <string name="studio_need">What it gives a pet</string>
+    <string name="studio_amount">How much</string>
+    <string name="studio_joy">Joy</string>
+    <string name="studio_energy">Energy</string>
+    <string name="studio_tummy">Full tummy</string>
+    <string name="studio_all_needs">A bit of everything</string>
+    <string name="studio_bite">What one bite gives</string>
+    <string name="studio_servings">Bites in a pack</string>
+    <string name="studio_battle">Length of the battle</string>
+    <plurals name="studio_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <string name="studio_taunt">What it says</string>
+    <string name="studio_villain_how">It joins the villains that take turns in the brushing battle. There it wears one of our villain drawings, with your name for it.</string>
+    <string name="studio_reward">Coins for winning</string>
+    <string name="studio_send_it">Send it to the battle</string>
+    <string name="studio_joined">%1$s waits in the brushing battle.</string>
     <plurals name="studio_made">
         <item quantity="one">%1$d made so far</item>
         <item quantity="other">%1$d made so far</item>

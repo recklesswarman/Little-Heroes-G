@@ -34,7 +34,10 @@ internal data class StudioState(
     val isBusy: Boolean = false,
     val problems: Map<Words, Note> = emptyMap(),
     val note: Note? = null,
-)
+) {
+    /** Only pet gear and furniture have more to pick than the picture. */
+    val hasLook get() = draft?.kind == StudioKind.PetGear || draft?.kind == StudioKind.Furniture
+}
 
 internal class StudioViewModel(private val services: HeroServices, private val now: () -> Long) : ViewModel() {
     private val _state = MutableStateFlow(StudioState())
@@ -51,14 +54,14 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     fun start(kind: StudioKind) {
         val look = StudioLook.all.first { it.kind == kind }
         // The same when giving it is tried again.
-        val id = "parent_${if (kind == StudioKind.PetGear) "gear" else kind.name.lowercase()}_${now()}"
+        val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
         val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look.coins, heroId = null)
         _state.update { it.copy(step = Step.Idea, draft = draft.from(look), idea = "", problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(
         name = look.name, story = look.story, voice = look.voice, picture = look.picture, coins = look.coins, percent = look.percent,
-        place = look.place, help = look.help, hqPlace = look.hqPlace, shape = look.shape, lookId = look.id,
+        place = look.place, help = look.help, hqPlace = look.hqPlace, need = look.need, shape = look.shape, lookId = look.id,
     )
 
     fun pick(look: StudioLook) {
@@ -104,7 +107,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         val step = _state.value.step
         if (_state.value.isPainting) return
         if (step == Step.Details && !checkWords()) return
-        _state.update { it.copy(step = Step.entries[step.ordinal + 1], note = null) }
+        _state.update { it.copy(step = if (step == Step.Idea && !it.hasLook) Step.Details else Step.entries[step.ordinal + 1], note = null) }
     }
 
     /** False on the first page, which the whole studio closes from. */
@@ -113,7 +116,14 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         if (step == Step.Kinds) return false
         if (_state.value.isBusy) return true
         painting?.cancel()
-        _state.update { it.copy(step = if (step == Step.Things || step == Step.Idea) Step.Kinds else Step.entries[step.ordinal - 1], isPainting = false, note = null) }
+        _state.update {
+            val before = when {
+                step == Step.Things || step == Step.Idea -> Step.Kinds
+                step == Step.Details && !it.hasLook -> Step.Idea
+                else -> Step.entries[step.ordinal - 1]
+            }
+            it.copy(step = before, isPainting = false, note = null)
+        }
         return true
     }
 
@@ -148,7 +158,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         viewModelScope.launch {
             try {
                 services.studio.give(draft)
-                val words = if (draft.way == StudioWay.Shop) R.string.studio_sold else R.string.studio_given
+                val words = if (draft.kind == StudioKind.Villain) R.string.studio_joined else if (draft.way == StudioWay.Shop) R.string.studio_sold else R.string.studio_given
                 _state.update { it.copy(step = Step.Kinds, draft = null, note = Note(words, KidWords.tidy(draft.name))) }
             } catch (e: HeroException) {
                 _state.update { it.copy(note = e.toNote()) }
@@ -159,9 +169,11 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     }
 
     private companion object {
+        val WEB_NAMES = mapOf(StudioKind.PetGear to "gear", StudioKind.Snack to "food", StudioKind.Villain to "boss")
+
         /** The words of the ready-made one don't fit any more. Rex's line is the web's own, without the name, which can still change. */
         fun NewThing.withOwn(picture: String, idea: String) =
-            copy(picture = picture, lookId = null, name = nameFrom(idea), story = sentence(idea), voice = "Woohoo! Rex loves this! Super hero power!")
+            copy(picture = picture, lookId = null, name = nameFrom(idea), story = sentence(idea), voice = if (kind == StudioKind.Villain) "No toothbrush can breach my sticky sugar shield!" else "Woohoo! Rex loves this! Super hero power!")
 
         /** A short name to start from. The parent sees it next and can change it. */
         fun nameFrom(idea: String) = idea.split(' ').filter { it.lowercase() !in setOf("a", "an", "the") }.take(4).joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }.trimEnd('.', '!', ',')

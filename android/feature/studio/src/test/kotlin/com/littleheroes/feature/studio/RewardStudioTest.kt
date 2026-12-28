@@ -20,6 +20,7 @@ import androidx.compose.ui.test.performTextReplacement
 import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.HqPlace
+import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioKind
@@ -143,7 +144,6 @@ class RewardStudioTest {
     fun saysWhichWordsKidsCantSee() {
         open()
         press("Weapon")
-        press("Next: how it looks")
         press("Next: details")
         type("Name", "Monster Sword")
         type("Rex says", "Zap")
@@ -164,7 +164,7 @@ class RewardStudioTest {
         type("What should it be?", "a moon sword")
         pick("Make")
         find("The picture couldn't be made. Try again, or pick something ready-made.")
-        press("Next: how it looks")
+        press("Next: details")
         back()
         find("Make")
         back()
@@ -175,5 +175,49 @@ class RewardStudioTest {
         assertFalse(closed)
         press("Back")
         assertTrue(closed)
+    }
+
+    @Test
+    fun makesASnack() {
+        open()
+        press("Pet snack")
+        press("Next: details")
+        compose.onNodeWithContentDescription("More: Bites in a pack").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Less: Full tummy").performScrollTo().performClick()
+        savePicture("studio-snack")
+        press("Next: give it")
+        press("Give it")
+        val made = family.studio.given.single()
+        assertEquals(listOf(4, 30, 20, 20), listOf(made.servings, made.tummy, made.energy, made.happy))
+        assertTrue(made.id.startsWith("parent_food_"))
+    }
+
+    @Test
+    fun makesAToy() {
+        open()
+        press("Pet toy")
+        press("Next: details")
+        pick("A bit of everything")
+        savePicture("studio-toy")
+        press("Next: give it")
+        press("Give it")
+        assertEquals(PetNeed.All, family.studio.given.single().need)
+    }
+
+    @Test
+    fun sendsAVillainToTheBattle() {
+        open()
+        press("Villain")
+        press("Next: details")
+        pick("3 minutes")
+        savePicture("studio-villain-1")
+        press("Next: give it")
+        compose.onNodeWithText("In a gift box", substring = true, ignoreCase = true).assertDoesNotExist()
+        repeat(12) { compose.onNodeWithContentDescription("More: Coins for winning").performScrollTo().performClick() }
+        savePicture("studio-villain-2")
+        press("Send it to the battle")
+        val made = family.studio.given.single()
+        assertEquals("120 180", "${made.coins} ${made.seconds}")
+        find("${made.name} waits in the brushing battle.")
     }
 }

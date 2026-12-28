@@ -520,9 +520,9 @@ private class Page(
                 name = toy.text("name") ?: toy.text("title") ?: return@mapNotNull null,
                 description = toy.text("desc") ?: toy.text("description").orEmpty(),
                 picture = toy.picture("thumbnail") ?: toy.itemPicture(),
-                tummy = if (need == "hunger") amount else 0,
-                clean = if (need == "hygiene") amount else 0,
-                energy = if (need == "energy") amount else 0,
+                tummy = if (need == "hunger" || need == "all") amount else 0,
+                clean = if (need == "hygiene" || need == "all") amount else 0,
+                energy = if (need == "energy" || need == "all") amount else 0,
                 happy = if (need !in setOf("hunger", "hygiene", "energy")) amount else 0,
             )
         }.distinctBy { it.id }

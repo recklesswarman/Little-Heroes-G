@@ -76,9 +76,11 @@ import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HqPlace
 import com.littleheroes.core.data.NewThing
+import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.VILLAIN_COINS
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
@@ -126,6 +128,9 @@ private val KINDS = mapOf(
     StudioKind.Weapon to KindWords(R.string.studio_weapon_for, R.drawable.studio_weapon),
     StudioKind.PetGear to KindWords(R.string.studio_pet_gear_for, R.drawable.studio_gear),
     StudioKind.Furniture to KindWords(R.string.studio_furniture_for, R.drawable.studio_furniture),
+    StudioKind.Toy to KindWords(R.string.studio_toy_for, R.drawable.studio_toy),
+    StudioKind.Snack to KindWords(R.string.studio_snack_for, R.drawable.studio_snack),
+    StudioKind.Villain to KindWords(R.string.studio_villain_for, R.drawable.studio_villain),
 )
 
 @Composable
@@ -168,7 +173,7 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
         }
     }
     Frame(stringResource(R.string.studio_idea), onBack, modifier, foot = {
-        MainButton(stringResource(R.string.studio_next_look), model::next, Modifier.weight(1f), enabled = !state.isPainting)
+        MainButton(stringResource(if (state.hasLook) R.string.studio_next_look else R.string.studio_next_details), model::next, Modifier.weight(1f), enabled = !state.isPainting)
     }) {
         Stage(draft, state.isPainting)
         Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
@@ -232,25 +237,43 @@ private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewMo
         Heading(R.string.studio_helps)
         Choices(R.string.studio_helps, 3, GearHelp.entries, { it == draft.help }, { stringResource(it.words) }) { model.edit { copy(help = it) } }
     }
-    Counter(if (draft.kind == StudioKind.Furniture) R.string.studio_comfort else R.string.studio_power, stringResource(R.string.studio_percent, draft.percent), draft.percent > 5, draft.percent < 50) { up ->
-        model.edit { copy(percent = (percent + if (up) 5 else -5).coerceIn(5, 50)) }
+    when (draft.kind) {
+        StudioKind.Snack -> {
+            Heading(R.string.studio_bite)
+            Percent(R.string.studio_tummy, draft.tummy, 10..60) { model.edit { copy(tummy = it) } }
+            Percent(R.string.studio_energy, draft.energy, 0..50) { model.edit { copy(energy = it) } }
+            Percent(R.string.studio_joy, draft.happy, 0..50) { model.edit { copy(happy = it) } }
+            Counter(R.string.studio_servings, draft.servings.toString(), draft.servings > 1, draft.servings < 10) { up -> model.edit { copy(servings = servings + if (up) 1 else -1) } }
+        }
+        StudioKind.Villain -> {
+            Heading(R.string.studio_battle)
+            Choices(R.string.studio_battle, 3, listOf(60, 120, 180), { it == draft.seconds }, { pluralStringResource(R.plurals.studio_minutes, it / 60, it / 60) }) { model.edit { copy(seconds = it) } }
+        }
+        StudioKind.Toy -> {
+            Heading(R.string.studio_need)
+            Choices(R.string.studio_need, 2, PetNeed.entries, { it == draft.need }, { stringResource(it.words) }) { model.edit { copy(need = it) } }
+            Percent(R.string.studio_amount, draft.percent, 10..50) { model.edit { copy(percent = it) } }
+        }
+        else -> Percent(if (draft.kind == StudioKind.Furniture) R.string.studio_comfort else R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
     }
     Field(R.string.studio_story, draft.story, 260, state.problems[Words.Story]) { model.edit(Words.Story) { copy(story = it) } }
-    Field(R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice]) { model.edit(Words.Voice) { copy(voice = it) } }
+    Field(if (draft.kind == StudioKind.Villain) R.string.studio_taunt else R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice]) { model.edit(Words.Voice) { copy(voice = it) } }
     Field(R.string.studio_by, draft.madeBy, 40, state.problems[Words.By], R.string.studio_by_example, isLast = true) { model.edit(Words.By) { copy(madeBy = it) } }
 }
 
 @Composable
 private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_give), onBack, modifier, foot = {
-    MainButton(stringResource(if (draft.way == StudioWay.Shop) R.string.studio_sell_it else R.string.studio_give_it), model::give, Modifier.weight(1f), busy = state.isBusy)
+    MainButton(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_send_it else if (draft.way == StudioWay.Shop) R.string.studio_sell_it else R.string.studio_give_it), model::give, Modifier.weight(1f), busy = state.isBusy)
 }) {
     Stage(draft, false)
     Text(draft.name, Modifier.fillMaxWidth(), style = RowTitle, textAlign = TextAlign.Center)
-    Heading(R.string.studio_how)
-    // Rewards for a habit wait until the server can check them.
-    Choices(R.string.studio_how, 1, listOf(StudioWay.Gift, StudioWay.Shop), { it == draft.way }, { stringResource(if (it == StudioWay.Gift) R.string.studio_way_gift else R.string.studio_way_shop) }) { model.edit { copy(way = it) } }
-    if (draft.way == StudioWay.Shop) {
-        Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
+    if (draft.kind == StudioKind.Villain) {
+        Quiet(stringResource(R.string.studio_villain_how), Modifier.padding(horizontal = 4.dp))
+        Counter(R.string.studio_reward, draft.coins.toString(), draft.coins > VILLAIN_COINS.first, draft.coins < VILLAIN_COINS.last) { up ->
+            model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
+        }
+    } else {
+        Delivery(draft, model)
     }
     if (state.kids.size > 1) {
         Heading(R.string.studio_for)
@@ -258,6 +281,16 @@ private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel
         Choices(R.string.studio_for, 2, listOf(null) + state.kids, { it?.id == draft.heroId }, { it?.name ?: everyone }) { model.edit { copy(heroId = it?.id) } }
     }
     Said(state.note)
+}
+
+@Composable
+private fun Delivery(draft: NewThing, model: StudioViewModel) {
+    Heading(R.string.studio_how)
+    // Rewards for a habit wait until the server can check them.
+    Choices(R.string.studio_how, 1, listOf(StudioWay.Gift, StudioWay.Shop), { it == draft.way }, { stringResource(if (it == StudioWay.Gift) R.string.studio_way_gift else R.string.studio_way_shop) }) { model.edit { copy(way = it) } }
+    if (draft.way == StudioWay.Shop) {
+        Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
+    }
 }
 
 // Parts
@@ -340,6 +373,10 @@ private fun Counter(@StringRes title: Int, value: String, canLess: Boolean, canM
     }
 }
 
+@Composable
+private fun Percent(@StringRes title: Int, value: Int, range: IntRange, onChange: (Int) -> Unit) =
+    Counter(title, stringResource(R.string.studio_percent, value), value > range.first, value < range.last) { up -> onChange((value + if (up) 5 else -5).coerceIn(range)) }
+
 /** Keeps its own text, because a fast keyboard would lose letters on the way through the view model. */
 @Composable
 private fun Field(@StringRes label: Int, value: String, max: Int, problem: Note? = null, @StringRes example: Int? = null, isLast: Boolean = false, onType: (String) -> Unit) {
@@ -386,4 +423,12 @@ private val HqPlace.words
         HqPlace.PetLounge -> R.string.studio_lounge
         HqPlace.Rug -> R.string.studio_rug
         HqPlace.Decor -> R.string.studio_decor
+    }
+
+private val PetNeed.words
+    @StringRes get() = when (this) {
+        PetNeed.Joy -> R.string.studio_joy
+        PetNeed.Energy -> R.string.studio_energy
+        PetNeed.Hunger -> R.string.studio_tummy
+        PetNeed.All -> R.string.studio_all_needs
     }
