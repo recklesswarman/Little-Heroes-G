@@ -7,6 +7,8 @@ import { FieldValue, Firestore, Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import { AuthContext, householdRef, requireParentSession } from "./auth";
 import * as ids from "./core/ids.js";
+import { nextStamp } from "./settings";
+import { HYGIENE_BOSSES } from "./webRules/hygieneBossesData.js";
 
 type Fields = Record<string, unknown>;
 export type ChoreKind = "task" | "habit";
@@ -21,6 +23,11 @@ const ICON_PATTERN = /^[a-z0-9_]{1,40}$/;
 const MAX_AMOUNT = 10_000;
 /** The "brush your teeth" habit, whose pay the brushing battle pays by rules of its own. */
 const BATTLE_HABIT = "toothbrush_adventure_battle";
+const BATTLE = "toothbrush_battle";
+/** The rule for all battles when the household has none, as the website makes it (src/services/rewardRules.js). */
+const FIRST_BATTLE_RULE = {
+  tokens: 50, xp: 75, sparks: 15, petXp: 0, points: 15, dailyCap: 2, maxBuffPercent: 50, approvalGated: true, active: true
+};
 
 const invalid = (message: string) => new HttpsError("invalid-argument", message);
 
@@ -41,6 +48,19 @@ function amount(value: unknown, label: string): number {
     throw invalid(`${label} must be a whole number from 0 to ${MAX_AMOUNT}`);
   }
   return value as number;
+}
+
+/**
+ * The villains a parent made with coins of their own choosing, by rule ID. The website keeps them in
+ * stateSnapshot; a list at the top wins unless it is empty.
+ */
+function homemadeRuleIds(household: Fields): string[] {
+  const top = household.parentCustomBosses;
+  const below = (household.stateSnapshot as Fields | undefined)?.parentCustomBosses;
+  const list = Array.isArray(top) && (top.length > 0 || !Array.isArray(below)) ? top : below;
+  return (Array.isArray(list) ? list : [])
+    .filter((boss) => boss?.id && Math.trunc(Number(boss.rewardCoins)) > 0)
+    .map((boss) => ids.rewardRuleItemDocId(BATTLE, String(boss.id)));
 }
 
 /** The lists stay in the household document until they have been moved, where this would write to nowhere. */
@@ -85,8 +105,18 @@ export async function handleSaveChore(
   return db.runTransaction(async (tx) => {
     await requireSplitHousehold(tx, hRef);
     const [snap, ruleSnap] = await tx.getAll(itemRef, ruleRef);
+    // The rule for all battles, the built-in villains' and those of villains a parent made.
+    const household: Fields = id === BATTLE_HABIT ? (await tx.get(hRef)).data() ?? {} : {};
+    const homemade = homemadeRuleIds(household);
+    const allBattles = ids.rewardRuleDocId(BATTLE);
+    const battleIds = [...new Set([
+      allBattles, ...HYGIENE_BOSSES.map((boss) => ids.rewardRuleItemDocId(BATTLE, boss.id)), ...homemade
+    ])];
     const battle = id === BATTLE_HABIT
-      ? await tx.get(hRef.collection("reward_rules").where("activityType", "==", "toothbrush_battle"))
+      ? {
+        settings: (household.parentSettings ?? {}) as Fields,
+        rules: await tx.getAll(...battleIds.map((battleId) => hRef.collection("reward_rules").doc(battleId)))
+      }
       : null;
     const wallets = await tx.get(hRef.collection("wallets"));
     const kids = wallets.docs.filter((wallet) => wallet.data().archived !== true).map((wallet) => wallet.id);
@@ -121,10 +151,37 @@ export async function handleSaveChore(
     }
 
     if (battle) {
-      battle.docs.forEach((doc) => tx.update(doc.ref, { tokens: coins, points, updatedAt: nowIso }));
-      tx.set(hRef, {
-        parentSettings: { toothbrushBattleTokens: coins, toothbrushBattlePoints: points }
-      }, { merge: true });
+      const saved = battle.settings;
+      const pay: Fields = {};
+      const settings: Fields = {};
+      for (const [value, ruleField, key, itemField] of [
+        [coins, "tokens", "toothbrushBattleTokens", "coins"],
+        [points, "points", "toothbrushBattlePoints", "points"]
+      ] as const) {
+        if (value !== (saved[key] ?? snap.data()?.[itemField])) {
+          pay[ruleField] = value;
+          settings[key] = value;
+        }
+      }
+      if (Object.keys(pay).length > 0) {
+        // Only the amounts, so a villain a parent took away stays off.
+        battle.rules.forEach((doc, index) => {
+          // A villain a parent made keeps the coins they chose for it, also one with a built-in's ID.
+          const theirs = homemade.includes(battleIds[index]);
+          const change = theirs ? ("points" in pay ? { points: pay.points } : {}) : pay;
+          if (Object.keys(change).length === 0) return;
+          if (doc.exists) {
+            tx.update(doc.ref, { ...change, updatedAt: nowIso });
+          } else if (battleIds[index] === allBattles) {
+            tx.set(doc.ref, {
+              ruleId: allBattles, activityType: BATTLE, ...FIRST_BATTLE_RULE, ...change, source: "parent", updatedAt: nowIso
+            });
+          }
+        });
+        const stamps = (saved.fieldStamps ?? {}) as Fields;
+        const fieldStamps = Object.fromEntries(Object.keys(settings).map((key) => [key, nextStamp(nowMs, stamps[key])]));
+        tx.set(hRef, { parentSettings: { ...settings, fieldStamps } }, { merge: true });
+      }
     }
     const rule = ruleSnap.data();
     if (rule) {

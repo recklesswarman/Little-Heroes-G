@@ -78,7 +78,7 @@ function requireId(raw: unknown, label: string): string {
 }
 
 /** The website keeps the newest change to a field, so a change made here must be newer than any before it. */
-function nextStamp(nowMs: number, ...earlier: unknown[]): number {
+export function nextStamp(nowMs: number, ...earlier: unknown[]): number {
   return Math.max(nowMs, ...earlier.map((stamp) => (Number(stamp) || 0) + 1));
 }
 
