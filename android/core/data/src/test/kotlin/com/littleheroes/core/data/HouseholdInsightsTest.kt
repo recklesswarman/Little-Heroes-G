@@ -37,4 +37,28 @@ class HouseholdInsightsTest {
         assertEquals(TaskStatus.Refused, byId.getValue("b").status)
         assertEquals(LocalDate.of(2026, 12, 3), byId.getValue("b").day)
     }
+
+    @Test
+    fun `wallet changes read the server's amounts, and holds are left out`() = runTest {
+        val setup = Setup(this)
+        setup.documents.put("$HOME/heroes/hero_1", "name" to "Juniper")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to emptyMap<String, Any?>())
+        setup.documents.put(
+            "$HOME/ledger_transactions/buy", "type" to "SHOP_PURCHASE", "heroId" to "hero_1", "createdAt" to "2026-12-24T15:00:00Z",
+            "delta" to mapOf("HABIT_TOKENS" to -150L), "refs" to mapOf("itemId" to "boots"),
+        )
+        setup.documents.put(
+            "$HOME/ledger_transactions/trade", "type" to "REWARD_APPROVE_CAPTURE", "heroId" to "hero_1",
+            "createdAt" to "2026-12-24T16:00:00Z", "delta" to mapOf("GOLD_POINTS" to -80L), "refs" to mapOf("itemId" to "movie"),
+        )
+        setup.documents.put(
+            "$HOME/ledger_transactions/hold", "type" to "REWARD_REQUEST_HOLD", "heroId" to "hero_1", "createdAt" to "2026-12-24T14:00:00Z",
+        )
+        val changes = setup.services.insights.records.first().changes.associateBy { it.id }
+        assertEquals(setOf("buy", "trade"), changes.keys)
+        assertEquals(-150L, changes.getValue("buy").coins)
+        assertEquals("boots", changes.getValue("buy").itemId)
+        assertEquals(ChangeKind.Traded, changes.getValue("trade").kind)
+        assertEquals(-80L, changes.getValue("trade").points)
+    }
 }

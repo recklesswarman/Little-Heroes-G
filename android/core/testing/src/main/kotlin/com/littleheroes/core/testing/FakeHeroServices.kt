@@ -13,6 +13,7 @@ import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
+import com.littleheroes.core.data.ChangeKind
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
 import com.littleheroes.core.data.PeopleRepository
@@ -69,6 +70,7 @@ import com.littleheroes.core.data.TaskRecord
 import com.littleheroes.core.data.TaskStatus
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
+import com.littleheroes.core.data.WalletChange
 import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalTime
@@ -399,6 +401,11 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     private fun done(daysAgo: Long, kidId: String, title: String, points: Long, status: TaskStatus = TaskStatus.Done) =
         TaskRecord("log_${daysAgo}_${kidId}_$title", kidId, title, now.minusSeconds(daysAgo * 86_400), today.minusDays(daysAgo), status, points)
 
+    private fun change(daysAgo: Long, kidId: String, kind: ChangeKind, coins: Long, points: Long, itemId: String? = null) =
+        WalletChange(
+            "txn_${daysAgo}_${kidId}_$kind", kidId, now.minusSeconds(daysAgo * 86_400 + 60), today.minusDays(daysAgo), kind, coins, points, itemId,
+        )
+
     /** Five days of made-up records. Two days ago has none. */
     val records = MutableStateFlow(
         Records(
@@ -413,6 +420,11 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
                 done(4, "hero_2", "Make the bed", 5, TaskStatus.Refused),
             ),
             today = today,
+            changes = listOf(
+                change(0, "hero_2", ChangeKind.Earned, 30, 15),
+                change(1, "hero_1", ChangeKind.Traded, 0, -80, "movie"),
+                change(1, "hero_2", ChangeKind.Bought, -150, 0, "boots"),
+            ),
         ),
     )
 

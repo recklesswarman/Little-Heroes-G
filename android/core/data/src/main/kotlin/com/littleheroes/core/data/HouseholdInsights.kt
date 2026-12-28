@@ -32,13 +32,17 @@ internal class HouseholdInsights(
 
     override val records = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
+        val changes = documents.watchAll("$path/ledger_transactions", orderBy = "createdAt" to true, limit = RECORDS)
+            .list { docs -> docs.mapNotNull { it.toWalletChange() } }
+        val both = documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it }
+            .combine(changes) { logs, wallet -> logs to wallet }
         combine(
             documents.watchAll("$path/heroes").list { it },
             family.kids,
             family.wallets,
-            documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it },
+            both,
             days,
-        ) { heroes, kids, wallets, logs, today ->
+        ) { heroes, kids, wallets, (logs, changed), today ->
             val profiles = heroes.associateBy { it.id }
             val numbers = kids.map { kid ->
                 val hero = profiles[kid.id]
@@ -53,7 +57,7 @@ internal class HouseholdInsights(
                     minutesPerPoint = screen.rules.minutesPerPoint,
                 )
             }
-            Records(numbers, logs.mapNotNull { it.toTaskRecord() }, today)
+            Records(numbers, logs.mapNotNull { it.toTaskRecord() }, today, changed)
         }
     }
 }
@@ -80,5 +84,37 @@ private fun Doc.toTaskRecord(): TaskRecord? {
             else -> TaskStatus.Waiting
         },
         points = fields.number("pointsAwarded") ?: 0,
+    )
+}
+
+private fun Doc.toWalletChange(): WalletChange? {
+    val kind = when (fields.text("type")) {
+        "EARN_ACTIVITY" -> ChangeKind.Earned
+        "APPROVE_TASK_POINTS" -> ChangeKind.Approved
+        "REJECT_TASK_CLAWBACK" -> ChangeKind.TakenBack
+        "REWARD_APPROVE_CAPTURE" -> ChangeKind.Traded
+        "REWARD_REJECT_VOID" -> ChangeKind.TradeRefused
+        "SHOP_PURCHASE" -> ChangeKind.Bought
+        "PARENT_ADJUSTMENT" -> ChangeKind.ByParent
+        // A held reward waits in the Inbox, and balances brought over are not happenings.
+        "REWARD_REQUEST_HOLD", "OPENING_BALANCE", "BACKFILL", "BACKFILL_LEGACY_AWARD", null -> return null
+        else -> ChangeKind.Other
+    }
+    val at = fields.time("createdAt") ?: return null
+    val delta = fields["delta"].asFields().orEmpty()
+    val refs = fields["refs"].asFields().orEmpty()
+    val points = delta.number("GOLD_POINTS") ?: 0
+    // Traded points leave the hold, not the balance.
+    val held = fields["heldDelta"].asFields()?.number("GOLD_POINTS") ?: 0
+    return WalletChange(
+        id = id,
+        kidId = fields.text("heroId") ?: return null,
+        at = at,
+        day = at.atZone(ZoneId.systemDefault()).toLocalDate(),
+        kind = kind,
+        coins = delta.number("HABIT_TOKENS") ?: 0,
+        points = if (kind == ChangeKind.Traded && points == 0L) held else points,
+        itemId = refs.text("itemId"),
+        taskId = refs.text("activityId"),
     )
 }

@@ -31,7 +31,30 @@ data class TaskRecord(
     val points: Long,
 )
 
-data class Records(val kids: List<KidNumbers>, val tasks: List<TaskRecord>, val today: LocalDate)
+/** The server's kinds of wallet change that a parent can read. Opening balances aren't happenings. */
+enum class ChangeKind { Earned, Approved, TakenBack, Traded, TradeRefused, Bought, ByParent, Other }
+
+/** One entry of the server's wallet records. */
+data class WalletChange(
+    val id: String,
+    val kidId: String,
+    val at: Instant,
+    val day: LocalDate,
+    val kind: ChangeKind,
+    val coins: Long,
+    val points: Long,
+    /** The reward or shop item it was about. */
+    val itemId: String? = null,
+    /** The task it was about. */
+    val taskId: String? = null,
+)
+
+data class Records(
+    val kids: List<KidNumbers>,
+    val tasks: List<TaskRecord>,
+    val today: LocalDate,
+    val changes: List<WalletChange> = emptyList(),
+)
 
 interface InsightsRepository {
     /** The newest records, as many as the web keeps. */

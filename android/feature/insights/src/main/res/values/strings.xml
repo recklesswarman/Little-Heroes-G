@@ -32,4 +32,40 @@
     <string name="insight_activity_detail">Everything that happened</string>
     <string name="insight_coaching">Coaching</string>
     <string name="insight_coaching_detail">Tips for this week</string>
+    <string name="activity_title">Activity</string>
+    <string name="activity_show">Show</string>
+    <string name="activity_all">All</string>
+    <string name="activity_tasks">Tasks</string>
+    <string name="activity_coins">Coins</string>
+    <string name="activity_today">Today</string>
+    <string name="activity_yesterday">Yesterday</string>
+    <string name="activity_nothing">Nothing here yet</string>
+    <string name="activity_nothing_detail">Finished tasks and wallet changes show here.</string>
+    <string name="activity_more">Show more</string>
+    <string name="activity_task">%1$s: %2$s</string>
+    <string name="activity_a_kid">A kid</string>
+    <string name="activity_earned">%s earned from playing</string>
+    <string name="activity_earned_for">%1$s earned: %2$s</string>
+    <string name="activity_approved">%s\'s points were approved</string>
+    <string name="activity_taken_back">%s\'s points were taken back</string>
+    <string name="activity_traded">%1$s traded points for %2$s</string>
+    <string name="activity_refused">%1$s\'s request for %2$s was sent back</string>
+    <string name="activity_bought">%1$s bought %2$s</string>
+    <string name="activity_by_parent">A parent changed %s\'s balance</string>
+    <string name="activity_other">%s\'s wallet changed</string>
+    <string name="activity_a_reward">a reward</string>
+    <string name="activity_an_item">something from the shop</string>
+    <plurals name="activity_coin_count">
+        <item quantity="one">%s coin</item>
+        <item quantity="other">%s coins</item>
+    </plurals>
+    <plurals name="activity_point_count">
+        <item quantity="one">%s point</item>
+        <item quantity="other">%s points</item>
+    </plurals>
+    <string name="activity_done">Approved</string>
+    <string name="activity_waiting">Waiting</string>
+    <string name="activity_sent_back">Sent back</string>
+    <string name="activity_paid">Paid</string>
+    <string name="activity_got">Added</string>
 </resources>
