@@ -33,19 +33,23 @@ fun HeroApp(
     val askAgain = { device.role = null }
     LaunchedEffect(pushDestination) {
         when (pushDestination) {
-            is PushDestination.ParentInbox -> {
-                device.role = DeviceRole.Parent
-                onConsumePush()
-            }
+            null -> Unit
+            // Never change device.role from an incoming Intent (other apps can start MainActivity).
+            is PushDestination.ParentInbox -> onConsumePush()
             is PushDestination.KidQuests -> {
-                device.role = DeviceRole.Kid
-                pushDestination.heroId?.let(services.kid.players::choose)
+                if (device.role == DeviceRole.Kid) {
+                    pushDestination.heroId?.let(services.kid.players::choose)
+                } else {
+                    onConsumePush()
+                }
             }
             is PushDestination.KidShop -> {
-                device.role = DeviceRole.Kid
-                pushDestination.heroId?.let(services.kid.players::choose)
+                if (device.role == DeviceRole.Kid) {
+                    pushDestination.heroId?.let(services.kid.players::choose)
+                } else {
+                    onConsumePush()
+                }
             }
-            null -> Unit
         }
     }
     Surface(Modifier.fillMaxSize()) {

@@ -42,6 +42,12 @@ data class PushAlert(
         const val EXTRA_REF_ID = "com.littleheroes.push.REF_ID"
         const val EXTRA_HERO_ID = "com.littleheroes.push.HERO_ID"
 
+        fun clearFromIntent(intent: Intent?) {
+            intent?.removeExtra(EXTRA_KIND)
+            intent?.removeExtra(EXTRA_REF_ID)
+            intent?.removeExtra(EXTRA_HERO_ID)
+        }
+
         fun fromData(data: Map<String, String>): PushAlert? {
             val kind = PushKind.fromWire(data["kind"]) ?: return null
             val count = data["count"]?.toIntOrNull()?.coerceAtLeast(1) ?: 1
@@ -70,8 +76,10 @@ sealed interface PushDestination {
 
     companion object {
         fun fromIntent(intent: Intent?): PushDestination? {
-            val kind = PushKind.fromWire(intent?.getStringExtra(PushAlert.EXTRA_KIND)) ?: return null
-            val heroId = intent?.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
+            if (intent == null) return null
+            if ((intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) return null
+            val kind = PushKind.fromWire(intent.getStringExtra(PushAlert.EXTRA_KIND)) ?: return null
+            val heroId = intent.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
             return when (kind) {
                 PushKind.Request, PushKind.Reply -> ParentInbox
                 PushKind.Shop -> KidShop(heroId)

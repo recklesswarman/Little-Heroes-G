@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.push.PushAlert
 import com.littleheroes.core.push.PushDestination
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -24,7 +25,10 @@ class MainActivity : ComponentActivity() {
         val darkBars = SystemBarStyle.dark(Color.TRANSPARENT)
         enableEdgeToEdge(statusBarStyle = darkBars, navigationBarStyle = darkBars)
         super.onCreate(savedInstanceState)
-        pushDestination.value = PushDestination.fromIntent(intent)
+        if (savedInstanceState == null) {
+            pushDestination.value = PushDestination.fromIntent(intent)
+            PushAlert.clearFromIntent(intent)
+        }
         val services = (application as HeroApplication).services
         idleLock = ViewModelProvider(this, viewModelFactory { initializer { IdleLock(services.unlock) } })[IdleLock::class.java]
         val device = DeviceRoleStore(this)
@@ -40,6 +44,7 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         PushDestination.fromIntent(intent)?.let { pushDestination.value = it }
+        PushAlert.clearFromIntent(intent)
     }
 
     override fun onStart() {

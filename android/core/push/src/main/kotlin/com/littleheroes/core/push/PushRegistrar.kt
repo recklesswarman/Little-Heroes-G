@@ -2,9 +2,10 @@ package com.littleheroes.core.push
 
 import android.content.Context
 import com.google.firebase.FirebaseApp
-import com.google.firebase.functions.FirebaseFunctions
 import com.google.firebase.installations.FirebaseInstallations
+import com.google.firebase.messaging.FirebaseMessaging
 import com.littleheroes.core.data.Account
+import com.littleheroes.core.data.PushRepository
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
@@ -15,7 +16,10 @@ interface PushTransport {
     suspend fun unregister(code: String, installationId: String)
 }
 
-internal class FirebasePushTransport(private val context: Context) : PushTransport {
+internal class FirebasePushTransport(
+    private val context: Context,
+    private val push: PushRepository,
+) : PushTransport {
     private fun app(): FirebaseApp? =
         FirebaseApp.getApps(context).find { it.name == FirebaseApp.DEFAULT_APP_NAME }
             ?: FirebaseApp.getApps(context).firstOrNull()
@@ -32,30 +36,14 @@ internal class FirebasePushTransport(private val context: Context) : PushTranspo
     }
 
     override suspend fun register(code: String, role: String, heroId: String?, installationId: String) {
-        val firebase = app() ?: return
-        val args = buildMap<String, Any> {
-            put("role", role)
-            put("installationId", installationId)
-            if (heroId != null) put("heroId", heroId)
-        }
-        FirebaseFunctions.getInstance(firebase, "us-central1")
-            .getHttpsCallable("ledger")
-            .call(mapOf("action" to "registerPush", "code" to code, "args" to args))
-            .await()
+        app() ?: return
+        FirebaseMessaging.getInstance().register().await()
+        push.registerPush(code, role, heroId, installationId)
     }
 
     override suspend fun unregister(code: String, installationId: String) {
-        val firebase = app() ?: return
-        FirebaseFunctions.getInstance(firebase, "us-central1")
-            .getHttpsCallable("ledger")
-            .call(
-                mapOf(
-                    "action" to "unregisterPush",
-                    "code" to code,
-                    "args" to mapOf("installationId" to installationId),
-                ),
-            )
-            .await()
+        app() ?: return
+        push.unregisterPush(code, installationId)
     }
 }
 
@@ -79,7 +67,7 @@ class PushRegistrar(private val transport: PushTransport) {
             is Account.Ready -> when {
                 isParentDevice && account.isParent && unlocked ->
                     RegistrationKey(account.uid, account.householdCode, "parent", null)
-                !isParentDevice && !kidId.isNullOrBlank() ->
+                !account.isParent && !isParentDevice && !kidId.isNullOrBlank() ->
                     RegistrationKey(account.uid, account.householdCode, "kid", kidId)
                 else -> null
             }

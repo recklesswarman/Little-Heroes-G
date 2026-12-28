@@ -30,6 +30,7 @@ import com.littleheroes.core.data.PairingCode
 import com.littleheroes.core.data.ParentUnlock
 import com.littleheroes.core.data.Passkey
 import com.littleheroes.core.data.PhotoProof
+import com.littleheroes.core.data.PushRepository
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
@@ -383,6 +384,14 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
 
     override val storyReading = object : StoryReadingRepository {
         override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
+    }
+
+    override val push = object : PushRepository {
+        override suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String) =
+            record("registerPush $code $role ${heroId.orEmpty()} $installationId")
+
+        override suspend fun unregisterPush(code: String, installationId: String) =
+            record("unregisterPush $code $installationId")
     }
 
     override val kid = FakeKidServices(::record)

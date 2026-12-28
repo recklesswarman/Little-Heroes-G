@@ -14,18 +14,33 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Player
+import com.littleheroes.core.data.PushRepository
 
 object PushRegistry {
     @Volatile
     private var registrar: PushRegistrar? = null
 
-    fun registrar(context: Context): PushRegistrar =
-        registrar ?: synchronized(this) {
-            registrar ?: PushRegistrar(FirebasePushTransport(context.applicationContext)).also { registrar = it }
+    @Volatile
+    private var lastPush: PushRepository? = null
+
+    fun registrar(context: Context, push: PushRepository): PushRegistrar {
+        val current = registrar
+        if (current != null && lastPush === push) return current
+        return synchronized(this) {
+            val existing = registrar
+            if (existing != null && lastPush === push) {
+                existing
+            } else {
+                PushRegistrar(FirebasePushTransport(context.applicationContext, push)).also {
+                    registrar = it
+                    lastPush = push
+                }
+            }
         }
+    }
 
     suspend fun unregisterBeforeSignOut(context: Context, services: HeroServices) {
-        registrar(context).unregister(services.account.account.value)
+        registrar(context, services.push).unregister(services.account.account.value)
     }
 }
 
@@ -34,23 +49,25 @@ fun PushEffect(services: HeroServices, isParentDevice: Boolean) {
     val context = LocalContext.current.applicationContext
     val account by services.account.account.collectAsStateWithLifecycle()
     val unlockedUntil by services.unlock.unlockedUntil.collectAsStateWithLifecycle()
-    val kidId = if (!isParentDevice && account is Account.Ready) {
+    // Keep a parent's phone registered as a parent even while it is temporarily showing the kids' side.
+    val effectiveParentDevice = isParentDevice || (account as? Account.Ready)?.isParent == true
+    val kidId = if (!effectiveParentDevice && account is Account.Ready) {
         val player by services.kid.players.player.collectAsStateWithLifecycle()
         (player as? Player.Playing)?.kid?.id
     } else {
         null
     }
 
-    LaunchedEffect(account, isParentDevice, unlockedUntil != null, kidId) {
-        PushRegistry.registrar(context).sync(
+    LaunchedEffect(services.push, account, effectiveParentDevice, unlockedUntil != null, kidId) {
+        PushRegistry.registrar(context, services.push).sync(
             account = account,
-            isParentDevice = isParentDevice,
+            isParentDevice = effectiveParentDevice,
             unlocked = unlockedUntil != null,
             kidId = kidId,
         )
     }
 
-    val askNow = account is Account.Ready && (isParentDevice || kidId != null)
+    val askNow = account is Account.Ready && (effectiveParentDevice || kidId != null)
     val askPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
     LaunchedEffect(askNow) {
         if (!askNow || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return@LaunchedEffect

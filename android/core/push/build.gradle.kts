@@ -26,7 +26,6 @@ android {
 dependencies {
     api(project(":core:data"))
     implementation(platform(libs.firebase.bom))
-    implementation(libs.firebase.functions)
     implementation(libs.firebase.installations)
     implementation(libs.firebase.messaging)
     implementation(libs.androidx.activity.compose)

@@ -93,4 +93,16 @@ class PushRegistrarTest {
         registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
         assertEquals(listOf("register:FAM1:kid:hero_1:fid_test_12345"), transport.calls)
     }
+
+    @Test
+    fun `parent account never registers as kid even when device shows kids side`() = runTest {
+        val transport = FakePushTransport()
+        val registrar = PushRegistrar(transport)
+
+        registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
+        registrar.sync(parent, isParentDevice = false, unlocked = false, kidId = "hero_1")
+        registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
+
+        assertEquals(listOf("register:FAM1:parent::fid_test_12345"), transport.calls)
+    }
 }

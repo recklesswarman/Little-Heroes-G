@@ -48,4 +48,19 @@ class PushAlertTest {
             assertEquals(expected, PushDestination.fromIntent(intent))
         }
     }
+
+    @Test
+    fun `fromIntent ignores intents launched from recent apps history`() {
+        val alert = PushAlert.fromData(mapOf("kind" to "request", "refId" to "ref_1"))!!
+        val intent = alert.writeToIntent(Intent()).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)
+        assertNull(PushDestination.fromIntent(intent))
+    }
+
+    @Test
+    fun `clearFromIntent removes push extras so alert is handled once`() {
+        val alert = PushAlert.fromData(mapOf("kind" to "shop", "heroId" to "hero_1", "refId" to "ref_2"))!!
+        val intent = alert.writeToIntent(Intent())
+        PushAlert.clearFromIntent(intent)
+        assertNull(PushDestination.fromIntent(intent))
+    }
 }

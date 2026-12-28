@@ -150,6 +150,11 @@ interface SecurityRepository {
     suspend fun removePasskey(id: String)
 }
 
+interface PushRepository {
+    suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String)
+    suspend fun unregisterPush(code: String, installationId: String)
+}
+
 /** Everything the screens need. */
 interface HeroServices {
     val account: AccountRepository
@@ -164,5 +169,6 @@ interface HeroServices {
     val settings: SettingsRepository
     val storyControls: StoryControlsRepository
     val storyReading: StoryReadingRepository
+    val push: PushRepository
     val kid: KidServices
 }
