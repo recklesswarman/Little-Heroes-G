@@ -409,6 +409,7 @@ internal class HouseholdKid(
     override val brushing: BrushingRepository = HouseholdBrushing(home, recorder, daily)
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken)
+    override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
 }

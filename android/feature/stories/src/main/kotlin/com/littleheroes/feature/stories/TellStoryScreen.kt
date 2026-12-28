@@ -47,6 +47,7 @@ import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.kid.KidScope
@@ -127,6 +128,7 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
     val at = story.chapters.lastIndex
     val chapter = story.chapters.last()
     val place = StoryPlace.of(story.placeId)
+    val voice = LocalReadAloud.current
     val isLargeText = LocalDensity.current.fontScale > 1.3f
     StoryPage(
         title = stringResource(place.title),
@@ -156,11 +158,15 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
                             { if (model.isReading) model.stopReading() else model.read() }, icon = KidIcons.Speaker,
                         )
                     }
-                    StoryWords(chapter)
+                    StoryWords(chapter, model.tapped) { word ->
+                        model.tapped = word
+                        if (!model.isReading) voice.speak(word)
+                    }
                     // With large text the two don't fit under each other.
                     if (story.isDone && isLargeText) Finished(scope, model, story, onLeave)
                 }
             }
+            model.tapped?.let { word -> WordCard(word, isName(word, scope.kid.name, pet), scope.services.kid.words) { model.tapped = null } }
             if (model.hasNoVoice) Note(stringResource(R.string.reading_no_voice))
             val problem = model.problem
             when {

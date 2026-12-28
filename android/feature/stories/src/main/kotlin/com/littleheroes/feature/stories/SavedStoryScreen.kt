@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -61,6 +62,7 @@ import com.littleheroes.core.design.KidEmpty
 import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.voice.AndroidStorySpeaker
@@ -122,7 +124,9 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
     val model = readingModel(scope)
     val isReading by model.isReading.collectAsStateWithLifecycle()
     val problem by model.problem.collectAsStateWithLifecycle()
+    val voice = LocalReadAloud.current
     var at by rememberSaveable(id) { mutableIntStateOf(0) }
+    var tapped by remember { mutableStateOf<String?>(null) }
     // Reading stops when the kid leaves the story or the app.
     LifecycleResumeEffect(model) { onPauseOrDispose { model.stop() } }
 
@@ -137,6 +141,7 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
     val chapter = story.chapters[at.coerceIn(story.chapters.indices)]
     fun turnTo(next: Int) {
         model.stop()
+        tapped = null
         at = next
     }
     StoryPage(
@@ -155,7 +160,16 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
             TapStars()
         },
         words = {
-            key(at) { SavedChapter(story, chapter, at, onFavorite = { book.setFavorite(story, it) }, Modifier.weight(1f)) }
+            key(at) { SavedChapter(
+                    story, chapter, at, onFavorite = { book.setFavorite(story, it) }, tapped,
+                    onWord = { word ->
+                        tapped = word
+                        if (!isReading) voice.speak(word)
+                    },
+                    Modifier.weight(1f),
+                )
+            }
+            tapped?.let { word -> WordCard(word, isName(word, scope.kid.name, reader?.petName), scope.services.kid.words) { tapped = null } }
             problem?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = MaterialTheme.colorScheme.secondary) }
             reader?.let { (petName, voice) ->
                 SmallButton(
@@ -168,13 +182,13 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
 }
 
 @Composable
-private fun SavedChapter(story: SavedStory, chapter: StoryChapter, at: Int, onFavorite: (Boolean) -> Unit, modifier: Modifier) {
+private fun SavedChapter(story: SavedStory, chapter: StoryChapter, at: Int, onFavorite: (Boolean) -> Unit, tapped: String?, onWord: (String) -> Unit, modifier: Modifier) {
     Column(modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(chapter.title.ifEmpty { stringResource(R.string.reading_chapter_name, at + 1) }, Modifier.weight(1f).semantics { heading() }, style = KidType.section.copy(fontSize = 22.sp, lineHeight = 28.sp))
             FavoriteButton(story, onFavorite)
         }
-        StoryWords(chapter)
+        StoryWords(chapter, tapped, onWord)
         chapter.choice?.let {
             Text(
                 stringResource(R.string.reading_you_chose, it),
@@ -186,14 +200,14 @@ private fun SavedChapter(story: SavedStory, chapter: StoryChapter, at: Int, onFa
 }
 
 @Composable
-internal fun StoryWords(chapter: StoryChapter) {
+internal fun StoryWords(chapter: StoryChapter, tapped: String?, onWord: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
     val large = KidType.body.copy(fontSize = 20.sp, lineHeight = 31.sp)
     chapter.blocks.forEach { (kind, text) ->
         when (kind) {
-            StoryBlock.Kind.Paragraph -> Text(text, style = large)
-            StoryBlock.Kind.Dialogue -> Text(text, style = large, color = colors.secondaryFixed)
-            StoryBlock.Kind.Whisper -> Text(text, Modifier.fillMaxWidth(), style = large.copy(fontSize = 18.sp, fontStyle = FontStyle.Italic), color = colors.secondary, textAlign = TextAlign.Center)
+            StoryBlock.Kind.Paragraph -> TapText(text, tapped, onWord, Modifier, large)
+            StoryBlock.Kind.Dialogue -> TapText(text, tapped, onWord, Modifier, large, colors.secondaryFixed)
+            StoryBlock.Kind.Whisper -> TapText(text, tapped, onWord, Modifier.fillMaxWidth(), large.copy(fontSize = 18.sp, fontStyle = FontStyle.Italic), colors.secondary, textAlign = TextAlign.Center)
             StoryBlock.Kind.Breath -> Text(text, Modifier.fillMaxWidth(), style = KidType.card, color = colors.tertiary, textAlign = TextAlign.Center)
         }
     }

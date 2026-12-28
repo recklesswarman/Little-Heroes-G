@@ -188,4 +188,9 @@
     <string name="tell_later">Your coins come when the tablet is online.</string>
     <string name="tell_shelf">See saved stories</string>
     <string name="tell_good_night">Good night</string>
+    <string name="word_looking">Looking it up…</string>
+    <string name="word_unknown">Tap the speaker to hear it again.</string>
+    <string name="word_source">Meaning from %s (CC BY-SA)</string>
+    <string name="word_hear">Hear %s</string>
+    <string name="word_close">Close the word</string>
 </resources>

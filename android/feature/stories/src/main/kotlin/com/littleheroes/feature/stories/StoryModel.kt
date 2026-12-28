@@ -68,6 +68,9 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
         private set
     var turnsByItself by mutableStateOf(true)
 
+    /** The word whose meaning is shown. The page waits for it. */
+    var tapped by mutableStateOf<String?>(null)
+
     private var writing: Job? = null
     private var reading: Job? = null
     private var plan: StoryPlan? = null
@@ -90,6 +93,7 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
         stopReading()
         isWriting = true
         problem = null
+        tapped = null
         writing = viewModelScope.launch {
             try {
                 story = story?.let { kid.storyMaker.next(it) } ?: kid.storyMaker.begin(plan)
@@ -118,7 +122,7 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
             isReading = false
             val pause = reader.pagePause.takeIf { !hasNoVoice } ?: return@launch
             delay(pause)
-            if (turnsByItself) write()
+            if (turnsByItself && tapped == null) write()
         }
     }
 
@@ -135,6 +139,7 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
         isWriting = false
         problem = null
         story = null
+        tapped = null
         plan = null
         draft = Draft(grownUpReads = draft.grownUpReads)
     }

@@ -10,7 +10,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -283,5 +288,41 @@ class NewStoryTest {
         repeat(3) { compose.onNodeWithText("Turn the page").performClick() }
         picture("end-large-text")
         compose.onNodeWithText("Good night").performScrollTo().assertIsDisplayed()
+    }
+
+    private fun tapWord(sentence: String, word: String) {
+        val node = compose.onNodeWithText(sentence, substring = true)
+        val results = mutableListOf<TextLayoutResult>()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        val box = results.single().getBoundingBox(results.single().layoutInput.text.text.indexOf(word) + 1)
+        node.performTouchInput { click(box.center) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun aTappedWordIsExplainedAndThePageWaits() {
+        start()
+        compose.onNodeWithText("Turn the page").performClick()
+        tapWord("Juniper lit a warm", "lantern")
+        compose.onNodeWithText("A light with a handle that you can carry around.").assertIsDisplayed()
+        compose.onNodeWithText("l·a·n·t·er·n").assertIsDisplayed()
+        picture("word-wide")
+        speaker.finish()
+        wait(Duration.ofSeconds(9))
+        compose.onNodeWithText("The lantern path").assertIsDisplayed()
+        press("Close the word")
+        compose.onNodeWithText("l·a·n·t·er·n").assertDoesNotExist()
+        assertEquals(1, family.calls.count { it == "explain lantern" })
+    }
+
+    @Test
+    fun namesAreNotLookedUp() {
+        start()
+        tapWord("Juniper and Rex walked", "Juniper")
+        compose.onNodeWithText("Tap the speaker to hear it again.").assertIsDisplayed()
+        tapWord("Juniper and Rex walked", "Rex")
+        assertTrue(family.calls.none { it.startsWith("explain") })
+        assertTrue(isName("Juniper’s", "Juniper") && !isName("jungle", "Juniper", "Rex"))
+        assertEquals(null, wordAt("so, yes", 2))
     }
 }
