@@ -23,7 +23,7 @@ internal class HouseholdChores(
 ) : ChoresRepository {
     override val chores = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
-        documents.watch(path, MODE, HABITS, CHORES, SETTINGS).mapNotNull { it.value }.distinctUntilChanged()
+        documents.watchHousehold(path, MODE, HABITS, CHORES, SETTINGS).mapNotNull { it.value }.distinctUntilChanged()
             .flatMapLatest { household ->
                 val settings = household[SETTINGS].asFields().orEmpty()
                 val lists: Flow<Pair<List<Fields>, List<Fields>>> = if (household[MODE] == "subcollections") {
@@ -46,7 +46,7 @@ internal class HouseholdChores(
     }
 
     override val routines = account.sharedLive(scope, stopTimeoutMillis) { home ->
-        documents.watch("households/${home.householdCode}", SETTINGS, ACKNOWLEDGED)
+        documents.watchHousehold("households/${home.householdCode}", SETTINGS, ACKNOWLEDGED)
             .mapNotNull { seen -> seen.value?.let { routinesOf(it, webDate(now())) } }
             .distinctUntilChanged()
     }
