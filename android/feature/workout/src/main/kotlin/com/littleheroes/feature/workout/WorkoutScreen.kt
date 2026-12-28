@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -53,15 +55,16 @@ import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.core.sound.Speaker
+import java.time.LocalDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import java.time.LocalDate
 
 /** A move that was picked somewhere else, or all eight in a row without one, for that many [seconds] each. */
 data class WorkoutStart(val moveId: String?, val seconds: Int)
@@ -121,11 +124,12 @@ internal fun WorkoutPages(model: WorkoutViewModel, kidName: String, onClose: () 
     val looks = remember(how, tips) { how.indices.map { MoveLook(how[it], tips[it], grounds[it]) } }
     val title = stringResource(R.string.workout_title)
     Surface(Modifier.fillMaxSize().semantics { paneTitle = title }) {
-        BoxWithConstraints(Modifier.safeDrawingPadding().padding(24.dp)) {
+        val isPhone = isPhoneWindow()
+        BoxWithConstraints(Modifier.safeDrawingPadding().padding(if (isPhone) PaddingValues(horizontal = 16.dp, vertical = 10.dp) else PaddingValues(24.dp))) {
             val isWide = maxWidth > maxHeight
-            Column(Modifier.fillMaxSize(), Arrangement.spacedBy(18.dp)) {
+            Column(Modifier.fillMaxSize(), Arrangement.spacedBy(if (isPhone) 10.dp else 18.dp)) {
                 Top(model, if (isWide || !(isBusy && state.isAll)) title else null, isBusy, onClose)
-                val pages = Pages(model, state, looks, kidName, isWide)
+                val pages = Pages(model, state, looks, kidName, isWide, isPhone)
                 with(pages) {
                     when (state.stage) {
                         Stage.Start -> Start()
@@ -143,9 +147,10 @@ internal fun WorkoutPages(model: WorkoutViewModel, kidName: String, onClose: () 
 @Composable
 private fun Top(model: WorkoutViewModel, title: String?, isBusy: Boolean, onClose: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-        KidIconButton(WorkoutIcons.Close, stringResource(R.string.workout_close), onClose, Modifier.size(60.dp), colors.onSurface, colors.surfaceContainerHighest)
-        Text(title.orEmpty(), Modifier.weight(1f).semantics { if (title != null) heading() }, style = kidTitle(28.sp), maxLines = 1)
+    val isPhone = isPhoneWindow()
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (isPhone) 8.dp else 14.dp), Alignment.CenterVertically) {
+        KidIconButton(WorkoutIcons.Close, stringResource(R.string.workout_close), onClose, Modifier.size(if (isPhone) 48.dp else 60.dp), colors.onSurface, colors.surfaceContainerHighest)
+        Text(title.orEmpty(), Modifier.weight(1f).semantics { if (title != null) heading() }, style = kidTitle(if (isPhone) 21.sp else 28.sp), maxLines = if (isPhone) 2 else 1)
         if (isBusy && model.session.state.isAll) Steps(model.session.state.move, model.moves.size, model.session.state.stage == Stage.Water)
         Toggle(WorkoutIcons.Music, WorkoutIcons.MusicOff, model.sound.isMusicOn, R.string.workout_music_on, R.string.workout_music_off) { model.sound.isMusicOn = it }
         Toggle(WorkoutIcons.Talk, WorkoutIcons.TalkOff, model.sound.isVoiceOn, R.string.workout_voice_on, R.string.workout_voice_off) { model.sound.isVoiceOn = it }
@@ -157,6 +162,17 @@ private fun Top(model: WorkoutViewModel, title: String?, isBusy: Boolean, onClos
 private fun Steps(move: Int, count: Int, isMoveDone: Boolean) {
     val colors = MaterialTheme.colorScheme
     val spoken = stringResource(R.string.workout_step, move + 1, count)
+    val window = LocalWindowInfo.current.containerDpSize
+    // Eight circles have no room between the buttons of an upright phone.
+    if (isPhoneWindow() && window.width < window.height) {
+        Text(
+            stringResource(R.string.workout_step_short, move + 1, count),
+            Modifier.clearAndSetSemantics { contentDescription = spoken }.background(colors.secondary, CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
+            color = colors.onSecondary, style = kidTitle(17.sp), maxLines = 1,
+        )
+        return
+    }
+    val size = if (isPhoneWindow()) 32.dp else 40.dp
     Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(7.dp)) {
         for (i in 0 until count) {
             val isDone = i < move || (i == move && isMoveDone)
@@ -165,7 +181,7 @@ private fun Steps(move: Int, count: Int, isMoveDone: Boolean) {
                 i == move -> colors.secondary to colors.onSecondary
                 else -> colors.surfaceContainerHighest to colors.onSurface
             }
-            Box(Modifier.size(40.dp).clip(CircleShape).background(back), Alignment.Center) {
+            Box(Modifier.size(size).clip(CircleShape).background(back), Alignment.Center) {
                 if (isDone) Icon(KidIcons.Check, null, Modifier.size(22.dp), tint = ink) else Text("${i + 1}", color = ink, style = kidTitle(18.sp))
             }
         }
@@ -181,10 +197,11 @@ internal fun ColumnScope.TwoParts(isWide: Boolean, tallPicture: Int, picture: @C
             Box(Modifier.verticalScroll(rememberScrollState())) { words(Modifier.fillMaxWidth().heightIn(min = all)) }
         }
     }
+    val isPhone = isPhoneWindow()
     if (isWide) {
-        Row(Modifier.weight(1f), Arrangement.spacedBy(18.dp)) {
+        Row(Modifier.weight(1f), Arrangement.spacedBy(if (isPhone) 12.dp else 18.dp)) {
             picture(Modifier.weight(1f).fillMaxHeight())
-            body(Modifier.width(420.dp).fillMaxHeight())
+            body((if (isPhone) Modifier.weight(1f) else Modifier.width(420.dp)).fillMaxHeight())
         }
     } else {
         // A part of the height, so that it also fits a shorter window.
@@ -204,7 +221,7 @@ private fun Toggle(
 ) {
     val colors = MaterialTheme.colorScheme
     KidIconButton(
-        if (isOn) on else off, stringResource(if (isOn) onWords else offWords), { change(!isOn) }, Modifier.size(60.dp),
+        if (isOn) on else off, stringResource(if (isOn) onWords else offWords), { change(!isOn) }, Modifier.size(if (isPhoneWindow()) 48.dp else 60.dp),
         if (isOn) colors.primary else colors.outline, colors.surfaceContainerHighest,
     )
 }

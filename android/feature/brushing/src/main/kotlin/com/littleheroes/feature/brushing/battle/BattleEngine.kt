@@ -60,6 +60,9 @@ internal class BattleEngine(
     var g = newGame()
         private set
 
+    /** How high the villain's words are during the battle, where the web's place is taken. */
+    var bubbleTop: Double? = null
+
     /** Seconds left, as the page says. */
     var clock = state.sec.toDouble()
 

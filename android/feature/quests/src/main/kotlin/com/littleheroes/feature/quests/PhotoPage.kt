@@ -59,6 +59,7 @@ import com.littleheroes.core.data.Quest
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.ReadAloudButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
@@ -86,7 +87,8 @@ internal fun PhotoPage(scope: KidScope, quest: Quest, model: QuestsViewModel, ca
 
     KidPage(scope, quest.title, onBack = { if (!model.isSending) model.closePhoto() }) {
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-            val isWide = maxWidth >= 700.dp && maxWidth > maxHeight
+            val isPhone = isPhoneWindow()
+            val isWide = (isPhone || maxWidth >= 700.dp) && maxWidth > maxHeight
             val picture: @Composable (Modifier) -> Unit = { modifier ->
                 Box(
                     modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest),
@@ -140,7 +142,7 @@ internal fun PhotoPage(scope: KidScope, quest: Quest, model: QuestsViewModel, ca
             if (isWide) {
                 Row(Modifier.fillMaxSize(), Arrangement.spacedBy(20.dp)) {
                     picture(Modifier.weight(1f).fillMaxHeight())
-                    Column(Modifier.width(300.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp), content = controls)
+                    Column(Modifier.width(if (isPhone) 270.dp else 300.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp), content = controls)
                 }
             } else {
                 Column(Modifier.fillMaxSize(), Arrangement.spacedBy(16.dp)) {

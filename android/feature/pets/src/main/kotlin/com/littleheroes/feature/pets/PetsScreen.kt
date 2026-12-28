@@ -13,14 +13,23 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,9 +43,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import java.time.Instant
 import com.littleheroes.core.pictures.R as Parts
 
@@ -87,7 +98,9 @@ private fun OpenPets(
             val detail = detailOf(state, model, startMoves)
             if (detail != null) Panel(detail, state, speak, isWide, at)
         }
-        if (isWide) {
+        if (isPhoneWindow()) {
+            PhonePets(state, model) { at -> detailOf(state, model, startMoves)?.let { PhonePanel(it, state, speak, at) } }
+        } else if (isWide) {
             Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                 Main(state, model, Modifier.weight(1f).fillMaxHeight())
                 panel(Modifier.width(330.dp).fillMaxHeight())
@@ -101,27 +114,60 @@ private fun OpenPets(
     }
 }
 
+/** One page that scrolls up and down: the tabs, what there is to pick, and then the picked thing. */
+@Composable
+private fun PhonePets(state: PetsUiState.Open, model: PetsViewModel, panel: @Composable (Modifier) -> Unit) {
+    val card = remember { BringIntoViewRequester() }
+    val choices = state.choices
+    val picked = listOf(choices.snackId, choices.toyId, choices.gearIds, choices.landId, choices.tripId, choices.minutes, choices.moveId, choices.friendId)
+    var seen by remember { mutableStateOf(picked) }
+    LaunchedEffect(picked) {
+        // What is picked by itself, when a tab opens, leaves the page at its top.
+        if (picked != seen) card.bringIntoView()
+        seen = picked
+    }
+    key(choices.tab) {
+        val scroll = rememberScrollState()
+        val moods = remember { choices.moodCount }
+        LaunchedEffect(choices.moodCount) {
+            // The pet that eats or plays is at the top.
+            if (choices.moodCount != moods) scroll.animateScrollTo(0)
+        }
+        Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+            Tabs(state, model)
+            Tab(state, model)
+            panel(Modifier.fillMaxWidth().bringIntoViewRequester(card))
+        }
+    }
+}
+
 @Composable
 private fun Main(state: PetsUiState.Open, model: PetsViewModel, modifier: Modifier) {
     Column(modifier, Arrangement.spacedBy(14.dp)) {
-        KidTabs(
-            listOf(
-                KidTab(PetsTab.Care, stringResource(R.string.pets_tab_care), R.drawable.pets_heart),
-                KidTab(PetsTab.Dress, stringResource(R.string.pets_tab_dress), R.drawable.pets_shirt),
-                KidTab(PetsTab.Trips, stringResource(R.string.pets_tab_trips), R.drawable.pets_trip),
-                KidTab(PetsTab.Moves, stringResource(R.string.pets_tab_moves), R.drawable.pets_run),
-                KidTab(PetsTab.All, stringResource(R.string.pets_tab_all), R.drawable.pets_paw),
-            ),
-            state.choices.tab, model::show,
-        )
-        when (state.choices.tab) {
-            PetsTab.Care -> CareTab(state, model)
-            PetsTab.Dress -> DressTab(state, model)
-            PetsTab.Trips -> TripsTab(state, model)
-            PetsTab.Moves -> MovesTab(state, model)
-            PetsTab.All -> AllTab(state, model)
-        }
+        Tabs(state, model)
+        Tab(state, model)
     }
+}
+
+@Composable
+private fun Tabs(state: PetsUiState.Open, model: PetsViewModel) = KidTabs(
+    listOf(
+        KidTab(PetsTab.Care, stringResource(R.string.pets_tab_care), R.drawable.pets_heart),
+        KidTab(PetsTab.Dress, stringResource(R.string.pets_tab_dress), R.drawable.pets_shirt),
+        KidTab(PetsTab.Trips, stringResource(R.string.pets_tab_trips), R.drawable.pets_trip),
+        KidTab(PetsTab.Moves, stringResource(R.string.pets_tab_moves), R.drawable.pets_run),
+        KidTab(PetsTab.All, stringResource(R.string.pets_tab_all), R.drawable.pets_paw),
+    ),
+    state.choices.tab, model::show,
+)
+
+@Composable
+private fun Tab(state: PetsUiState.Open, model: PetsViewModel) = when (state.choices.tab) {
+    PetsTab.Care -> CareTab(state, model)
+    PetsTab.Dress -> DressTab(state, model)
+    PetsTab.Trips -> TripsTab(state, model)
+    PetsTab.Moves -> MovesTab(state, model)
+    PetsTab.All -> AllTab(state, model)
 }
 
 /** Something to pick, with a green edge while it is picked. */

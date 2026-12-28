@@ -342,6 +342,20 @@ internal fun Panel(detail: Detail, state: PetsUiState.Open, speak: (String) -> U
     }
 }
 
+/** On a phone the page scrolls, so the panel is as long as its words. */
+@Composable
+internal fun PhonePanel(detail: Detail, state: PetsUiState.Open, speak: (String) -> Unit, modifier: Modifier) {
+    Surface(modifier, RoundedCornerShape(28.dp), MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ArtBox(detail.art, Modifier.size(76.dp).clip(RoundedCornerShape(18.dp)), 8.dp)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) { About(detail, speak) }
+            }
+            Actions(detail, state)
+        }
+    }
+}
+
 @Composable
 private fun About(detail: Detail, speak: (String) -> Unit) {
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant

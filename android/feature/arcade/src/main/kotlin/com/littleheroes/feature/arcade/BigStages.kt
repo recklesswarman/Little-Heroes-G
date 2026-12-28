@@ -59,6 +59,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.feature.arcade.game.CannonGame
@@ -67,13 +68,13 @@ import com.littleheroes.feature.arcade.game.GermGame
 import com.littleheroes.feature.arcade.game.MazeGame
 import com.littleheroes.feature.arcade.game.RunnerGame
 import com.littleheroes.feature.arcade.game.Sparks
-import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlinx.coroutines.delay
 
 /*
  * The big games. Each frame redraws one canvas from pictures that are already finished, and
@@ -96,7 +97,9 @@ internal fun Scene(picture: Int, alignment: Alignment = Alignment.Center) =
 
 @Composable
 internal fun BoxScope.TopHint(text: String?) {
-    if (text != null) Say(text, Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 20.dp))
+    if (text == null) return
+    if (isPhoneWindow()) Say(text, Modifier.align(Alignment.TopCenter).padding(horizontal = 12.dp, vertical = 10.dp), 16.sp)
+    else Say(text, Modifier.align(Alignment.TopCenter).padding(start = 16.dp, end = 16.dp, top = 20.dp))
 }
 
 @Composable
@@ -104,8 +107,8 @@ internal fun RunnerStage(game: RunnerGame, stage: Stage) {
     val model = stage.model
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        // The path in view is long enough to see a log in time, also on an upright tablet.
-        val unit: Dp = (maxWidth / 560f).coerceIn(1.9.dp, 2.4.dp)
+        // The path in view is long enough to see a log in time, also on an upright tablet or a phone.
+        val unit: Dp = (maxWidth / 560f).coerceIn(if (isPhoneWindow()) 1.1.dp else 1.9.dp, 2.4.dp)
         val scale = with(density) { unit.toPx() }
         val widePixels = constraints.maxWidth.toFloat()
         SideEffect { game.width = widePixels / scale }
@@ -155,7 +158,7 @@ internal fun RunnerStage(game: RunnerGame, stage: Stage) {
         TopHint(if (model.started) null else stringResource(R.string.runner_hint))
         KidButton(
             stringResource(R.string.runner_jump), jump,
-            Modifier.align(Alignment.BottomCenter).padding(bottom = 24.dp).width(340.dp),
+            Modifier.align(Alignment.BottomCenter).padding(horizontal = edge()).padding(bottom = edge()).widthIn(max = 340.dp),
         )
     }
 }
@@ -277,22 +280,29 @@ internal fun CannonStage(game: CannonGame, stage: Stage) {
             }
             Text(stringResource(R.string.cannon_next), color = Color.White, style = kidTitle(18.sp))
         }
-        val left = @Composable { at: Modifier -> KeyButton(R.drawable.arcade_ic_left, R.string.cannon_left, 80.dp, at) { turn(-AIM_STEP) } }
-        val right = @Composable { at: Modifier -> KeyButton(R.drawable.arcade_ic_right, R.string.cannon_right, 80.dp, at) { turn(AIM_STEP) } }
+        val key = if (isWide && isPhoneWindow()) 64.dp else 80.dp
+        val left = @Composable { at: Modifier -> KeyButton(R.drawable.arcade_ic_left, R.string.cannon_left, key, at) { turn(-AIM_STEP) } }
+        val right = @Composable { at: Modifier -> KeyButton(R.drawable.arcade_ic_right, R.string.cannon_right, key, at) { turn(AIM_STEP) } }
         val words = stringResource(R.string.cannon_shoot)
         if (isWide) {
-            Column(Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 30.dp).width(174.dp), Arrangement.spacedBy(14.dp)) {
+            val isPhone = isPhoneWindow()
+            val corner = if (isPhone) Modifier.padding(start = 16.dp, bottom = 12.dp) else Modifier.padding(start = 40.dp, bottom = 30.dp)
+            Column(Modifier.align(Alignment.BottomStart).then(corner).width(174.dp), Arrangement.spacedBy(if (isPhone) 8.dp else 14.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     left(Modifier)
                     right(Modifier)
                 }
                 KidButton(words, shoot)
             }
-            if (!model.started) Say(stringResource(R.string.cannon_hint), Modifier.padding(30.dp).width(270.dp))
+            val hint = stringResource(R.string.cannon_hint)
+            if (!model.started) if (isPhone) Say(hint, Modifier.padding(12.dp).width(210.dp), 16.sp) else Say(hint, Modifier.padding(30.dp).width(270.dp))
         } else {
-            Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 22.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            Row(
+                Modifier.align(Alignment.BottomCenter).widthIn(max = 472.dp).padding(horizontal = edge()).padding(bottom = 22.dp),
+                Arrangement.spacedBy(if (isPhoneWindow()) 8.dp else 16.dp), Alignment.CenterVertically,
+            ) {
                 left(Modifier)
-                KidButton(words, shoot, Modifier.width(280.dp))
+                KidButton(words, shoot, Modifier.weight(1f))
                 right(Modifier)
             }
             TopHint(if (model.started) null else stringResource(R.string.cannon_hint))
@@ -398,21 +408,24 @@ internal fun MazeStage(game: MazeGame, stage: Stage) {
     }
     Scene(R.drawable.arcade_scene_night)
     val hint = if (model.started) null else stringResource(if (game.showsWay) R.string.maze_hint_easy else R.string.maze_hint)
+    val isOnItsSide = stage.isWide && isPhoneWindow()
+    val key = if (isOnItsSide) 56.dp else 88.dp
     val pad = @Composable { at: Modifier ->
         Column(at, Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) {
-            KeyButton(R.drawable.arcade_ic_up, R.string.maze_up, 88.dp) { move(0, -1) }
-            Row(horizontalArrangement = Arrangement.spacedBy(104.dp)) {
-                KeyButton(R.drawable.arcade_ic_left, R.string.maze_left, 88.dp) { move(-1, 0) }
-                KeyButton(R.drawable.arcade_ic_right, R.string.maze_right, 88.dp) { move(1, 0) }
+            KeyButton(R.drawable.arcade_ic_up, R.string.maze_up, key) { move(0, -1) }
+            Row(horizontalArrangement = Arrangement.spacedBy(key + 16.dp)) {
+                KeyButton(R.drawable.arcade_ic_left, R.string.maze_left, key) { move(-1, 0) }
+                KeyButton(R.drawable.arcade_ic_right, R.string.maze_right, key) { move(1, 0) }
             }
-            KeyButton(R.drawable.arcade_ic_down, R.string.maze_down, 88.dp) { move(0, 1) }
+            KeyButton(R.drawable.arcade_ic_down, R.string.maze_down, key) { move(0, 1) }
         }
     }
     if (stage.isWide) {
-        Row(Modifier.fillMaxSize().padding(start = 26.dp, end = 36.dp, top = 26.dp, bottom = 26.dp), Arrangement.spacedBy(30.dp)) {
+        val air = if (isOnItsSide) Modifier.padding(12.dp) else Modifier.padding(start = 26.dp, end = 36.dp, top = 26.dp, bottom = 26.dp)
+        Row(Modifier.fillMaxSize().then(air), Arrangement.spacedBy(30.dp)) {
             Box(Modifier.weight(1f).fillMaxHeight(), Alignment.CenterStart) { Maze(game, stage) }
             Column(Modifier.width(320.dp).fillMaxHeight(), Arrangement.SpaceBetween, Alignment.CenterHorizontally) {
-                Box { if (hint != null) Say(hint, Modifier.fillMaxWidth()) }
+                Box { if (hint != null) Say(hint, Modifier.fillMaxWidth(), if (isOnItsSide) 16.sp else 19.sp) }
                 pad(Modifier)
             }
         }

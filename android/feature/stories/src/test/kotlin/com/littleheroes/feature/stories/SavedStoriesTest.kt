@@ -9,6 +9,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -29,6 +32,9 @@ import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
+import java.io.File
+import java.time.Duration
+import java.util.TimeZone
 import kotlinx.coroutines.awaitCancellation
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -42,9 +48,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
-import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -213,4 +216,33 @@ class SavedStoriesTest {
         compose.onNodeWithText("Rex reads it").assertIsDisplayed()
         picture("again-large-text")
     }
+
+    /** One page: it only moves up and down, and nothing scrolls inside it. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val pages = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().size
+        assertTrue("$pages parts scroll", pages <= 1)
+    }
+
+    private fun onAPhone(shape: String) {
+        showShelf()
+        assertOnePage()
+        picture("saved-$shape")
+        show(storyPlace("story_1"))
+        compose.onNodeWithText("Chapter 1 of 4").assertIsDisplayed()
+        assertOnePage()
+        picture("story-$shape")
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = onAPhone("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = onAPhone("large-phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
 }

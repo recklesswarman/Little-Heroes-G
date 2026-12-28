@@ -3,13 +3,12 @@ package com.littleheroes.feature.pets
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littleheroes.core.data.GearPart
+import com.littleheroes.core.data.MagicEgg
 import com.littleheroes.core.data.Pet
 import com.littleheroes.core.data.PetGear
 import com.littleheroes.core.data.PetKind
@@ -54,6 +55,8 @@ import com.littleheroes.core.data.PetMove
 import com.littleheroes.core.data.PetMoves
 import com.littleheroes.core.data.TripLand
 import com.littleheroes.core.design.EmptyState
+import com.littleheroes.core.design.isPhoneWindow
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.KidTab
@@ -77,6 +80,7 @@ internal val GearPart.words: Int
 
 @Composable
 internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
+    if (isPhoneWindow()) return PhoneDress(state, model)
     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         BoxWithConstraints(Modifier.weight(0.35f)) {
             val side = maxWidth
@@ -99,6 +103,37 @@ internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             items(state.gearOfPart, key = { it.id }) { gear -> GearCard(gear, gear.id == state.gear?.id) { model.pick(gear) } }
+        }
+    }
+}
+
+@Composable
+private fun PhoneDress(state: PetsUiState.Open, model: PetsViewModel) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(28.dp))) {
+        NightField()
+        PetPicture(state.buddy.picture, Modifier.matchParentSize().petGround(state.buddy.picture, 12.dp))
+    }
+    Row(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        for (part in GearPart.entries) SmallPartCard(part, state, model, Modifier.weight(1f))
+    }
+    KidCards(state.gearOfPart, 140.dp) { gear -> GearCard(gear, gear.id == state.gear?.id) { model.pick(gear) } }
+}
+
+/** What the pet wears there. Its name is for TalkBack; it is also on the card below. */
+@Composable
+private fun SmallPartCard(part: GearPart, state: PetsUiState.Open, model: PetsViewModel, modifier: Modifier) {
+    val worn = state.page.gear.find { it.part == part && it.isWorn }
+    val words = stringResource(part.words)
+    PickCard(state.choices.part == part, { model.part(part) }, modifier, "$words: ${worn?.name ?: stringResource(R.string.pets_nothing_yet)}") {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+            Text(
+                words, Modifier.clearAndSetSemantics {}, style = kidTitle(16.sp), maxLines = 1, softWrap = false,
+                autoSize = TextAutoSize.StepBased(minFontSize = 8.sp, maxFontSize = 16.sp, stepSize = 0.5.sp),
+            )
+            Box(Modifier.size(44.dp), Alignment.Center) {
+                if (worn != null) WebPicture(worn.art().picture, null, Modifier.fillMaxSize())
+                else Icon(painterResource(R.drawable.pets_plus), null, Modifier.size(32.dp), tint = Color(0xFF5B7184))
+            }
         }
     }
 }
@@ -157,8 +192,10 @@ internal fun TripsTab(state: PetsUiState.Open, model: PetsViewModel) {
     if (state.page.lands.isEmpty()) {
         return EmptyState(stringResource(R.string.pets_no_trips), stringResource(R.string.pets_no_trips_detail))
     }
-    Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.selectableGroup(), Arrangement.spacedBy(14.dp)) { Away(state, model) }
+    val isPhone = isPhoneWindow()
+    Column(if (isPhone) Modifier else Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+        if (isPhone) Column(Modifier.selectableGroup(), Arrangement.spacedBy(10.dp)) { Away(state, model, Modifier) }
+        else Row(Modifier.selectableGroup(), Arrangement.spacedBy(14.dp)) { Away(state, model, Modifier.weight(1f)) }
         Column(Modifier.selectableGroup(), Arrangement.spacedBy(14.dp)) {
             for (row in state.page.lands.chunked(2)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -183,7 +220,7 @@ internal fun TripsTab(state: PetsUiState.Open, model: PetsViewModel) {
 }
 
 @Composable
-private fun RowScope.Away(state: PetsUiState.Open, model: PetsViewModel) {
+private fun Away(state: PetsUiState.Open, model: PetsViewModel, modifier: Modifier) {
     val page = state.page
     val quiet = MaterialTheme.colorScheme.onSurfaceVariant
     for (trip in page.trips) {
@@ -193,20 +230,20 @@ private fun RowScope.Away(state: PetsUiState.Open, model: PetsViewModel) {
             pet?.art(), stringResource(if (isBack) R.string.pets_is_back else R.string.pets_is_exploring, trip.petName),
             if (isBack) stringResource(R.string.pets_open_postcard) else timeLeft(state.now, trip.endsAt),
             if (isBack) MaterialTheme.colorScheme.secondary else quiet,
-            state.choices.tripId == trip.id, Modifier.weight(1f),
+            state.choices.tripId == trip.id, modifier,
         ) { model.choose { it.copy(tripId = trip.id) } }
     }
     val plan = { model.choose { it.copy(tripId = null) } }
     if (state.hasTripPlace) {
         AwayCard(
             null, stringResource(if (page.trips.isEmpty()) R.string.pets_a_pet_can_go else R.string.pets_one_more_can_go),
-            stringResource(R.string.pets_plan_below), quiet, state.trip == null, Modifier.weight(1f), plan,
+            stringResource(R.string.pets_plan_below), quiet, state.trip == null, modifier, plan,
         )
     }
     if (page.trips.size + (if (state.hasTripPlace) 1 else 0) < 2) {
         AwayCard(
             null, stringResource(R.string.pets_and_one_more),
-            stringResource(if (page.tripPlaces >= 2) R.string.pets_two_at_once else R.string.pets_later_two), quiet, false, Modifier.weight(1f), plan,
+            stringResource(if (page.tripPlaces >= 2) R.string.pets_two_at_once else R.string.pets_later_two), quiet, false, modifier, plan,
         )
     }
 }
@@ -286,6 +323,7 @@ internal fun MovesTab(state: PetsUiState.Open, model: PetsViewModel) {
     val moves = state.moves ?: return
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Streak(moves, state, model)
+        if (isPhoneWindow()) return@Column KidCards(moves.moves, 140.dp) { move -> MoveCard(move, move.id == state.move?.id) { model.choose { it.copy(moveId = move.id) } } }
         LazyVerticalGrid(
             GridCells.Adaptive(165.dp), Modifier.fillMaxWidth().selectableGroup(),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -341,7 +379,7 @@ private fun Streak(moves: PetMoves, state: PetsUiState.Open, model: PetsViewMode
 private fun Week(moves: PetMoves) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
-    Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.clearAndSetSemantics {}, Arrangement.spacedBy(if (isPhoneWindow()) 3.dp else 6.dp)) {
         for (day in listOf(DayOfWeek.SUNDAY) + DayOfWeek.entries.dropLast(1)) {
             val isDone = day in moves.days
             Column(Modifier.width(38.dp), Arrangement.spacedBy(3.dp), Alignment.CenterHorizontally) {
@@ -359,7 +397,7 @@ private fun Week(moves: PetMoves) {
 @Composable
 internal fun AllTab(state: PetsUiState.Open, model: PetsViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(), Arrangement.spacedBy(8.dp)) {
+        FlowRow(Modifier.fillMaxWidth().selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
             KidPill(stringResource(R.string.pets_kind_all), state.choices.kind == null, { model.choose { it.copy(kind = null) } })
             PetKind.entries.forEach { kind -> KidPill(stringResource(kind.words), state.choices.kind == kind, { model.choose { it.copy(kind = kind) } }) }
         }
@@ -367,20 +405,26 @@ internal fun AllTab(state: PetsUiState.Open, model: PetsViewModel) {
             EmptyState(stringResource(R.string.pets_no_kind), stringResource(R.string.pets_no_kind_detail))
         } else {
             val (mine, others) = state.friends.partition { it.isOwned }
+            if (isPhoneWindow()) return@Column KidCards(mine + state.eggs + others, 140.dp) { friend ->
+                if (friend is Pet) FriendCard(friend, state, model) else if (friend is MagicEgg) EggCard(friend, state, model)
+            }
             LazyVerticalGrid(
                 GridCells.Adaptive(165.dp), Modifier.fillMaxSize().selectableGroup(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 items(mine, key = { it.id }) { pet -> FriendCard(pet, state, model) }
-                items(state.eggs, key = { "egg " + it.id }) { egg ->
-                    val left = state.tapsLeft(egg)
-                    PictureCard(egg.art(left), stringResource(R.string.pets_egg), egg.id == state.egg?.id, 118.dp, { model.choose { it.copy(friendId = egg.id) } }) {
-                        Line(pluralStringResource(R.plurals.pets_taps, left, left), KidColors.spark)
-                    }
-                }
+                items(state.eggs, key = { "egg " + it.id }) { egg -> EggCard(egg, state, model) }
                 items(others, key = { it.id }) { pet -> FriendCard(pet, state, model) }
             }
         }
+    }
+}
+
+@Composable
+private fun EggCard(egg: MagicEgg, state: PetsUiState.Open, model: PetsViewModel) {
+    val left = state.tapsLeft(egg)
+    PictureCard(egg.art(left), stringResource(R.string.pets_egg), egg.id == state.egg?.id, 118.dp, { model.choose { it.copy(friendId = egg.id) } }) {
+        Line(pluralStringResource(R.plurals.pets_taps, left, left), KidColors.spark)
     }
 }
 

@@ -52,6 +52,7 @@ import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.KidBar
 import com.littleheroes.core.pictures.KidButton
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidTitle
 import java.time.Instant
@@ -69,15 +70,20 @@ internal fun LearnPage(scope: KidScope, tabs: @Composable () -> Unit) {
     val cards = learner?.let { cardsFor(it, scope) }.orEmpty()
     val picked = cards.find { it.id == pickedId } ?: cards.firstOrNull()
     MapPage(
-        scope, stringResource(R.string.learn_subtitle), isLoading = learner == null, top = { tabs() },
+        scope, picked?.id, stringResource(R.string.learn_subtitle), isLoading = learner == null, top = { tabs() },
         island = { modifier ->
             BoxWithConstraints(modifier) {
+                val card = @Composable { card: LearnCard -> Card(card, isNext = card == cards.first(), card == picked) { pickedId = card.id } }
+                if (!constraints.hasBoundedHeight) {
+                    KidCards(cards, 150.dp) { card(it) }
+                    return@BoxWithConstraints
+                }
                 LazyVerticalGrid(
                     if (maxWidth < 480.dp) GridCells.Fixed(if (maxWidth < 300.dp) 1 else 2) else GridCells.Adaptive(200.dp),
                     Modifier.fillMaxSize().clip(RoundedCornerShape(28.dp)),
                     verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
-                    items(cards, { it.id }) { card -> Card(card, isNext = card == cards.first(), card == picked) { pickedId = card.id } }
+                    items(cards, { it.id }) { card(it) }
                 }
             }
         },
@@ -88,6 +94,7 @@ internal fun LearnPage(scope: KidScope, tabs: @Composable () -> Unit) {
                 { KidButton(card.act, { scope.nav.open(card.place) }) },
             )
         },
+        isIsland = false,
     )
 }
 

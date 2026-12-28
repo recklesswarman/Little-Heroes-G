@@ -10,6 +10,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.data.Earned
@@ -46,6 +49,10 @@ import com.littleheroes.feature.learning.quiz.LearningGame
 import com.littleheroes.feature.learning.quiz.Quiz
 import com.littleheroes.feature.learning.read.FakeEars
 import com.littleheroes.feature.learning.read.LocalEars
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import kotlin.random.Random
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -56,10 +63,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
-import java.time.Instant
-import kotlin.random.Random
 
 private const val WIDE = "w1280dp-h800dp-land-mdpi"
 private const val TALL = "w800dp-h1280dp-port-mdpi"
@@ -407,4 +410,44 @@ class LearningScreenTest {
     @Test
     @Config(qualifiers = "w500dp-h800dp-port-mdpi", fontScale = 1.3f)
     fun picturesOfASmallWindow() = pictures("small")
+
+    /** One page: it only moves up and down, and nothing scrolls inside it. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val pages = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().size
+        assertTrue("$pages parts scroll", pages <= 1)
+    }
+
+    private fun onAPhone(shape: String) {
+        for (id in listOf("rex_math_mountain", "rex_number_dash", "rex_reading_rocket", "emotion_safari")) {
+            val model = openQuiz(id)
+            assertOnePage()
+            compose.onNodeWithText("Hear it").assertIsDisplayed()
+            model.wrong()
+            assertOnePage()
+            savePicture("quiz-$id-$shape")
+        }
+        openQuiz("phonics_forest").finish()
+        assertOnePage()
+        compose.onNodeWithText("Back to the map").performScrollTo().assertIsDisplayed()
+        savePicture("quiz-done-$shape")
+        show { learningEntry.content(scope, "letters") }
+        assertOnePage()
+        savePicture("letters-$shape")
+        show { learningEntry.content(scope, "math") }
+        assertOnePage()
+        savePicture("math-$shape")
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = onAPhone("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = onAPhone("large-phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
 }

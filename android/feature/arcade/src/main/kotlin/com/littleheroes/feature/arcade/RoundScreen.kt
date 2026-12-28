@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -57,6 +56,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
@@ -117,9 +117,10 @@ internal fun RoundPage(model: RoundViewModel, playing: Playing, kid: KidProfile,
     val title = stringResource(if (playing is Playing.Game) playing.game.title else (playing as Playing.Dancing).dance.title)
     BoxWithConstraints(modifier.fillMaxSize().semantics { paneTitle = title }) {
         val isWide = maxWidth > maxHeight && maxWidth >= 720.dp
+        val isPhone = isPhoneWindow()
         Column(
-            Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            if (isPhone) Modifier.padding(horizontal = 12.dp, vertical = 8.dp) else Modifier.padding(start = 24.dp, end = 24.dp, top = 20.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 14.dp),
         ) {
             Header(model, playing, title, isWide, soundOn, toggleSound, leave)
             Box(Modifier.weight(1f).fillMaxWidth().clip(RoundedCornerShape(28.dp))) {
@@ -165,28 +166,30 @@ internal class Stage(
 private fun Header(
     model: RoundViewModel, playing: Playing, title: String, isWide: Boolean, soundOn: Boolean, onSound: () -> Unit, onLeave: () -> Unit,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+    val isPhone = isPhoneWindow()
+    val gap = if (isPhone) 8.dp else 12.dp
+    val button = if (isPhone) 48.dp else 56.dp
+    Column(verticalArrangement = Arrangement.spacedBy(gap)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
             RoundButton(
                 R.drawable.arcade_ic_close,
-                stringResource(if (playing is Playing.Game) R.string.round_leave else R.string.round_leave_dance), onLeave,
+                stringResource(if (playing is Playing.Game) R.string.round_leave else R.string.round_leave_dance), onLeave, size = button,
             )
             Column(Modifier.weight(1f)) {
-                Text(title, Modifier.semantics { heading() }, style = kidTitle(24.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(title, Modifier.semantics { heading() }, style = kidTitle(if (isPhone) 18.sp else 24.sp), maxLines = if (isPhone) 2 else 1, overflow = TextOverflow.Ellipsis)
                 Text(under(model, playing), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp), maxLines = 1)
             }
             if (isWide) Numbers(model)
             if (isWide) Level(model, playing)
             RoundButton(
                 if (soundOn) R.drawable.arcade_ic_sound else R.drawable.arcade_ic_sound_off,
-                stringResource(if (soundOn) R.string.round_sound_off else R.string.round_sound_on), onSound,
+                stringResource(if (soundOn) R.string.round_sound_off else R.string.round_sound_on), onSound, size = button,
             )
-            RoundButton(R.drawable.arcade_ic_pause, stringResource(R.string.round_pause), model::pause)
+            RoundButton(R.drawable.arcade_ic_pause, stringResource(R.string.round_pause), model::pause, size = button)
         }
         if (!isWide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(gap)) {
                 Numbers(model)
-                Spacer(Modifier.weight(1f))
                 Level(model, playing)
             }
         }
@@ -216,14 +219,17 @@ private fun Level(model: RoundViewModel, playing: Playing) {
         model::nextLevel, Modifier.semantics { contentDescription = spoken },
         shape = RoundedCornerShape(28.dp), color = MaterialTheme.colorScheme.surfaceContainer,
     ) {
-        Box(Modifier.heightIn(min = 56.dp).padding(horizontal = 18.dp), Alignment.Center) { Text(name, style = kidTitle(17.sp)) }
+        val isPhone = isPhoneWindow()
+        Box(Modifier.heightIn(min = if (isPhone) 48.dp else 56.dp).padding(horizontal = if (isPhone) 14.dp else 18.dp), Alignment.Center) {
+            Text(name, style = kidTitle(17.sp), maxLines = 1, softWrap = false)
+        }
     }
 }
 
 /** Points, hearts and seconds. */
 @Composable
 private fun Numbers(model: RoundViewModel) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(horizontalArrangement = Arrangement.spacedBy(if (isPhoneWindow()) 8.dp else 12.dp)) {
         when (val round = model.round) {
             is Round.Big -> {
                 Points(model.score.toString())
@@ -260,7 +266,7 @@ private fun Points(text: String) = Badge(stringResource(R.string.round_score, te
 }
 
 @Composable
-private fun Seconds(seconds: Int) = Badge(pluralStringResource(R.plurals.round_seconds, seconds, seconds), Modifier.widthIn(min = 96.dp)) {
+private fun Seconds(seconds: Int) = Badge(pluralStringResource(R.plurals.round_seconds, seconds, seconds), Modifier.widthIn(min = if (isPhoneWindow()) 80.dp else 96.dp)) {
     Icon(painterResource(R.drawable.arcade_ic_clock), null, Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurface)
     Text(seconds.toString(), color = MaterialTheme.colorScheme.onSurface, style = kidTitle(20.sp))
 }
@@ -385,7 +391,7 @@ private fun Dialog(title: String, line: String? = null, picture: Int? = null, co
             shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainer,
         ) {
             Column(
-                Modifier.verticalScroll(rememberScrollState()).padding(28.dp),
+                Modifier.verticalScroll(rememberScrollState()).padding(if (isPhoneWindow()) 20.dp else 28.dp),
                 verticalArrangement = Arrangement.spacedBy(16.dp), horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (picture != null) Image(painterResource(picture), null, Modifier.size(110.dp))

@@ -5,12 +5,15 @@ import androidx.annotation.PluralsRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -34,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -147,7 +153,16 @@ fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifie
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp)) {
         // In a small window, or with large text, the words need the room more than the signs do.
-        val hasIcons = maxWidth / tabs.size / LocalDensity.current.fontScale >= 120.dp
+        val room = maxWidth / tabs.size
+        val hasIcons = room / LocalDensity.current.fontScale >= 120.dp
+        // Many halves on a phone: the sign goes above a small word, so that every word gets the same size.
+        val isStacked = room < 80.dp && tabs.all { it.icon != null }
+        if (isStacked) {
+            Row(Modifier.selectableGroup(), Arrangement.spacedBy(2.dp)) {
+                for (tab in tabs) StackedTab(tab, tab.value == chosen, Modifier.weight(1f)) { onChoose(tab.value) }
+            }
+            return@BoxWithConstraints
+        }
         Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
             for (tab in tabs) {
                 val isOn = tab.value == chosen
@@ -172,9 +187,59 @@ fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifie
     }
 }
 
-/** A small filter. */
 @Composable
-fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun <T> StackedTab(tab: KidTab<T>, isOn: Boolean, modifier: Modifier, onChoose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (isOn) colors.onPrimary else colors.onSurfaceVariant
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(if (isOn) colors.primary else Color.Transparent)
+            .selectable(isOn, role = Role.Tab, onClick = onChoose).heightIn(min = 52.dp).padding(vertical = 5.dp),
+        Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
+        // There is no room for large text here. All words stay as large as each other instead.
+        val size = 13.sp / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Text(
+            tab.text, color = ink, style = kidTitle(size), textAlign = TextAlign.Center,
+            maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size, stepSize = 0.25.sp),
+        )
+    }
+}
+
+/**
+ * Cards in rows of as many as fit, for a page that scrolls as a whole. A list that scrolls by itself is a LazyVerticalGrid.
+ * [cell] is how wide a card is at least; two always fit beside each other.
+ */
+@Composable
+fun <T> KidCards(items: List<T>, cell: Dp, modifier: Modifier = Modifier, gap: Dp = 12.dp, content: @Composable (T) -> Unit) = BoxWithConstraints(modifier) {
+    val across = ((maxWidth + gap) / (cell + gap)).toInt().coerceAtLeast(2)
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(gap)) {
+        for (row in items.chunked(across)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (item in row) Box(Modifier.weight(1f)) { content(item) }
+                repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
+            }
+        }
+    }
+}
+
+/** The end of a page fades out while there is more below it, so that a card is not cut off hard above the navigation. */
+@Composable
+fun Modifier.softEnd(scroll: ScrollableState): Modifier {
+    val page = MaterialTheme.colorScheme.background
+    return drawWithContent {
+        drawContent()
+        if (scroll.canScrollForward) {
+            val top = size.height - 28.dp.toPx()
+            drawRect(Brush.verticalGradient(listOf(page.copy(alpha = 0f), page), top, size.height), Offset(0f, top))
+        }
+    }
+}
+
+/** A small filter. [sides] is the room beside the word. */
+@Composable
+fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, sides: Dp = 18.dp) {
     val colors = MaterialTheme.colorScheme
     Surface(
         selected = isOn,
@@ -185,7 +250,7 @@ fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier
         contentColor = colors.onSurface,
         border = BorderStroke(2.dp, if (isOn) colors.primary else Color.Transparent),
     ) {
-        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = sides), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp))
         }
     }

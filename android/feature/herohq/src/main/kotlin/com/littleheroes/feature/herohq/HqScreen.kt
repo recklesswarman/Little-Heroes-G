@@ -5,7 +5,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -35,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.readAloud
 import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
@@ -81,7 +84,7 @@ private fun OpenHq(
     BoxWithConstraints(modifier.fillMaxSize()) {
         val width = maxWidth
         val isWide = width > maxHeight && width >= 720.dp
-        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(if (isPhoneWindow()) 10.dp else 16.dp)) {
             Header(state, model, go, width)
             // A window has its own place for this.
             if (state.trophy == null && state.wantedFurniture == null && state.wantedWeapon == null) Note(state)
@@ -101,8 +104,10 @@ private fun OpenHq(
 private fun Header(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit, width: Dp) {
     val colors = MaterialTheme.colorScheme
     val isHome = state.choices.page == HqPage.Home
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        RoundButton(R.drawable.hq_back, stringResource(if (isHome) R.string.hq_back_quests else R.string.hq_back_hq)) {
+    val isPhone = isPhoneWindow()
+    val button = Modifier.size(if (isPhone) 48.dp else 56.dp)
+    val title = @Composable { at: Modifier ->
+        RoundButton(R.drawable.hq_back, stringResource(if (isHome) R.string.hq_back_quests else R.string.hq_back_hq), button) {
             if (isHome) go(HqExit.Quests) else model.open(HqPage.Home)
         }
         Text(
@@ -114,21 +119,35 @@ private fun Header(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Un
                     HqPage.Gear -> R.string.hq_battle_gear
                 },
             ),
-            Modifier.weight(1f).semantics { heading() }, style = kidTitle(28.sp),
+            at.semantics { heading() }, style = kidTitle(if (isPhone) 24.sp else 28.sp),
         )
+    }
+    val actions = @Composable {
         if (isHome) {
             val isNight = state.hq.isNight
             val words = stringResource(if (isNight) R.string.hq_day_lights else R.string.hq_night_lights)
             val icon = if (isNight) R.drawable.hq_sun else R.drawable.hq_moon
             if (width >= 900.dp) Pill(words, icon, colors.surfaceContainerHighest, colors.onSurface) { model.setNight(!isNight) }
-            else RoundButton(icon, words) { model.setNight(!isNight) }
+            else RoundButton(icon, words, button) { model.setNight(!isNight) }
             val decorate = stringResource(R.string.hq_decorate)
-            if (width >= 600.dp) Pill(decorate, R.drawable.hq_palette, colors.primary, colors.onPrimary) { model.open(HqPage.Decorate) }
+            if (width >= 600.dp || isPhone) Pill(decorate, R.drawable.hq_palette, colors.primary, colors.onPrimary) { model.open(HqPage.Decorate) }
             else RoundButton(R.drawable.hq_palette, decorate) { model.open(HqPage.Decorate) }
         }
         Surface(shape = RoundedCornerShape(26.dp), color = colors.surfaceContainer) {
-            Box(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp), Alignment.Center) { Price(state.hq.coins, Money.Coins, 21.sp) }
+            Box(Modifier.heightIn(min = 52.dp).padding(horizontal = 16.dp), Alignment.Center) { Price(state.hq.coins, Money.Coins, if (isPhone) 19.sp else 21.sp) }
         }
+    }
+    val row = @Composable { content: @Composable RowScope.() -> Unit ->
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically, content)
+    }
+    // An upright phone has no room for all of it in one row, except on the pages with nothing but the coins.
+    if (isPhone && width < 560.dp && isHome) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            row { title(Modifier.weight(1f)) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) { actions() }
+        }
+    } else {
+        row { title(Modifier.weight(1f)); actions() }
     }
 }
 

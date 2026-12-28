@@ -22,6 +22,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,17 +46,20 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.feature.learning.quiz.LetterSound
 
 /** The 26 letters with their sounds, and a small check. */
@@ -70,24 +74,51 @@ internal fun LettersScreen(scope: KidScope, onQuiz: () -> Unit) {
         voice.speak(speeches.getValue(letter))
     }
     KidPage(scope, stringResource(R.string.letters_title), Modifier.safeDrawingPadding()) {
-        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-            val count = stringResource(R.string.letters_count, known.size)
-            val words = stringResource(R.string.letters_tap, scope.kid.name, count)
-            Text(
-                buildAnnotatedString {
-                    append(words)
-                    val at = words.lastIndexOf(count)
-                    addStyle(SpanStyle(MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold), at, at + count.length)
-                },
-                Modifier.weight(1f), style = kidText(20.sp),
-            )
-            Surface(onQuiz, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary) {
-                Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
-                    Text(stringResource(R.string.letters_quiz), style = kidTitle(17.sp))
-                    Icon(painterResource(R.drawable.learning_ic_next), null, Modifier.size(24.dp))
+        val isPhone = isPhoneWindow()
+        val intro = @Composable {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                val count = stringResource(R.string.letters_count, known.size)
+                val words = stringResource(R.string.letters_tap, scope.kid.name, count)
+                Text(
+                    buildAnnotatedString {
+                        append(words)
+                        val at = words.lastIndexOf(count)
+                        addStyle(SpanStyle(MaterialTheme.colorScheme.primary, fontWeight = FontWeight.ExtraBold), at, at + count.length)
+                    },
+                    Modifier.weight(1f), style = kidText(if (isPhone) 17.sp else 20.sp),
+                )
+                Surface(onQuiz, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary) {
+                    Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+                        Text(stringResource(R.string.letters_quiz), style = kidTitle(17.sp))
+                        Icon(painterResource(R.drawable.learning_ic_next), null, Modifier.size(24.dp))
+                    }
                 }
             }
         }
+        if (isPhone) {
+            val scroll = rememberScrollState()
+            BoxWithConstraints(Modifier.weight(1f)) {
+                val isOnItsSide = maxWidth > maxHeight
+                val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
+                Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+                    intro()
+                    val rowHeight = 88.dp * scale
+                    if (isOnItsSide) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            ThisLetter(model.picked, { pick(model.picked) }, Modifier.weight(1f))
+                            Check(model, Modifier.weight(1f))
+                        }
+                        Letters(if (scale > 1.2f) 5 else 7, known, model.picked, pick, Modifier, rowHeight)
+                    } else {
+                        ThisLetter(model.picked, { pick(model.picked) }, Modifier.fillMaxWidth())
+                        Letters(if (scale > 1.2f) 3 else 4, known, model.picked, pick, Modifier, rowHeight)
+                        Check(model, Modifier.fillMaxWidth())
+                    }
+                }
+            }
+            return@KidPage
+        }
+        intro()
         BoxWithConstraints(Modifier.weight(1f)) {
             val isWide = maxWidth > maxHeight && maxWidth >= 900.dp
             val scale = LocalDensity.current.fontScale.coerceAtLeast(1f)
@@ -114,10 +145,10 @@ internal fun LettersScreen(scope: KidScope, onQuiz: () -> Unit) {
 }
 
 @Composable
-private fun Letters(columns: Int, known: Set<String>, picked: LetterSound, onPick: (LetterSound) -> Unit, modifier: Modifier) {
+private fun Letters(columns: Int, known: Set<String>, picked: LetterSound, onPick: (LetterSound) -> Unit, modifier: Modifier, rowHeight: Dp? = null) {
     Column(modifier.selectableGroup(), Arrangement.spacedBy(10.dp)) {
         LetterSound.all.chunked(columns).forEach { row ->
-            Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+            Row(if (rowHeight != null) Modifier.height(rowHeight) else Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
                 row.forEach { Letter(it, it.letter in known, it == picked, { onPick(it) }, Modifier.weight(1f).fillMaxHeight()) }
                 repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
             }
@@ -130,6 +161,7 @@ private fun Letter(card: LetterSound, isKnown: Boolean, isPicked: Boolean, onCli
     val spoken = stringResource(R.string.letters_card, card.letter, card.word)
     val knownWords = stringResource(R.string.letters_known)
     val colors = MaterialTheme.colorScheme
+    val isPhone = isPhoneWindow()
     Surface(
         isPicked, onClick,
         modifier.semantics {
@@ -141,13 +173,17 @@ private fun Letter(card: LetterSound, isKnown: Boolean, isPicked: Boolean, onCli
     ) {
         Box {
             Column(Modifier.fillMaxSize().padding(4.dp), Arrangement.spacedBy(3.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                Text(card.big(27), style = kidTitle(32.sp), maxLines = 1)
-                Image(painterResource(card.drawing), null, Modifier.weight(1f, fill = false).size(44.dp))
-                Text(card.word, color = colors.onSurface, style = kidText(16.sp), maxLines = 1)
+                Text(if (isPhone) card.big(19) else card.big(27), style = kidTitle(if (isPhone) 22.sp else 32.sp), maxLines = 1)
+                Image(painterResource(card.drawing), null, Modifier.weight(1f, fill = false).size(if (isPhone) 34.dp else 44.dp))
+                Text(
+                    card.word, color = colors.onSurface, style = kidText(if (isPhone) 14.sp else 16.sp), maxLines = 1,
+                    // The longest words get a little smaller in a narrow card.
+                    autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = if (isPhone) 14.sp else 16.sp, stepSize = 0.5.sp),
+                )
             }
             if (isKnown) {
-                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(24.dp).background(colors.primary, CircleShape), Alignment.Center) {
-                    Icon(KidIcons.Check, null, Modifier.size(16.dp), tint = colors.onPrimary)
+                Box(Modifier.align(Alignment.TopEnd).padding(if (isPhone) 4.dp else 6.dp).size(if (isPhone) 16.dp else 24.dp).background(colors.primary, CircleShape), Alignment.Center) {
+                    Icon(KidIcons.Check, null, Modifier.size(if (isPhone) 11.dp else 16.dp), tint = colors.onPrimary)
                 }
             }
         }
@@ -162,10 +198,11 @@ private fun LetterSound.big(small: Int) = buildAnnotatedString {
 
 @Composable
 private fun ThisLetter(card: LetterSound, onHear: () -> Unit, modifier: Modifier) {
-    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(20.dp), Arrangement.spacedBy(14.dp)) {
+    val isPhone = isPhoneWindow()
+    Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(if (isPhone) 14.dp else 20.dp), Arrangement.spacedBy(if (isPhone) 8.dp else 14.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            Text(card.pair, Modifier.semantics { heading() }, color = Color.White, style = kidTitle(84.sp).copy(lineHeight = 88.sp), maxLines = 1)
-            Image(painterResource(card.drawing), null, Modifier.size(92.dp))
+            Text(card.pair, Modifier.semantics { heading() }, color = Color.White, style = if (isPhone) kidTitle(52.sp).copy(lineHeight = 56.sp) else kidTitle(84.sp).copy(lineHeight = 88.sp), maxLines = 1)
+            Image(painterResource(card.drawing), null, Modifier.size(if (isPhone) 60.dp else 92.dp))
         }
         val words = stringResource(R.string.letters_says, card.letter, card.say, card.word)
         Text(
@@ -173,7 +210,7 @@ private fun ThisLetter(card: LetterSound, onHear: () -> Unit, modifier: Modifier
                 append(words)
                 addStyle(SpanStyle(MaterialTheme.colorScheme.secondary, fontWeight = FontWeight.ExtraBold), 0, 1)
             },
-            style = kidText(21.sp),
+            style = kidText(if (isPhone) 18.sp else 21.sp),
         )
         KidButton(stringResource(R.string.letters_hear), onHear)
     }
@@ -185,10 +222,11 @@ private fun Check(model: LettersViewModel, modifier: Modifier) {
     val target = check.target
     val voice = LocalReadAloud.current
     val colors = MaterialTheme.colorScheme
-    Column(modifier.background(colors.surfaceContainer, RoundedCornerShape(28.dp)).padding(20.dp), Arrangement.spacedBy(14.dp)) {
+    val isPhone = isPhoneWindow()
+    Column(modifier.background(colors.surfaceContainer, RoundedCornerShape(28.dp)).padding(if (isPhone) 14.dp else 20.dp), Arrangement.spacedBy(if (isPhone) 10.dp else 14.dp)) {
         val question = if (check.asksSound) stringResource(R.string.letters_which, target.say, target.word)
         else stringResource(R.string.letters_find, "${target.letter} ${target.letter.lowercase()}", target.word)
-        Text(question, Modifier.semantics { heading() }, style = kidTitle(22.sp))
+        Text(question, Modifier.semantics { heading() }, style = kidTitle(if (isPhone) 19.sp else 22.sp))
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
             check.answers.forEach { answer ->
                 val isRight = model.isFound && answer == target
@@ -210,8 +248,9 @@ private fun Check(model: LettersViewModel, modifier: Modifier) {
             model.wrong.isNotEmpty() -> stringResource(R.string.letters_no, word, target.letter)
             else -> ""
         }
-        Text(
-            feedback, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
+        // On a phone it takes no room before there is something to say.
+        if (!isPhone || feedback.isNotEmpty()) Text(
+            feedback, (if (isPhone) Modifier else Modifier.weight(1f)).semantics { liveRegion = LiveRegionMode.Polite },
             color = if (model.isFound) colors.primary else colors.secondary, style = kidText(18.sp),
         )
         if (model.isFound) {

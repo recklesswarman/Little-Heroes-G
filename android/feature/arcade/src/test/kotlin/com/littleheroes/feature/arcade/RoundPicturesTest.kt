@@ -129,3 +129,13 @@ class WideRoundPicturesTest : RoundPicturesTest("wide")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36, 37], qualifiers = TALL)
 class TallRoundPicturesTest : RoundPicturesTest("tall")
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = PHONE)
+class PhoneRoundPicturesTest : RoundPicturesTest("phone")
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = PHONE_ON_ITS_SIDE)
+class SidePhoneRoundPicturesTest : RoundPicturesTest("phone-side")

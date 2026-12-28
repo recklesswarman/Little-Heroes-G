@@ -9,6 +9,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -36,7 +38,10 @@ import com.littleheroes.core.data.KidPets
 import com.littleheroes.core.data.KidPetsRepository
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
+import java.time.Duration
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -49,8 +54,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
 
 /** The room the pets get inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
 private const val WIDE = "w1172dp-h704dp-land-mdpi"
@@ -75,7 +78,7 @@ class PetsScreenTest {
                     Surface(Modifier.fillMaxSize()) {
                         PetsScreen(
                             services, "hero_1", { text -> spoken += text }, { move, seconds -> started += move to seconds },
-                            Modifier.padding(horizontal = 24.dp, vertical = 12.dp), clock = { this.services.now },
+                            Modifier.padding(horizontal = if (isPhoneWindow()) 16.dp else 24.dp, vertical = 12.dp), clock = { this.services.now },
                         )
                     }
                 }
@@ -397,7 +400,45 @@ class PetsScreenTest {
     fun aSmallWindowStillWorks() {
         open()
         savePicture("pets-small-window")
-        assertShown("Feed Rex")
+        compose.onNode(hasText("Feed Rex") and hasClickAction()).performScrollTo().assertIsDisplayed()
         assertTrue(compose.onAllNodes(hasContentDescription("Turn left")).fetchSemanticsNodes().isNotEmpty())
     }
+
+    /** One page that scrolls up and down, and nothing in it that scrolls by itself or sideways. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+    }
+
+    private fun assertPhone(picture: String) {
+        open()
+        savePicture("$picture-care")
+        assertOnePage()
+        compose.onNode(hasText("Pat") and hasClickAction()).performScrollTo().assertIsDisplayed()
+        // A snack further down brings its panel into sight, and eating it brings back the pet.
+        compose.onAllNodesWithText("Starberry").onFirst().performScrollTo().performClick()
+        compose.waitForIdle()
+        savePicture("$picture-snack")
+        compose.onNode(hasText("Feed Rex") and hasClickAction()).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("Care").assertIsDisplayed()
+        for ((tab, name) in listOf("Dress up" to "dress", "Trips" to "trips", "Moves" to "moves", "All pets" to "all")) {
+            compose.onNode(hasText(tab) and hasClickAction()).performScrollTo().performClick()
+            savePicture("$picture-$name")
+            assertOnePage()
+        }
+        compose.onAllNodesWithText("Rex is with you").onFirst().performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = assertPhone("pets-phone")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = assertPhone("pets-large-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = assertPhone("pets-phone-side")
 }

@@ -38,8 +38,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -50,6 +50,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.max
 import com.littleheroes.core.data.BrushingReward
@@ -125,10 +126,11 @@ private fun Mates(model: BrushingViewModel) {
 private fun Villains(model: BrushingViewModel) {
     val gap = LocalUnits.current.of(9, 6)
     Column(verticalArrangement = Arrangement.spacedBy(gap)) {
-        for (four in model.setup?.villains.orEmpty().chunked(4)) {
+        val across = if (LocalUnits.current.isPhone) 3 else 4 // So that no name is broken.
+        for (row in model.setup?.villains.orEmpty().chunked(across)) {
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (one in four) VillainButton(BattleData.villains[one.index].pic, one.name, one.id == model.villain?.id) { model.pick(one) }
-                repeat(4 - four.size) { Spacer(Modifier.weight(1f)) }
+                for (one in row) VillainButton(BattleData.villains[one.index].pic, one.name, one.id == model.villain?.id) { model.pick(one) }
+                repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -143,9 +145,16 @@ internal fun BoxScope.SongPage(model: BrushingViewModel, stage: Stage, onStop: (
         RoundButton(BattleIcons.Close, stringResource(R.string.brushing_stop_song), onStop)
         Text(stringResource(R.string.brushing_get_ready), Modifier.weight(1f).padding(end = u.of(64, 48)).semantics { heading() }, Color.White, style = title(38, 20), textAlign = TextAlign.Center)
     }
-    val end = max((stage.songBig.y * u.unit).dp, 64.dp) + (stage.songBig.height * u.unit).dp + 60.dp
+    val top = max((stage.songBig.y * u.unit).dp, 64.dp + u.top)
+    val end = top + (stage.songBig.height * u.unit).dp + 60.dp
     Row(
-        Modifier.align(Alignment.TopCenter).offset(y = end).padding(horizontal = 10.dp).widthIn(max = u.of(620, 330)).fillMaxWidth()
+        (
+            if (u.isPhone && u.isWide) {
+                Modifier.align(Alignment.TopStart).offset(songBeside(stage, u).second, top + 60.dp).width(BESIDE)
+            } else {
+                Modifier.align(Alignment.TopCenter).offset(y = end).padding(horizontal = 10.dp).widthIn(max = u.of(620, 330)).fillMaxWidth()
+            }
+        )
             .clip(CircleShape).background(Inks.glass).heightIn(min = u.of(84, 56)).padding(start = u.of(26, 16), end = u.of(14, 8), top = 6.dp, bottom = 6.dp),
         Arrangement.spacedBy(u.of(18, 10)), Alignment.CenterVertically,
     ) {
@@ -201,9 +210,16 @@ internal fun BoxScope.PlayPage(model: BrushingViewModel, onStop: () -> Unit) {
     val hud = model.hud
     Column(Modifier.safeDrawingPadding().padding(horizontal = u.of(20, 10)).padding(top = u.of(18, 10))) {
         TopRow(model, onStop)
-        Row(Modifier.padding(top = u.of(14, 8)).width(u.of(330, 210)), Arrangement.spacedBy(u.of(8, 4))) {
-            WebPicture("/assets/battle/rex-tip.webp", null, Modifier.width(u.of(76, 42)))
-            Column(Modifier.padding(top = u.of(8, 4)), Arrangement.spacedBy(u.of(8, 5))) {
+        // On an upright phone they keep to the room that the song leaves.
+        Row(Modifier.padding(top = u.of(14, 8)).width(if (u.isNarrow) (424 * u.unit).dp - 18.dp else u.of(330, 210)), Arrangement.spacedBy(u.of(8, 4))) {
+            if (!u.isNarrow) WebPicture("/assets/battle/rex-tip.webp", null, Modifier.width(u.of(76, 42)))
+            Column(Modifier.padding(top = if (u.isNarrow) 0.dp else u.of(8, 4)), Arrangement.spacedBy(u.of(8, 5))) {
+                if (u.isNarrow) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Clock(model, 38.dp)
+                        WebPicture("/assets/battle/rex-tip.webp", null, Modifier.height(38.dp))
+                    }
+                }
                 val round = u.of(22, 14)
                 Text(
                     tip(model),
@@ -211,7 +227,9 @@ internal fun BoxScope.PlayPage(model: BrushingViewModel, onStop: () -> Unit) {
                         .padding(u.of(17, 10), u.of(12, 7)).semantics { liveRegion = LiveRegionMode.Polite },
                     Color(0xFF12202C), style = title(20, 13),
                 )
-                if (hud.combo > 4 && !model.isFlossing) {
+                if (u.isPhone && hud.starSeconds > 0) {
+                    StarBox(hud, Modifier.fillMaxWidth())
+                } else if (hud.combo > 4 && !model.isFlossing) {
                     Row(
                         Modifier.clip(CircleShape).background(Inks.glass).heightIn(min = u.of(44, 30)).padding(horizontal = u.of(14, 9)),
                         Arrangement.spacedBy(6.dp), Alignment.CenterVertically,
@@ -223,7 +241,7 @@ internal fun BoxScope.PlayPage(model: BrushingViewModel, onStop: () -> Unit) {
             }
         }
     }
-    if (hud.starSeconds > 0) StarBox(hud, Modifier.align(Alignment.TopCenter).safeDrawingPadding().offset(if (u.isWide) -u.of(60, 40) else 0.dp, if (u.isWide) u.of(96, 72) else u.of(312, 190)))
+    if (hud.starSeconds > 0 && !u.isPhone) StarBox(hud, Modifier.align(Alignment.TopCenter).safeDrawingPadding().offset(if (u.isWide) -u.of(60, 40) else 0.dp, if (u.isWide) u.of(96, 72) else u.of(312, 190)).width(u.of(380, 250)))
     Row(
         Modifier.align(Alignment.BottomCenter).safeDrawingPadding().fillMaxWidth().padding(u.of(20, 12)),
         if (model.isFlossing) Arrangement.End else Arrangement.SpaceBetween,
@@ -274,18 +292,24 @@ private fun TopRow(model: BrushingViewModel, onStop: () -> Unit) {
         ) {
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
                 Text(name, Modifier.weight(1f), Color.White, style = title(18, 13), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(stringResource(R.string.brushing_percent, percent), color = Color.White, style = title(18, 13))
+                // The bar says it too, and an upright phone needs the room for the name.
+                if (!u.isNarrow) Text(stringResource(R.string.brushing_percent, percent), color = Color.White, style = title(18, 13))
             }
             Track(part, if (part > 0.5) Color(0xFFFF7A6B) else if (part > 0.2) Inks.warn else Inks.go)
         }
-        Box(Modifier.height(high).clip(CircleShape).background(Inks.glass).padding(horizontal = u.of(22, 12)), Alignment.Center) {
-            Text(String.format(Locale.ROOT, "%d:%02d", model.seconds / 60, model.seconds % 60), color = Color.White, style = title(40, 22).copy(fontFeatureSettings = "tnum"), maxLines = 1)
-        }
+        if (!u.isNarrow) Clock(model, high)
         RoundButton(BattleIcons.Options, stringResource(R.string.brushing_options), { model.openOptions(true) })
         RoundButton(
             if (model.isPaused) BattleIcons.Play else BattleIcons.Pause, stringResource(if (model.isPaused) R.string.brushing_play else R.string.brushing_pause),
             { model.pause(!model.isPaused) },
         )
+    }
+}
+
+@Composable
+private fun Clock(model: BrushingViewModel, high: Dp) {
+    Box(Modifier.height(high).clip(CircleShape).background(Inks.glass).padding(horizontal = LocalUnits.current.of(22, 12)), Alignment.Center) {
+        Text(String.format(Locale.ROOT, "%d:%02d", model.seconds / 60, model.seconds % 60), color = Color.White, style = title(40, 22).copy(fontFeatureSettings = "tnum"), maxLines = 1)
     }
 }
 
@@ -312,10 +336,10 @@ private fun tip(model: BrushingViewModel): String {
 private fun StarBox(hud: Hud, modifier: Modifier) {
     val u = LocalUnits.current
     Row(
-        modifier.width(u.of(380, 250)).clip(RoundedCornerShape(u.of(26, 18))).background(Inks.gold).padding(u.of(18, 12), u.of(12, 8)),
+        modifier.clip(RoundedCornerShape(u.of(26, 18))).background(Inks.gold).padding(u.of(18, 12), u.of(12, 8)),
         Arrangement.spacedBy(u.of(14, 8)), Alignment.CenterVertically,
     ) {
-        Icon(KidIcons.Points, null, Modifier.size(u.of(30, 22)), Inks.onGold)
+        if (!u.isPhone) Icon(KidIcons.Points, null, Modifier.size(u.of(30, 22)), Inks.onGold)
         Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
             Text(stringResource(R.string.brushing_star), color = Inks.onGold, style = title(22, 15))
             Track(hud.starHits / 8f, Color(0xFF1C8F4D), back = Color(0x473A2400))

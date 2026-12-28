@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -91,6 +94,45 @@ internal fun Picked(state: ShopUiState.Open, model: ShopViewModel, speak: (Strin
                 words(Modifier.weight(1f).fillMaxHeight().padding(top = 8.dp, end = 8.dp, bottom = 4.dp))
             }
         }
+    }
+}
+
+/**
+ * What the kid picked on a phone, over the page from below. Back or a tap beside it closes it.
+ * It is as high as its words. If they don't fit, they scroll above the button.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun PickedSheet(state: ShopUiState.Open, model: ShopViewModel, speak: (String) -> Unit, onClose: () -> Unit) {
+    if (state.side == ShopSide.Treats && state.treat == null || state.side == ShopSide.Items && state.item == null) return onClose()
+    ModalBottomSheet(
+        onDismissRequest = onClose,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    ) { PickedInSheet(state, model, speak) }
+}
+
+@Composable
+internal fun PickedInSheet(state: ShopUiState.Open, model: ShopViewModel, speak: (String) -> Unit) {
+    val treat = state.treat.takeIf { state.side == ShopSide.Treats }
+    val item = state.item.takeIf { state.side == ShopSide.Items }
+    val title = treat?.title ?: item?.title ?: return
+    val description = treat?.description ?: item?.description.orEmpty()
+    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val picture = Modifier.size(96.dp).clip(RoundedCornerShape(20.dp))
+                if (treat != null) TreatPicture(treat, picture) else ItemPicture(item!!, picture)
+                Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp)) {
+                    Text(title, Modifier.semantics { heading() }, style = kidTitle(22.sp))
+                    if (treat != null) Price(treat.costPoints, Money.Points, 22.sp) else ItemPrice(item!!, 22.sp)
+                }
+                SpeakButton(stringResource(R.string.shop_hear, title), { speak("$title. $description") })
+            }
+            if (description.isNotEmpty()) Text(description, style = kidText(18.sp))
+            if (item != null) Extras(item)
+        }
+        if (treat != null) TreatAction(treat, state, model) else ItemAction(item!!, state, model)
     }
 }
 

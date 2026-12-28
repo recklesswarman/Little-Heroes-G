@@ -14,8 +14,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -44,11 +46,13 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.SavedStory
 import com.littleheroes.core.design.KidEmpty
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
+import com.littleheroes.core.pictures.softEnd
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -67,16 +71,17 @@ internal fun StoriesScreen(scope: KidScope) {
     val book = scope.services.kid.storybook
     val stories by remember(book) { book.saved }.collectAsStateWithLifecycle(null)
     val model = storyModel(scope)
-    KidPage(scope, stringResource(R.string.stories_title)) {
+    val isPhone = isPhoneWindow()
+    KidPage(scope, stringResource(R.string.stories_title), actions = { if (isPhone) LullabyButton() }) {
         FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             KidTabs(
                 listOf(
                     KidTab(StoriesTab.Tonight, stringResource(R.string.stories_tonight), R.drawable.stories_moon),
                     KidTab(StoriesTab.Saved, stories?.let { stringResource(R.string.stories_saved, it.size) } ?: stringResource(R.string.books_saved), R.drawable.stories_book),
                 ),
-                model.tab, { model.tab = it }, Modifier.padding(end = 10.dp).widthIn(max = 412.dp),
+                model.tab, { model.tab = it }, if (isPhone) Modifier else Modifier.padding(end = 10.dp).widthIn(max = 412.dp),
             )
-            LullabyButton()
+            if (!isPhone) LullabyButton()
         }
         when (model.tab) {
             StoriesTab.Tonight -> TonightPage(scope)
@@ -104,7 +109,8 @@ internal fun LullabyButton(isQuiet: Boolean = false) {
         checked = isOn, onCheckedChange = { model.toggle() }, shape = RoundedCornerShape(24.dp),
         color = if (isOn) colors.tertiary else colors.surfaceContainerHighest, contentColor = if (isOn) colors.onTertiary else colors.onSurface,
     ) {
-        Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
+        val isPhone = isPhoneWindow()
+        Row(Modifier.heightIn(min = if (isPhone) 48.dp else 56.dp).padding(horizontal = if (isPhone) 14.dp else 20.dp), Arrangement.spacedBy(9.dp), Alignment.CenterVertically) {
             Icon(music, null, Modifier.size(22.dp))
             Text(stringResource(if (isOn) R.string.stories_lullaby_on else R.string.stories_lullaby), style = KidType.card.copy(fontSize = 17.sp))
         }
@@ -117,17 +123,21 @@ private fun ColumnScope.SavedStories(scope: KidScope, model: StoryModel, all: Li
     var onlyFavorites by rememberSaveable { mutableStateOf(false) }
     if (all == null) return Loading()
     val favorites = all.filter { it.isFavorite }
-    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp)) {
-        Row(Modifier.padding(end = 10.dp), Arrangement.spacedBy(10.dp)) {
-            Choice(stringResource(R.string.saved_all, all.size), !onlyFavorites) { onlyFavorites = false }
-            Choice(stringResource(R.string.saved_favorites, favorites.size), onlyFavorites) { onlyFavorites = true }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SmallButton(stringResource(R.string.books_title), { scope.nav.open(booksPlace) }, icon = openBook)
-            SmallButton(stringResource(R.string.saved_new), { scope.nav.open(makePlace) }, isMain = true, icon = plus)
+    val isPhone = isPhoneWindow()
+    val ways = @Composable {
+        FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.padding(end = 10.dp), Arrangement.spacedBy(10.dp)) {
+                Choice(stringResource(R.string.saved_all, all.size), !onlyFavorites) { onlyFavorites = false }
+                Choice(stringResource(R.string.saved_favorites, favorites.size), onlyFavorites) { onlyFavorites = true }
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                SmallButton(stringResource(R.string.books_title), { scope.nav.open(booksPlace) }, icon = openBook)
+                SmallButton(stringResource(R.string.saved_new), { scope.nav.open(makePlace) }, isMain = true, icon = plus)
+            }
         }
     }
     val shown = if (onlyFavorites) favorites else all
+    if (!isPhone || shown.isEmpty()) ways()
     if (shown.isEmpty()) {
         KidEmpty(
             stringResource(if (onlyFavorites) R.string.saved_no_favorites else R.string.saved_none),
@@ -135,7 +145,9 @@ private fun ColumnScope.SavedStories(scope: KidScope, model: StoryModel, all: Li
             Modifier.fillMaxSize(), icon = openBook,
         )
     } else {
-        LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        val scroll = rememberLazyGridState()
+        LazyVerticalGrid(GridCells.Adaptive(300.dp), Modifier.fillMaxSize().then(if (isPhone) Modifier.softEnd(scroll) else Modifier), scroll, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (isPhone) item(span = { GridItemSpan(maxLineSpan) }) { ways() }
             items(shown, key = { it.id }) { story ->
                 StoryCard(story, onFavorite = { book.setFavorite(story, it) }, onContinue = { model.goOnFrom(story); scope.nav.open(makePlace) }, onRead = { scope.nav.open(storyPlace(story.id)) })
             }

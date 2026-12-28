@@ -4,6 +4,7 @@ import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
@@ -44,6 +45,7 @@ import com.littleheroes.core.design.KidEmpty
 import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidScope
 import kotlinx.coroutines.launch
@@ -55,7 +57,7 @@ internal fun BookScreen(scope: KidScope, slug: String) {
     val library by remember(books) { books.library }.collectAsStateWithLifecycle(null)
     val saving = rememberCoroutineScope()
     val now = library
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(if (isPhoneWindow()) 12.dp else 24.dp), Arrangement.spacedBy(if (isPhoneWindow()) 10.dp else 16.dp)) {
         val book = now?.find(slug)
         BookHeader(
             book?.title.orEmpty(), isSaved = now != null && slug in now.shelf.saved, scope.nav::back,
@@ -78,10 +80,11 @@ private fun BookLibrary.find(slug: String): PictureBook? =
 @Composable
 private fun BookHeader(title: String, isSaved: Boolean, onBack: () -> Unit, onSave: (Boolean) -> Unit) {
     val colors = MaterialTheme.colorScheme
-    Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
-        KidIconButton(KidIcons.Back, stringResource(R.string.book_back), onBack, Modifier.size(56.dp), color = colors.onSurface, background = colors.surfaceContainerHighest)
+    val isPhone = isPhoneWindow()
+    Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 10.dp else 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        KidIconButton(KidIcons.Back, stringResource(R.string.book_back), onBack, Modifier.size(if (isPhone) 48.dp else 56.dp), color = colors.onSurface, background = colors.surfaceContainerHighest)
         Column(Modifier.weight(1f)) {
-            Text(title, Modifier.semantics { heading() }, style = KidType.section.copy(fontSize = 22.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(title, Modifier.semantics { heading() }, style = KidType.section.copy(fontSize = if (isPhone) 18.sp else 22.sp, lineHeight = if (isPhone) 22.sp else KidType.section.lineHeight), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(KidIcons.Lock, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
                 Text(stringResource(R.string.book_locked), style = KidType.body, color = colors.onSurfaceVariant)
@@ -92,7 +95,7 @@ private fun BookHeader(title: String, isSaved: Boolean, onBack: () -> Unit, onSa
             checked = isSaved, onCheckedChange = onSave, modifier = Modifier.semantics { contentDescription = words }, shape = CircleShape,
             color = if (isSaved) colors.secondary else colors.surfaceContainerHighest, contentColor = if (isSaved) colors.onSecondary else colors.onSurface,
         ) {
-            Row(Modifier.heightIn(min = 56.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = if (isPhone) 48.dp else 56.dp).padding(horizontal = if (isPhone) 12.dp else 20.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
                 Icon(if (isSaved) bookmarkOn else bookmark, null, Modifier.size(22.dp))
                 Text(stringResource(if (isSaved) R.string.books_saved else R.string.books_save), style = KidType.card)
             }
@@ -113,7 +116,7 @@ private fun Book(scope: KidScope, book: PictureBook) {
             if (page == Page.Failed) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surfaceContainer) {
                     KidEmpty(stringResource(R.string.book_offline), stringResource(R.string.book_offline_detail)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             SmallButton(stringResource(R.string.book_try_again), { attempt++ }, isMain = true)
                             SmallButton(stringResource(R.string.book_saved_stories), { scope.nav.open(KidArea.Stories) })
                         }
