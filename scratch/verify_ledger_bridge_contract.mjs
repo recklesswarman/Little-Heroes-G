@@ -20,6 +20,9 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
+import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
+import { buildRewardRules } from '../scripts/ledger/seed_ledger.mjs';
 import { recordWorkoutCompletion } from '../src/state/workflows/workoutWorkflow.js';
 import { applyBuffPercent, buffPercentFromObserved } from '../shared/ledger/curves.js';
 
@@ -417,6 +420,80 @@ async function run() {
       await parent('upsertRewardRules', { activityType: 'world_map', tokens: 3, xp: 0 });
       assert.equal((await gained(() => store.awardWorldMapRewards(25, 20, 'world_quiz_math'))).coins, 3, "a parent's rule wins");
       console.log('  ✅ games, quizzes and exercises keep the coins they show, within the daily limits');
+    }
+
+    // The amounts a parent chooses are the amounts the kid gets.
+    {
+      setRewardRuleReaderForTest(async (ids) => new Map((await Promise.all(ids.map((id) => hRef.collection('reward_rules').doc(id).get())))
+        .filter((d) => d.exists).map((d) => [d.id, d.data()])));
+      store.isParentUnlocked = () => true;
+      for (const rule of buildRewardRules({}).filter((r) => ['toothbrush_battle', 'world_chest', 'custom_landmark'].includes(r.activityType))) {
+        await hRef.collection('reward_rules').doc(rule.ruleId).set(rule);
+      }
+      // Does it as the kid, says yes as the parent, and tells what each of the two brought.
+      const paid = async (type, id, requestTaskId, extra = {}) => {
+        const before = (await wallet());
+        await ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: type, activityId: id, petId: '1', taskId: id, cycleId: `amounts_${type}_${id}`, ...extra });
+        const after = await wallet();
+        const request = await pendingFor(requestTaskId);
+        assert.ok(request, `${type} ${id} waits for a parent`);
+        await parent('approveTaskPoints', { requestId: request.id });
+        return [
+          after.balances.HABIT_TOKENS - before.balances.HABIT_TOKENS - 50 * (after.heroLevel - before.heroLevel),
+          (await wallet()).balances.GOLD_POINTS - before.balances.GOLD_POINTS
+        ];
+      };
+      await parent('upsertRewardRules', { activityType: 'habit', activityId: 'amount_habit', tokens: 10, xp: 0, points: 5, dailyCap: 0 });
+      await parent('upsertRewardRules', { activityType: 'task', activityId: 'amount_chore', tokens: 10, xp: 0, points: 5, dailyCap: 0, approvalGated: true });
+      await saveRewardAmount('amount_habit', 'coins', 21, { habit: { id: 'amount_habit' } });
+      await saveRewardAmount('amount_habit', 'points', 8, { habit: { id: 'amount_habit' } });
+      await saveRewardAmount('amount_chore', 'coins', 33, { chore: { id: 'amount_chore' } });
+      await saveRewardAmount('amount_chore', 'points', 44, { chore: { id: 'amount_chore' } });
+      await saveRewardAmount('toothbrush_adventure_battle', 'coins', 62);
+      await saveRewardAmount('toothbrush_adventure_battle', 'points', 9);
+      assert.deepEqual(await paid('habit', 'amount_habit', 'amount_habit'), [21, 8], 'a habit pays what the parent set');
+      assert.deepEqual(await paid('task', 'amount_chore', 'amount_chore'), [33, 44], 'a chore pays what the parent set');
+      const battle = await paid('toothbrush_battle', HYGIENE_BOSSES[0].id, 'bedtime_brush', { taskId: 'bedtime_brush' });
+      assert.deepEqual(battle, [62, 9], 'a battle pays what the parent set');
+
+      const map = store.getWorldAdventureMapState();
+      map.parentHiddenChests = [{ id: 'chest_amount', rewardCoins: 120, rewardSparks: 40 }];
+      map.customLandmarks = [{ id: 'landmark_amount', rewardCoins: 85, rewardSparks: 20 }];
+      await addMissingRewardRules();
+      assert.deepEqual(await paid('world_chest', 'chest_amount', 'chest_amount'), [120, 60], 'a chest pays what the parent set');
+      assert.deepEqual(await paid('custom_landmark', 'landmark_amount', 'landmark_amount'), [85, 43], 'a landmark pays what the parent set');
+      store.getWorldAdventureMapState().parentHiddenChests = [];
+      await dropRewardRule('world_chest', 'chest_amount');
+      await assert.rejects(
+        ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'world_chest', activityId: 'chest_amount', cycleId: 'after_removal' }),
+        /inactive reward rule/, 'a removed chest pays nothing'
+      );
+
+      // A chore made on the parent page: refused without a rule, paid with it, refused again once it is removed.
+      store.addNewTask({ title: 'Rake leaves', zone: 'Task Forest', coins: '27', points: '11' });
+      const chore = store.getState().taskForest.at(-1).id;
+      const rake = (cycleId) => ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'task', activityId: chore, taskId: chore, cycleId });
+      await assert.rejects(rake('before_rule'), /Missing reward rule/);
+      // What the kid saw: the chore opened again, with an error in place of the coins.
+      const notices = [];
+      const showNotice = store.showNotice;
+      store.showNotice = (notice) => { notices.push(notice); };
+      await op(() => store.toggleTaskForest(chore));
+      store.showNotice = showNotice;
+      assert.deepEqual(notices.map((n) => n.title), ['Hmm, that didn\'t work']);
+      assert.equal(store.getState().taskForest.find((t) => t.id === chore).completed, false);
+      assert.equal(await pendingFor(chore), undefined);
+      await addMissingRewardRules();
+      assert.deepEqual(await paid('task', chore, chore), [27, 11], 'a new chore pays what the parent chose');
+      const once = (await wallet()).balances;
+      await rake(`amounts_task_${chore}`);
+      assert.deepEqual((await wallet()).balances, once, 'the same completion pays once');
+      assert.equal(await pendingFor(chore), undefined, 'and does not ask the parent again');
+      store.deleteTask(chore, 'Task Forest');
+      await dropRewardRule('task', chore);
+      await assert.rejects(rake('after_removal'), /inactive reward rule/, 'a removed chore pays nothing');
+      setRewardRuleReaderForTest();
+      console.log('  ✅ habits, chores, battles, chests and landmarks pay the amounts a parent chose');
     }
 
     // --- The Parent Studio: sold at the parent's price, and each gift given once ---

@@ -19,6 +19,7 @@ import { store } from '../src/state/store.js';
 import { cloudFunctionsService } from '../src/services/cloudFunctionsService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { walletService } from '../src/services/walletService.js';
+import { setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
 import { streamChatWithData } from '../src/services/aiDataAssistantService.js';
 import {
   renderAnalyticsChartsSection,
@@ -215,8 +216,8 @@ async function run() {
     assert.strictEqual(screenTimeEl.innerHTML, '', 'Screen time error panel must be cleared on recovery');
   });
 
-  // 4. Reward rate rollback on saveRewardRule rejection (authoritative mode) + legacy mode unchanged
-  await test('saveRewardRule rejection rolls back store and DOM input and shows inline error; legacy mode stays unchanged', async () => {
+  // 4. Reward rate rollback on upsertRewardRules rejection (authoritative mode) + legacy mode unchanged
+  await test('upsertRewardRules rejection rolls back store and DOM input and shows inline error; legacy mode stays unchanged', async () => {
     resetParentAnalyticsErrorStateForTest();
     setActiveAdminTab('tasks');
 
@@ -225,10 +226,11 @@ async function run() {
     const originalCoins = Number(firstHabit.coins) || 0;
     const originalPoints = Number(firstHabit.points) || 0;
 
-    // Authoritative mode: reject saveRewardRule
+    // Authoritative mode: reject upsertRewardRules
     walletService.isLegacyLedger = () => false;
+    setRewardRuleReaderForTest(async () => new Map());
     ledgerClient.run = async (action) => {
-      if (action === 'saveRewardRule') {
+      if (action === 'upsertRewardRules') {
         throw new Error('permission-denied: invalid rule');
       }
       return { ok: true };
@@ -248,7 +250,7 @@ async function run() {
     await flushMicrotasks();
 
     const updatedHabit = (store.getState().habitIslands || []).find((h) => h.id === firstHabit.id);
-    assert.strictEqual(updatedHabit.coins, originalCoins, 'Habit coins in store must roll back on saveRewardRule rejection');
+    assert.strictEqual(updatedHabit.coins, originalCoins, 'Habit coins in store must roll back on upsertRewardRules rejection');
     assert.strictEqual(String(tokensInput.value), String(originalCoins), 'DOM input value must roll back on rejection');
     assert.strictEqual(tokensInput.disabled, false, 'Input must be re-enabled after rejection');
 

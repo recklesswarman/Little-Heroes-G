@@ -93,6 +93,25 @@ class HouseholdQuestsTest {
     }
 
     @Test
+    fun `a brush that still waits from yesterday doesn't close today's`() = runTest {
+        val documents = family()
+        val setup = plays(documents)
+        fun ask(id: String, task: String, at: java.time.Instant) = documents.put(
+            "$HOME/approval_requests/$id", "heroId" to "hero_1", "kind" to "task_points", "taskId" to task, "status" to "pending",
+            "createdAt" to at.toString(),
+        )
+        ask("req_1", "morning_brush", START.minusSeconds(86_400))
+        ask("req_2", "clean_toys", START.minusSeconds(86_400))
+        runCurrent()
+        assertEquals(setOf("clean_room"), (setup.services.kid.quests as HouseholdQuests).waiting.first())
+        assertEquals(QuestState.ToDo, (setup.services.kid.quests as HouseholdQuests).stateOf("morning_brush").first())
+
+        ask("req_3", "morning_brush", START)
+        runCurrent()
+        assertEquals(QuestState.Waiting, (setup.services.kid.quests as HouseholdQuests).stateOf("morning_brush").first())
+    }
+
+    @Test
     fun `a finished quest without a connection waits on the tablet`() = runTest {
         val server = FakeServer().apply { answer = { if (it.action == "recordActivity") throw refusal(Code.UNAVAILABLE, "UNAVAILABLE") else emptyMap<String, Any?>() } }
         val setup = plays(server = server)

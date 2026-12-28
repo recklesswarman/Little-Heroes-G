@@ -1098,7 +1098,8 @@ try {
       assert.equal(batchDb._metrics.txGetAllCalls.length, 1, 'reserveChoreCooldown must issue 1 tx.getAll');
       assert.deepEqual(batchDb._metrics.txGetAllCalls[0], [
         'subagent_rate_limits/chore_hh_BATCH123',
-        'heroes/hero_batch_1'
+        'heroes/hero_batch_1',
+        'households/BATCH123/ledger_config/household'
       ]);
       assert.equal(batchDb._metrics.txGetCalls.length, 0, 'must not call sequential tx.get when heroId is present');
       assert.equal(batchDb._metrics.getTxCommits(), 1, 'only cooldown reservation uses a transaction');

@@ -1,4 +1,4 @@
-import { Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -29,7 +29,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
-import { handleLogStorySafety, handleSaveKidLearning, handleSaveParentSettings } from "./settings";
+import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -439,7 +439,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveKidProfile", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -659,6 +659,9 @@ async function dispatchLedgerActionInner(
   }
   if (action === "saveKidLearning") {
     return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "saveKidProfile") {
+    return handleSaveKidProfile(db, code, auth, args, nowMs);
   }
   if (action === "logStorySafety") {
     return handleLogStorySafety(db, code, auth, args, nowMs);
@@ -926,6 +929,13 @@ async function dispatchLedgerActionInner(
         ctx.holds.forEach((d) => {
           tx.update(d.ref, { status: "voided", updatedAt: nowIso });
         });
+        // The website's own record of who was removed, so no device brings the kid back.
+        tx.update(
+          hRef,
+          "deletedHeroIds", FieldValue.arrayUnion(heroId),
+          new FieldPath("heroesMap", heroId), FieldValue.delete(),
+          "updatedAt", nowIso
+        );
       }
     });
   }
@@ -975,6 +985,16 @@ async function dispatchLedgerActionInner(
     ) => {
       const own = specific?.exists ? specific.data() : generic?.exists ? generic.data() : null;
       return own && (own.active === false || own.source !== "seed_v1") ? null : play;
+    };
+
+    // Brushing is once a day. A brush still waiting for a parent from an earlier day, or
+    // turned down then, says nothing about today's.
+    const isDailyBrush = lockKey === "morning_brush" || lockKey === "bedtime_brush";
+    const isFromEarlierDay = (cycleId: unknown, day: string) =>
+      isDailyBrush && /^\d{4}-\d{2}-\d{2}/.test(String(cycleId || "")) && String(cycleId).slice(0, 10) < day;
+    const todaysRedo = (wallet: FirebaseFirestore.DocumentSnapshot, day: string) => {
+      const redo = (wallet.data()?.needsRedo || {})[lockKey];
+      return isDailyBrush && redo && !String(redo.requestId || "").includes(`_${day}`) ? undefined : redo;
     };
 
     return runIdempotentLedgerTransaction(db, hRef, {
@@ -1080,7 +1100,7 @@ async function dispatchLedgerActionInner(
           if (repeatSubmission) {
             cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
           } else {
-            const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+            const redo = todaysRedo(wSnap, day);
             cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
             if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
             claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
@@ -1099,7 +1119,7 @@ async function dispatchLedgerActionInner(
 
         if (!existing.exists && claimSnap?.exists) {
           // Only a Needs Redo that came after today's claim reopens the habit.
-          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          const redo = todaysRedo(wSnap, day);
           const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
           if (!reopenedByRedo) {
             return earlyTransactionResult({
@@ -1184,7 +1204,7 @@ async function dispatchLedgerActionInner(
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
           day: ctx.day,
           title: String(args.title || rawActivityId),
-          existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
+          existingLock: ctx.lockSnap.exists && !isFromEarlierDay(ctx.lockSnap.data()?.cycleId, ctx.day) ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
           photoProof,
           occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),

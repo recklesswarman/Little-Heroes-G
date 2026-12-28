@@ -14,6 +14,7 @@ import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicServic
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
+import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
@@ -3726,6 +3727,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.addCustomWorldLandmark(landmarkToPublish);
+          addMissingRewardRules();
           publishedName = landmarkToPublish.name;
           store.showNotice({
             title: '3D Landmark Placed on Island!',
@@ -3749,6 +3751,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.placeParentWorldChest(stashToPublish);
+          addMissingRewardRules();
           publishedName = stashToPublish.title;
           store.showNotice({
             title: 'Secret Stash Placed on 3D Map!',
@@ -3891,6 +3894,7 @@ export function attachParentStudioListeners() {
         Sound.bloop();
         store.saveState();
         store.notify();
+        dropRewardRule('world_chest', chestId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3901,6 +3905,7 @@ export function attachParentStudioListeners() {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
+        dropRewardRule('custom_landmark', landmarkId);
       }
     }, studioDeleteConfirmOpts);
   });

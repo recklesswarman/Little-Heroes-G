@@ -56,6 +56,7 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
@@ -6075,6 +6076,7 @@ export function attachParentPortalListeners() {
         schoolDaysOnly,
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -6125,6 +6127,7 @@ export function attachParentPortalListeners() {
     };
     attachTwoTapConfirm(btn, () => {
       store.deleteTask(id, zone);
+      dropRewardRule(zone === 'Habit Islands' ? 'habit' : 'task', id);
     }, {
       armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
       armedTitle: () => {
@@ -6141,54 +6144,6 @@ export function attachParentPortalListeners() {
       armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
-
-  const syncRateToLedger = (id, habit, chore) => {
-    if (walletService.isLegacyLedger()) return Promise.resolve();
-    const calls = [];
-    if (id === 'toothbrush_adventure_battle') {
-      const ps = store.getState().parentSettings || {};
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: 'toothbrush_battle',
-          activityType: 'toothbrush_battle',
-          autoTokens: Number(ps.toothbrushBattleTokens) || 0,
-          pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-      return Promise.all(calls);
-    }
-    if (habit) {
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: `habit:${habit.id}`,
-          activityType: 'habit',
-          autoTokens: Number(habit.coins) || 0,
-          autoXp: Number(habit.xp) || 0,
-          autoSparks: Number(habit.sparks) || 0,
-          pendingGoldPoints: Number(habit.points) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-    }
-    if (chore) {
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: `task:${chore.id}`,
-          activityType: 'task',
-          autoTokens: Number(chore.coins) || 0,
-          autoXp: Number(chore.xp) || 0,
-          autoSparks: Number(chore.sparks) || 0,
-          pendingGoldPoints: Number(chore.points) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-    }
-    return Promise.all(calls);
-  };
 
   const setRewardRateFeedbackDom = (taskId, { saving = false, error = null, inputEl = null } = {}) => {
     const feedbackEl =
@@ -6267,7 +6222,7 @@ export function attachParentPortalListeners() {
     setRewardRateFeedbackDom(id, { saving: true, inputEl: input });
     announceStatus('Saving reward rate...', { politeness: 'polite' });
 
-    syncRateToLedger(id, habit, chore)
+    saveRewardAmount(id, field, val, { habit, chore })
       .then(() => {
         rewardRateSaving.delete(id);
         rewardRateErrors.delete(id);
@@ -6276,7 +6231,7 @@ export function attachParentPortalListeners() {
         announceStatus('Reward rate saved.', { politeness: 'polite' });
       })
       .catch((err) => {
-        console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
+        console.warn('[ParentPortal] reward rate save error:', err?.message || err);
         rewardRateSaving.delete(id);
         const rollbackMessage = 'Could not save this reward rate right now. Restored the previous value.';
         rewardRateErrors.set(id, rollbackMessage);
@@ -6386,6 +6341,7 @@ export function attachParentPortalListeners() {
         icon: icon || 'card_giftcard',
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -8682,6 +8638,7 @@ export function mount(root, { setMainContent } = {}) {
     root.innerHTML = renderParentPortalView();
   }
   attachParentPortalListeners();
+  addMissingRewardRules();
 }
 
 export function update(_state, changedSlices, root, ctx) {

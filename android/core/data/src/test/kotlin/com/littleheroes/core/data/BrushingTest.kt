@@ -161,6 +161,23 @@ class BrushingTest {
     }
 
     @Test
+    fun `the second brush of a day is paid but makes no second streak day`() = runTest {
+        val setup = setup("brushStreakData" to mapOf("count" to 3L, "lastDate" to here.toString()), "streak" to 7L)
+        setup.brushing.won(win()).single()
+        runCurrent()
+        assertEquals(7L, setup.hero()["streak"])
+        assertEquals(3L, setup.hero()["brushStreakData"].asFields()!!["count"])
+    }
+
+    @Test
+    fun `a brush on a new day adds one to the streak, missed days or not`() = runTest {
+        val setup = setup("brushStreakData" to mapOf("count" to 3L, "lastDate" to here.minusDays(4).toString()), "streak" to 7L)
+        setup.brushing.won(win()).single()
+        runCurrent()
+        assertEquals(8L, setup.hero()["streak"])
+    }
+
+    @Test
     fun `without a connection the win waits, and counts once`() = runTest {
         val setup = setup(server = FakeServer().apply { answer = { throw refusal(Code.UNAVAILABLE, "UNAVAILABLE") } })
         assertEquals(BrushingReward.Pay.Waiting, setup.brushing.won(win()).single().pay)
