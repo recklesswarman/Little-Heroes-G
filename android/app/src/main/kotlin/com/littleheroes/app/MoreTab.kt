@@ -66,13 +66,14 @@ import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
 import com.littleheroes.feature.settings.TasksPage
 import com.littleheroes.feature.signin.signOut
+import com.littleheroes.feature.spelling.SpellingPage
 import com.littleheroes.feature.studio.RewardStudioPage
 import kotlinx.coroutines.launch
 
 /** The family board stays on the website: its one address from CLAUDE.md, and the `fridge` route in src/routing/routeManifest.js. */
 private const val FRIDGE_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge"
 
-private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex }
+private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex, Spelling }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage)
 
@@ -80,6 +81,7 @@ private val SECTIONS = listOf(
     R.string.more_family to listOf(
         MoreRow(R.string.more_kids, R.drawable.ic_more_kids, MorePage.Kids),
         MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
+        MoreRow(R.string.more_spelling, R.drawable.ic_more_spelling, MorePage.Spelling),
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MorePage.Tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
@@ -119,6 +121,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         MorePage.Kids -> KidsPage(services, back, modifier, firstKid)
         MorePage.Tasks -> TasksPage(services, back, { open(MorePage.BrushingSongs) }, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, back, modifier)
+        MorePage.Spelling -> SpellingPage(services, back, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, back, modifier)
         MorePage.Meals -> MealPlannerPage(services, back, modifier)
         MorePage.RewardStudio -> RewardStudioPage(services, back, modifier)
