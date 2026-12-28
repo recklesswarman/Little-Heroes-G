@@ -197,4 +197,5 @@ interface KidServices {
     val pictureBooks: PictureBooksRepository
     val storybook: StorybookRepository
     val storyMaker: StoryMakerRepository
+    val words: WordHelpRepository
 }

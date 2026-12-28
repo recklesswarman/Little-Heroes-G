@@ -42,6 +42,8 @@ data class StoryChapter(
     val pictureUrl: String? = null,
     /** What the kid decided at the end of it. */
     val choice: String? = null,
+    /** The second picture, of the big moment. */
+    val bigPictureUrl: String? = null,
 ) {
     /** For reading aloud. */
     val text: String get() = blocks.joinToString("\n\n") { it.text }
@@ -225,6 +227,9 @@ private val blockKinds = mapOf(
     "breathCue" to StoryBlock.Kind.Breath, "whisper" to StoryBlock.Kind.Whisper,
 )
 
+/** Any family device can write a story, so an address elsewhere isn't opened. */
+private fun Fields.storyPicture(key: String) = picture(key)?.takeIf { it.startsWith("data:image/") || it.startsWith(PHOTOS) }
+
 internal fun Fields.toChapter(): StoryChapter? {
     val blocks = (this["blocks"] as? List<*>).orEmpty().mapNotNull { saved ->
         val block = saved.asFields() ?: return@mapNotNull null
@@ -237,8 +242,8 @@ internal fun Fields.toChapter(): StoryChapter? {
     return StoryChapter(
         title = text("title").orEmpty(),
         blocks = blocks,
-        // Any family device can write a story, so an address elsewhere isn't opened.
-        pictureUrl = picture("imageUrl")?.takeIf { it.startsWith("data:image/") || it.startsWith(PHOTOS) },
+        pictureUrl = storyPicture("imageUrl"),
+        bigPictureUrl = storyPicture("imageUrlB"),
         choice = text("childChoice"),
     )
 }

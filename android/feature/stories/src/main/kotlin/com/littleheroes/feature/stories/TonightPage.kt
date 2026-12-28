@@ -1,6 +1,7 @@
 package com.littleheroes.feature.stories
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,6 +59,7 @@ import com.littleheroes.core.data.EveningStep
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.StepPay
+import com.littleheroes.core.data.StoryMakerRepository
 import com.littleheroes.core.data.StorybookRepository
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
@@ -67,12 +69,15 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.Money
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.LocalDate
+
+internal enum class LookOffer { Asking, Painting, Busy }
 
 internal class EveningModel(private val book: StorybookRepository) : ViewModel() {
     /** Tapped, and the list doesn't show it yet. */
@@ -84,6 +89,19 @@ internal class EveningModel(private val book: StorybookRepository) : ViewModel()
     /** The server has this evening's pajamas already. Then the kid is cozy, whatever the list says. */
     var countedBefore by mutableStateOf<LocalDate?>(null)
         private set
+
+    var look by mutableStateOf(LookOffer.Asking)
+        private set
+
+    fun paintLook(maker: StoryMakerRepository) {
+        if (look == LookOffer.Painting) return
+        look = LookOffer.Painting
+        viewModelScope.launch { look = if (maker.paintLookAgain()) LookOffer.Asking else LookOffer.Busy }
+    }
+
+    fun keepLook(maker: StoryMakerRepository) {
+        viewModelScope.launch { maker.keepLook() }
+    }
 
     fun finishPajamas(evening: Evening) {
         if (isSaving) return
@@ -116,6 +134,7 @@ internal fun TonightPage(scope: KidScope) {
     val reader by remember(book) { book.reader }.collectAsStateWithLifecycle(null)
     val evening = known?.let { if (it.day == model.countedBefore) it.copy(pajamas = it.pajamas.copy(isDone = true)) else it }
     if (evening == null) return Loading()
+    val needsLook by remember(book) { scope.services.kid.storyMaker.lookNeedsAnother }.collectAsStateWithLifecycle(false)
     val pet = reader?.petName.orEmpty()
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val height = maxHeight
@@ -129,6 +148,7 @@ internal fun TonightPage(scope: KidScope) {
             Step(3, R.string.tonight_story, stringResource(R.string.tonight_story_detail), R.string.tonight_story_done, evening.story, stepHeight, showsHeld = false) {
                 KidButton(stringResource(R.string.tonight_pick), { scope.nav.open(makePlace) })
             }
+            if (needsLook || model.look == LookOffer.Painting) LookBanner(model, scope.services.kid.storyMaker)
             if (model.didNotWork) {
                 Text(stringResource(R.string.tonight_did_not_work), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = MaterialTheme.colorScheme.secondary)
             }
@@ -137,7 +157,7 @@ internal fun TonightPage(scope: KidScope) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                 Bed(scope.kid.name, evening.next, pet, reader?.petPicture, Modifier.weight(0.59f).fillMaxHeight())
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                    steps((height - 28.dp) / 3)
+                    steps((height - 28.dp - (if (needsLook) 90.dp else 0.dp)) / 3)
                 }
             }
         } else {
@@ -145,6 +165,30 @@ internal fun TonightPage(scope: KidScope) {
                 val picture = (height * 0.5f).coerceAtLeast(260.dp)
                 Bed(scope.kid.name, evening.next, pet, reader?.petPicture, Modifier.fillMaxWidth().height(picture))
                 steps((height - picture - 42.dp) / 3)
+            }
+        }
+    }
+}
+
+/** The picture of the kid and the pet that the story pictures follow came out wrong. */
+@Composable
+private fun LookBanner(model: EveningModel, maker: StoryMakerRepository) {
+    val colors = MaterialTheme.colorScheme
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = colors.surfaceContainer, border = BorderStroke(2.dp, colors.secondary.copy(alpha = 0.5f))) {
+        FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            val words = when (model.look) {
+                LookOffer.Asking -> R.string.look_offer
+                LookOffer.Painting -> R.string.look_painting
+                LookOffer.Busy -> R.string.look_busy
+            }
+            Text(stringResource(words), Modifier.widthIn(max = 330.dp).padding(end = 10.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body)
+            if (model.look != LookOffer.Painting) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Surface(onClick = { model.paintLook(maker) }, shape = CircleShape, color = colors.secondary, contentColor = colors.onSecondary) {
+                        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 20.dp), Alignment.Center) { Text(stringResource(R.string.look_again), style = KidType.card.copy(fontSize = 17.sp)) }
+                    }
+                    SmallButton(stringResource(R.string.tell_not_now), { model.keepLook(maker) })
+                }
             }
         }
     }
@@ -197,12 +241,8 @@ private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String
         val unit = max(maxWidth / 560, maxHeight / 620)
         Box(Modifier.align(Alignment.Center).requiredSize(unit * 560, unit * 620)) {
             WebPicture("file:///android_asset/bed/room.svg", null, Modifier.fillMaxSize(), ContentScale.FillBounds)
-            when (petPicture) {
-                null -> Unit
-                REX -> WebPicture("file:///android_asset/bed/rex.webp", null, Modifier.offset(unit * 163, unit * 265).size(unit * 234, unit * 253))
-                // The other pets' pictures have a background, so they are a round pillow.
-                else -> WebPicture("/$petPicture", null, Modifier.offset(unit * 180, unit * 250).size(unit * 200).clip(CircleShape), ContentScale.Crop)
-            }
+            // The blanket covers a cut-out's feet. A pet the family made has no picture here.
+            if (petPicture != null) PetPicture("/$petPicture", Modifier.offset(unit * 153, unit * 238).size(unit * 254))
             WebPicture("file:///android_asset/bed/blanket.svg", null, Modifier.offset(unit * 37, unit * 391).size(unit * 486, unit * 203), ContentScale.FillBounds)
         }
         val hello = stringResource(R.string.tonight_hello, kid)
@@ -223,5 +263,4 @@ private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String
     }
 }
 
-private const val REX = "assets/pets/rex.webp"
 private val bubbleInk = Color(0xFF12202C)

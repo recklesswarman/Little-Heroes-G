@@ -163,4 +163,5 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
     override val pictureBooks = FakePictureBooks(record)
     override val storybook = FakeStorybook(activities, record)
     override val storyMaker = FakeStoryMaker(online, record)
+    override val words = FakeWordHelp(record)
 }
