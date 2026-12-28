@@ -44,8 +44,8 @@ interface PhotoCamera {
     suspend fun takePhoto(): Bitmap
 }
 
-/** The back camera, or the front one on a tablet without it. */
-class TabletCamera(private val context: Context) : PhotoCamera {
+/** The back camera, or the front one for a picture of the kid. A tablet with only one uses that. */
+class TabletCamera(private val context: Context, private val isFront: Boolean = false) : PhotoCamera {
     override var state by mutableStateOf(CameraState.Starting)
         private set
     private var request by mutableStateOf<SurfaceRequest?>(null)
@@ -60,7 +60,8 @@ class TabletCamera(private val context: Context) : PhotoCamera {
             state = CameraState.Starting
             state = try {
                 val cameras = ProcessCameraProvider.awaitInstance(context.applicationContext).also { provider = it }
-                val side = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA).firstOrNull(cameras::hasCamera)
+                val sides = listOf(CameraSelector.DEFAULT_BACK_CAMERA, CameraSelector.DEFAULT_FRONT_CAMERA)
+                val side = (if (isFront) sides.reversed() else sides).firstOrNull(cameras::hasCamera)
                 if (side == null) {
                     CameraState.Missing
                 } else {
