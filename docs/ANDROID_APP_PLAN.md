@@ -248,6 +248,11 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
+**Milestone 7 progress**
+
+- Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
+- Still to do on the map: Explore with its secrets, and Learn.
+
 **Milestone 1 progress**
 
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
