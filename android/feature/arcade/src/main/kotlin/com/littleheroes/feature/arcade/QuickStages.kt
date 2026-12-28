@@ -71,7 +71,7 @@ internal fun BerryStage(game: BerryGame, stage: Stage) {
     val poser = remember(game) { Poser() }
     Scene(R.drawable.arcade_scene_glade, Alignment.BottomCenter)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        PetPicture(stage.pet, if (stage.isWide) 290.dp else 380.dp, Modifier.align(Alignment.BottomCenter).posed(poser))
+        PetPicture(stage.pet, if (stage.isWide) 290.dp else 380.dp, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).posed(poser))
         val bubble = 122.dp
         val words = stringResource(R.string.berry_bubble)
         game.berries.forEachIndexed { i, spot ->

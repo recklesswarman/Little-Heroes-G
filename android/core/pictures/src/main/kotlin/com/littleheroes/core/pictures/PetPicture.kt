@@ -1,6 +1,8 @@
 package com.littleheroes.core.pictures
 
+import android.content.Context
 import android.content.res.AssetManager
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -48,6 +50,10 @@ fun PetPicture(picture: String, modifier: Modifier = Modifier) {
 /** False for a pet that parents made. Its picture has a back of its own, which needs a frame or a shade. */
 @Composable
 fun isCutOut(picture: String): Boolean = rememberCutout(picture) != null
+
+/** The pet as points in memory, for a game that draws each frame itself. Null when it can't be read. */
+suspend fun loadPetPicture(context: Context, picture: String, size: Int): Bitmap? =
+    loadWebPicture(context, cutoutOf(context.assets, picture) ?: picture, size)
 
 @Composable
 private fun rememberCutout(picture: String): String? {
