@@ -69,18 +69,20 @@ import com.littleheroes.core.pictures.Price
 private enum class MapTab(val words: Int, val icon: Int) {
     Today(R.string.map_today, R.drawable.map_today),
     Explore(R.string.map_explore, R.drawable.map_explore),
+    Learn(R.string.map_learn, R.drawable.map_learn),
 }
 
-/** The island: today's stops, and what there is to find on it. */
+/** The island with today's stops, what there is to find on it, and the learning games. */
 @Composable
 internal fun MapScreen(scope: KidScope) {
     var tab by rememberSaveable { mutableStateOf(MapTab.Today) }
     val tabs: @Composable () -> Unit = {
-        KidTabs(MapTab.entries.map { KidTab(it, stringResource(it.words), it.icon) }, tab, { tab = it }, Modifier.width(320.dp))
+        KidTabs(MapTab.entries.map { KidTab(it, stringResource(it.words), it.icon) }, tab, { tab = it }, Modifier.width(424.dp))
     }
     when (tab) {
         MapTab.Today -> TodayPage(scope, tabs)
         MapTab.Explore -> ExplorePage(scope, tabs)
+        MapTab.Learn -> LearnPage(scope, tabs)
     }
 }
 

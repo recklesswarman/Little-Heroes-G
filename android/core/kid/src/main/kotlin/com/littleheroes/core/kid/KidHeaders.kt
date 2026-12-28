@@ -22,7 +22,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -43,7 +42,6 @@ import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.PointsAndCoins
-import com.littleheroes.core.pictures.WebPicture
 
 /**
  * A page with its title and the kid's points and coins. It keeps the same edges everywhere. The first page of a tab
@@ -169,6 +167,6 @@ fun KidAvatar(kid: KidProfile, modifier: Modifier = Modifier, size: Dp = 60.dp) 
     val colors = MaterialTheme.colorScheme
     Box(modifier.size(size).clip(CircleShape).background(colors.tertiary).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         Text(kid.name.take(1).uppercase(), color = colors.surface, style = KidType.title.copy(fontSize = (size.value * 0.46f).sp, lineHeight = size.value.sp))
-        kid.avatarUrl?.let { WebPicture(it, null, Modifier.fillMaxSize(), ContentScale.Crop) }
+        kid.avatarUrl?.let { HeroPicture(it, Modifier.fillMaxSize()) }
     }
 }

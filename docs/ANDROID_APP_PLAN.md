@@ -235,7 +235,7 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 **Milestone 0 progress**
 
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
-- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, `/api/android/config`).
+- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, Remote Config `min_android_version_code`).
 - Next: the web app reading the shared bedtime (rest of S8), then the trials on real devices.
 
 **Milestone 4 progress**
@@ -252,7 +252,8 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 
 - Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
 - Done: Explore. The web's secrets, with the ones of each season, the parent's chests and landmarks, and three toys, on the same flat island. Finding something pays once, at the server's price, and its gold points wait for a parent. The kid can change the season, and a hummed lullaby makes it night. Chests open by the web's own streak.
-- Still to do on the map: Learn.
+- Done: the kid's profile. Name, level, brushing days, pet, looks, and who is playing, without a PIN for switching kids. A new picture can be a photo from the front camera or the tablet, one of the web's nine pictures, or a drawn face in one of the web's five styles. The faces are the very ones the web draws; `scripts/android/export-faces.mjs` writes their parts, because the Android build runs without npm packages.
+- Done: Learn. The learning games come in the web's own order, with the one that helps most first, checked against the web's function. Each says what to work on next, with its stars and how much the kid knows. Math Lab, Letter Sounds and picture books are there for practice.
 
 **Milestone 1 progress**
 

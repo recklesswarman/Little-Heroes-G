@@ -19,11 +19,11 @@ Several agents build the Android app at the same time: a lead, four Claude teams
 | Owner | Area | Files | Now |
 |---|---|---|---|
 | Lead | The website, server and rules; workflows; the brushing battle; Dino Workout; this page | `src/`, `server*`, `functions*/`, `shared/`, `cloudflare-worker/`, `*.rules`, `.github/`, `android/feature/brushing`, `android/feature/workout`, `android/core/sound` | Joining finished work, Remote Config, the sketches |
-| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | Paying the parent's amount for map chests and landmarks, then the Learn stops, then the profile |
-| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures`, the camera of the brushing battle | The battle's camera, then the parent pages Meal planner and Reward studio |
-| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning` | Coins earned before a game is stopped, one streak day per day, then the parent pages Screen time and How they're doing |
-| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | Opening the stories, then the parent pages Kids and household, Tasks and routines, and Rex. Owns the links on "More" |
-| Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A3, A4 |
+| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | The parent's Rex page (`android/feature/rex`), then small gaps in the profile |
+| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures`, the camera of the brushing battle, `android/feature/meals`, the parent pages Reward studio and Things you made, and `HouseholdFields.kt`: read fields of the household document only through its `watchHousehold` | The parent pages Reward studio and Things you made, then the kids' gift boxes |
+| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning`, `android/feature/screentime`, `android/feature/insights` | How they're doing: Progress, Learning skills, Activity, Sunday report, Coaching and Ask |
+| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | The parent pages Tasks and routines, and the links to every page from More |
+| Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A1 waits for the owner's key backup; then A4 and A3 are merged by the lead |
 
 Shared files, such as `HouseholdKid.kt`, `KidRepositories.kt`, `FakeKidServices.kt`, `libs.versions.toml` and `ANDROID_APP_PLAN.md`: add your own lines, and don't move or reformat others'.
 
@@ -40,9 +40,11 @@ Do them in this order. Don't merge: the lead checks each pull request first. Any
 
 **Lead's check, 28 December:** nothing is left to change. It waits until the owner has a backup of the signing key and its password: GitHub's secrets can't be read back, and without the key an installed app can never be updated.
 
-### A2. Remote Config (#954): on hold
+### A2. Remote Config (#954): finished by the lead
 
-Don't work on it further. The oldest supported version already comes from the server (`/api/android/config`), the kids' side is already on in the app, and nothing reads the other switches. The owner decides whether it is closed. Don't change the live Remote Config template meanwhile.
+The app reads two values from Remote Config (`core/data/Switches.kt`): `min_android_version_code`, below which the app only asks for an update, and `android_resting_areas`, kid areas that are closed while something in them is broken. They are changed in the Firebase console, reach open apps within moments, and keep working offline. `/api/android/config` is gone, so the oldest version has one home. Nothing deploys `remote_config.json` by itself, because a deploy overwrites what was changed in the console.
+
+- Left to do once, with the owner's yes: put the new template live (`npx firebase deploy --only remoteconfig`), which replaces the four unused values of version 1, and check that the Remote Config Realtime API is on.
 
 ### A3. Push alerts in the app
 

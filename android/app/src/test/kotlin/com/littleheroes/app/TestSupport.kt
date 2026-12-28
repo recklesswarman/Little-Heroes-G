@@ -7,6 +7,7 @@ import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.captureToImage
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.Switches
 import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
@@ -42,6 +43,10 @@ class KidDeviceApplication : TestHeroApplication() {
 
 internal fun FakeHeroServices.accountIs(new: Account) {
     (account.account as MutableStateFlow).value = new
+}
+
+internal fun FakeHeroServices.switchesAre(new: Switches) {
+    (switches.switches as MutableStateFlow).value = new
 }
 
 internal val ComponentActivity.family get() = (application as TestHeroApplication).family

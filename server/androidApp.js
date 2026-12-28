@@ -1,4 +1,4 @@
-import { ANDROID_CERT_SHA256, ANDROID_PACKAGE, MIN_ANDROID_VERSION_CODE } from '../shared/ledger/androidApp.js';
+import { ANDROID_CERT_SHA256, ANDROID_PACKAGE } from '../shared/ledger/androidApp.js';
 
 /** The Digital Asset Links statement that ties the app to this site: its links and its passkeys. */
 export function buildAssetLinks(fingerprints = ANDROID_CERT_SHA256) {
@@ -16,9 +16,4 @@ export function buildAssetLinks(fingerprints = ANDROID_CERT_SHA256) {
 export function handleAssetLinks(req, res) {
   res.set('Cache-Control', 'public, no-cache');
   res.json(buildAssetLinks());
-}
-
-export function handleAndroidConfig(req, res) {
-  res.set('Cache-Control', 'public, no-cache');
-  res.json({ minVersionCode: MIN_ANDROID_VERSION_CODE });
 }

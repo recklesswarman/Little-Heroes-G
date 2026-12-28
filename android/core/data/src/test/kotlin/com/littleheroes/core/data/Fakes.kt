@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.FirebaseFunctionsException.Code
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -149,7 +150,13 @@ internal class FakeDocuments : Documents {
         if (before != null && after != null) before.mergedWith(after) else value
     }
 
+    /** While set, writes wait, as they do without a connection. */
+    var sent: CompletableDeferred<Unit>? = null
+    var updateError: Exception? = null
+
     override suspend fun update(path: String, fields: Fields) {
+        updateError?.let { throw it }
+        sent?.await()
         WebHousehold.checkWrite(path, fields.keys)
         val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
         saved.update { it + (path to after) }

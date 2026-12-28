@@ -103,8 +103,13 @@ internal class KidPath(start: List<KidPlace> = listOf(home)) {
 
 /** The main navigation around the areas: beside them on a wide window, below them on a tall one. */
 @Composable
-internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -> Unit, entryOf: (KidArea) -> KidEntry = ::kidEntry) {
+internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -> Unit, areas: (KidArea) -> KidEntry = ::kidEntry) {
     val path = rememberSaveable(saver = KidPath.Saver) { KidPath() }
+    val switches by services.switches.switches.collectAsStateWithLifecycle()
+    var resting by rememberSaveable { mutableStateOf(switches.restingAreas) }
+    // The daily screen has the way to the parent's side, so it never rests.
+    fun rests(area: KidArea) = area != KidArea.Quests && area.name.lowercase() in resting
+    fun entryOf(area: KidArea) = areas(area).let { if (rests(area)) KidEntry(ready = false, content = it.content) else it }
     val parents by rememberUpdatedState(openParents)
     val nav = remember(path) {
         object : KidNavigator {
@@ -129,11 +134,13 @@ internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -
         entryProvider = { place ->
             NavEntry(place, contentKey = "${kid.id} $place") {
                 val entry = entryOf(it.area)
-                if (entry.ready) entry.content(currentScope, it.detail) else NotReady(currentScope, it.area)
+                if (entry.ready) entry.content(currentScope, it.detail) else NotReady(currentScope, it.area, rests(it.area))
             }
         },
     )
     val fullScreen = entryOf(here.area).let { it.ready && it.fullScreen(here.detail) }
+    // A game, a battle or a story that is going on may end first.
+    LaunchedEffect(switches, fullScreen) { if (!fullScreen) resting = switches.restingAreas }
     val window = LocalWindowInfo.current.containerDpSize
     val wide = window.width > window.height
     val online by services.kid.online.collectAsStateWithLifecycle()
@@ -162,9 +169,11 @@ internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -
 }
 
 @Composable
-private fun NotReady(scope: KidScope, area: KidArea) {
+private fun NotReady(scope: KidScope, area: KidArea, rests: Boolean) {
+    val title = if (rests) R.string.kid_resting else R.string.kid_not_ready
+    val detail = if (rests) R.string.kid_resting_detail else R.string.kid_not_ready_detail
     val words: @Composable () -> Unit = {
-        KidEmpty(stringResource(R.string.kid_not_ready), stringResource(R.string.kid_not_ready_detail), Modifier.fillMaxSize().verticalScroll(rememberScrollState()))
+        KidEmpty(stringResource(title), stringResource(detail), Modifier.fillMaxSize().verticalScroll(rememberScrollState()))
     }
     // The daily screen has the way to the parent's side, so it keeps its header.
     if (area == KidArea.Quests) {

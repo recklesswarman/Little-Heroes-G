@@ -46,13 +46,28 @@ class MoreTabTest {
     fun pagesOpenInTheAppAndBackReturnsToTheList() {
         show()
         compose.onRoot().savePicture("more-with-pages")
-        for ((row, words) in mapOf("Learning level" to "Every level can win the battle", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family")) {
+        for ((row, words) in mapOf("Kids and household" to "Your family", "Learning level" to "Every level can win the battle", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family")) {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Family and habits").assertIsDisplayed()
         }
         assertNull(shadowOf(compose.activity).nextStartedActivity)
+    }
+
+    @Test
+    fun bedtimeAndTabletInternetOpenFromScreenTimeAndBackReturnsThere() {
+        show()
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Screen time and bedtime").assert(!onWeb).performScrollTo().performClick()
+        for (link in listOf("Bedtime", "Tablet internet")) {
+            compose.onNodeWithText(link).performScrollTo().performClick()
+            compose.onNodeWithText("Screen time").assertDoesNotExist()
+            back()
+            compose.onNodeWithText("Screen time").assertExists()
+        }
+        back()
+        compose.onNodeWithText("Family and habits").assertExists()
     }
 
     @Test

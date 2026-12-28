@@ -60,6 +60,7 @@ dependencies {
     implementation(project(":feature:profile"))
     implementation(project(":feature:quests"))
     implementation(project(":feature:rewards"))
+    implementation(project(":feature:screentime"))
     implementation(project(":feature:security"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:shop"))

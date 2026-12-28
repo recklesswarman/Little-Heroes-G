@@ -194,6 +194,7 @@ interface KidServices {
     val arcade: ArcadeRepository
     val learning: LearningRepository
     val island: IslandRepository
+    val profile: ProfileRepository
     val online: StateFlow<Boolean>
     val pictureBooks: PictureBooksRepository
     val storybook: StorybookRepository

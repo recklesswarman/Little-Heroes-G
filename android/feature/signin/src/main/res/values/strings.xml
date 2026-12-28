@@ -62,6 +62,8 @@
     <string name="unlock_for_removal">This removes “%s”.</string>
     <string name="unlock_for_bedtime">This changes bedtime.</string>
     <string name="unlock_for_level">This changes the learning level for %s.</string>
+    <string name="unlock_for_screen_time">This changes screen time for %s.</string>
+    <string name="unlock_for_internet">This opens the tablet internet controls.</string>
     <string name="unlock_for_songs">This changes the brushing songs.</string>
     <string name="unlock_for_stories">This changes the story controls.</string>
     <string name="unlock_for_story_voice">This changes who reads to %s.</string>
@@ -71,6 +73,12 @@
     <string name="unlock_for_device">This signs out “%s”.</string>
     <string name="unlock_for_passkey">This adds fingerprint unlock.</string>
     <string name="unlock_for_passkey_removal">This removes a passkey.</string>
+    <string name="unlock_for_add_parent">This adds %s as a parent.</string>
+    <string name="unlock_for_remove_parent">This removes %s as a parent.</string>
+    <string name="unlock_for_remove_kid">This removes %s and their balances.</string>
+    <string name="unlock_for_add_kid">This adds %s.</string>
+    <string name="unlock_for_kid">This changes settings for %s.</string>
+    <string name="unlock_for_balance">This changes what %s has.</string>
     <string name="unlock_for_parent_side">This opens the parent side.</string>
     <string name="unlock_for_other">A change is waiting for your PIN.</string>
     <plurals name="unlock_more">

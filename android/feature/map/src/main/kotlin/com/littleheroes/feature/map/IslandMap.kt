@@ -54,6 +54,7 @@ import com.littleheroes.core.data.MapStop
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.WebPicture
 
 /** The island's own colors. They are part of its picture. */
@@ -138,11 +139,10 @@ internal fun IslandMap(stops: List<MapStop>, firstNumber: Int, picked: MapStop?,
             StopButton(stop, firstNumber + i, stop == picked, trail.at(places[i]), scale) { onPick(stop) }
         }
         if (pickedAt != null) {
-            WebPicture(
-                "/$petPicture", null,
+            PetPicture(
+                "/$petPicture",
                 Modifier.at(pickedAt, scale, BUDDY, BUDDY, up = 72.dp).size(BUDDY).clip(CircleShape).background(Ink.buddy)
-                    .border(4.dp, Ink.next, CircleShape).clearAndSetSemantics {},
-                ContentScale.Crop,
+                    .border(4.dp, Ink.next, CircleShape).padding(8.dp).clearAndSetSemantics {},
             )
         }
     }

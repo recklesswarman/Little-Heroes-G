@@ -49,7 +49,11 @@ import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
 import com.littleheroes.feature.meals.MealPlannerPage
+import com.littleheroes.feature.screentime.ScreenTimePage
+import com.littleheroes.feature.screentime.TabletInternetPage
+import com.littleheroes.feature.security.BedtimePage
 import com.littleheroes.feature.settings.BrushingSongsPage
+import com.littleheroes.feature.settings.KidsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
 import com.littleheroes.feature.signin.signOut
@@ -61,13 +65,19 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { LearningLevel, BrushingSongs, Meals, RewardStudio, StoryControls }
+private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls }
 
-private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
+/** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
+private class MoreRow(
+    @param:StringRes val name: Int,
+    @param:DrawableRes val icon: Int,
+    val page: MorePage? = null,
+    val isHidden: Boolean = false,
+)
 
 private val SECTIONS = listOf(
     R.string.more_family to listOf(
-        MoreRow(R.string.more_kids, R.drawable.ic_more_kids),
+        MoreRow(R.string.more_kids, R.drawable.ic_more_kids, MorePage.Kids),
         MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
@@ -75,7 +85,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_studio, R.drawable.ic_more_studio, MorePage.RewardStudio),
     ),
     R.string.more_safety to listOf(
-        MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
+        MoreRow(R.string.more_screen_time, R.drawable.ic_more_time, MorePage.ScreenTime),
         MoreRow(R.string.more_rex, R.drawable.ic_more_rex),
         MoreRow(R.string.more_story, R.drawable.ic_more_story, MorePage.StoryControls),
     ),
@@ -84,6 +94,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_standards, R.drawable.ic_more_standards),
         MoreRow(R.string.more_activity, R.drawable.ic_more_activity),
         MoreRow(R.string.more_reports, R.drawable.ic_more_reports),
+        MoreRow(R.string.more_week, R.drawable.ic_more_week, isHidden = true),
     ),
 )
 
@@ -94,13 +105,26 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
     // Outside the pages, so the list is where the parent left it.
     val scroll = rememberScrollState()
     val home = { page = null }
-    BackHandler(enabled = page != null, onBack = home)
+    BackHandler(enabled = page != null) {
+        // Bedtime and Tablet internet are opened from Screen time.
+        page = if (page == MorePage.Bedtime || page == MorePage.TabletInternet) MorePage.ScreenTime else null
+    }
     when (page) {
         null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
+        MorePage.Kids -> KidsPage(services, home, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.Meals -> MealPlannerPage(services, home, modifier)
         MorePage.RewardStudio -> RewardStudioPage(services, home, modifier)
+        MorePage.ScreenTime -> ScreenTimePage(
+            services,
+            home,
+            modifier,
+            onBedtime = { page = MorePage.Bedtime },
+            onTabletInternet = { page = MorePage.TabletInternet },
+        )
+        MorePage.Bedtime -> BedtimePage(services, { page = MorePage.ScreenTime }, modifier)
+        MorePage.TabletInternet -> TabletInternetPage(services, { page = MorePage.ScreenTime }, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
     }
 }
@@ -131,7 +155,7 @@ private fun MoreList(
                 SectionTitle(title)
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                        rows.forEachIndexed { index, row ->
+                        rows.filterNot { it.isHidden }.forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
                             RowButton(row) { if (row.page != null) onOpen(row.page) else openWeb() }
                         }
