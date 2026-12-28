@@ -1,0 +1,118 @@
+name: Android Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Offer this build on the parents' download page"
+        type: boolean
+        default: false
+  schedule:
+    - cron: '23 7 * * 0'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: "android-release"
+  cancel-in-progress: false
+
+jobs:
+  build-signed-release:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    environment: android-release
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+          cache-dependency-path: |
+            android/**/*.gradle.kts
+            android/gradle/libs.versions.toml
+            android/gradle/wrapper/gradle-wrapper.properties
+      - name: Decode release keystore
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${ANDROID_KEYSTORE_BASE64}" ] || [ -z "${ANDROID_KEYSTORE_PASSWORD}" ]; then
+            echo "Missing ANDROID_KEYSTORE_BASE64 or ANDROID_KEYSTORE_PASSWORD in android-release environment." >&2
+            exit 1
+          fi
+          umask 077
+          printf '%s' "${ANDROID_KEYSTORE_BASE64}" | base64 -d > "${RUNNER_TEMP}/release-keystore.p12"
+      - name: Build signed release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.p12
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: ./gradlew assembleRelease
+      - name: Verify APK signature
+        run: |
+          set -euo pipefail
+          apksigner="$(find "${ANDROID_HOME}/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -z "${apksigner}" ]; then
+            echo "apksigner not found under ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+          certs_output="$("${apksigner}" verify --print-certs android/app/build/outputs/apk/release/app-release.apk)"
+          printf '%s\n' "${certs_output}"
+          CERTS_OUTPUT="${certs_output}" node --input-type=module - <<'EOF'
+          import { ANDROID_CERT_SHA256 } from './shared/ledger/androidApp.js';
+
+          const expected = new Set(
+            ANDROID_CERT_SHA256.map((fp) => fp.replaceAll(':', '').toLowerCase())
+          );
+          if (expected.size === 0) {
+            console.error('ANDROID_CERT_SHA256 in shared/ledger/androidApp.js is empty; cannot verify APK certificate.');
+            process.exit(1);
+          }
+          const actual = [...process.env.CERTS_OUTPUT.matchAll(/certificate SHA-256 digest:\s*([0-9a-fA-F:]+)/g)]
+            .map((m) => m[1].replaceAll(':', '').toLowerCase());
+          if (actual.length === 0) {
+            console.error('No certificate SHA-256 digest found in apksigner output.');
+            process.exit(1);
+          }
+          const mismatch = actual.filter((fp) => !expected.has(fp));
+          if (mismatch.length > 0) {
+            console.error(`APK certificate SHA-256 (${actual.join(', ')}) does not match ANDROID_CERT_SHA256 (${ANDROID_CERT_SHA256.join(', ')}).`);
+            process.exit(1);
+          }
+          console.log(`Verified APK certificate matches ANDROID_CERT_SHA256 (${actual.join(', ')}).`);
+          EOF
+      - name: Remove temporary keystore
+        if: always()
+        run: rm -f "${RUNNER_TEMP}/release-keystore.p12"
+      # Private storage only: anyone can download what is attached to a run of a public repository.
+      - name: Prepare the download
+        if: inputs.publish
+        run: node scripts/android/prepare-release.mjs android/app/build/outputs/apk/release "${RUNNER_TEMP}/android-release"
+      - name: Authenticate to Google Cloud
+        if: inputs.publish
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          credentials_json: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+      - name: Put it on the parents' download page
+        if: inputs.publish
+        env:
+          TARGET: gs://little-heroes-quest-8842.firebasestorage.app/android-releases
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/android-release"
+          # The build first, so the page never offers one that isn't there. Never over an older one.
+          gcloud storage cp --if-generation-match=0 --content-type=application/vnd.android.package-archive ./*.apk "${TARGET}/"
+          gcloud storage cp --content-type=application/json --cache-control=no-store latest.json "${TARGET}/latest.json"

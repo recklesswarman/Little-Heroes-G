@@ -70,6 +70,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.gifts.GiftNote
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
@@ -103,13 +104,32 @@ internal class KidPath(start: List<KidPlace> = listOf(home)) {
 
 /** The main navigation around the areas: beside them on a wide window, below them on a tall one. */
 @Composable
-internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: (kidId: String?) -> Unit, areas: (KidArea) -> KidEntry = ::kidEntry) {
+internal fun KidFrame(
+    services: HeroServices,
+    kid: KidProfile,
+    openParents: (kidId: String?) -> Unit,
+    areas: (KidArea) -> KidEntry = ::kidEntry,
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
+) {
     val path = rememberSaveable(saver = KidPath.Saver) { KidPath() }
     val switches by services.switches.switches.collectAsStateWithLifecycle()
     var resting by rememberSaveable { mutableStateOf(switches.restingAreas) }
     // The daily screen has the way to the parent's side, so it never rests.
     fun rests(area: KidArea) = area != KidArea.Quests && area.name.lowercase() in resting
     fun entryOf(area: KidArea) = areas(area).let { if (rests(area)) KidEntry(ready = false, content = it.content) else it }
+    // An alert for another kid waits for that kid's own frame.
+    LaunchedEffect(pushDestination) {
+        val (area, heroId) = when (pushDestination) {
+            is PushDestination.KidShop -> KidArea.Shop to pushDestination.heroId
+            is PushDestination.KidQuests -> KidArea.Quests to pushDestination.heroId
+            is PushDestination.ParentInbox, null -> return@LaunchedEffect
+        }
+        if (heroId == null || heroId == kid.id) {
+            path.open(KidPlace(area))
+            onConsumePush()
+        }
+    }
     val parents by rememberUpdatedState(openParents)
     val nav = remember(path, kid.id) {
         object : KidNavigator {

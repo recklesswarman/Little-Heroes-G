@@ -4229,6 +4229,14 @@ export function renderParentPortalView() {
             })()
           : ''
       }
+      ${
+        activeAdminTab === 'security'
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('androidApp', { label: 'Android App', compact: true });
+              return mod ? mod.renderAndroidAppCard() : html;
+            })()
+          : ''
+      }
 
       </div>
 
@@ -5518,6 +5526,7 @@ export function attachParentPortalListeners() {
   }
   if (activeAdminTab === 'reports') getLoadedTabModule('weeklyReportCard')?.bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') getLoadedTabModule('tabletInternet')?.bindTabletInternetCard();
+  if (activeAdminTab === 'security') getLoadedTabModule('androidApp')?.bindAndroidAppCard();
 
   // Safety & Screen Time -> Troubleshooting (single Clear Pending recovery button)
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
