@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -45,6 +46,7 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.design.hideTypedText
 
 /** Codes are plain English letters, whatever language the device speaks. */
 private val CODE_LETTERS = Locale("en")
@@ -199,7 +201,9 @@ private fun PasswordField(state: TextFieldState, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     OutlinedSecureTextField(
         state,
-        Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+        Modifier.fillMaxWidth()
+            .then(if (visible) Modifier else Modifier.hideTypedText(state))
+            .semantics { contentType = ContentType.Password },
         label = { Text(stringResource(R.string.signin_password)) },
         textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -223,7 +227,8 @@ private fun CodeField(
 ) {
     OutlinedTextField(
         state,
-        Modifier.fillMaxWidth(),
+        // The code stays readable, to check what was typed, but only to screen readers.
+        Modifier.fillMaxWidth().semantics { isSensitiveData = true },
         label = { Text(stringResource(label)) },
         supportingText = detail?.let { { Text(it) } },
         inputTransformation = inputTransformation,

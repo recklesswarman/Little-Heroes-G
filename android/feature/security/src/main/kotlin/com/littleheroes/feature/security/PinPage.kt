@@ -19,6 +19,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.PageHeader
+import com.littleheroes.core.design.hideTypedText
 
 @Composable
 internal fun PinPage(model: PinViewModel, state: PinState, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -47,7 +48,7 @@ private fun PinField(
 ) {
     OutlinedSecureTextField(
         state = text,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().hideTypedText(text),
         enabled = enabled,
         label = { Text(stringResource(label)) },
         supportingText = problem?.let { { Text(stringResource(it)) } },
