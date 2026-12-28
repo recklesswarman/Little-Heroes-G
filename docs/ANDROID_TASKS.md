@@ -18,12 +18,12 @@ Several agents build the Android app at the same time: a lead, four Claude teams
 
 | Owner | Area | Files | Now |
 |---|---|---|---|
-| Lead | The website, server and rules; workflows; the brushing battle; Dino Workout; this page | `src/`, `server*`, `functions*/`, `shared/`, `cloudflare-worker/`, `*.rules`, `.github/`, `android/feature/brushing`, `android/feature/workout`, `android/core/sound` | Brushing battle, then the camera for it |
-| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | The map, then the profile |
-| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures` | Sending the outbox while the app is closed |
-| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning` | Learning games are done; the lead gives the next task |
-| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | Painted story pictures and tapping a word, then the parent sections that are still missing |
-| Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A1 |
+| Lead | The website, server and rules; workflows; the brushing battle; Dino Workout; this page | `src/`, `server*`, `functions*/`, `shared/`, `cloudflare-worker/`, `*.rules`, `.github/`, `android/feature/brushing`, `android/feature/workout`, `android/core/sound` | Joining finished work, Remote Config, the sketches |
+| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | Paying the parent's amount for map chests and landmarks, then the Learn stops, then the profile |
+| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures`, the camera of the brushing battle | The battle's camera, then the parent pages Meal planner and Reward studio |
+| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning` | Coins earned before a game is stopped, one streak day per day, then the parent pages Screen time and How they're doing |
+| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | Opening the stories, then the parent pages Kids and household, Tasks and routines, and Rex. Owns the links on "More" |
+| Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A3, A4 |
 
 Shared files, such as `HouseholdKid.kt`, `KidRepositories.kt`, `FakeKidServices.kt`, `libs.versions.toml` and `ANDROID_APP_PLAN.md`: add your own lines, and don't move or reformat others'.
 
@@ -38,7 +38,7 @@ Do them in this order. Don't merge: the lead checks each pull request first. Any
 - Say in the pull request how the fingerprint was read (from which signing key, by which command), and that it isn't a debug key. Never show the key or its password.
 - Done when `npm test` and the Android checks pass.
 
-**Lead's check, 28 December:** the web client ID is the one the website uses, and both copies of the fingerprint match. The failing `android` check is an arcade test that sometimes fails; #958 repairs it. Bring in `main` after #958 is merged.
+**Lead's check, 28 December:** nothing is left to change. It waits until the owner has a backup of the signing key and its password: GitHub's secrets can't be read back, and without the key an installed app can never be updated.
 
 ### A2. Remote Config (#954): on hold
 
@@ -83,3 +83,12 @@ No Claude team can do this. Use a test household, never the family's own.
 - Report each problem as one GitHub issue: what you did, what you saw, what you expected, a screenshot and the `logcat` lines. Give it the owner from the table above. Fix nothing in others' areas.
 - Measure the battle's frame times with `adb shell dumpsys gfxinfo com.littleheroes.app.debug`.
 - Do it again after each larger merge.
+
+## To try on a real tablet
+
+No automatic test covers these. Tick them off with the date.
+
+- [ ] Finish a chore in airplane mode, close the app, turn the internet on: the parent's phone gets the request without the tablet being opened again.
+- [ ] A story shows its painted pictures and is read by the chosen voice.
+- [ ] The brushing song plays through the whole battle, and its volume slider works.
+- [ ] The battle's camera sees brushing, and the battle doesn't stutter on the 4 GB tablet.
