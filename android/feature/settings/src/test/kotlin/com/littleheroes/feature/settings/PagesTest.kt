@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
@@ -57,6 +58,31 @@ class PagesTest {
     private fun showLevels() = show { LearningLevelPage(family, {}) }
     private fun showSongs() = show { BrushingSongsPage(family, {}) }
     private fun levelButton(kid: String, level: String) = compose.onNode(hasText(level) and hasAnyAncestor(hasContentDescription("Level for $kid")))
+
+    @Test
+    fun kidsAndHouseholdPages() {
+        show { KidsPage(family, {}) }
+        picture("kids-list")
+        compose.onNodeWithText("Juniper").performClick()
+        compose.onNodeWithText("Save").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("More Coins").performClick()
+        picture("kids-one")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.onNodeWithText("Saved for Juniper.").assertExists()
+        assertEquals("setBalances hero_1 650 85", family.calls.last().substringBeforeLast(' '))
+    }
+
+    @Test
+    fun aParentIsAddedFromTheHouseholdPage() {
+        show { KidsPage(family, {}) }
+        compose.onNodeWithText("Household").performScrollTo().performClick()
+        picture("kids-household")
+        compose.onNodeWithText("Add a parent").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("Email")).performTextInput("sam@example.com")
+        picture("kids-add-parent")
+        compose.onNodeWithText("Add parent").performScrollTo().performClick()
+        compose.onNodeWithText("sign in with sam@example.com", substring = true).assertExists()
+    }
 
     private fun picture(name: String) {
         compose.waitForIdle()
