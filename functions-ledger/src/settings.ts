@@ -3,6 +3,16 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { AuthContext, householdRef, requireMember, requireParentSession } from "./auth";
 import { MAX_BATTLE_VIDEOS, resolveBattleVideos } from "./webRules/battleVideos.js";
 import {
+  MAX_HERO_FOCUS_HABITS,
+  MAX_HERO_INTERESTS,
+  READING_LEVELS,
+  readingLevelToAgeBand,
+  readingLevelToBookLevel,
+  sanitizeFocusHabits,
+  sanitizeInterests
+} from "./webRules/heroPersonalization.js";
+import { KID_AVATARS } from "./webRules/kidAvatars.js";
+import {
   AGE_BANDS,
   AVOID_MAX,
   IDEAS_MAX,
@@ -219,7 +229,12 @@ export async function handleSaveKidLearning(
   if (memoryChange && memoryChange.clear !== true && !(typeof friend === "string" && friend.trim())) {
     throw invalid("storyMemory needs removeFriendId, or clear: true");
   }
-  if (!level && !profileChange && !memoryChange) throw invalid("Nothing to change");
+  const { autoAdaptive, resetAdaptive } = args;
+  if (autoAdaptive !== undefined && typeof autoAdaptive !== "boolean") throw invalid("autoAdaptive must be true or false");
+  if (resetAdaptive !== undefined && resetAdaptive !== true) throw invalid("resetAdaptive must be true");
+  if (!level && !profileChange && !memoryChange && autoAdaptive === undefined && !resetAdaptive) {
+    throw invalid("Nothing to change");
+  }
 
   const hRef = householdRef(db, code);
   const heroRef = hRef.collection("heroes").doc(heroId);
@@ -229,6 +244,10 @@ export async function handleSaveKidLearning(
     const hero = snap.data() || {};
     const changed: Fields = {};
     const stamped: string[] = [];
+    // Read before any write: the adaptive switch must be newer than the change it replaces.
+    const progress = autoAdaptive === undefined && !resetAdaptive
+      ? {}
+      : mapOf(mapOf((await tx.get(hRef)).data()?.gameProgress)[heroId]);
 
     if (profileChange) {
       changed.storyProfile = normalizeStoryProfile({ ...normalizeStoryProfile(hero.storyProfile), ...profileChange });
@@ -269,20 +288,118 @@ export async function handleSaveKidLearning(
     for (const field of stamped) {
       changed[`profileFieldStamps.${field}`] = nextStamp(nowMs, stamps[field], olderStamps[field]);
     }
-    tx.update(heroRef, changed);
-    if (reading) {
+    if (Object.keys(changed).length > 0) tx.update(heroRef, changed);
+    const reset = Boolean(level || resetAdaptive);
+    const adaptive: Fields = {};
+    if (reset) {
       // Forget the levels the games worked out by themselves, so the parent's choice counts now.
-      tx.set(hRef, {
-        gameProgress: {
-          [heroId]: level
-            ? {
-              tiers: { math: null, reading: null, general: null },
-              tierStamps: { math: 0, reading: 0, general: 0 },
-              tiersResetAt: nowMs
-            }
-            : { tiers: { reading: null }, tierStamps: { reading: nowMs } }
-        }
-      }, { merge: true });
+      Object.assign(adaptive, {
+        tiers: { math: null, reading: null, general: null },
+        tierStamps: { math: 0, reading: 0, general: 0 },
+        tiersResetAt: nextStamp(nowMs, progress.tiersResetAt)
+      });
+    } else if (reading) {
+      Object.assign(adaptive, { tiers: { reading: null }, tierStamps: { reading: nowMs } });
+    }
+    if (autoAdaptive !== undefined) {
+      Object.assign(adaptive, { autoAdaptive, autoAdaptiveUpdatedAt: nextStamp(nowMs, progress.autoAdaptiveUpdatedAt) });
+    }
+    if (Object.keys(adaptive).length > 0) tx.set(hRef, { gameProgress: { [heroId]: adaptive } }, { merge: true });
+    return { saved: true, heroId };
+  });
+}
+
+const PROFILE_FIELDS = ["name", "role", "avatar", "interests", "focusHabits", "readingLevel"];
+const MAX_PROFILE_TEXT = 60;
+const MAX_PHOTO_BYTES = 100_000;
+const JPEG_PREFIX = "data:image/jpeg;base64,";
+
+function cleanProfileText(value: unknown, label: string): string {
+  const text = typeof value === "string" ? Array.from(value, (ch) => (ch < " " || ch === "\u007f" ? " " : ch)).join("").trim() : "";
+  if (!text || text.length > MAX_PROFILE_TEXT) throw invalid(`${label} must be 1 to ${MAX_PROFILE_TEXT} characters`);
+  return text;
+}
+
+/** A picture the app offers, or a small JPEG photo. Nothing else, so no profile can point a phone elsewhere. */
+function checkAvatar(value: unknown): string {
+  if (typeof value === "string") {
+    if (KID_AVATARS.some((a) => a.url === value || (a.legacyUrls as string[] | undefined)?.includes(value))) return value;
+    const data = value.startsWith(JPEG_PREFIX) ? value.slice(JPEG_PREFIX.length) : "";
+    if (data && data.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(data) && data.length <= (MAX_PHOTO_BYTES / 3 + 1) * 4) {
+      const bytes = Buffer.from(data, "base64");
+      if (bytes.length <= MAX_PHOTO_BYTES && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return value;
+    }
+  }
+  throw invalid("avatar must be one of the app's pictures or a JPEG photo up to 100 kB");
+}
+
+function checkList(value: unknown, max: number, clean: (list: unknown[]) => string[], label: string): string[] {
+  if (!Array.isArray(value) || value.length > max) throw invalid(`${label} must be a list of up to ${max}`);
+  return clean(value);
+}
+
+/** Changes what a kid is called, looks like and likes. */
+export async function handleSaveKidProfile(
+  db: Firestore,
+  code: string,
+  auth: AuthContext,
+  args: Record<string, unknown>,
+  nowMs: number
+): Promise<Record<string, unknown>> {
+  await requireParentSession(db, code, auth, nowMs);
+  const heroId = requireId(args.heroId, "heroId");
+  const given = (key: string) => args[key] !== undefined;
+  if (!PROFILE_FIELDS.some(given)) throw invalid("Nothing to change");
+
+  const change: Fields = {};
+  if (given("name")) change.name = cleanProfileText(args.name, "name");
+  if (given("role")) change.role = cleanProfileText(args.role, "role");
+  if (given("avatar")) change.avatar = checkAvatar(args.avatar);
+  if (given("interests")) change.interests = checkList(args.interests, MAX_HERO_INTERESTS, sanitizeInterests, "interests");
+  if (given("focusHabits")) {
+    change.focusHabits = checkList(args.focusHabits, MAX_HERO_FOCUS_HABITS, sanitizeFocusHabits, "focusHabits");
+  }
+  const reading = args.readingLevel;
+  if (reading !== undefined && !(typeof reading === "string" && READING_LEVELS.includes(reading))) {
+    throw invalid(`readingLevel must be one of ${READING_LEVELS.join(", ")}`);
+  }
+
+  const hRef = householdRef(db, code);
+  const heroRef = hRef.collection("heroes").doc(heroId);
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(heroRef);
+    if (!snap.exists) throw new HttpsError("not-found", "No such kid");
+    const hero = snap.data() || {};
+    const changed: Fields = { ...change };
+    const stamped = ["interests", "focusHabits"].filter((field) => field in change);
+
+    const readingChanged = typeof reading === "string" && reading !== hero.readingLevel;
+    if (readingChanged) {
+      // The reading level alone: the game level stays. Story age follows unless a parent picked one.
+      changed.readingLevel = reading;
+      stamped.push("readingLevel");
+      if (hero.storyAgeBandOverride !== true) {
+        changed.storyProfile = {
+          ...normalizeStoryProfile(hero.storyProfile),
+          ageBand: readingLevelToAgeBand(reading)
+        };
+        stamped.push("storyAgeBand");
+      }
+      if (isMap(hero.pictureBookLibrary)) {
+        const bookLevel = readingLevelToBookLevel(reading);
+        changed["pictureBookLibrary.preferredLevel"] = String(bookLevel);
+        changed["pictureBookLibrary.readAlongOnly"] = bookLevel === 1;
+      }
+    }
+
+    const stamps = mapOf(hero.profileFieldStamps);
+    const olderStamps = mapOf(hero.fieldStamps);
+    for (const field of stamped) {
+      changed[`profileFieldStamps.${field}`] = nextStamp(nowMs, stamps[field], olderStamps[field]);
+    }
+    if (Object.keys(changed).length > 0) tx.update(heroRef, changed);
+    if (readingChanged) {
+      tx.set(hRef, { gameProgress: { [heroId]: { tiers: { reading: null }, tierStamps: { reading: nowMs } } } }, { merge: true });
     }
     return { saved: true, heroId };
   });
