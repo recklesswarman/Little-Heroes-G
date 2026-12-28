@@ -53,7 +53,7 @@ private fun percent(chance: Double) = (chance * 100).roundToInt()
 
 private fun Fields.decimal(key: String): Double? = (this[key] as? Number)?.toDouble()
 
-private val HOUSEHOLD_FIELDS = arrayOf("digitalGear", "customPets", "parentCustomFood", "parentCustomToys")
+private val HOUSEHOLD_FIELDS = arrayOf("digitalGear", "parentCustomFood", "parentCustomToys", *HOMEMADE_PETS)
 
 private const val TRIP_SNACK = "expedition_snack"
 private const val ROOM = "habitat_slot"
@@ -78,7 +78,7 @@ internal class HouseholdKidPets(
 
     private fun petsOf(path: String, heroId: String): Flow<KidPets> {
         val family = combine(
-            documents.watch(path, *HOUSEHOLD_FIELDS),
+            documents.watchHousehold(path, *HOUSEHOLD_FIELDS),
             documents.watchAll("$path/catalog"),
             documents.watchAll("$path/reward_rules", "activityType" to "expedition"),
         ) { household, catalog, rules ->
@@ -413,7 +413,7 @@ private class Page(
     private val mine = owned.map { it.fields }.filter { (it.number("qty") ?: 0) > 0 }
     private val petId = profile.text("activePetId") ?: FIRST_PET
     private val stuff = Stuff(heroId, profile, petId, owned.associateBy({ it.fields.text("itemId").orEmpty() }, { it.fields }))
-    private val made = byId(household["customPets"])
+    private val made = byId(homemadePetsIn(household))
     private val sanctuary = profile["petSanctuary"]
 
     private fun price(kind: String, id: String) = prices[kind to id]?.number("costCoins")?.takeIf { it > 0 }
@@ -574,7 +574,7 @@ private class Page(
         val stories = (postcards[land.id]?.get("stories") as? List<*>).orEmpty().size
         return PetTrip(
             id = id, petId = tripPet,
-            petName = pets.find { it.id == tripPet }?.name ?: petName(tripPet, household["customPets"]),
+            petName = pets.find { it.id == tripPet }?.name ?: petName(tripPet, homemadePetsIn(household)),
             landId = land.id, minutes = minutes,
             endsAt = Instant.ofEpochMilli(saved.number("endTime") ?: 0),
             pay = land.pays(length, isLoved, hasSnack),

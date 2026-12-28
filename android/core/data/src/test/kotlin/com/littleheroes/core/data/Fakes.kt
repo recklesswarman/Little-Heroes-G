@@ -58,7 +58,7 @@ internal class FakeDocuments : Documents {
 
     fun put(path: String, vararg fields: Pair<String, Any?>) = saved.update { it + (path to mapOf(*fields)) }
 
-    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
+    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline.also { WebHousehold.checkRead(path, only) }) { all, cached ->
         watchError(path)?.let { throw it }
         Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc.at(it) } }, cached)
     }.trackListener(path)
@@ -130,12 +130,15 @@ internal class FakeDocuments : Documents {
         forgotten++
     }
 
-    override suspend fun get(path: String): Fields? {
+    override suspend fun get(path: String, vararg only: String): Fields? {
+        WebHousehold.checkRead(path, only)
         getError(path)?.let { error -> throw error }
-        return saved.value[path]
+        val doc = saved.value[path]
+        return if (only.isEmpty()) doc else doc?.let { only.associateWith { name -> it.at(name) } }
     }
 
     override suspend fun merge(path: String, fields: Fields) {
+        WebHousehold.checkWrite(path, fields.keys)
         merged += path
         saved.update { it + (path to it[path].orEmpty().mergedWith(fields)) }
     }
@@ -154,6 +157,7 @@ internal class FakeDocuments : Documents {
     override suspend fun update(path: String, fields: Fields) {
         updateError?.let { throw it }
         sent?.await()
+        WebHousehold.checkWrite(path, fields.keys)
         val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
         saved.update { it + (path to after) }
     }
@@ -168,6 +172,7 @@ internal class FakeDocuments : Documents {
         )
 
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
+        WebHousehold.checkWrite(path, setOf(field))
         editError?.let { throw it }
         val before = saved.value.getValue(path)
         // Firestore runs a transaction again when someone else wrote in between.

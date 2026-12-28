@@ -122,7 +122,7 @@ internal class HouseholdStoryMaker(
         return LookOf(kidId, StoryLook.outfitOf(hero.text("avatar")), petId, StoryLook.species(petOf(petId, house).fullName))
     }
 
-    private val family: Flow<Fields> = home.forPlayer { path, _ -> home.documents.watch(path, "parentSettings", "pets").mapNotNull { it.value } }
+    private val family: Flow<Fields> = home.forPlayer { path, _ -> home.documents.watchHousehold(path, "parentSettings", *HOMEMADE_PETS).mapNotNull { it.value } }
 
     private val doneToday: Flow<List<String>> = home.forPlayer { path, kid ->
         combine(home.documents.watchAll("$path/task_logs", orderBy = "timestamp" to true, limit = LOGS), daily.day, home.clock) { logs, day, clock ->
@@ -197,7 +197,7 @@ internal class HouseholdStoryMaker(
     private class Pet(val name: String, val fullName: String, val backstory: String)
 
     private fun petOf(id: String, house: Fields): Pet {
-        val homemade = (house["pets"] as? List<*>).orEmpty().mapNotNull { it.asFields() }.find { it["isCustom"] == true && it.text("id") == id }
+        val homemade = homemadePetsIn(house).find { it.text("id") == id }
         val pet = homemade ?: webPets[id] ?: webPets.getValue("1")
         val full = pet.text("name") ?: "Rex"
         return Pet(pet.text("shortName") ?: full, full, pet.text("backstory").orEmpty())

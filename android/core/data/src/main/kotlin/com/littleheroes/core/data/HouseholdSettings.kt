@@ -53,7 +53,7 @@ internal class HouseholdSettings(
         save("ops" to listOf(mapOf("list" to SONGS, "op" to "remove", "value" to mapOf("id" to song.id))))
 
     override suspend fun restoreStarterSongs() {
-        val household = heroErrors { documents.get("households/${account.ready().householdCode}") }
+        val household = heroErrors { documents.get("households/${account.ready().householdCode}", SETTINGS) }
             ?: throw HeroException(Reason.NoLongerThere)
         val songs = household[SETTINGS].asFields().toSongSettings().songs
         val missing = BrushingSongs.starters.filter { starter -> songs.none { it.id == starter.id } }

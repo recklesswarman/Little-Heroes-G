@@ -112,7 +112,7 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         awaitClose { listener.remove() }
     }.conflate().listenAgain { refusals.tryEmit(Unit) }
 
-    override suspend fun get(path: String): Fields? = db.document(path).get().await().data
+    override suspend fun get(path: String, vararg only: String): Fields? = db.document(path).get().await().read(only)
 
     override suspend fun merge(path: String, fields: Fields) {
         db.document(path).set(fields, SetOptions.merge()).await()

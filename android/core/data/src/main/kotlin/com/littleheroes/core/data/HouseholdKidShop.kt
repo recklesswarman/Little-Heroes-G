@@ -31,7 +31,7 @@ private const val FIRST_LOOK = "theme_dragon_emerald"
 internal const val FIRST_PET = "1"
 
 /** The household's fields the shop reads. */
-private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "customPets", "worldAdventureMap")
+private val HOUSEHOLD_FIELDS = arrayOf("realLifeRewards", "digitalGear", "profileThemes", "worldAdventureMap", *HOMEMADE_PETS)
 
 /**
  * Prices come from the server's catalog, which is what it charges and what the parent panel sets.
@@ -52,7 +52,7 @@ internal class HouseholdKidShop(
 
     private fun shopOf(path: String, heroId: String): Flow<KidShop> {
         val family = combine(
-            documents.watch(path, *HOUSEHOLD_FIELDS),
+            documents.watchHousehold(path, *HOUSEHOLD_FIELDS),
             documents.watchAll("$path/catalog"),
             documents.watchAll("$path/approval_requests", "status" to "pending"),
         ) { household, catalog, requests ->
@@ -83,7 +83,7 @@ internal class HouseholdKidShop(
             points = (money.goldPoints - money.heldGoldPoints).coerceAtLeast(0),
             coins = money.coins,
             sparks = wallet.fields["pets"].asFields()?.get(petId).asFields()?.number("PET_SPARKS") ?: 0,
-            petName = petName(petId, household["customPets"]),
+            petName = petName(petId, homemadePetsIn(household)),
             treats = treatsIn(household["realLifeRewards"], catalog, requests, hero.id),
             items = itemsIn(household, catalog, stuff, seasonOf(hero.fields, household["worldAdventureMap"].asFields(), now().atZone(zone()).toLocalDate()).key),
         )
