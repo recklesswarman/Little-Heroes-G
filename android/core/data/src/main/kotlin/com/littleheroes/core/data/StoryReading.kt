@@ -40,6 +40,8 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
                 STORY_PATH -> STORY_TIMEOUT_MS
                 PAINT_PATH -> PAINT_TIMEOUT_MS
                 NETGUARD_PATH -> RELAY_TIMEOUT_MS
+                // Writing takes a while: the web app's server waits up to 45 seconds for the report.
+                "/api/rex/parent-report", "/api/gemini/chat" -> AI_TIMEOUT_MS
                 else -> TIMEOUT_MS
             }
             // The sign-in token must not follow a redirect to another address.
@@ -64,6 +66,7 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
 
         /** The web app's server waits up to 20 seconds for the family Pi. */
         const val RELAY_TIMEOUT_MS = 25_000
+        const val AI_TIMEOUT_MS = 50_000
 
         /** The first chapter is planned, written and checked before anything comes back. */
         const val STORY_TIMEOUT_MS = 90_000

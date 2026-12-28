@@ -37,6 +37,7 @@ import com.littleheroes.core.data.PetTrip
 import com.littleheroes.core.data.TripPay
 import com.littleheroes.core.data.pays
 import com.littleheroes.core.design.readAloud
+import com.littleheroes.core.kid.petHelp
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidQuietButton
@@ -283,7 +284,7 @@ private fun petDetail(pet: Pet, state: PetsUiState.Open, model: PetsViewModel): 
         pet.art(), if (pet.isOwned) stringResource(R.string.pets_species_level, kind, pet.level) else kind, pet.name, about(pet.id, pet.description),
         listOfNotNull(
             Chip("", colors.tertiary, coins = price).takeIf { !pet.isOwned && price > 0 },
-            helpWords[pet.id]?.let { Chip(stringResource(it, pet.help), colors.primary) },
+            petHelp[pet.id]?.let { Chip(stringResource(it, pet.help), colors.primary) },
         ),
     )
     return when {

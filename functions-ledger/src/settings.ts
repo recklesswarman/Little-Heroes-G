@@ -8,10 +8,13 @@ import {
   READING_LEVELS,
   readingLevelToAgeBand,
   readingLevelToBookLevel,
+  resolveEffectiveFocusHabits,
   sanitizeFocusHabits,
   sanitizeInterests
 } from "./webRules/heroPersonalization.js";
 import { KID_AVATARS } from "./webRules/kidAvatars.js";
+import { DEFAULT_COMPANION_PHRASES } from "./webRules/companionPhrasesData.js";
+import { getSettingSchema, isValidSettingValue } from "./webRules/parentSettingsSchema.js";
 import {
   AGE_BANDS,
   AVOID_MAX,
@@ -37,6 +40,16 @@ const MAX_OPS = 30;
 const MAX_INTRO_SECONDS = 30;
 const MAX_SAFETY_EVENTS = 10;
 const DAY_MS = 86_400_000;
+
+/** How Rex behaves, by the website's own list of settings and what each may be. */
+const REX_SETTINGS = ["companionEnabled", "rexVoice", "bedtimeHour", "tone", "maxDailyTurns", "focusAreas"];
+/** The ones Rex's chat checks for each kid (`rexRule` on the website). */
+const REX_CHAT_RULES = REX_SETTINGS.filter((key) => getSettingSchema(key)?.rexRule);
+
+/** The website's MAX_COMPANION_PHRASES and MAX_COMPANION_PHRASE_LENGTH (src/state/store.js). */
+const MAX_PHRASES = 100;
+const MAX_PHRASE_LENGTH = 220;
+const PHRASE_KINDS = ["encouragement", "playful", "hygiene", "habits", "kindness", "calm", "curiosity", "custom"];
 
 /** The reading level, story age and book level that go with each learning level (store._applyHeroTierUpdate). */
 const TIERS = [
@@ -65,12 +78,27 @@ function requireId(raw: unknown, label: string): string {
 }
 
 /** The website keeps the newest change to a field, so a change made here must be newer than any before it. */
-function nextStamp(nowMs: number, ...earlier: unknown[]): number {
+export function nextStamp(nowMs: number, ...earlier: unknown[]): number {
   return Math.max(nowMs, ...earlier.map((stamp) => (Number(stamp) || 0) + 1));
 }
 
+/** The brushing battle's length and camera, and how long messages wait, with the website's values. */
+const CHOICES: Record<string, readonly (string | number)[]> = {
+  arBattleDuration: [60, 120, 180],
+  motionSensitivity: ["low", "medium", "high"],
+  timerMode: ["standard", "extended", "off"]
+};
+const REMINDERS = ["floss", "mouthwash"];
+/** A day as the website writes it, "Mon Dec 28 2026", from the parent's own calendar. */
+const WEB_DAY = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{2} \d{4}$/;
+
 function checkPatch(raw: unknown): Fields {
-  const patch = requireOnly(raw ?? {}, ["storyControls", "battleVideoEnabled", "battleVideoIntroDelaySec"], "patch");
+  const patch = requireOnly(
+    raw ?? {}, ["storyControls", "battleVideoEnabled", "battleVideoIntroDelaySec", ...Object.keys(CHOICES), ...REX_SETTINGS], "patch"
+  );
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    if (key in patch && !allowed.includes(patch[key] as never)) throw invalid(`${key} must be one of ${allowed.join(", ")}`);
+  }
   if ("storyControls" in patch) {
     const controls = requireOnly(patch.storyControls, ["researchEnabled"], "storyControls");
     if (typeof controls.researchEnabled !== "boolean") throw invalid("researchEnabled must be true or false");
@@ -84,7 +112,34 @@ function checkPatch(raw: unknown): Fields {
       throw invalid(`battleVideoIntroDelaySec must be a whole number from 0 to ${MAX_INTRO_SECONDS}`);
     }
   }
+  for (const key of REX_SETTINGS) {
+    if (key in patch && !isValidSettingValue(getSettingSchema(key), patch[key])) throw invalid(`${key} can't be that`);
+  }
   return patch;
+}
+
+/** What Rex says when a kid taps him. Like on the website, the list is never empty and new phrases come first. */
+function editPhrases(saved: unknown, op: unknown, raw: unknown): Fields[] {
+  const phrases = listOf(saved).filter(isMap);
+  const list: Fields[] = phrases.length > 0 ? phrases : DEFAULT_COMPANION_PHRASES.map((phrase) => ({ ...phrase }));
+  if (op === "reset") return DEFAULT_COMPANION_PHRASES.map((phrase) => ({ ...phrase }));
+
+  const value = requireOnly(raw, ["id", "text", "category"], "phrase");
+  const id = requireId(value.id, "phrase id");
+  const old = list.find((phrase) => phrase.id === id);
+  if (op === "remove") {
+    if (old && list.length === 1) throw new HttpsError("failed-precondition", "Rex needs at least one phrase");
+    return list.filter((phrase) => phrase !== old);
+  }
+  if (op !== "add" && op !== "change") throw invalid("op must be add, change, remove or reset");
+  const text = typeof value.text === "string" ? value.text.replace(/\s+/g, " ").trim() : "";
+  if (!text || text.length > MAX_PHRASE_LENGTH) throw invalid(`A phrase needs 1 to ${MAX_PHRASE_LENGTH} letters`);
+  if (!PHRASE_KINDS.includes(value.category as string)) throw invalid(`category must be one of: ${PHRASE_KINDS.join(", ")}`);
+  const phrase = { id, category: value.category, text };
+  if (old) return list.map((each) => (each === old ? { ...old, ...phrase } : each));
+  if (op === "change") throw new HttpsError("not-found", "No such phrase");
+  if (list.length >= MAX_PHRASES) throw new HttpsError("failed-precondition", `The phrase list is full (${MAX_PHRASES})`);
+  return [phrase, ...list];
 }
 
 /** Adds or removes one entry. Adding one that is there, or removing one that isn't, changes nothing. */
@@ -105,14 +160,20 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
   const current = (key: string) => (key in changed ? changed[key] : saved[key]);
   const controls = () => normalizeStoryControls(current("storyControls"));
 
+  for (const key of Object.keys(CHOICES)) {
+    if (key in patch) changed[key] = patch[key];
+  }
   if ("battleVideoEnabled" in patch) changed.battleVideoEnabled = patch.battleVideoEnabled;
   if ("battleVideoIntroDelaySec" in patch) changed.battleVideoIntroDelaySec = patch.battleVideoIntroDelaySec;
+  for (const key of REX_SETTINGS) {
+    if (key in patch) changed[key] = Array.isArray(patch[key]) ? [...new Set(patch[key])] : patch[key];
+  }
   if ("storyControls" in patch) {
     changed.storyControls = { ...controls(), researchEnabled: mapOf(patch.storyControls).researchEnabled };
   }
 
   for (const raw of ops) {
-    const op = requireOnly(raw, ["list", "op", "value", "map", "heroId", "petId"], "ops");
+    const op = requireOnly(raw, ["list", "op", "value", "map", "heroId", "petId", "type", "date"], "ops");
     if (op.list === "blockedTopics") {
       const topic = cleanTopic(op.value);
       if (!topic) throw invalid("A topic needs at least 2 letters or digits");
@@ -135,6 +196,8 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
       changed.battleVideos = editList(
         resolveBattleVideos(current("battleVideos")), op.op, song, (video) => video.id, MAX_BATTLE_VIDEOS, "The song list"
       );
+    } else if (op.list === "companionPhrases") {
+      changed.companionPhrases = editPhrases(current("companionPhrases"), op.op, op.value);
     } else if (op.map === "bedtimeNarratorPetIdByHero") {
       const heroId = requireId(op.heroId, "heroId");
       if (!heroIds.has(heroId)) throw new HttpsError("not-found", "No such kid");
@@ -142,6 +205,13 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
         ...mapOf(current("bedtimeNarratorPetIdByHero")),
         [heroId]: op.petId === null ? null : requireId(op.petId, "petId")
       };
+    } else if (op.map === "hygieneReminderDates") {
+      const heroId = requireId(op.heroId, "heroId");
+      if (!heroIds.has(heroId)) throw new HttpsError("not-found", "No such kid");
+      if (!REMINDERS.includes(op.type as string)) throw invalid(`type must be ${REMINDERS.join(" or ")}`);
+      if (op.date !== null && !(typeof op.date === "string" && WEB_DAY.test(op.date))) throw invalid("date must be a day or null");
+      const all = mapOf(current("hygieneReminderDates"));
+      changed.hygieneReminderDates = { ...all, [heroId]: { ...mapOf(all[heroId]), [op.type as string]: op.date } };
     } else if (op.op === "clearStorySafetyLog") {
       changed.storySafetyLog = [];
       changed.storySafetyLogClearedAt = nextStamp(nowMs, saved.storySafetyLogClearedAt);
@@ -173,7 +243,8 @@ export async function handleSaveParentSettings(
   return db.runTransaction(async (tx) => {
     const household = await tx.get(hRef);
     if (!household.exists) throw new HttpsError("not-found", "Household not found");
-    const heroIds = (await tx.get(hRef.collection("heroes").select())).docs.map((kid) => kid.id);
+    const kids = (await tx.get(hRef.collection("heroes").select("focusHabits"))).docs;
+    const heroIds = kids.map((kid) => kid.id);
     const saved = mapOf(household.get("parentSettings"));
     const changed = changeSettings(saved, patch, ops, new Set(heroIds), nowMs);
 
@@ -183,14 +254,13 @@ export async function handleSaveParentSettings(
       .filter((key) => key !== "storySafetyLog")
       .map((key) => [key, nextStamp(nowMs, stamps[key])]));
     tx.set(hRef, { parentSettings: { ...changed, fieldStamps } }, { merge: true });
-    if (changed.restrictedTopics) {
-      // Rex reads the blocked topics from here.
-      for (const heroId of heroIds) {
-        tx.set(
-          db.collection("heroes").doc(heroId).collection("settings").doc("aiCompanion"),
-          { restrictedTopics: changed.restrictedTopics },
-          { merge: true }
-        );
+    // Rex's chat reads its rules from here.
+    const rules = Object.fromEntries(["restrictedTopics", ...REX_CHAT_RULES].filter((key) => key in changed).map((key) => [key, changed[key]]));
+    if (Object.keys(rules).length > 0) {
+      for (const kid of kids) {
+        // A kid's own habits go before the family's.
+        const own = rules.focusAreas ? { focusAreas: resolveEffectiveFocusHabits(kid.data(), changed) } : {};
+        tx.set(db.collection("heroes").doc(kid.id).collection("settings").doc("aiCompanion"), { ...rules, ...own }, { merge: true });
       }
     }
     return { saved: true, settings: changed };

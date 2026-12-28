@@ -13,8 +13,16 @@ import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
+import com.littleheroes.core.data.ChangeKind
+import com.littleheroes.core.data.CoachRepository
+import com.littleheroes.core.data.Coaching
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
+import com.littleheroes.core.data.ChoreKind
+import com.littleheroes.core.data.ChoresRepository
+import com.littleheroes.core.data.ParentChore
+import com.littleheroes.core.data.Reminder
+import com.littleheroes.core.data.Routines
 import com.littleheroes.core.data.PeopleRepository
 import com.littleheroes.core.data.Parent
 import com.littleheroes.core.data.NewKid
@@ -28,20 +36,26 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
+import com.littleheroes.core.data.InsightsRepository
 import com.littleheroes.core.data.InternetAnswer
 import com.littleheroes.core.data.InternetReason
 import com.littleheroes.core.data.InternetSettings
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
+import com.littleheroes.core.data.KidNumbers
 import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.KidStories
+import com.littleheroes.core.data.KidWeek
 import com.littleheroes.core.data.ManagedTablet
 import com.littleheroes.core.data.NewReward
 import com.littleheroes.core.data.PairingCode
 import com.littleheroes.core.data.ParentUnlock
 import com.littleheroes.core.data.Passkey
 import com.littleheroes.core.data.PhotoProof
+import com.littleheroes.core.data.Pillar
+import com.littleheroes.core.data.PillarKind
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.Records
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
 import com.littleheroes.core.data.ScreenRules
@@ -51,6 +65,7 @@ import com.littleheroes.core.data.SeenDevice
 import com.littleheroes.core.data.SettingsRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.data.Skill
 import com.littleheroes.core.data.SongCheck
 import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.data.StoryControlsRepository
@@ -62,11 +77,17 @@ import com.littleheroes.core.data.SwitchesRepository
 import com.littleheroes.core.data.TabletAction
 import com.littleheroes.core.data.TabletInternet
 import com.littleheroes.core.data.TabletInternetRepository
+import com.littleheroes.core.data.TaskRecord
+import com.littleheroes.core.data.TaskStatus
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
+import com.littleheroes.core.data.WalletChange
+import com.littleheroes.core.data.WeeklyReportRepository
 import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalTime
 import kotlin.time.Duration
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -292,11 +313,9 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val kidShop = FakeKidShop(::record)
+    override val gifts = FakeGifts(::record)
     override val kidPets = FakeKidPets({ now }, ::record)
     override val kidHq = FakeKidHq(kidPets.pets.value.buddy, ::record)
-
-    /** When true, a change behaves as one made without a connection. */
-    var waitingToSend = false
 
     override val screenTime = object : ScreenTimeRepository {
         override val kids = MutableStateFlow(
@@ -305,21 +324,20 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
                 KidScreenTime(Kid("hero_2", "Otis"), 30, 25, false, ScreenRules(45, 2, "")),
             ),
         )
-        private fun change(kid: Kid, to: (KidScreenTime) -> KidScreenTime): Boolean {
+        private fun change(kid: Kid, to: (KidScreenTime) -> KidScreenTime) {
             kids.update { all -> all.map { if (it.kid.id == kid.id) to(it) else it } }
-            return !waitingToSend
         }
-        override suspend fun addMinutes(kid: Kid, minutes: Int): Boolean {
+        override suspend fun addMinutes(kid: Kid, minutes: Int) {
             record("addMinutes ${kid.id} $minutes")
-            return change(kid) { it.copy(savedMinutes = (it.savedMinutes + minutes).coerceAtLeast(0)) }
+            change(kid) { it.copy(savedMinutes = (it.savedMinutes + minutes).coerceAtLeast(0)) }
         }
-        override suspend fun setPaused(kid: Kid, paused: Boolean): Boolean {
+        override suspend fun setPaused(kid: Kid, paused: Boolean) {
             record("setPaused ${kid.id} $paused")
-            return change(kid) { it.copy(paused = paused) }
+            change(kid) { it.copy(paused = paused) }
         }
-        override suspend fun setRules(kid: Kid, rules: ScreenRules): Boolean {
+        override suspend fun setRules(kid: Kid, rules: ScreenRules) {
             record("setRules ${kid.id} ${rules.dayLimit} ${rules.minutesPerPoint} ${rules.message}")
-            return change(kid) { it.copy(rules = rules) }
+            change(kid) { it.copy(rules = rules) }
         }
     }
 
@@ -387,6 +405,86 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         }
     }
 
+    private val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun done(daysAgo: Long, kidId: String, title: String, points: Long, status: TaskStatus = TaskStatus.Done) =
+        TaskRecord("log_${daysAgo}_${kidId}_$title", kidId, title, now.minusSeconds(daysAgo * 86_400), today.minusDays(daysAgo), status, points)
+
+    private fun change(daysAgo: Long, kidId: String, kind: ChangeKind, coins: Long, points: Long, itemId: String? = null) =
+        WalletChange(
+            "txn_${daysAgo}_${kidId}_$kind", kidId, now.minusSeconds(daysAgo * 86_400 + 60), today.minusDays(daysAgo), kind, coins, points, itemId,
+        )
+
+    /** Five days of made-up records. Two days ago has none. */
+    val records = MutableStateFlow(
+        Records(
+            kids = listOf(
+                KidNumbers(Kid("hero_1", "Juniper"), 85, 640, streak = 5, usedToday = 15, dayLimit = 60, minutesPerPoint = 2),
+                KidNumbers(Kid("hero_2", "Otis"), 40, 310, streak = 3, usedToday = 25, dayLimit = 45, minutesPerPoint = 2),
+            ),
+            tasks = listOf(
+                done(0, "hero_1", "Brush teeth", 10), done(0, "hero_1", "Make the bed", 5), done(0, "hero_2", "Feed the fish", 5),
+                done(0, "hero_2", "Read a book", 10, TaskStatus.Waiting), done(1, "hero_1", "Brush teeth", 10),
+                done(1, "hero_1", "Tidy toys", 5), done(1, "hero_2", "Brush teeth", 10), done(3, "hero_1", "Homework", 20),
+                done(4, "hero_2", "Make the bed", 5, TaskStatus.Refused),
+            ),
+            today = today,
+            changes = listOf(
+                change(0, "hero_2", ChangeKind.Earned, 30, 15),
+                change(1, "hero_1", ChangeKind.Traded, 0, -80, "movie"),
+                change(1, "hero_2", ChangeKind.Bought, -150, 0, "boots"),
+            ),
+        ),
+    )
+
+    val skills = MutableStateFlow(
+        mapOf(
+            "hero_1" to mapOf(
+                "RF.K.1.d" to Skill(mastery = 92, tries = 12),
+                "RF.K.2.a" to Skill(mastery = 85, tries = 9),
+                "RF.K.2.b" to Skill(mastery = 64, tries = 6, reviewAt = now.minusSeconds(60)),
+                "RF.K.3.a" to Skill(mastery = 58, tries = 4),
+            ),
+        ),
+    )
+
+    override val insights = object : InsightsRepository {
+        override val skills: Flow<Map<String, Map<String, Skill>>> = this@FakeHeroServices.skills
+        override val records: Flow<Records> = this@FakeHeroServices.records
+    }
+
+    override val weeklyReport = object : WeeklyReportRepository {
+        override val weeks: Flow<List<KidWeek>> = MutableStateFlow(
+            listOf(
+                KidWeek(Kid("hero_1", "Juniper"), 14, 6, 4, 11, 2, 85, 1, emptyList()),
+                KidWeek(Kid("hero_2", "Otis"), 9, 5, 2, 10, 3, 40, 0, emptyList()),
+            ),
+        )
+        override suspend fun send() = record("sendReport")
+    }
+
+    override val coach = object : CoachRepository {
+        override suspend fun write(kidId: String?, weeksAgo: Int): Coaching {
+            record("writeCoaching $kidId $weeksAgo")
+            return Coaching(
+                summary = "Juniper brushed 11 times and read 4 times. Mornings go well.",
+                milestone = "Five days in a row.",
+                nextWeek = "Start the bedtime routine 10 minutes earlier.",
+                pillars = listOf(
+                    Pillar(PillarKind.Routines, "14 chores on 6 days", "Keep the morning list short."),
+                    Pillar(PillarKind.Learning, "4 reading times", "Read one book together."),
+                ),
+                habits = listOf("bedtime_rest"),
+                reward = "Family story night",
+            )
+        }
+        override suspend fun ask(question: String): String {
+            record("ask $question")
+            return "Juniper has 5 days in a row and Otis has 3."
+        }
+        override suspend fun addFocusHabit(kid: Kid, habit: String) = record("addFocusHabit ${kid.id} $habit")
+    }
+
     override val settings = object : SettingsRepository {
         override val levels = MutableStateFlow(mapOf("hero_1" to LearningLevel.Medium, "hero_2" to LearningLevel.Easy))
         override val songs = MutableStateFlow(SongSettings())
@@ -421,6 +519,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val meals = FakeMeals(now, ::record)
+    override val studio = FakeStudio(::record)
+    override val rex = FakeRex(::record)
 
     override val storyControls = object : StoryControlsRepository {
         override val kids = MutableStateFlow(
@@ -546,6 +646,32 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
 
         override suspend fun setBalances(kid: Kid, seen: Wallet, coins: Long, points: Long, level: Int, clientId: String) =
             record("setBalances ${kid.id} $coins $points $level")
+    }
+
+    override val chores = object : ChoresRepository {
+        override val chores = MutableStateFlow(
+            listOf(
+                ParentChore(ChoreKind.Chore, "bed", "Make your bed", "bed", "Morning", "", false, emptySet(), 20, 10),
+                ParentChore(ChoreKind.Chore, "toys", "Clean up toys", "toys", "Afternoon", "Blocks in the box.", true, setOf("hero_1"), 35, 15),
+                ParentChore(ChoreKind.Habit, "water", "Drink 4 cups of water", "water_drop", "Daily", "", false, emptySet(), 15, 5),
+            ),
+        )
+        override val routines = MutableStateFlow(Routines(120, "medium", "standard", mapOf("hero_1" to setOf(Reminder.Floss))))
+
+        override suspend fun save(chore: ParentChore) {
+            record("saveChore ${chore.kind.key} ${chore.title} ${chore.timeWindow} ${chore.coins} ${chore.points} ${chore.heroIds.sorted()} ${chore.schoolDaysOnly}")
+            chores.update { all -> all.filterNot { it.id == chore.id && it.kind == chore.kind } + chore }
+        }
+
+        override suspend fun remove(chore: ParentChore) {
+            record("removeChore ${chore.kind.key} ${chore.id}")
+            chores.update { all -> all - chore }
+        }
+
+        override suspend fun setBattleSeconds(seconds: Int) = record("setBattleSeconds $seconds")
+        override suspend fun setCameraSensitivity(level: String) = record("setCameraSensitivity $level")
+        override suspend fun setTimers(mode: String) = record("setTimers $mode")
+        override suspend fun setReminder(kid: Kid, reminder: Reminder, on: Boolean) = record("setReminder ${kid.id} ${reminder.key} $on")
     }
 
     override val kid = FakeKidServices(::record)

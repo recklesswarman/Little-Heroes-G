@@ -45,7 +45,6 @@
     <string name="screen_message_default">Great job today! Time to play outside or get cozy for bed!</string>
     <string name="screen_save">Save</string>
     <string name="screen_saved_rules">Saved.</string>
-    <string name="screen_waiting">Saved on this device. It reaches the tablets when you\'re online.</string>
     <string name="screen_problem_offline">No internet, so nothing changed. Try again.</string>
     <string name="screen_problem_many">Too many tries. Wait a moment, then try again.</string>
     <string name="screen_problem_locked">Nothing changed. Enter your PIN to make changes.</string>

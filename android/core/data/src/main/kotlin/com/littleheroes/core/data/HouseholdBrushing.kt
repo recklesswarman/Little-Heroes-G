@@ -109,8 +109,9 @@ internal class HouseholdBrushing(
 
     /** What a kid has from the shop, or the kid who is playing. */
     private fun owned(kidId: String?): Flow<Set<String>> = home.forPlayer { path, playing ->
-        home.documents.watchAll("$path/inventory", "ownerId" to (kidId ?: playing)).map { seen ->
-            seen.value.filter { (it.fields.number("qty") ?: 0) > 0 }.mapNotNullTo(mutableSetOf()) { it.fields.text("itemId") }
+        val kid = kidId ?: playing
+        combine(home.documents.watchAll("$path/inventory", "ownerId" to kid), home.documents.watchHousehold(path, CRATES)) { seen, household ->
+            seen.value.unwrapped(kid, household.value?.get(CRATES)).filter { (it.fields.number("qty") ?: 0) > 0 }.mapNotNullTo(mutableSetOf()) { it.fields.text("itemId") }
         }
     }
 

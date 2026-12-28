@@ -70,6 +70,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.feature.gifts.GiftNote
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
 @Stable
@@ -102,7 +103,7 @@ internal class KidPath(start: List<KidPlace> = listOf(home)) {
 
 /** The main navigation around the areas: beside them on a wide window, below them on a tall one. */
 @Composable
-internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -> Unit, areas: (KidArea) -> KidEntry = ::kidEntry) {
+internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: (kidId: String?) -> Unit, areas: (KidArea) -> KidEntry = ::kidEntry) {
     val path = rememberSaveable(saver = KidPath.Saver) { KidPath() }
     val switches by services.switches.switches.collectAsStateWithLifecycle()
     var resting by rememberSaveable { mutableStateOf(switches.restingAreas) }
@@ -110,12 +111,13 @@ internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -
     fun rests(area: KidArea) = area != KidArea.Quests && area.name.lowercase() in resting
     fun entryOf(area: KidArea) = areas(area).let { if (rests(area)) KidEntry(ready = false, content = it.content) else it }
     val parents by rememberUpdatedState(openParents)
-    val nav = remember(path) {
+    val nav = remember(path, kid.id) {
         object : KidNavigator {
             override fun open(place: KidPlace) = path.open(place)
             override fun back() = path.back()
             override fun isReady(area: KidArea) = entryOf(area).ready
-            override fun openParents() = parents()
+            override fun openParents() = parents(null)
+            override fun openMyDetails() = parents(kid.id)
         }
     }
     val scope = remember(services, kid, nav) { KidScope(services, kid, nav) }
@@ -152,6 +154,7 @@ internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -
             // A full-screen area draws up to the edges and keeps clear of them itself.
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
+                if (here.area.isTab && !fullScreen) GiftNote(scope)
                 NavDisplay(
                     entries = entries,
                     modifier = Modifier.weight(1f),

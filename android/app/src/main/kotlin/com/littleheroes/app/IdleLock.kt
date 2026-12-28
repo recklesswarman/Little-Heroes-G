@@ -31,12 +31,18 @@ class IdleLock(private val unlock: ParentUnlock) : ViewModel() {
     /** A parent came over from the kids' side. Over as soon as the session is locked. */
     val visiting: StateFlow<Boolean> = visit.asStateFlow()
 
-    /** Asks for the PIN. Here and not in a screen, so turning the tablet doesn't close the question. */
-    fun startVisit() {
+    private var kidToShow: String? = null
+
+    /** The kid whose page the parent came for, once. */
+    fun takeKidToShow(): String? = kidToShow.also { kidToShow = null }
+
+    /** Asks for the PIN, and then shows [kidId]'s page. Here and not in a screen, so turning the tablet doesn't close the question. */
+    fun startVisit(kidId: String? = null) {
         if (unlock.unlockWanted.value) return
         viewModelScope.launch {
             try {
                 unlock.askForParent(WaitingTask(ParentTask.OpenParentSide))
+                kidToShow = kidId
                 visit.value = true
             } catch (_: HeroException) {
                 // Closed again.
