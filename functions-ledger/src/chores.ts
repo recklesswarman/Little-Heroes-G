@@ -50,6 +50,19 @@ function amount(value: unknown, label: string): number {
   return value as number;
 }
 
+/**
+ * The villains a parent made with coins of their own choosing, by rule ID. The website keeps them in
+ * stateSnapshot; a list at the top wins unless it is empty.
+ */
+function homemadeRuleIds(household: Fields): string[] {
+  const top = household.parentCustomBosses;
+  const below = (household.stateSnapshot as Fields | undefined)?.parentCustomBosses;
+  const list = Array.isArray(top) && (top.length > 0 || !Array.isArray(below)) ? top : below;
+  return (Array.isArray(list) ? list : [])
+    .filter((boss) => boss?.id && Math.trunc(Number(boss.rewardCoins)) > 0)
+    .map((boss) => ids.rewardRuleItemDocId(BATTLE, String(boss.id)));
+}
+
 /** The lists stay in the household document until they have been moved, where this would write to nowhere. */
 async function requireSplitHousehold(tx: Transaction, hRef: FirebaseFirestore.DocumentReference) {
   const household = (await tx.get(hRef)).data();
@@ -92,11 +105,16 @@ export async function handleSaveChore(
   return db.runTransaction(async (tx) => {
     await requireSplitHousehold(tx, hRef);
     const [snap, ruleSnap] = await tx.getAll(itemRef, ruleRef);
-    // The rule for all battles and the built-in villains'. A villain a parent made keeps its own pay.
-    const battleIds = [ids.rewardRuleDocId(BATTLE), ...HYGIENE_BOSSES.map((boss) => ids.rewardRuleItemDocId(BATTLE, boss.id))];
+    // The rule for all battles, the built-in villains' and those of villains a parent made.
+    const household: Fields = id === BATTLE_HABIT ? (await tx.get(hRef)).data() ?? {} : {};
+    const homemade = homemadeRuleIds(household);
+    const allBattles = ids.rewardRuleDocId(BATTLE);
+    const battleIds = [...new Set([
+      allBattles, ...HYGIENE_BOSSES.map((boss) => ids.rewardRuleItemDocId(BATTLE, boss.id)), ...homemade
+    ])];
     const battle = id === BATTLE_HABIT
       ? {
-        settings: ((await tx.get(hRef)).data()?.parentSettings ?? {}) as Fields,
+        settings: (household.parentSettings ?? {}) as Fields,
         rules: await tx.getAll(...battleIds.map((battleId) => hRef.collection("reward_rules").doc(battleId)))
       }
       : null;
@@ -148,11 +166,15 @@ export async function handleSaveChore(
       if (Object.keys(pay).length > 0) {
         // Only the amounts, so a villain a parent took away stays off.
         battle.rules.forEach((doc, index) => {
+          // A villain a parent made keeps the coins they chose for it, also one with a built-in's ID.
+          const theirs = homemade.includes(battleIds[index]);
+          const change = theirs ? ("points" in pay ? { points: pay.points } : {}) : pay;
+          if (Object.keys(change).length === 0) return;
           if (doc.exists) {
-            tx.update(doc.ref, { ...pay, updatedAt: nowIso });
-          } else if (index === 0) {
+            tx.update(doc.ref, { ...change, updatedAt: nowIso });
+          } else if (battleIds[index] === allBattles) {
             tx.set(doc.ref, {
-              ruleId: battleIds[0], activityType: BATTLE, ...FIRST_BATTLE_RULE, ...pay, source: "parent", updatedAt: nowIso
+              ruleId: allBattles, activityType: BATTLE, ...FIRST_BATTLE_RULE, ...change, source: "parent", updatedAt: nowIso
             });
           }
         });

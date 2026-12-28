@@ -114,6 +114,27 @@ assert.deepEqual([(await battleRule('sugar_bandit')).tokens, (await battleRule('
 assert.equal((await stamps()).toothbrushBattleTokens, stamped.toothbrushBattleTokens);
 assert.ok((await stamps()).toothbrushBattlePoints > stamped.toothbrushBattlePoints);
 
+// Villains a parent made take new points, never new coins, and none gets a rule it didn't have.
+await hRef.set({
+  stateSnapshot: {
+    parentCustomBosses: [
+      { id: 'homemade_1', rewardCoins: 120 }, { id: 'homemade_off', rewardCoins: 60 }, { id: 'homemade_new', rewardCoins: 40 },
+      { id: 'cavity_knight', rewardCoins: 80 }
+    ]
+  }
+}, { merge: true });
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'homemade_off'), { tokens: 60, points: 30, active: false });
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'cavity_knight'), { tokens: 80, points: 30, active: true });
+await brush({ coins: 45, points: 12 });
+const pays = async (villain) => { const r = await battleRule(villain); return r && [r.tokens, r.points, r.active]; };
+assert.deepEqual(await pays('homemade_1'), [120, 12, true]);
+assert.deepEqual(await pays('homemade_off'), [60, 12, false]);
+assert.deepEqual(await pays('cavity_knight'), [80, 12, true], 'the parent\'s villain under a built-in ID keeps its coins');
+assert.equal(await battleRule('homemade_new'), undefined);
+assert.deepEqual(await pays('sugar_bandit'), [45, 12, true]);
+await brush({ coins: 55, points: 12 });
+assert.deepEqual([(await pays('homemade_1'))[0], (await pays('cavity_knight'))[0], (await pays(undefined))[0]], [120, 80, 55]);
+
 // --- A website tab that still has the chore ---
 const before = await listOf('tasks');
 const tab = mergeRemoteDomain('tasks', [], before, { firstSnapshot: true });
