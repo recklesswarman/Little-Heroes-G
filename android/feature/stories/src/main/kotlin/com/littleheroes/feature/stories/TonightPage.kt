@@ -69,6 +69,7 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.Money
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.flow.first
@@ -240,12 +241,8 @@ private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String
         val unit = max(maxWidth / 560, maxHeight / 620)
         Box(Modifier.align(Alignment.Center).requiredSize(unit * 560, unit * 620)) {
             WebPicture("file:///android_asset/bed/room.svg", null, Modifier.fillMaxSize(), ContentScale.FillBounds)
-            when (petPicture) {
-                null -> Unit
-                REX -> WebPicture("file:///android_asset/bed/rex.webp", null, Modifier.offset(unit * 163, unit * 265).size(unit * 234, unit * 253))
-                // The other pets' pictures have a background, so they are a round pillow.
-                else -> WebPicture("/$petPicture", null, Modifier.offset(unit * 180, unit * 250).size(unit * 200).clip(CircleShape), ContentScale.Crop)
-            }
+            // The blanket covers a cut-out's feet. A pet the family made has no picture here.
+            if (petPicture != null) PetPicture("/$petPicture", Modifier.offset(unit * 153, unit * 238).size(unit * 254))
             WebPicture("file:///android_asset/bed/blanket.svg", null, Modifier.offset(unit * 37, unit * 391).size(unit * 486, unit * 203), ContentScale.FillBounds)
         }
         val hello = stringResource(R.string.tonight_hello, kid)
@@ -266,5 +263,4 @@ private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String
     }
 }
 
-private const val REX = "assets/pets/rex.webp"
 private val bubbleInk = Color(0xFF12202C)
