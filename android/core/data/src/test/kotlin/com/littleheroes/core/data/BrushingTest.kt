@@ -58,7 +58,7 @@ class BrushingTest {
         val setup = setup(
             household = mapOf(
                 "parentSettings" to mapOf(
-                    "arBattleDuration" to 60L, "battleVideoEnabled" to false,
+                    "arBattleDuration" to 60L, "battleVideoEnabled" to false, "motionSensitivity" to "high",
                     "hygieneReminderDates" to mapOf("hero_1" to mapOf("floss" to today, "mouthwash" to today)),
                 ),
                 "hygieneReminders" to mapOf("hero_1" to mapOf("mouthwashAckDate" to today)),
@@ -72,6 +72,7 @@ class BrushingTest {
         assertEquals(BrushingKid("hero_1", "Juniper", LearningLevel.Medium), now.kid)
         assertEquals(listOf(BrushingKid("hero_2", "Otis", LearningLevel.Hard)), now.others)
         assertEquals(60, now.seconds)
+        assertEquals("high", now.sensitivity)
         assertFalse(now.songs.showVideo)
         assertEquals(WebData.load("bosses").jsonArray.size + 1, now.villains.size)
         val own = now.villains.last()

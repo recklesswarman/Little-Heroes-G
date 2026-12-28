@@ -301,6 +301,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         }
     }
 
+    override val meals = FakeMeals(now, ::record)
+
     override val storyControls = object : StoryControlsRepository {
         override val kids = MutableStateFlow(
             mapOf(

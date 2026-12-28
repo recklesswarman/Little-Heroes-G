@@ -162,6 +162,7 @@ interface HeroServices {
     val kidPets: KidPetsRepository
     val kidHq: KidHqRepository
     val settings: SettingsRepository
+    val meals: MealsRepository
     val storyControls: StoryControlsRepository
     val storyReading: StoryReadingRepository
     val kid: KidServices

@@ -30,6 +30,8 @@ data class BrushingSetup(
     val villains: List<BrushingVillain>,
     val seconds: Int = 120,
     val songs: SongSettings = SongSettings(),
+    /** How easily the camera sees brushing: `low`, `medium` or `high`. */
+    val sensitivity: String = "medium",
     /** Seconds that things from the shop add to the Minty Shield. */
     val shieldBonus: Int = 0,
     /** A parent asked for it today, and the kid hasn't done it yet. */

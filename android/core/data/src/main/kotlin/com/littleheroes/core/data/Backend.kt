@@ -16,7 +16,7 @@ internal data class Seen<T>(val value: T, val fromCache: Boolean)
 internal data class Doc(val id: String, val fields: Fields)
 
 internal interface Documents {
-    /** Null while the document doesn't exist. With [only], just those fields are read. */
+    /** Null while the document doesn't exist. With [only], just those fields are read. A dot leads into a map. */
     fun watch(path: String, vararg only: String): Flow<Seen<Fields?>>
 
     /**
@@ -39,7 +39,7 @@ internal interface Documents {
     suspend fun merge(path: String, fields: Fields)
 
     /**
-     * Changes one field of an existing document in a transaction, so nobody else's edit is lost.
+     * Changes one field of an existing document in a transaction, so nobody else's edit is lost. A dot leads into a map.
      * [edit] may run more than once. Nothing is written when it returns its input.
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
