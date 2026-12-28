@@ -15,6 +15,7 @@ import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PR
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
 import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
+import { findMissingGifts, giveAgain, isGivingAgain, kidsStillWaiting } from '../services/giveAgain.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
@@ -327,6 +328,21 @@ function stopStudioVoiceRecognition({ abort = true } = {}) {
   }
 }
 
+
+/** A gift that hasn't reached every kid it is for, with a button that gives it to exactly those. */
+function renderNotReceived(item) {
+  const kids = kidsStillWaiting(item.id);
+  if (!kids.length) return '';
+  const names = kids.join(', ');
+  const isBusy = isGivingAgain(item.id);
+  const name = item.name || item.title || 'this gift';
+  return `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs font-bold text-inverse-surface min-w-0">Not received: ${escapeHtml(names)}</span>
+      <button type="button" class="give-again-btn touch-target-min bg-primary text-on-primary px-3 py-1.5 rounded-xl text-xs font-black shrink-0 disabled:opacity-60"
+        data-item-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(`Give again: ${name}, to ${names}`)}" ${isBusy ? 'disabled aria-busy="true"' : ''}>${isBusy ? 'Giving…' : 'Give again'}</button>
+    </div>`;
+}
 
 /** Renders the inner 3D Studio workspace section (also used by legacy studio tab tests). */
 export function renderParentStudioContent() {
@@ -1761,6 +1777,7 @@ export function renderParentStudioContent() {
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1796,6 +1813,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1831,6 +1849,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1866,6 +1885,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1939,6 +1959,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -3839,6 +3860,24 @@ export function attachParentStudioListeners() {
     });
   }
 
+  document.querySelectorAll('.give-again-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.getAttribute('data-item-id');
+      const names = kidsStillWaiting(itemId).join(', ');
+      Sound.tap();
+      btn.disabled = true;
+      btn.textContent = 'Giving…';
+      try {
+        await giveAgain(itemId);
+        store.showNotice({ title: 'On its way!', message: `A wrapped gift waits for ${names}.`, tone: 'success', icon: 'check_circle' });
+      } catch (err) {
+        reportError(err, { service: 'ParentStudioView', op: 'giveAgain' });
+        store.showNotice({ title: 'Not given yet', message: 'The gift could not be sent. Check your connection and try again.', tone: 'error', icon: 'error' });
+        store.notify(['parent_studio']);
+      }
+    });
+  });
+
   document.querySelectorAll('.delete-custom-gear-btn').forEach(btn => {
     const gearId = btn.getAttribute('data-gear-id');
     attachTwoTapConfirm(btn, () => {
@@ -3927,6 +3966,7 @@ export function mount(root, { setMainContent } = {}) {
     root.innerHTML = renderParentStudioView();
   }
   attachParentStudioListeners();
+  findMissingGifts();
 }
 
 export function update(_state, changedSlices, root, ctx) {
