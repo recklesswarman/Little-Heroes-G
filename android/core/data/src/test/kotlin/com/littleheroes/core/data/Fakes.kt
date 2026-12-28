@@ -59,7 +59,7 @@ internal class FakeDocuments : Documents {
 
     override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
         watchError(path)?.let { throw it }
-        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
+        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc.at(it) } }, cached)
     }.trackListener(path)
 
     var timesWaited = 0
@@ -164,9 +164,11 @@ internal class FakeDocuments : Documents {
         editError?.let { throw it }
         val before = saved.value.getValue(path)
         // Firestore runs a transaction again when someone else wrote in between.
-        edit(before[field])
-        saved.update { it + (path to before + (field to edit(before[field]))) }
+        edit(before.at(field))
+        saved.update { it + (path to before.with(field.split('.'), edit(before.at(field)))) }
     }
+
+    private fun Fields.at(field: String): Any? = field.split('.').fold(this as Any?) { value, key -> value.asFields()?.get(key) }
 }
 
 internal data class Call(val action: String, val code: String, val args: Fields)
@@ -270,7 +272,7 @@ internal class Setup(
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, helpers,
         EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
-        sendLater = { timesAskedLater++ },
+        sendLater = { timesAskedLater++ }, menus = web,
     )
 
     init {
