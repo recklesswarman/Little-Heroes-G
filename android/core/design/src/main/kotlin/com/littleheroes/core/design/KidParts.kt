@@ -33,6 +33,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -96,28 +97,32 @@ fun ReadAloudButton(text: String, modifier: Modifier = Modifier, label: String =
     )
 }
 
+/** True in a window as small as a phone's, upright or on its side. Then a page is one column that scrolls as a whole. */
+@Composable
+fun isPhoneWindow(): Boolean = LocalWindowInfo.current.containerDpSize.let { minOf(it.width, it.height) } < 560.dp
+
 /** Gold points or coins in the header. */
 @Composable
-fun AmountChip(icon: ImageVector, amount: Long?, spoken: String, color: Color, modifier: Modifier = Modifier) {
+fun AmountChip(icon: ImageVector, amount: Long?, spoken: String, color: Color, modifier: Modifier = Modifier, isSmall: Boolean = false) {
     Row(
-        modifier.heightIn(min = 52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer)
-            .clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = 18.dp),
+        modifier.heightIn(min = if (isSmall) 36.dp else 52.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer)
+            .clearAndSetSemantics { contentDescription = spoken }.padding(horizontal = if (isSmall) 14.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = color)
-        Text(amount?.toString() ?: "…", color = color, style = KidType.number, maxLines = 1)
+        Icon(icon, null, Modifier.size(if (isSmall) 20.dp else 24.dp), tint = color)
+        Text(amount?.toString() ?: "…", color = color, style = if (isSmall) KidType.card else KidType.number, maxLines = 1)
     }
 }
 
 /** [points] and [coins] are null until the server or this tablet's copy has them. */
 @Composable
-fun PointsAndCoins(points: Long?, coins: Long?, modifier: Modifier = Modifier) {
+fun PointsAndCoins(points: Long?, coins: Long?, modifier: Modifier = Modifier, isSmall: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val unknown = stringResource(R.string.design_not_loaded)
     FlowRow(modifier, Arrangement.spacedBy(10.dp), Arrangement.spacedBy(10.dp)) {
-        AmountChip(KidIcons.Points, points, points?.let { pluralStringResource(R.plurals.design_points, it.toInt(), it.toInt()) } ?: unknown, colors.secondary)
-        AmountChip(KidIcons.Coins, coins, coins?.let { pluralStringResource(R.plurals.design_coins, it.toInt(), it.toInt()) } ?: unknown, colors.tertiary)
+        AmountChip(KidIcons.Points, points, points?.let { pluralStringResource(R.plurals.design_points, it.toInt(), it.toInt()) } ?: unknown, colors.secondary, isSmall = isSmall)
+        AmountChip(KidIcons.Coins, coins, coins?.let { pluralStringResource(R.plurals.design_coins, it.toInt(), it.toInt()) } ?: unknown, colors.tertiary, isSmall = isSmall)
     }
 }
 
