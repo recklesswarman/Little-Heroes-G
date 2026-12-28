@@ -165,7 +165,9 @@ console.log('  ✅ every chest and landmark has the amount its parent chose');
   state.heroes = [{ id: 'hero_x' }, { id: 'hero_y' }];
   const mineOnly = { id: 'v_for_x', name: 'Crumb Goblin', targetChildProfile: 'hero_x' };
   HYGIENE_BOSSES.unshift(mineOnly);
-  const drawn = (id) => new Set(Array.from({ length: HYGIENE_BOSSES.length }, () => store.drawNextHygieneBossId(id)));
+  // Every villain comes up once per round, and v_first is in the round too.
+  const round = HYGIENE_BOSSES.length + state.parentCustomBosses.length;
+  const drawn = (id) => new Set(Array.from({ length: round }, () => store.drawNextHygieneBossId(id)));
   assert.ok(drawn('hero_x').has('v_for_x'));
   assert.ok(!drawn('hero_y').has('v_for_x'));
   HYGIENE_BOSSES.shift();

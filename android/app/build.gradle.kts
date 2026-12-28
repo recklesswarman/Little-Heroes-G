@@ -19,16 +19,30 @@ android {
     // The app is in English only; this leaves out the libraries' other languages.
     androidResources { localeFilters += "en" }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    if (keystorePath != null && keystorePassword != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = keystorePath
+                storePassword = keystorePassword
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "littleheroes"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Installs beside the real app, so test builds never replace it.
             applicationIdSuffix = ".debug"
         }
         release {
-            // Unsigned on purpose: the release workflow signs with the one permanent key.
+            // Unsigned unless ANDROID_KEYSTORE_PATH and ANDROID_KEYSTORE_PASSWORD are provided.
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
+            signingConfigs.findByName("release")?.let { signingConfig = it }
         }
     }
 
