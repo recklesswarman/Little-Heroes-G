@@ -122,6 +122,7 @@ await save({ patch: { arBattleDuration: 180, motionSensitivity: 'high', timerMod
 await save({ ops: [remind('set_a', 'mouthwash', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', null)] });
 now = await settings();
 assert.deepEqual([now.arBattleDuration, now.motionSensitivity, now.timerMode], [180, 'high', 'off']);
+assert.equal(now.rexVoice, 'kept', 'other settings stay');
 assert.deepEqual(now.hygieneReminderDates, { set_a: { floss: 'Fri Dec 25 2026', mouthwash: 'Fri Dec 25 2026' }, set_b: { mouthwash: null } });
 assert.equal(now.fieldStamps.timerMode >= NOW, true);
 

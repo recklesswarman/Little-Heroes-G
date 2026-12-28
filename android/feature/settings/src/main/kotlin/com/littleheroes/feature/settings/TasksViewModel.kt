@@ -7,6 +7,7 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.ParentChore
+import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Reminder
 import com.littleheroes.core.data.Routines
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -75,7 +76,10 @@ internal class TasksViewModel(private val services: HeroServices) : ViewModel() 
                 action()
                 _state.update { it.copy(busy = false, note = done, done = it.done + 1) }
             } catch (e: HeroException) {
-                _state.update { it.copy(busy = false, note = e.toNote()) }
+                // The server's own refusal: this family's lists haven't been moved yet.
+                val onWebsite = e.reason == Reason.Refused && e.serverMessage?.contains("on the website") == true
+                val note = if (onWebsite) problem(R.string.tasks_on_website) else e.toNote()
+                _state.update { it.copy(busy = false, note = note) }
             }
         }
     }
