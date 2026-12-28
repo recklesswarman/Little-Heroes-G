@@ -129,15 +129,25 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
         }.await()
     }
 
+    override suspend fun change(paths: List<String>, change: (List<Fields>) -> List<Fields>) {
+        val documents = paths.map(db::document)
+        db.runTransaction { transaction ->
+            val before = documents.map { transaction.get(it).data ?: throw HeroException(Reason.NoLongerThere) }
+            documents.zip(change(before)).forEach { (document, fields) -> transaction.update(document, fields.forFirestore()) }
+            null
+        }.await()
+    }
+
     override suspend fun update(path: String, fields: Fields) {
-        val changes = fields.mapValues { (_, value) ->
-            when (value) {
-                is Plus -> FieldValue.increment(value.amount)
-                is Also -> FieldValue.arrayUnion(*value.items.toTypedArray())
-                else -> value
-            }
+        db.document(path).update(fields.forFirestore()).await()
+    }
+
+    private fun Fields.forFirestore() = mapValues { (_, value) ->
+        when (value) {
+            is Plus -> FieldValue.increment(value.amount)
+            is Also -> FieldValue.arrayUnion(*value.items.toTypedArray())
+            else -> value
         }
-        db.document(path).update(changes).await()
     }
 
     override suspend fun waitUntilSent() {

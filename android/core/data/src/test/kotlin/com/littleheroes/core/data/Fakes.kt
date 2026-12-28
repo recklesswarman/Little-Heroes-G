@@ -154,6 +154,12 @@ internal class FakeDocuments : Documents {
     var sent: CompletableDeferred<Unit>? = null
     var updateError: Exception? = null
 
+    override suspend fun change(paths: List<String>, change: (List<Fields>) -> List<Fields>) {
+        updateError?.let { throw it }
+        val before = paths.map { saved.value[it] ?: throw HeroException(Reason.NoLongerThere) }
+        paths.zip(change(before)).forEach { (path, fields) -> update(path, fields) }
+    }
+
     override suspend fun update(path: String, fields: Fields) {
         updateError?.let { throw it }
         sent?.await()

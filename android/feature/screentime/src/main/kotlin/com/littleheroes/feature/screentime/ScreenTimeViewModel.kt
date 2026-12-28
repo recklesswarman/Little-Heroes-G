@@ -85,20 +85,20 @@ internal class ScreenTimeViewModel(private val services: HeroServices) : ViewMod
         if (!_state.value.canSave) return
         val rules = _state.value.rules ?: return
         act(done = R.string.screen_saved_rules) { kid ->
-            services.screenTime.setRules(kid.kid, rules).also {
-                _state.update { state -> state.copy(drafts = state.drafts - kid.kid.id) }
-            }
+            services.screenTime.setRules(kid.kid, rules)
+            _state.update { state -> state.copy(drafts = state.drafts - kid.kid.id) }
         }
     }
 
-    /** One change at a time. [change] returns false while it still waits for a connection. */
-    private fun act(@StringRes done: Int? = null, change: suspend (KidScreenTime) -> Boolean) {
+    /** One change at a time. */
+    private fun act(@StringRes done: Int? = null, change: suspend (KidScreenTime) -> Unit) {
         val kid = _state.value.kid ?: return
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, note = null) }
         viewModelScope.launch {
             val note = try {
-                if (change(kid)) done?.let { Note(it) } else Note(R.string.screen_waiting)
+                change(kid)
+                done?.let { Note(it) }
             } catch (e: HeroException) {
                 Note(problem(e.reason), isError = true)
             }
