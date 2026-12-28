@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<!-- "2 of 3 right" reads the same for any number. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="PluralsCandidate">
     <string name="spelling_title">Spelling words</string>
     <string name="spelling_loading">Loading</string>
     <string name="spelling_offline">The words can\'t load. Check the internet connection and try again.</string>
@@ -12,7 +13,7 @@
     <string name="week_add">Add words</string>
     <string name="week_new">New week</string>
     <string name="week_none">No words for this week</string>
-    <string name="week_none_detail">Add the words from school. The games on the tablet use them right away.</string>
+    <string name="week_none_detail">Add the words from school. The kids\' games use them.</string>
     <string name="week_copy">Copy this list to %1$s</string>
     <string name="week_copy_any">Copy this list to another kid</string>
     <string name="week_test">Practice test</string>
