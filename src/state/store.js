@@ -3762,7 +3762,8 @@ class Store {
       this.state.petXpMap[id] = currentXp;
     }
 
-    if (leveledUp) {
+    // The brushing battle has its own ending, without chimes or another card.
+    if (leveledUp && !this._quietPetLevelUp) {
       Sound.fanfare();
       Sound.sparkle();
       try {
