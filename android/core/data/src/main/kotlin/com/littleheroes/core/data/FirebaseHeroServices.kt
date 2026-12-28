@@ -89,7 +89,9 @@ class FirebaseHeroServices internal constructor(
     override val meals: MealsRepository = HouseholdMeals(documents, household.account, menus, background, now, scope, stopTimeoutMillis)
     override val studio: StudioRepository = HouseholdStudio(documents, household.account, ledger, session, householdFamily.kids, now, server, signIn::idToken, helpers, background, scope = scope, stopTimeoutMillis = stopTimeoutMillis)
 
+    override val chores: ChoresRepository = HouseholdChores(documents, household.account, ledger, session, now, scope, stopTimeoutMillis)
     override val people: PeopleRepository = HouseholdPeople(documents, household.account, streams, ledger, session, scope, stopTimeoutMillis)
+    override val rex: RexRepository = HouseholdRex(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)

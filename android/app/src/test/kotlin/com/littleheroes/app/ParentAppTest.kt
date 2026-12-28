@@ -109,14 +109,6 @@ class ParentAppTest {
     }
 
     @Test
-    fun moreOpensTheWebApp() {
-        tab("More").performClick()
-        compose.onNodeWithText("Tasks and routines").performScrollTo().performClick()
-        val opened = shadowOf(compose.activity).nextStartedActivity
-        assertTrue(opened.dataString!!.endsWith("/parent-portal"))
-    }
-
-    @Test
     fun anAccountThatIsNoParentGetsAClearPage() {
         account(Account.Ready("TESTFAM", "uid_kid", "someone@example.com", isParent = false))
         compose.onNodeWithText("This isn't a parent account").assertIsDisplayed()

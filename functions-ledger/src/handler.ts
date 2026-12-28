@@ -30,6 +30,7 @@ import {
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
 import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
+import { handleRemoveChore, handleSaveChore, waitingRequestsFor } from "./chores";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -439,7 +440,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveKidProfile", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -659,6 +660,18 @@ async function dispatchLedgerActionInner(
   }
   if (action === "saveKidLearning") {
     return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "saveChore") {
+    return handleSaveChore(db, code, auth, args, nowMs);
+  }
+  if (action === "removeChore") {
+    const { kind, id } = await handleRemoveChore(db, code, auth, args, nowMs);
+    // Answered the usual way, so holds are released and the kid hears about it. Safe to run again.
+    const waiting = await waitingRequestsFor(db, code, kind, id);
+    for (const requestId of waiting) {
+      await dispatchLedgerAction(db, auth, { action: "rejectTask", code, args: { requestId } }, { nowMs });
+    }
+    return { removed: true, kind, id, rejected: waiting.length };
   }
   if (action === "saveKidProfile") {
     return handleSaveKidProfile(db, code, auth, args, nowMs);

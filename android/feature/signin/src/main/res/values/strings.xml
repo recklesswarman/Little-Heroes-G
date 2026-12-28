@@ -67,6 +67,7 @@
     <string name="unlock_for_report">This sends the weekly report.</string>
     <string name="unlock_for_songs">This changes the brushing songs.</string>
     <string name="unlock_for_stories">This changes the story controls.</string>
+    <string name="unlock_for_rex">This changes Rex\'s settings.</string>
     <string name="unlock_for_story_voice">This changes who reads to %s.</string>
     <string name="unlock_for_kid_stories">This changes the stories for %s.</string>
     <string name="unlock_for_pin">This changes the parent PIN.</string>
@@ -79,6 +80,9 @@
     <string name="unlock_for_remove_kid">This removes %s and their balances.</string>
     <string name="unlock_for_add_kid">This adds %s.</string>
     <string name="unlock_for_kid">This changes settings for %s.</string>
+    <string name="unlock_for_chore">This saves the task %s.</string>
+    <string name="unlock_for_chore_removal">This deletes the task %s.</string>
+    <string name="unlock_for_routines">This changes brushing and timer settings.</string>
     <string name="unlock_for_balance">This changes what %s has.</string>
     <string name="unlock_for_parent_side">This opens the parent side.</string>
     <string name="unlock_for_other">A change is waiting for your PIN.</string>

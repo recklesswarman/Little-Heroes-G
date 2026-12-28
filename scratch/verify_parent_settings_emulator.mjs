@@ -96,6 +96,60 @@ assert.equal((await settings()).battleVideos[3].title, 'New song');
 await save({ ops: [...starterIds, 'abcdefghijk'].map((id) => ({ list: 'battleVideos', op: 'remove', value: { id } })) });
 assert.deepEqual((await settings()).battleVideos, [], 'an emptied list stays empty');
 
+// --- Rex: the website's own choices, for the family and for each kid's chat ---
+const { getSettingSchema, resolveSettingValue } = await import('../src/data/parentSettingsSchema.js');
+const { DEFAULT_COMPANION_PHRASES } = await import('../src/data/companionPhrasesData.js');
+await rejects(call(KID, 'saveParentSettings', { patch: { bedtimeHour: 22 } }), 'permission-denied');
+for (const patch of [
+  { bedtimeHour: 23 }, { bedtimeHour: '20' }, { tone: 'grumpy' }, { maxDailyTurns: 0 }, { maxDailyTurns: 1000 }, { rexVoice: 'Bob' },
+  { companionEnabled: 'no' }, { focusAreas: ['naps'] }, { focusAreas: 'reading' }, { rexAutoWake: true }, { companionPhrases: [] }
+]) await rejects(save({ patch }), 'invalid-argument');
+await hRef.collection('heroes').doc('set_a').set({ focusHabits: ['reading'] }, { merge: true });
+const others = await settings();
+const rexPatch = { companionEnabled: false, rexVoice: 'Kore', bedtimeHour: 21, tone: 'gentle', maxDailyTurns: 999, focusAreas: ['drinking_water', 'drinking_water'] };
+await save({ patch: rexPatch });
+now = await settings();
+for (const key of Object.keys(rexPatch)) {
+  assert.deepEqual(resolveSettingValue(key, now), key === 'focusAreas' ? ['drinking_water'] : rexPatch[key], `the website reads ${key} back`);
+  assert.ok(now.fieldStamps[key] >= NOW);
+  delete now[key]; delete others[key]; delete now.fieldStamps[key]; delete others.fieldStamps[key];
+}
+assert.deepEqual(now, others, 'every other setting stays');
+for (const id of ['set_a', 'set_b']) {
+  const { restrictedTopics, ...rules } = await rex(id);
+  assert.equal(restrictedTopics.length, 3, 'blocked topics stay');
+  store.state.heroes = [{ id, focusHabits: id === 'set_a' ? ['reading'] : [] }];
+  store.state.parentSettings = await settings();
+  const web = store.getCompanionRules(id);
+  assert.deepEqual(rules, Object.fromEntries(Object.keys(rules).map((key) => [key, web[key]])), 'the same rules as the website sends');
+  assert.deepEqual(Object.keys(rules).sort(), Object.keys(rexPatch).filter((key) => getSettingSchema(key).rexRule).sort());
+}
+await save({ patch: { focusAreas: [] } });
+assert.deepEqual((await settings()).focusAreas, []);
+
+const phrases = async () => (await settings()).companionPhrases;
+const phrase = (id, text = 'Hi {name}!', category = 'custom') => ({ id, text, category });
+await save(edit('companionPhrases', 'add', phrase('cp_new', '  Good   job, {name}! ')));
+assert.deepEqual(await phrases(), [phrase('cp_new', 'Good job, {name}!'), ...DEFAULT_COMPANION_PHRASES], 'the start list is there, and the new one first');
+await save(edit('companionPhrases', 'add', phrase('cp_new', 'Good job, {name}!')));
+assert.equal((await phrases()).length, 33, 'sending it again adds nothing');
+await save(edit('companionPhrases', 'change', phrase('cp_01', 'Rawr!', 'calm')));
+assert.deepEqual((await phrases())[1], phrase('cp_01', 'Rawr!', 'calm'));
+await Promise.all([save(edit('companionPhrases', 'remove', { id: 'cp_02' })), save(edit('companionPhrases', 'remove', { id: 'cp_03' }))]);
+assert.equal((await phrases()).length, 31, 'two phones at once');
+store.state.parentSettings = await settings();
+assert.deepEqual(store.getCompanionPhrases(), await phrases(), 'the website reads the same list');
+for (const value of [phrase('cp_x', ' '), phrase('cp_x', 'a'.repeat(221)), phrase('cp_x', 'Hi', 'rude'), phrase('a/b'), { ...phrase('cp_x'), more: 1 }]) {
+  await rejects(save(edit('companionPhrases', 'add', value)), 'invalid-argument');
+}
+await rejects(save(edit('companionPhrases', 'change', phrase('cp_gone'))), 'not-found');
+await hRef.update({ 'parentSettings.companionPhrases': Array.from({ length: 100 }, (_, i) => phrase(`cp_n${i}`)) });
+await rejects(save(edit('companionPhrases', 'add', phrase('cp_more'))), 'failed-precondition');
+await hRef.update({ 'parentSettings.companionPhrases': [phrase('cp_last')] });
+await rejects(save(edit('companionPhrases', 'remove', { id: 'cp_last' })), 'failed-precondition');
+await save(edit('companionPhrases', 'reset'));
+assert.deepEqual(await phrases(), DEFAULT_COMPANION_PHRASES);
+
 // --- Who reads the stories, and the safety log ---
 await save({ ops: [{ map: 'bedtimeNarratorPetIdByHero', heroId: 'set_a', petId: '7' }] });
 await save({ ops: [{ map: 'bedtimeNarratorPetIdByHero', heroId: 'set_b', petId: null }] });
@@ -111,6 +165,20 @@ assert.deepEqual(
   mergeSafetyLogs([newEvent, oldEvent], now.storySafetyLog, now.storySafetyLogClearedAt), [newEvent],
   "a tablet that still has the old log can't bring it back"
 );
+
+// --- Brushing, reminders and timers ---
+for (const patch of [{ arBattleDuration: 90 }, { motionSensitivity: 'max' }, { timerMode: 'slow' }]) await rejects(save({ patch }), 'invalid-argument');
+const remind = (heroId, type, date) => ({ map: 'hygieneReminderDates', heroId, type, date });
+await rejects(save({ ops: [remind('set_a', 'brush', null)] }), 'invalid-argument');
+await rejects(save({ ops: [remind('set_a', 'floss', 'today')] }), 'invalid-argument');
+await rejects(save({ ops: [remind('nobody', 'floss', null)] }), 'not-found');
+await save({ patch: { arBattleDuration: 180, motionSensitivity: 'high', timerMode: 'off' }, ops: [remind('set_a', 'floss', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', 'Fri Dec 25 2026')] });
+await save({ ops: [remind('set_a', 'mouthwash', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', null)] });
+now = await settings();
+assert.deepEqual([now.arBattleDuration, now.motionSensitivity, now.timerMode], [180, 'high', 'off']);
+assert.equal(now.rexVoice, 'kept', 'other settings stay');
+assert.deepEqual(now.hygieneReminderDates, { set_a: { floss: 'Fri Dec 25 2026', mouthwash: 'Fri Dec 25 2026' }, set_b: { mouthwash: null } });
+assert.equal(now.fieldStamps.timerMode >= NOW, true);
 
 // --- A kid's tablet adds to the log, and never reads it ---
 const log = (events, { nowMs = NOW + 1000, auth = KID, heroId = 'set_a' } = {}) => call(auth, 'logStorySafety', { heroId, events }, nowMs);

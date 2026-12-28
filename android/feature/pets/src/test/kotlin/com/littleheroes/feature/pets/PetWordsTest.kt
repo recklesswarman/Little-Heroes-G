@@ -1,6 +1,7 @@
 package com.littleheroes.feature.pets
 
 import com.littleheroes.core.contract.WebData
+import com.littleheroes.core.kid.petHelp
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.jsonArray
@@ -29,7 +30,7 @@ class PetWordsTest {
     @Test
     fun everythingHasWords() {
         assertEquals((pets + snacks + moves + lands + gear).toSet(), aboutWords.keys)
-        assertEquals(pets.toSet(), helpWords.keys)
+        assertEquals(pets.toSet(), petHelp.keys)
         assertEquals(snacks.toSet(), shortSnackNames.keys)
         assertEquals(moves.toSet(), moveNames.keys)
         val cards = WebData.load("trip_postcards").jsonArray.associate {
@@ -40,7 +41,7 @@ class PetWordsTest {
 
     @Test
     fun everyHelpSentenceReads() {
-        val help = helpWords.mapValues { context.getString(it.value, 20) }
+        val help = petHelp.mapValues { context.getString(it.value, 20) }
         assertEquals("20 more coins for active play", help["1"])
         assertEquals("20% more XP for homework and reading", help["10"])
         assertTrue(help.values.none { "%%" in it || "%d" in it })

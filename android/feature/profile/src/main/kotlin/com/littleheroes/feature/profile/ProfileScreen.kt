@@ -74,6 +74,8 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidAvatar
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.petAbout
+import com.littleheroes.core.kid.petHelp
 import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.KidBar
 import com.littleheroes.core.pictures.KidQuietButton
@@ -238,7 +240,9 @@ private fun PetCard(pet: Pet, scope: KidScope, onSwitch: () -> Unit) = Row(
                 style = KidType.body.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        if (pet.description.isNotEmpty()) Text(pet.description, style = KidType.body)
+        val about = petAbout[pet.id]?.let { stringResource(it) } ?: pet.description
+        if (about.isNotEmpty()) Text(about, style = KidType.body)
+        petHelp[pet.id]?.let { Text(stringResource(it, pet.help), style = kidTitle(16.sp), color = MaterialTheme.colorScheme.primary) }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Way(ProfileIcons.Swap, stringResource(R.string.profile_switch_pet), onSwitch)
             Way(KidIcons.Pets, stringResource(R.string.profile_visit_pets)) { scope.nav.open(KidArea.Pets) }
@@ -325,8 +329,12 @@ private fun LookCard(name: String, back: Color, isOn: Boolean, modifier: Modifie
 /** A parent's PIN comes first on both. */
 @Composable
 private fun ParentWays(scope: KidScope) = Cards(260.dp) { modifier ->
-    for ((title, text) in listOf(R.string.profile_details to R.string.profile_details_text, R.string.profile_parents to R.string.profile_parents_text)) {
-        Surface(scope.nav::openParents, modifier, shape = small, color = MaterialTheme.colorScheme.surfaceContainer) {
+    val ways = listOf(
+        Triple(R.string.profile_details, R.string.profile_details_text, scope.nav::openMyDetails),
+        Triple(R.string.profile_parents, R.string.profile_parents_text, scope.nav::openParents),
+    )
+    for ((title, text, open) in ways) {
+        Surface(open, modifier, shape = small, color = MaterialTheme.colorScheme.surfaceContainer) {
             Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
                 Icon(KidIcons.Lock, null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 Column {

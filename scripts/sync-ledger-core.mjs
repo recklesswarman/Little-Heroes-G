@@ -11,6 +11,9 @@ import { fileURLToPath } from 'node:url';
 export const WEB_RULES = [
   'src/data/battleVideos.js',
   'src/data/kidAvatars.js',
+  'src/data/parentSettingsSchema.js',
+  'src/data/rexVoicePersonas.js',
+  'src/data/companionPhrasesData.js',
   'shared/heroPersonalization.js',
   'shared/heroPersonalizationPresets.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']

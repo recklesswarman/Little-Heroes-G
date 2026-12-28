@@ -21,6 +21,8 @@ export const DATASETS = Object.freeze({
   routines: ['src/constants/routines.js', 'ROUTINES'],
   habits: ['src/constants/routines.js', 'HABIT_ISLANDS'],
   settings_schema: ['src/data/parentSettingsSchema.js', 'PARENT_SETTINGS_SCHEMA'],
+  rex_voices: ['src/data/rexVoicePersonas.js', 'REX_VOICE_PERSONAS'],
+  rex_phrases: ['src/data/companionPhrasesData.js', 'DEFAULT_COMPANION_PHRASES'],
   settings_sections: ['src/data/parentSettingsSchema.js', 'SETTINGS_SECTIONS'],
   rewards: ['src/data/digitalRewardsCatalog.js', 'DIGITAL_REWARDS_CATALOG'],
   bosses: ['src/data/hygieneBossesData.js', 'HYGIENE_BOSSES'],

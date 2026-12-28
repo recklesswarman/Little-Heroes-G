@@ -50,18 +50,19 @@ private const val LIST = ""
 private const val HOUSEHOLD = "household"
 private const val ADD_PARENT = "add-parent"
 private const val ADD_KID = "add"
+private const val JOIN = "join"
 private const val BALANCE = "balance"
 private const val LEARNING = "learning"
 private const val LIKES = "likes"
 private const val PICTURE = "picture"
 
-/** The parent's "Kids and household": the list, each kid, and the household with its parents. Handles its own Back. */
+/** The parent's "Kids and household": the list, each kid, and the household with its parents. Handles its own Back. Starts with [kidId]'s page when there is one. */
 @Composable
-fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier, kidId: String? = null) {
     val model = viewModel { KidsViewModel(services) }
     val state by model.state.collectAsStateWithLifecycle()
     // "", "household", "add-parent", "add", "add:likes", or a kid's ID with the page after it.
-    var open by rememberSaveable { mutableStateOf(LIST) }
+    var open by rememberSaveable { mutableStateOf(kidId ?: LIST) }
     val goTo = { page: String ->
         model.leftPage()
         open = page
@@ -69,12 +70,13 @@ fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Mo
     val first = open.substringBefore(':')
     val part = open.substringAfter(':', "")
     val up = {
-        goTo(if (part.isNotEmpty()) first else if (open == ADD_PARENT) HOUSEHOLD else LIST)
+        goTo(if (part.isNotEmpty()) first else if (open == ADD_PARENT || open == JOIN) HOUSEHOLD else LIST)
     }
     BackHandler(enabled = open != LIST, onBack = up)
     when (first) {
         LIST -> KidList(state, model::retry, goTo, onBack, modifier)
-        HOUSEHOLD -> HouseholdPage(state, model, { goTo(ADD_PARENT) }, up, modifier)
+        HOUSEHOLD -> HouseholdPage(state, model, { goTo(ADD_PARENT) }, { goTo(JOIN) }, up, modifier)
+        JOIN -> JoinPage(state, model, up, modifier)
         ADD_PARENT -> AddParentPage(state, model, up, modifier)
         ADD_KID -> when (part) {
             PICTURE -> PicturePage(state.draft.avatar, { avatar -> model.draft { it.copy(avatar = avatar) }; up() }, up, modifier)
@@ -217,16 +219,23 @@ internal fun Stepper(@StringRes name: Int, value: Long, step: Long, min: Long = 
 }
 
 @Composable
-internal fun Question(title: String, detail: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) = AlertDialog(
+internal fun Question(
+    title: String,
+    detail: String,
+    yes: String,
+    onYes: () -> Unit,
+    onNo: () -> Unit,
+    no: String = stringResource(R.string.kids_keep),
+) = AlertDialog(
     onDismissRequest = onNo,
     title = { Text(title) },
     text = { Text(detail, style = MaterialTheme.typography.bodyLarge) },
     confirmButton = { TextButton(onYes) { Text(yes, color = MaterialTheme.colorScheme.error) } },
-    dismissButton = { TextButton(onNo) { Text(stringResource(R.string.kids_keep)) } },
+    dismissButton = { TextButton(onNo) { Text(no) } },
 )
 
 @Composable
-private fun HouseholdPage(state: KidsState, model: KidsViewModel, onAdd: () -> Unit, onBack: () -> Unit, modifier: Modifier) {
+private fun HouseholdPage(state: KidsState, model: KidsViewModel, onAdd: () -> Unit, onJoin: () -> Unit, onBack: () -> Unit, modifier: Modifier) {
     var removing by remember { mutableStateOf<Parent?>(null) }
     val clipboard = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
@@ -265,6 +274,7 @@ private fun HouseholdPage(state: KidsState, model: KidsViewModel, onAdd: () -> U
             }
         }
         MainButton(stringResource(R.string.household_add), onAdd, Modifier.fillMaxWidth())
+        SideButton(stringResource(R.string.join_title), onJoin, Modifier.fillMaxWidth())
     }
     removing?.let { parent ->
         Question(
@@ -306,5 +316,46 @@ private fun AddParentPage(state: KidsState, model: KidsViewModel, onBack: () -> 
     }
 }
 
+@Composable
+private fun JoinPage(state: KidsState, model: KidsViewModel, onBack: () -> Unit, modifier: Modifier) {
+    var code by rememberSaveable { mutableStateOf("") }
+    var invite by rememberSaveable { mutableStateOf("") }
+    var asking by rememberSaveable { mutableStateOf(false) }
+    val before = rememberSaveable { state.done }
+    SettingsPage(stringResource(R.string.join_title), onBack, modifier) {
+        if (state.done > before) {
+            state.note?.let { Message(it) }
+            MainButton(stringResource(R.string.household_done), onBack, Modifier.fillMaxWidth())
+            return@SettingsPage
+        }
+        Hint(stringResource(R.string.join_warning))
+        OutlinedTextField(
+            code, { code = it.uppercase().take(CODE_LENGTH) }, Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.household_code)) }, singleLine = true,
+        )
+        OutlinedTextField(
+            invite, { invite = it.take(INVITE_LENGTH) }, Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.join_invite)) }, singleLine = true,
+        )
+        state.note?.let { Message(it) }
+        MainButton(stringResource(R.string.join_yes), { asking = true }, Modifier.fillMaxWidth(), enabled = code.isNotBlank(), busy = state.busy)
+    }
+    if (asking) {
+        Question(
+            title = stringResource(R.string.join_question, code.trim()),
+            detail = stringResource(R.string.join_warning),
+            yes = stringResource(R.string.join_yes),
+            onYes = {
+                asking = false
+                model.joinHousehold(code, invite)
+            },
+            onNo = { asking = false },
+            no = stringResource(R.string.join_stay),
+        )
+    }
+}
+
+private const val CODE_LENGTH = 40
+private const val INVITE_LENGTH = 80
 private const val COINS_STEP = 10L
 private const val POINTS_STEP = 5L
