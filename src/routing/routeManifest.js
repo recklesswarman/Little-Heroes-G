@@ -1,8 +1,8 @@
 /**
  * src/routing/routeManifest.js
  *
- * Single source of truth for all 16 canonical screens in Little Hero Adventures
- * (dashboard + all 15 lazy views in src/views/viewRegistry.js):
+ * Single source of truth for all 17 canonical screens in Little Hero Adventures
+ * (dashboard + all 16 lazy views in src/views/viewRegistry.js):
  * - Canonical URL path & legacy aliases / shortcuts
  * - Document title (<Screen Title> - Little Hero Adventures)
  * - BottomNav visibility (hideBottomNav)
@@ -143,6 +143,16 @@ export const ROUTE_MANIFEST = Object.freeze([
     backLabel: 'Letter Sounds',
     defaultReturnView: 'world_map',
     aliases: Object.freeze(['letter_sounds', 'letter-sounds', 'letters']),
+    hideBottomNav: false,
+    activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
+  }),
+  Object.freeze({
+    id: 'spelling_words',
+    path: '/spelling',
+    title: 'Spelling Words',
+    backLabel: 'Spelling Words',
+    defaultReturnView: 'world_map',
+    aliases: Object.freeze(['spelling_words', 'spelling-words', 'spelling']),
     hideBottomNav: false,
     activeNav: Object.freeze({ region: 'bottom', id: 'quest_map' })
   }),
