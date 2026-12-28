@@ -38,6 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.contract.LearningLevel
+import com.littleheroes.core.data.FamilyKid
+import com.littleheroes.core.data.ProfileChange
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Parent
 import com.littleheroes.core.design.MainButton
@@ -47,25 +49,62 @@ import com.littleheroes.core.design.SideButton
 private const val LIST = ""
 private const val HOUSEHOLD = "household"
 private const val ADD_PARENT = "add-parent"
+private const val ADD_KID = "add"
+private const val BALANCE = "balance"
+private const val LEARNING = "learning"
+private const val LIKES = "likes"
+private const val PICTURE = "picture"
 
-/** The parent's "Kids and household": the list, one kid, and the household with its parents. Handles its own Back. */
+/** The parent's "Kids and household": the list, each kid, and the household with its parents. Handles its own Back. */
 @Composable
 fun KidsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val model = viewModel { KidsViewModel(services) }
     val state by model.state.collectAsStateWithLifecycle()
-    // "", "household", "add-parent", or a kid's ID.
+    // "", "household", "add-parent", "add", "add:likes", or a kid's ID with the page after it.
     var open by rememberSaveable { mutableStateOf(LIST) }
     val goTo = { page: String ->
         model.leftPage()
         open = page
     }
-    val up = { goTo(if (open == ADD_PARENT) HOUSEHOLD else LIST) }
+    val first = open.substringBefore(':')
+    val part = open.substringAfter(':', "")
+    val up = {
+        goTo(if (part.isNotEmpty()) first else if (open == ADD_PARENT) HOUSEHOLD else LIST)
+    }
     BackHandler(enabled = open != LIST, onBack = up)
-    when (open) {
+    when (first) {
         LIST -> KidList(state, model::retry, goTo, onBack, modifier)
         HOUSEHOLD -> HouseholdPage(state, model, { goTo(ADD_PARENT) }, up, modifier)
         ADD_PARENT -> AddParentPage(state, model, up, modifier)
-        else -> KidPage(state, model, open, up, modifier)
+        ADD_KID -> when (part) {
+            PICTURE -> PicturePage(state.draft.avatar, { avatar -> model.draft { it.copy(avatar = avatar) }; up() }, up, modifier)
+            LIKES -> LikesPage(state.draft.habits, state.draft.interests, state.busy, state.note, { habits, interests ->
+                model.draft { it.copy(habits = habits, interests = interests) }
+                up()
+            }, up, modifier)
+            else -> AddKidPage(state, model, { goTo("$ADD_KID:$it") }, up, modifier)
+        }
+        else -> {
+            val row = state.kids.value?.find { it.kid.kid.id == first }
+            if (row == null) {
+                // Removed, here or on another phone.
+                if (state.kids.value != null) LaunchedEffect(Unit) { goTo(LIST) }
+                SettingsPage(stringResource(R.string.kids_title), up, modifier) { Panel { NotReady(state.kids, model::retry) } }
+            } else {
+                when (part) {
+                    BALANCE -> BalancePage(state, model, row.kid, up, modifier)
+                    LEARNING -> LearningPage(state, model, row, up, modifier)
+                    LIKES -> LikesPage(row.kid.habits, row.kid.interests, state.busy, state.note, { habits, interests ->
+                        model.saveProfile(row.kid, ProfileChange(habits = habits, interests = interests))
+                    }, up, modifier)
+                    PICTURE -> PicturePage(row.kid.savedAvatar, { avatar ->
+                        model.saveProfile(row.kid, ProfileChange(avatar = avatar))
+                        up()
+                    }, up, modifier)
+                    else -> KidPage(state, model, row, { goTo("$first:$it") }, up, modifier)
+                }
+            }
+        }
     }
 }
 
@@ -80,6 +119,7 @@ private fun KidList(state: KidsState, onRetry: () -> Unit, onOpen: (String) -> U
         }
         if (kids.isEmpty()) Hint(stringResource(R.string.kids_none))
         kids.forEachIndexed { index, row -> KidCard(row, index) { onOpen(row.kid.kid.id) } }
+        MainButton(stringResource(R.string.kids_add), { onOpen(ADD_KID) }, Modifier.fillMaxWidth())
         Text(stringResource(R.string.kids_family), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         Panel {
             val parents = state.household.value?.parents?.size
@@ -118,11 +158,11 @@ private fun Fact(@StringRes name: Int, value: Long) =
     }
 
 @Composable
-private fun Quiet(text: String) =
+internal fun Quiet(text: String) =
     Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun LinkRow(title: String, detail: String?, onClick: () -> Unit) =
+internal fun LinkRow(title: String, detail: String?, onClick: () -> Unit) =
     Column(
         Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).heightIn(min = 52.dp).padding(vertical = 6.dp),
         verticalArrangement = Arrangement.Center,
@@ -131,7 +171,7 @@ private fun LinkRow(title: String, detail: String?, onClick: () -> Unit) =
         if (detail != null) Quiet(detail)
     }
 
-private val LearningLevel.label
+internal val LearningLevel.label
     @StringRes get() = when (this) {
         LearningLevel.Easy -> R.string.level_easy
         LearningLevel.Medium -> R.string.level_medium
@@ -139,55 +179,31 @@ private val LearningLevel.label
     }
 
 @Composable
-private fun KidPage(state: KidsState, model: KidsViewModel, kidId: String, onBack: () -> Unit, modifier: Modifier) {
-    val kid = state.kids.value?.find { it.kid.kid.id == kidId }?.kid
-    if (kid == null) {
-        // Removed, here or on another phone.
-        if (state.kids.value != null) LaunchedEffect(Unit) { onBack() }
-        SettingsPage(stringResource(R.string.kids_title), onBack, modifier) { Panel { NotReady(state.kids, model::retry) } }
-        return
-    }
+private fun BalancePage(state: KidsState, model: KidsViewModel, kid: FamilyKid, onBack: () -> Unit, modifier: Modifier) {
     // What the parent is changing from stays put while they change it.
     val start = remember(kid.wallet) { kid }
     var coins by remember(start) { mutableLongStateOf(start.wallet.coins) }
     var points by remember(start) { mutableLongStateOf(start.wallet.goldPoints) }
     var level by remember(start) { mutableIntStateOf(start.level) }
-    var removing by rememberSaveable { mutableStateOf(false) }
 
-    SettingsPage(kid.kid.name, onBack, modifier) {
+    SettingsPage(stringResource(R.string.kids_balances), onBack, modifier) {
+        Hint(kid.kid.name)
         Panel {
-            Text(stringResource(R.string.kids_balances), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
             Stepper(R.string.kids_coins, coins, COINS_STEP) { coins = it }
             Stepper(R.string.kids_points, points, POINTS_STEP) { points = it }
             Stepper(R.string.kids_level, level.toLong(), 1, min = 1) { level = it.toInt() }
-            state.note?.let { Message(it) }
-            val changed = coins != start.wallet.coins || points != start.wallet.goldPoints || level != start.level
-            MainButton(
-                stringResource(R.string.kids_save), { model.setBalances(start, coins, points, level) },
-                Modifier.fillMaxWidth(), enabled = changed, busy = state.busy,
-            )
         }
-        SideButton(
-            stringResource(R.string.kids_remove, kid.kid.name), { removing = true }, Modifier.fillMaxWidth(),
-            enabled = !state.busy, color = MaterialTheme.colorScheme.error,
-        )
-    }
-    if (removing) {
-        Question(
-            title = stringResource(R.string.kids_remove_question, kid.kid.name),
-            detail = stringResource(R.string.kids_remove_detail),
-            yes = stringResource(R.string.kids_remove_yes),
-            onYes = {
-                removing = false
-                model.removeKid(kid)
-            },
-            onNo = { removing = false },
+        state.note?.let { Message(it) }
+        val changed = coins != start.wallet.coins || points != start.wallet.goldPoints || level != start.level
+        MainButton(
+            stringResource(R.string.kids_save), { model.setBalances(start, coins, points, level) },
+            Modifier.fillMaxWidth(), enabled = changed, busy = state.busy,
         )
     }
 }
 
 @Composable
-private fun Stepper(@StringRes name: Int, value: Long, step: Long, min: Long = 0, onChange: (Long) -> Unit) {
+internal fun Stepper(@StringRes name: Int, value: Long, step: Long, min: Long = 0, onChange: (Long) -> Unit) {
     val label = stringResource(name)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(label, Modifier.weight(1f), style = RowTitle)
@@ -201,7 +217,7 @@ private fun Stepper(@StringRes name: Int, value: Long, step: Long, min: Long = 0
 }
 
 @Composable
-private fun Question(title: String, detail: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) = AlertDialog(
+internal fun Question(title: String, detail: String, yes: String, onYes: () -> Unit, onNo: () -> Unit) = AlertDialog(
     onDismissRequest = onNo,
     title = { Text(title) },
     text = { Text(detail, style = MaterialTheme.typography.bodyLarge) },

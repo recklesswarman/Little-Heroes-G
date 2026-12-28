@@ -17,6 +17,8 @@ import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
 import com.littleheroes.core.data.PeopleRepository
 import com.littleheroes.core.data.Parent
+import com.littleheroes.core.data.NewKid
+import com.littleheroes.core.data.ProfileChange
 import com.littleheroes.core.data.Household
 import com.littleheroes.core.data.FamilyKid
 import com.littleheroes.core.data.FamilyReward
@@ -411,6 +413,18 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("removeParent ${parent.email}")
             household.update { it.copy(parents = it.parents - parent) }
         }
+
+        override suspend fun addKid(kid: NewKid, clientId: String) {
+            record("addKid ${kid.name} ${kid.level.key} ${kid.readingLevel.key} ${kid.habits} ${kid.interests} ${kid.coins} ${kid.points}")
+            val id = "hero_${kids.value.size + 1}"
+            kids.update { it + FamilyKid(Kid(id, kid.name), kid.title, 0, Wallet(id, kid.points, 0, kid.coins, 0)) }
+        }
+
+        override suspend fun saveProfile(kid: Kid, change: ProfileChange) = record("saveProfile ${kid.id} $change")
+
+        override suspend fun setAdjustsItself(kid: Kid, on: Boolean) = record("setAdjustsItself ${kid.id} $on")
+
+        override suspend fun startLearningAgain(kid: Kid) = record("startLearningAgain ${kid.id}")
 
         override suspend fun removeKid(kid: Kid, clientId: String) {
             record("removeKid ${kid.id}")

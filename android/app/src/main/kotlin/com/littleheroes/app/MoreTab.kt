@@ -63,7 +63,13 @@ private const val PARENT_PORTAL_URL =
 /** Pages this app has itself. The others open on the web. */
 private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, StoryControls }
 
-private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
+/** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
+private class MoreRow(
+    @param:StringRes val name: Int,
+    @param:DrawableRes val icon: Int,
+    val page: MorePage? = null,
+    val isHidden: Boolean = false,
+)
 
 private val SECTIONS = listOf(
     R.string.more_family to listOf(
@@ -72,6 +78,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
+        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, isHidden = true),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
@@ -83,6 +90,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_standards, R.drawable.ic_more_standards),
         MoreRow(R.string.more_activity, R.drawable.ic_more_activity),
         MoreRow(R.string.more_reports, R.drawable.ic_more_reports),
+        MoreRow(R.string.more_week, R.drawable.ic_more_week, isHidden = true),
     ),
 )
 
@@ -130,7 +138,7 @@ private fun MoreList(
                 SectionTitle(title)
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
-                        rows.forEachIndexed { index, row ->
+                        rows.filterNot { it.isHidden }.forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
                             RowButton(row) { if (row.page != null) onOpen(row.page) else openWeb() }
                         }
