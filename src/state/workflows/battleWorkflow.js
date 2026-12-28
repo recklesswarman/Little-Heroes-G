@@ -211,7 +211,8 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
       eveningDate: !isMorning ? todayKey : (prevStreak.eveningDate || null)
     };
     currentHero.brushStreak = nextCount;
-    currentHero.streak = (currentHero.streak || 0) + 1;
+    // A second brush on the same day does not make the streak longer.
+    if (isNewStreakDay) currentHero.streak = (currentHero.streak || 0) + 1;
   }
   const streakMult = store.getBrushStreakMultiplier(currentHero);
 
