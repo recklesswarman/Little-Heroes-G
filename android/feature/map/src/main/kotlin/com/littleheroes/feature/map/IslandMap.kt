@@ -3,7 +3,6 @@ package com.littleheroes.feature.map
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -14,16 +13,13 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,31 +78,23 @@ private class Trail {
 }
 
 /**
- * The flat island. It fills the room it gets. On a small screen it stays large enough to tap, and scrolls instead,
- * to [lookAt] first. [content] gets the size of one step on the island.
+ * The flat island, always all of it: as large as fits the room it gets, or as wide as a page that scrolls.
+ * [content] gets the size of one step on the island.
  */
 @Composable
-internal fun Island(lookAt: Offset?, modifier: Modifier = Modifier, isNight: Boolean = false, content: @Composable BoxScope.(scale: Float) -> Unit) {
+internal fun Island(modifier: Modifier = Modifier, isNight: Boolean = false, content: @Composable BoxScope.(scale: Float) -> Unit) {
     BoxWithConstraints(modifier.clip(RoundedCornerShape(28.dp)).background(if (isNight) Ink.night.compositeOver(Ink.sea) else Ink.sea), contentAlignment = Alignment.Center) {
-        val scale = minOf(maxWidth / ISLAND_WIDTH.dp, maxHeight / ISLAND_HEIGHT.dp).coerceIn(SMALLEST, LARGEST)
-        val across = rememberScrollState()
-        val down = rememberScrollState()
-        val density = LocalDensity.current
-        LaunchedEffect(lookAt, scale, maxWidth, maxHeight) {
-            if (lookAt != null) with(density) {
-                across.scrollTo((lookAt.x.dp * scale - maxWidth / 2).roundToPx().coerceAtLeast(0))
-                down.scrollTo((lookAt.y.dp * scale - maxHeight / 2).roundToPx().coerceAtLeast(0))
-            }
-        }
-        Box(Modifier.horizontalScroll(across).verticalScroll(down)) {
-            Box(Modifier.size(ISLAND_WIDTH.dp * scale, ISLAND_HEIGHT.dp * scale)) {
-                WebPicture("file:///android_asset/map/island.svg", null, Modifier.fillMaxSize(), ContentScale.FillBounds)
-                if (isNight) Box(Modifier.fillMaxSize().background(Ink.night))
-                content(scale)
-            }
+        val scale = minOf(maxWidth / ISLAND_WIDTH.dp, maxHeight / ISLAND_HEIGHT.dp, LARGEST)
+        Box(Modifier.size(ISLAND_WIDTH.dp * scale, ISLAND_HEIGHT.dp * scale)) {
+            WebPicture("file:///android_asset/map/island.svg", null, Modifier.fillMaxSize(), ContentScale.FillBounds)
+            if (isNight) Box(Modifier.fillMaxSize().background(Ink.night))
+            content(scale)
         }
     }
 }
+
+/** On a phone the island is this small. Then its buttons are smaller, and names are only on the card below it. */
+internal fun isSmallIsland(scale: Float) = scale < SMALL
 
 /** The path over the island, green up to [walked]. */
 @Composable
@@ -131,7 +119,8 @@ internal fun IslandMap(stops: List<MapStop>, firstNumber: Int, picked: MapStop?,
     val trail = remember { Trail() }
     val places = remember(stops.map { it.part }) { placesOnTrail(stops.map { it.part }) }
     val pickedAt = stops.indexOf(picked).takeIf { it >= 0 }?.let { trail.at(places[it]) }
-    Island(pickedAt, modifier) { scale ->
+    Island(modifier) { scale ->
+        val isSmall = isSmallIsland(scale)
         val walked = places.zip(stops).takeWhile { (_, stop) -> stop.isDone }.lastOrNull()?.first
             ?.let { last -> places.getOrNull(places.indexOf(last) + 1) ?: 1f }
         TrailPicture(trail, walked)
@@ -139,10 +128,11 @@ internal fun IslandMap(stops: List<MapStop>, firstNumber: Int, picked: MapStop?,
             StopButton(stop, firstNumber + i, stop == picked, trail.at(places[i]), scale) { onPick(stop) }
         }
         if (pickedAt != null) {
+            val size = if (isSmall) 44.dp else 72.dp
             PetPicture(
                 "/$petPicture",
-                Modifier.at(pickedAt, scale, BUDDY, BUDDY, up = 72.dp).size(BUDDY).clip(CircleShape).background(Ink.buddy)
-                    .border(4.dp, Ink.next, CircleShape).padding(8.dp).clearAndSetSemantics {},
+                Modifier.at(pickedAt, scale, size, size, up = size).size(size).clip(CircleShape).background(Ink.buddy)
+                    .border(if (isSmall) 3.dp else 4.dp, Ink.next, CircleShape).padding(if (isSmall) 5.dp else 8.dp).clearAndSetSemantics {},
             )
         }
     }
@@ -163,30 +153,37 @@ private fun StopButton(stop: MapStop, number: Int, isPicked: Boolean, spot: Offs
         },
         number, quest.title,
     )
-    val room = STOP_ROOM * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
+    val isSmall = isSmallIsland(scale)
+    val size = if (isSmall) 48.dp else 64.dp
+    val line = if (isSmall) 3.dp else 5.dp
+    val room = if (isSmall) size else STOP_ROOM * LocalDensity.current.fontScale.coerceIn(1f, 1.4f)
     val (face, ink, edge) = when {
         stop.isDone -> Triple(Ink.walked, Color.White, if (isPicked) Color.White else Ink.doneEdge)
         isPicked -> Triple(Ink.next, Ink.nextInk, Color.White)
         else -> Triple(Ink.stop, Color(0xFFFFDBA8), Ink.trail)
     }
     Column(
-        Modifier.at(spot, scale, room, STOP).width(room),
+        Modifier.at(spot, scale, room, size).width(room),
         Arrangement.spacedBy(4.dp),
         Alignment.CenterHorizontally,
     ) {
         Box(
-            Modifier.size(STOP, STOP + 5.dp).background(Ink.shade, CircleShape).padding(bottom = 5.dp)
-                .clip(CircleShape).background(face).border(5.dp, edge, CircleShape)
+            Modifier.size(size, size + line).background(Ink.shade, CircleShape).padding(bottom = line)
+                .clip(CircleShape).background(face).border(line, edge, CircleShape)
                 .selectable(isPicked, role = Role.Button, onClick = onPick).semantics { contentDescription = words },
             contentAlignment = Alignment.Center,
         ) {
             when {
-                stop.isDone -> Icon(KidIcons.Check, null, Modifier.size(32.dp), tint = ink)
-                quest.state == QuestState.TryAgain -> Icon(KidIcons.TryAgain, null, Modifier.size(32.dp), tint = ink)
-                else -> Text(number.toString(), Modifier.clearAndSetSemantics {}, color = ink, style = KidType.title)
+                stop.isDone -> Icon(KidIcons.Check, null, Modifier.size(size / 2), tint = ink)
+                quest.state == QuestState.TryAgain -> Icon(KidIcons.TryAgain, null, Modifier.size(size / 2), tint = ink)
+                // On a small island the number keeps its size with large text, or it would not fit its button.
+                else -> Text(
+                    number.toString(), Modifier.clearAndSetSemantics {}, color = ink,
+                    style = if (isSmall) KidType.title.copy(fontSize = with(LocalDensity.current) { 22.dp.toSp() }) else KidType.title,
+                )
             }
         }
-        Text(
+        if (!isSmall) Text(
             quest.title,
             Modifier.clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.background).padding(horizontal = 12.dp, vertical = 4.dp)
                 .clearAndSetSemantics {},
@@ -195,8 +192,6 @@ private fun StopButton(stop: MapStop, number: Int, isPicked: Boolean, spot: Offs
     }
 }
 
-private val STOP = 64.dp
 private val STOP_ROOM = 180.dp
-private val BUDDY = 72.dp
-private const val SMALLEST = 0.8f
+private const val SMALL = 0.7f
 private const val LARGEST = 1.6f

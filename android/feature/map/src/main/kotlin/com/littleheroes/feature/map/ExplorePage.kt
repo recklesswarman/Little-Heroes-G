@@ -12,7 +12,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,13 +40,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -68,7 +67,6 @@ import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.Season
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidSound
-import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.kid.KidScope
@@ -106,6 +104,7 @@ internal fun ExplorePage(scope: KidScope, tabs: @Composable () -> Unit) {
     val picked = model.picked.takeIf { it is Pick.Toy || it in spots } ?: (secrets.find { !it.isFound } ?: shown.firstOrNull())?.pick
     MapPage(
         scope,
+        picked,
         subtitle = if (island == null) null else pluralStringResource(R.plurals.map_found, secrets.size, secrets.count { it.isFound }, secrets.size),
         isLoading = island == null,
         top = {
@@ -118,12 +117,7 @@ internal fun ExplorePage(scope: KidScope, tabs: @Composable () -> Unit) {
             }
         },
         island = { modifier ->
-            val at = when (picked) {
-                is Pick.Toy -> toySpots[picked.toy]
-                is Pick.Place -> spots[picked]
-                null -> null
-            }
-            Island(at, modifier, isNight) { scale ->
+            Island(modifier, isNight) { scale ->
                 QuietTrail(if (isNight) 0.3f else 0.55f)
                 island?.let { Weather(it.season) }
                 for (toy in IslandToy.entries) {
@@ -170,15 +164,18 @@ private fun IconPill(text: String, icon: Int, modifier: Modifier = Modifier, onC
 /** Without a [picture] it is a question mark. */
 @Composable
 private fun PlaceButton(spot: Offset, scale: Float, picture: String?, words: String, edge: Color, isRound: Boolean, isPicked: Boolean, onPick: () -> Unit) {
-    val shape = if (isRound) CircleShape else RoundedCornerShape(18.dp)
+    // On a phone it is as large as the distance between two places. A tap beside it still counts.
+    val size = if (isSmallIsland(scale)) 34.dp else 56.dp
+    val line = size / 14
+    val shape = if (isRound) CircleShape else RoundedCornerShape(size / 3)
     Box(
-        Modifier.at(spot, scale, PLACE, PLACE).size(PLACE, PLACE + 4.dp).background(Look.shade, shape).padding(bottom = 4.dp)
-            .clip(shape).background(Look.face).border(4.dp, if (isPicked) Color.White else edge, shape)
+        Modifier.at(spot, scale, size, size).size(size, size + line).background(Look.shade, shape).padding(bottom = line)
+            .clip(shape).background(Look.face).border(line, if (isPicked) Color.White else edge, shape)
             .selectable(isPicked, role = Role.Button, onClick = onPick).semantics { contentDescription = words },
         contentAlignment = Alignment.Center,
     ) {
-        if (picture == null) Text("?", Modifier.clearAndSetSemantics {}, color = Look.question, style = kidTitle(26.sp))
-        else WebPicture(picture, null, Modifier.padding(4.dp).size(48.dp).clip(shape), ContentScale.Crop)
+        if (picture == null) Text("?", Modifier.clearAndSetSemantics {}, color = Look.question, style = kidTitle(with(LocalDensity.current) { (size * 0.46f).toSp() }))
+        else WebPicture(picture, null, Modifier.padding(line).fillMaxSize().clip(shape), ContentScale.Crop)
     }
 }
 
@@ -340,6 +337,5 @@ private val Season.words get() = when (this) {
     Season.Winter -> R.string.map_winter
 }
 
-private val PLACE = 56.dp
 private val HALF = CornerRadius(0.5f)
 private const val FALL_MS = 40_000
