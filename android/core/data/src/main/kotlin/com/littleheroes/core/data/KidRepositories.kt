@@ -79,6 +79,12 @@ interface PlayTimeRepository {
     fun played(minutes: Int)
 }
 
+data class PetBonus(val coins: Int, val xp: Int) {
+    companion object {
+        val None = PetBonus(0, 0)
+    }
+}
+
 /** Something a kid finished. Make one with the functions below, so its ID matches the web's. */
 data class Activity(
     val type: String,
@@ -95,6 +101,8 @@ data class Activity(
     val photo: PhotoProof? = null,
     /** What a parent's yes will bring, for the log that the web's reports read. The server knows by itself. */
     val goldPoints: Long = 0,
+    /** What the pet adds, in percent. The server pays it up to its own limit. */
+    val petBonus: PetBonus = PetBonus.None,
 ) {
     companion object {
         fun habit(id: String, title: String, photo: PhotoProof? = null, goldPoints: Long = 0) =

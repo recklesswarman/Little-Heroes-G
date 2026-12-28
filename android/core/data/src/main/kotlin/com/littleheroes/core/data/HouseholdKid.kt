@@ -284,6 +284,8 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "requestedXp" to activity.xp,
             "requestedSparks" to activity.sparks,
             "requestedPetXp" to activity.petXp,
+            "buffPercentTokens" to activity.petBonus.coins.takeIf { it > 0 },
+            "buffPercentXp" to activity.petBonus.xp.takeIf { it > 0 },
             "photoProof" to activity.photo?.let {
                 mapOf(
                     "hasPhotoProof" to true, "photoUrl" to it.url, "aiConfidence" to (it.confidence ?: 0),
@@ -295,7 +297,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
         val result = outbox.send(entry)
         val recorded = result?.toRecorded() ?: Recorded.Waiting
         val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
-        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        if (!alreadyPaid && (isChore || activity.type == "ai_quest" || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
         return recorded
     }
 
@@ -312,7 +314,11 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "id" to id,
             "taskId" to (activity.taskId ?: activity.id),
             "taskTitle" to activity.title,
-            "zone" to if (activity.type == "task") "Task Forest" else "Habit Islands",
+            "zone" to when (activity.type) {
+                "task" -> "Task Forest"
+                "ai_quest" -> "AI Spark Quests"
+                else -> "Habit Islands"
+            },
             "heroId" to kid.id,
             "heroName" to kid.fields.text("name"),
             "completedAt" to now.toString(),
@@ -361,7 +367,8 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
 
 internal class HouseholdKid(
     home: KidHome,
-    photos: ChorePhotos,
+    helpers: QuestHelpers,
+    pets: KidPetsRepository,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
@@ -379,7 +386,7 @@ internal class HouseholdKid(
     override val activities: ActivityRepository =
         HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
-    override val quests: QuestRepository = HouseholdQuests(home, activities, photos)
+    override val quests: QuestRepository = HouseholdQuests(home, activities, helpers, pets)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
 }

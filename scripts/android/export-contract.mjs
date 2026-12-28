@@ -89,8 +89,30 @@ export async function buildData() {
     out[name] = value;
   }
   out.story_voices = await buildStoryVoices();
+  out.extra_quests = await buildExtraQuests();
   assertPlainJson(out.story_voices, 'story_voices');
   return out;
+}
+
+/**
+ * The quests the web makes up by itself when no new ideas come from the server, for each reading level and
+ * part of the day, best first. The web picks three; the app does the same from the whole list.
+ */
+async function buildExtraQuests() {
+  const { buildFallbackMicroQuests } = await load('shared/fallbackMicroQuests.js');
+  const listFor = (readingLevel, timePhase) => {
+    const found = new Map();
+    for (;;) {
+      const { quests } = buildFallbackMicroQuests({ readingLevel, timePhase, completedTaskIds: [...found.keys()] });
+      const fresh = quests.map((q) => [q.id.replace(/^ai_quest_|_\d+$/g, ''), q]).filter(([key]) => !found.has(key));
+      if (fresh.length === 0) return [...found].map(([id, q]) => ({ id, title: q.title, description: q.description, targetAction: q.targetAction }));
+      fresh.forEach(([key, q]) => found.set(key, q));
+    }
+  };
+  const phases = ['morning', 'afternoon', 'evening', 'bedtime'];
+  return Object.fromEntries(['pre_reader', 'early', 'independent'].map((level) => [
+    level, Object.fromEntries(phases.map((phase) => [phase, listFor(level, phase)]))
+  ]));
 }
 
 const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', 'aquatic', 'mech', 'robot'];
@@ -293,6 +315,18 @@ const FOCUS_CASES = {
     [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
   ]
 };
+/** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
+const petHabitCases = (getTaskAliasGroup) => {
+  const pets = [
+    ['brush_teeth', '+20% coins'], ['Clean Room', '3 % more'], ['bedtime', '+400%'], ['nutrition', ''], ['homework', 'more coins'],
+    ['practice_piano', '+30%'], ['', '+30%'], [undefined, '+30%']
+  ].map(([assignedHabit, habitBonus]) => ({ id: 'custom_1', name: 'Pip', isCustom: true, ...(assignedHabit === undefined ? {} : { assignedHabit }), habitBonus }));
+  const chores = [
+    ['bedtime_brush', 'Brush'], ['make_bed', 'Make the bed'], ['custom_9', 'Clean Room please'], ['custom_8', 'Practice Piano'],
+    ['drink_water', 'Drink'], ['wp_homework', 'Study'], ['custom_7', 'Feed the dog']
+  ];
+  return pets.flatMap((pet) => chores.map(([id, title]) => [pet, id, title, getTaskAliasGroup(id)]));
+};
 const SCHOOL_CASES = {
   schoolDayInfo: ['2026-08-30', '2026-08-31', '2026-09-01', '2026-09-03', '2026-09-07', '2026-12-25', '2027-01-04', '2027-01-09', '2027-06-02',
     '2027-06-17', '2027-06-21', '2027-08-31', '2027-09-01', 'nonsense']
@@ -323,6 +357,9 @@ export async function buildFixtures() {
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
     school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
+    pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
+      evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
+    }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,
