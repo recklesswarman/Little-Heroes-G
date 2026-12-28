@@ -2,6 +2,7 @@ package com.littleheroes.core.pictures
 
 import com.littleheroes.core.data.WEB_ORIGIN
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -17,6 +18,16 @@ class PictureSourceTest {
         assertEquals(inside, source("/assets/rewards/hero_cape.svg"))
         assertEquals(inside, source("$WEB_ORIGIN/assets/rewards/hero_cape.svg?v=12"))
         assertEquals("file:///android_asset/web/assets/pets/rex.webp", source("$WEB_ORIGIN/assets/pets/rex.webp"))
+    }
+
+    @Test
+    fun `every pet of the web has a cut-out and other pictures have none`() {
+        val assets = RuntimeEnvironment.getApplication().assets
+        val pets = assets.list("web/assets/pets")!!.toList() - "sanctuary_selector.webp"
+        assertEquals(24, pets.size)
+        assertEquals(pets.map { "file:///android_asset/cutouts/$it" }, pets.map { cutoutOf(assets, "/assets/pets/$it") })
+        assertNull(cutoutOf(assets, "https://example.com/assets/pets/rex.webp"))
+        assertNull(cutoutOf(assets, "data:image/png;base64,AAAA"))
     }
 
     @Test

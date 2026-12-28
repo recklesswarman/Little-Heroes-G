@@ -5,8 +5,10 @@ import fs from 'node:fs';
 import { assertPlainJson, buildData, buildFixtures, buildTheme, DATASETS } from '../scripts/android/export-contract.mjs';
 
 const data = await buildData();
-assert.deepEqual(Object.keys(data), [...Object.keys(DATASETS), 'story_voices']);
+assert.deepEqual(Object.keys(data), [...Object.keys(DATASETS), 'story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']);
 assert.equal(data.story_voices.pets.length, data.pets.length);
+// The app plays the web's battle: every villain has its lines, sounds and picture.
+assert.ok(data.battle.VILLAINS.every((v, i) => v.pic && data.battle.SOUNDS[`v${i}`]));
 for (const [name, value] of Object.entries(data)) {
   assert.ok(typeof value === 'number' ? value > 0 : Object.keys(value).length > 0, `${name} is empty`);
 }

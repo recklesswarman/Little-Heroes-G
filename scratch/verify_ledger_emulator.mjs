@@ -560,6 +560,30 @@ async function run() {
       args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_after_redo', petId: '1' }
     }, { nowMs: BASE_NOW + 180_000 });
     assert.equal(afterRedo.alreadyDone, true, 'no further payout the same day after the redo');
+
+    // Pajamas and bedtime stories open again after "one more try" too, as often as a parent says so
+    await adminDb.doc(`households/${CODE}/reward_rules/pajamas_tidy`).set({
+      ruleId: 'pajamas_tidy', activityType: 'pajamas_tidy', tokens: 15, xp: 10, sparks: 0, points: 8, approvalGated: true, active: true
+    });
+    const tidyPajamas = (at) => dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'recordActivity',
+      code: CODE,
+      args: { heroId: 'hero_a', activityType: 'pajamas_tidy', activityId: 'pajamas_tidy', taskId: 'pajamas_tidy', cycleId: 'pj_day', petId: '1' }
+    }, { nowMs: BASE_NOW + at });
+    const tries = [await tidyPajamas(200_000)];
+    assert.equal(tries[0].alreadyDone, false);
+    assert.equal((await tidyPajamas(201_000)).alreadyDone, true, 'a retry does not pay again');
+    for (const at of [210_000, 220_000, 230_000]) {
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+        action: 'rejectTask',
+        code: CODE,
+        args: { requestId: tries.at(-1).requestId || `req_${tries.at(-1).txnId}` }
+      }, { nowMs: BASE_NOW + at });
+      tries.push(await tidyPajamas(at + 1_000));
+      assert.equal(tries.at(-1).alreadyDone, false, 'one more try opens the pajamas again');
+      assert.equal((await tidyPajamas(at + 2_000)).alreadyDone, true, 'but only once');
+    }
+    assert.equal(new Set(tries.map((t) => t.txnId)).size, 4, 'each try has its own record');
     console.log('  ✅ Per-kid HQ furniture, Pet Sparks petId guard, clamped-at-0 denial, and needsRedo lifecycle verified');
 
     // 10. Timezone daily cap: 11:30 pm vs 12:30 am America/New_York are different days!

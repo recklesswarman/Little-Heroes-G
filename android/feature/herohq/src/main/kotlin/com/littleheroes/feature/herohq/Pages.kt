@@ -416,7 +416,7 @@ internal fun TrophyWindow(state: HqUiState.Open, model: HqViewModel, speak: (Str
                 Modifier.fillMaxWidth().background(colors.surfaceContainerHigh, RoundedCornerShape(24.dp)).padding(14.dp),
                 Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
             ) {
-                PetPicture(state.hq.buddy.picture, Modifier.size(66.dp).background(Color(0xFF0D1826), RoundedCornerShape(33.dp)))
+                PetPicture(state.hq.buddy.picture, Modifier.size(66.dp).background(KidColors.pictureBack, RoundedCornerShape(33.dp)).padding(8.dp))
                 Text(praise, Modifier.weight(1f), style = kidText(17.sp))
                 SpeakButton(stringResource(R.string.hq_hear_pet, state.hq.buddy.name), { speak(praise) })
             }

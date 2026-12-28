@@ -90,7 +90,7 @@ internal fun friendship(sanctuary: Any?, petId: String): Friendship {
 }
 
 /** The web goes up one level at a time and keeps what is left over. */
-internal fun withFriendship(sanctuary: Any?, petId: String, more: Long): Fields {
+internal fun withFriendship(sanctuary: Any?, petId: String, more: Long, sparklesUntil: Long? = null): Fields {
     val before = sanctuary.asFields() ?: newSanctuary
     val was = friendship(before, petId)
     val xp = was.xp + more
@@ -98,7 +98,7 @@ internal fun withFriendship(sanctuary: Any?, petId: String, more: Long): Fields 
     val now = mapOf(
         "level" to (if (isUp) was.level + 1 else was.level).toLong(),
         "xp" to if (isUp) xp - was.needed else xp,
-        "pearlyGleamUntil" to was.sparklesUntil,
+        "pearlyGleamUntil" to (sparklesUntil ?: was.sparklesUntil),
     )
     return before + ("petBondMap" to before["petBondMap"].asFields().orEmpty() + (petId to now))
 }

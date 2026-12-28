@@ -19,6 +19,8 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -95,7 +97,7 @@ internal class Outbox(
 
     val unsent: Flow<List<UnsentActivity>> = combine(entries, account) { all, now ->
         val home = (now as? Account.Ready)?.householdCode
-        all.filter { it.householdCode == home }.map { UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed) }
+        all.filter { it.householdCode == home }.map { UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed, (it.args["taskId"] as? JsonPrimitive)?.contentOrNull) }
     }.distinctUntilChanged()
 
     init {

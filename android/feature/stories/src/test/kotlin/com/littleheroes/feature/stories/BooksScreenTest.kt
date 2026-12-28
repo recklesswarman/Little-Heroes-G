@@ -54,10 +54,6 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The room beside, or above, the kids' main navigation on a 1280 by 800 tablet. */
-private const val WIDE = "w1172dp-h800dp-land-mdpi"
-private const val TALL = "w800dp-h1180dp-port-mdpi"
-
 @OptIn(DelicateCoilApi::class)
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

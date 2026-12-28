@@ -257,7 +257,8 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 
 - Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
 - Done: photo proof (`:core:camera`, which the Magic Mirror can use too). Every quest but brushing takes a photo from the camera or from the tablet's pictures. It is made smaller, kept only in memory, uploaded to the household's folder, and checked by the web's own function as advice for the parent. When the check can't run, the parent is told so. A photo needs a connection; without one the kid can finish the quest without it. The camera itself is still to be tried on a real tablet.
-- Still to do: the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+- Done: the Extra quests tab, with three ideas from the web's own function, or from the app's copy of the web's list when that can't be reached; both keep to the parent's blocked topics. A finished chore gets the coins and XP that the pet's clothes and a parent-made pet add, within the server's limit, and brings pets on a trip home sooner.
+- Still to do: alerts while the app is closed.
 
 **Kid stories progress**
 
@@ -265,7 +266,16 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 
 - Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
 - Done: the server action `logStorySafety`, so a kid's tablet can add to the parent's safety log.
-- Next: Tonight and saved stories, then making, reading and finishing a story.
+- Done: the three steps to bed (teeth, pajamas, tonight's story), the lullaby, and the shelf of saved stories. Checked with automatic tests only.
+- Done: making a story, hearing it page by page and finishing it. The family's server writes and checks every chapter with the parent's own story settings, the story goes on the shelf after each page, and what the filters did goes to the parent's safety log. Pages turn by themselves unless the kid or the family's timer setting says no. Checked with automatic tests only.
+- Different from the web on purpose: without the internet no new story is made (the web writes a simpler one itself), and the lullaby is hummed, because the app has no bells or chimes.
+- Next: painted pictures for each chapter, the offer to draw a kid again after new gear, and tapping a word to hear what it means.
+
+**Milestone 6 progress**
+
+- Done: the brushing battle (`:feature:brushing`). The engine is the web's, checked step by step against `src/battle` by `BattleParityTest`; the pictures and voices are copied into the app, so it plays without a connection. It has the song video before and during the battle, Brush together, flossing first, golden villains, all options, and prizes that are kept and sent later when the tablet is offline. Checked with automatic tests only: nobody has heard its sound or measured its speed on a tablet.
+- Different from the web for now: no camera, so the battle goes along with the clock. It comes with `:core:camera`. The kid's interests aren't mentioned before the battle, and battle music from the shop isn't played.
+- YouTube's player runs in a web view that can't be touched or leave its page.
 
 **Milestone 5 progress**
 
@@ -278,7 +288,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules.
 - Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
 - The Moves tab starts Dino Workout with the move and the length the kid picked, and the kid comes back to it.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
-- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
+- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pets are cut out of their pictures (`core/pictures/src/main/assets/cutouts`), so they stand in the room. A new pet on the web needs a cut-out with the same file name. A pet that parents made has none and keeps a round frame. Checked with automatic tests only.
 - Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.

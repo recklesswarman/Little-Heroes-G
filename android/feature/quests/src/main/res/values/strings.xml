@@ -55,6 +55,15 @@
     <string name="moment_no_internet">No internet right now</string>
     <string name="moment_no_internet_detail">You can answer when it\'s back.</string>
 
+    <string name="quests_tab_today">Today</string>
+    <string name="quests_tab_extra">Extra quests</string>
+    <string name="extra_none">Want more to do? Get three fun ideas!</string>
+    <string name="extra_some">Three extra ideas, just for you.</string>
+    <string name="extra_all_done">All done! Want more ideas?</string>
+    <string name="extra_asking">Looking for ideas…</string>
+    <string name="extra_ask">Get ideas</string>
+    <string name="extra_ask_other">Other ideas</string>
+
     <string name="photo_button">Show a photo of %s</string>
     <string name="photo_why">Show your parent what you did! A photo brings a few extra coins.</string>
     <string name="photo_ask">Can this app use the camera to take your photo?</string>
