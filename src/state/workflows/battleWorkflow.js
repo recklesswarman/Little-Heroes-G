@@ -56,7 +56,7 @@ const brushTaskId = (slot) => (slot === 'morning_brush' ? 'morning_brush' : 'bru
 export function isBrushPaidToday(store, heroId, slot) {
   const taskId = brushTaskId(slot);
   const hasPendingHabitBrush = (store.state.pendingApprovals || []).some(
-    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending'
+    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending' && !store.isEarlierBrushRequest(r)
   );
   return store.isTaskPendingApproval(taskId, heroId) || hasPendingHabitBrush || store.hasTaskPaidOutToday(taskId, heroId);
 }

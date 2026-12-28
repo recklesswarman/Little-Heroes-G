@@ -155,14 +155,6 @@ internal class HouseholdQuests(
         home.documents.watchAll("$path/ledger_transactions", "heroId" to kid, "createdAt" to true, RECEIPTS).map { it.value }
     }
 
-    /** Canonical IDs of the chores that wait for a parent's answer. */
-    internal val waiting: Flow<Set<String>> = home.forPlayer { path, kid ->
-        home.documents.watchAll("$path/approval_requests", "status" to "pending").map { seen ->
-            seen.value.filter { it.fields.text("heroId") == kid && it.fields.text("kind") == "task_points" }
-                .mapNotNullTo(mutableSetOf()) { it.fields.text("taskId")?.let(LedgerIds::canonicalTaskId) }
-        }
-    }
-
     /** The family's day, which changes at midnight while the tablet lies on the table. */
     internal val day: Flow<LocalDate> = combine(
         home.clock,
@@ -173,6 +165,26 @@ internal class HouseholdQuests(
             }
         },
     ) { clock, now -> now.atZone(clock.zone).toLocalDate() }.distinctUntilChanged()
+
+    /**
+     * Canonical IDs of the chores that wait for a parent's answer. A brush from an earlier day is left
+     * out: it doesn't stand in the way of today's.
+     */
+    internal val waiting: Flow<Set<String>> = combine(
+        home.forPlayer { path, kid ->
+            home.documents.watchAll("$path/approval_requests", "status" to "pending").map { seen ->
+                seen.value.filter { it.fields.text("heroId") == kid && it.fields.text("kind") == "task_points" }
+            }
+        },
+        day,
+        home.clock,
+    ) { requests, today, clock ->
+        requests.mapNotNullTo(mutableSetOf()) { request ->
+            val task = request.fields.text("taskId")?.let(LedgerIds::canonicalTaskId) ?: return@mapNotNullTo null
+            val at = request.fields.time("occurredAt") ?: request.fields.time("createdAt")
+            task.takeUnless { it in DAILY_BRUSHES && at != null && at.atZone(clock.zone).toLocalDate() < today }
+        }
+    }.distinctUntilChanged()
 
     private data class Progress(val receipts: List<Doc>, val waiting: Set<String>, val unsent: List<UnsentActivity>)
 
@@ -419,6 +431,8 @@ internal class HouseholdQuests(
     }
 
     private companion object {
+        val DAILY_BRUSHES = setOf("morning_brush", "bedtime_brush")
+
         const val MODE = "domainSyncMode"
         const val HABITS = "habitIslands"
         const val CHORES = "taskForest"

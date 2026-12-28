@@ -977,6 +977,16 @@ async function dispatchLedgerActionInner(
       return own && (own.active === false || own.source !== "seed_v1") ? null : play;
     };
 
+    // Brushing is once a day. A brush still waiting for a parent from an earlier day, or
+    // turned down then, says nothing about today's.
+    const isDailyBrush = lockKey === "morning_brush" || lockKey === "bedtime_brush";
+    const isFromEarlierDay = (cycleId: unknown, day: string) =>
+      isDailyBrush && /^\d{4}-\d{2}-\d{2}/.test(String(cycleId || "")) && String(cycleId).slice(0, 10) < day;
+    const todaysRedo = (wallet: FirebaseFirestore.DocumentSnapshot, day: string) => {
+      const redo = (wallet.data()?.needsRedo || {})[lockKey];
+      return isDailyBrush && redo && !String(redo.requestId || "").includes(`_${day}`) ? undefined : redo;
+    };
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
@@ -1080,7 +1090,7 @@ async function dispatchLedgerActionInner(
           if (repeatSubmission) {
             cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
           } else {
-            const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+            const redo = todaysRedo(wSnap, day);
             cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
             if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
             claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
@@ -1099,7 +1109,7 @@ async function dispatchLedgerActionInner(
 
         if (!existing.exists && claimSnap?.exists) {
           // Only a Needs Redo that came after today's claim reopens the habit.
-          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          const redo = todaysRedo(wSnap, day);
           const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
           if (!reopenedByRedo) {
             return earlyTransactionResult({
@@ -1184,7 +1194,7 @@ async function dispatchLedgerActionInner(
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
           day: ctx.day,
           title: String(args.title || rawActivityId),
-          existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
+          existingLock: ctx.lockSnap.exists && !isFromEarlierDay(ctx.lockSnap.data()?.cycleId, ctx.day) ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
           photoProof,
           occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),

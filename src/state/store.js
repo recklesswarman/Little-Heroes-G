@@ -4459,7 +4459,9 @@ class Store {
       if (!item || !item.id) continue;
       if (item.type === 'task_point_approval' && item.kidId && item.taskId) {
         const primaryTask = (this.getTaskAliasGroup ? this.getTaskAliasGroup(item.taskId)[0] : null) || item.taskId;
-        const key = `${item.kidId}__${primaryTask}`;
+        // Brushes of different days are each a parent's own yes.
+        const day = this.isOncePerDayChore?.(item.taskId) ? this.householdDayKey(item.occurredAt || item.createdAt || item.timestamp) : '';
+        const key = `${item.kidId}__${primaryTask}__${day}`;
         if (seen.has(key)) continue;
         seen.set(key, true);
       }
@@ -4545,11 +4547,17 @@ class Store {
     return { completionLog, approval };
   }
 
+  // A brush that still waits from an earlier day doesn't stand in the way of today's.
+  isEarlierBrushRequest(r, today = this.householdDayKey()) {
+    const at = r.occurredAt || r.createdAt || r.timestamp;
+    return Boolean(at) && this.isOncePerDayChore(r.taskId) && this.householdDayKey(at) !== today;
+  }
+
   getPendingTaskApproval(taskId, heroId = null) {
     const kidId = heroId || this.state.selectedHero?.id;
     const targetIds = this.getTaskAliasGroup(taskId);
     return (this.state.pendingApprovals || []).find(
-      (r) => r && targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId || r.heroId === kidId) && r.status === 'pending'
+      (r) => r && targetIds.includes(r.taskId) && (!kidId || r.kidId === kidId || r.heroId === kidId) && r.status === 'pending' && !this.isEarlierBrushRequest(r)
     ) || null;
   }
 
@@ -4613,6 +4621,7 @@ class Store {
         const r = approvals[i];
         if (!r || r.status !== 'pending' || !r.taskId) continue;
         if (kidId && r.kidId !== kidId && r.heroId !== kidId) continue;
+        if (this.isEarlierBrushRequest(r, todayStr)) continue;
         const key = canonicalKey(r.taskId);
         if (key && !pendingByKey.has(key)) {
           pendingByKey.set(key, r);
