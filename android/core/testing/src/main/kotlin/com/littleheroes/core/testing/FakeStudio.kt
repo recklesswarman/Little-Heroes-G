@@ -33,7 +33,7 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     override suspend fun give(thing: NewThing) {
         record("give ${thing.id}")
         given += thing
-        things.update { all -> listOf(StudioThing(thing.id, thing.kind, thing.name, thing.picture, thing.way, thing.coins, thing.heroId)) + all.filter { it.id != thing.id } }
+        things.update { all -> listOf(StudioThing(thing.id, thing.kind, thing.name, thing.picture, thing.way.takeIf { thing.kind != StudioKind.Villain }, thing.coins, thing.heroId)) + all.filter { it.id != thing.id } }
     }
 
     override suspend fun takeBack(thing: StudioThing) {

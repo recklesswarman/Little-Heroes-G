@@ -109,7 +109,7 @@ export async function buildData() {
   out.extra_quests = await buildExtraQuests();
   out.blocked_words = await buildBlockedWords();
   // The Studio's ready-made things. The app draws no 3D, so it takes the picture, and the web shows the model.
-  out.studio_looks = (await load('src/data/threeDAssetCatalog.js')).THREE_D_ASSETS.filter((a) => ['weapon', 'gear', 'furniture'].includes(a.category));
+  out.studio_looks = (await load('src/data/threeDAssetCatalog.js')).THREE_D_ASSETS.filter((a) => a.category !== 'pet');
   for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests', 'blocked_words', 'studio_looks']) assertPlainJson(out[name], name);
   return out;
 }

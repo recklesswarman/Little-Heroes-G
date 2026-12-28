@@ -137,6 +137,69 @@ class StudioTest {
         assertEquals("petLounge", setup.list("parentCustomFurniture").single()["slot"])
     }
 
+    @Test
+    fun `a snack is sold in packs and a toy shows in the shop`() = runTest {
+        val setup = home()
+        for (kid in listOf("hero_1")) {
+            setup.documents.put("$HOME/heroes/$kid", "id" to kid, "name" to kid)
+            setup.documents.put("$HOME/wallets/$kid", "TOKENS" to 0L)
+        }
+        val soup = blade.copy(id = "soup", kind = StudioKind.Snack, servings = 4, tummy = 45, heroId = "hero_1", coins = 30)
+        setup.services.studio.give(soup)
+        assertEquals("digital_gear 4 30", setup.server.last("upsertCatalog").args.let { "${it["kind"]} ${it["servingsPerPurchase"]} ${it["costCoins"]}" })
+        assertEquals(listOf(4L, 45L, "Snacks"), setup.list("parentCustomFood").single().let { listOf(it["quantityPerPurchase"], it["hungerFill"], it["category"]) })
+        val ball = blade.copy(id = "ball", kind = StudioKind.Toy, need = PetNeed.All, percent = 30, heroId = "hero_1")
+        setup.services.studio.give(ball)
+        assertTrue("servingsPerPurchase" !in setup.server.last("upsertCatalog").args)
+        assertTrue("as on the web", setup.gear().none { it["id"] == "ball" } && setup.gear().any { it["id"] == "soup" })
+        for (id in listOf("soup", "ball")) setup.documents.put("$HOME/catalog/digital_gear:$id", "kind" to "digital_gear", "itemId" to id, "costCoins" to 30L)
+        runCurrent()
+        val items = setup.services.kidShop.shop("hero_1").first().items
+        assertEquals(setOf(ItemUse.Feed, ItemUse.Toy), items.filter { it.id in setOf("soup", "ball") }.map { it.use }.toSet())
+
+        // The toy as a gift: it gives a bit of everything.
+        setup.services.studio.give(ball.copy(id = "kite", way = StudioWay.Gift))
+        assertEquals(listOf("toy", "studio_item"), listOf(setup.list("pendingGiftCrates").single()["category"], setup.server.last("grantItem").args["kind"]))
+        setup.owns("hero_1", "ball")
+        runCurrent()
+        val toy = setup.services.kidPets.pets("hero_1").first().toys.single { it.id == "ball" }
+        assertEquals(listOf(30, 30, 30, 30), listOf(toy.tummy, toy.clean, toy.energy, toy.happy))
+    }
+
+    @Test
+    fun `a villain pays its own coins and joins the battle of its kid`() = runTest {
+        val setup = Setup(this, device = FakeDevice().apply { kidId = "hero_1" })
+        setup.documents.put(HOME, SNAPSHOT to mapOf("other" to 1L))
+        for (kid in listOf("hero_1", "hero_2")) {
+            setup.documents.put("$HOME/heroes/$kid", "id" to kid, "name" to kid)
+            setup.documents.put("$HOME/wallets/$kid", "TOKENS" to 0L)
+        }
+        val all = mapOf("tokens" to 55L, "xp" to 80L, "sparks" to 14L, "points" to 11L, "dailyCap" to 2L, "maxBuffPercent" to 40L, "approvalGated" to true, "active" to true, "source" to "parent")
+        setup.documents.put("$HOME/reward_rules/toothbrush_battle", *all.toList().toTypedArray())
+        setup.unlocked()
+        val goblin = blade.copy(id = "goblin", kind = StudioKind.Villain, name = "Crumb Goblin", coins = 90, seconds = 60, heroId = "hero_1")
+        setup.services.studio.give(goblin)
+        val rule = setup.server.last("upsertRewardRules").args
+        assertEquals("toothbrush_battle:goblin toothbrush_battle 90", "${rule["ruleId"]} ${rule["activityType"]} ${rule["tokens"]}")
+        assertEquals("the rest is as in all battles", (all - setOf("tokens", "source")).mapValues { "${it.value}" }, rule.filterKeys { it in all && it != "tokens" }.mapValues { "${it.value}" })
+        assertTrue("nothing to buy or unwrap", setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" })
+        runCurrent()
+        val seen = setup.services.kid.brushing.setup.first().villains.single { it.id == "goblin" }
+        assertEquals("Crumb Goblin" to 60, seen.name to seen.seconds)
+        assertTrue(villainsFor(mapOf("parentCustomBosses" to setup.list("parentCustomBosses")), "hero_2").none { it.id == "goblin" })
+        assertEquals(listOf(90L, 120L), setup.list("parentCustomBosses").single().let { listOf(it["rewardCoins"], it["rewardXP"]) })
+
+        // A new amount changes the coins alone, also when the rule isn't like the others any more.
+        setup.documents.put("$HOME/reward_rules/toothbrush_battle:goblin", *(all + mapOf("tokens" to 90L, "xp" to 99L)).toList().toTypedArray())
+        setup.services.studio.give(goblin.copy(coins = 120))
+        assertEquals("120 99", setup.server.last("upsertRewardRules").args.let { "${it["tokens"]} ${it["xp"]}" })
+        assertEquals(1, setup.list("parentCustomBosses").size)
+
+        setup.services.studio.takeBack(setup.thing("goblin"))
+        assertEquals("its rule stays, so a tablet that still shows it can finish the brush", 2, setup.server.actions().count { it == "upsertRewardRules" })
+        assertTrue(setup.list("parentCustomBosses").isEmpty())
+    }
+
     private val png = ByteArrayOutputStream().also { Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 
     @Test
@@ -186,7 +249,7 @@ class StudioTest {
         assertEquals(look.picture, saved["image"])
         assertTrue(saved.text("modelUrl")!!.isNotEmpty())
         assertTrue(setup.helpers.uploaded.isEmpty())
-        assertEquals(setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture), StudioLook.all.map { it.kind }.toSet())
+        assertEquals(StudioKind.entries.toSet(), StudioLook.all.map { it.kind }.toSet())
         assertTrue(StudioLook.all.all { (it.picture.isNotEmpty() || it.kind == StudioKind.PetGear) && it.name.isNotEmpty() && it.percent in 5..50 })
     }
 
@@ -198,9 +261,9 @@ class StudioTest {
         assertEquals(listOf("spiders"), setup.services.studio.blockedTopics.first())
         val bad = listOf(
             blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(madeBy = "A monster"), blade.copy(coins = 0),
-            blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Toy),
+            blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Villain, coins = 10), blade.copy(kind = StudioKind.Villain, coins = 130),
         )
         assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })
-        assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" })
+        assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" || it == "upsertRewardRules" })
     }
 }

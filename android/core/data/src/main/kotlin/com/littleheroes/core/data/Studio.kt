@@ -39,6 +39,9 @@ enum class GearHelp(internal val key: String, internal val label: String) {
 
 enum class HqPlace(internal val key: String, internal val icon: String) { Bed("bed", "🛏️"), Desk("desk", "💻"), PetLounge("petLounge", "🛋️"), Rug("rug", "🌈"), Decor("decor", "🏆") }
 
+/** What playing with a toy gives a pet. */
+enum class PetNeed(internal val key: String) { Joy("joy"), Energy("energy"), Hunger("hunger"), All("all") }
+
 /** Something new for the kids. [id] stays the same when giving it is tried again. */
 data class NewThing(
     val id: String,
@@ -49,9 +52,9 @@ data class NewThing(
     val voice: String,
     val madeBy: String,
     val picture: String,
-    /** A gift or for the shop. Rewards for a habit don't reach the kids yet. */
+    /** A gift or for the shop. Rewards for a habit don't reach the kids yet. A villain just joins the battle. */
     val way: StudioWay,
-    /** The price in the shop. */
+    /** The price in the shop, or what beating a villain pays. */
     val coins: Long,
     /** Null for all kids. */
     val heroId: String?,
@@ -61,6 +64,16 @@ data class NewThing(
     val help: GearHelp = GearHelp.Hits,
     val percent: Int = 25,
     val hqPlace: HqPlace = HqPlace.Bed,
+    /** What a toy gives, [percent] of it. */
+    val need: PetNeed = PetNeed.Joy,
+    /** What one bite of a snack gives, in percent. */
+    val tummy: Int = 35,
+    val energy: Int = 20,
+    val happy: Int = 20,
+    /** How many bites one buy or gift has. */
+    val servings: Int = 3,
+    /** How long the battle with a villain takes. */
+    val seconds: Int = 120,
     /** The web's name for its shape. */
     val shape: String = "",
     /** The [StudioLook] it started from, unless it has a picture of its own. */
@@ -70,12 +83,15 @@ data class NewThing(
 /** A ready-made thing to start from. */
 data class StudioLook(
     val id: String, val kind: StudioKind, val name: String, val story: String, val voice: String, val picture: String, val coins: Long, val percent: Int,
-    val place: GearPlace, val help: GearHelp, val hqPlace: HqPlace, val shape: String,
+    val place: GearPlace, val help: GearHelp, val hqPlace: HqPlace, val shape: String, val need: PetNeed = PetNeed.Joy,
 ) {
     companion object {
         val all: List<StudioLook> by lazy { studioLooks() }
     }
 }
+
+/** What beating a villain can pay, as in the web's Studio. */
+val VILLAIN_COINS = 20L..120L
 
 interface StudioRepository {
     /**
@@ -92,7 +108,7 @@ interface StudioRepository {
 
     /**
      * Gives it to the kids or puts it in the shop. [Reason.Refused] when a kid shouldn't read its words, for
-     * a kind the app can't make yet, or for a price below 1.
+     * or for an amount outside what the web offers.
      */
     suspend fun give(thing: NewThing)
 
