@@ -1796,40 +1796,8 @@ export function attachLedgerBridge(store) {
   });
 
   // =========================================================================
-  // 5. CATALOG & REWARD RULE WRITERS
+  // 5. CATALOG WRITERS (reward rules: rewardRules.js)
   // =========================================================================
-
-  _wrap(store, 'addNewTask', function (orig, taskData) {
-    const res = orig.call(this, taskData);
-    const id = taskData?.id || res?.id;
-    const isHabit = taskData?.zone === 'habit' || taskData?.zone === 'habits';
-    if (id) {
-      ledgerClient.run('upsertRewardRules', {
-        activityType: isHabit ? 'habit' : 'task',
-        activityId: String(id),
-        tokens: Math.max(0, Math.trunc(Number(taskData?.coins) || 0)),
-        xp: Math.max(0, Math.trunc(Number(taskData?.xp) || 0)),
-        sparks: Math.max(0, Math.trunc(Number(taskData?.sparks) || 0)),
-        points: Math.max(0, Math.trunc(Number(taskData?.points) || 0)),
-        approvalGated: true,
-        active: true
-      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.addNewTask' }));
-    }
-    return res;
-  });
-
-  _wrap(store, 'deleteTask', function (orig, taskId, zone) {
-    const res = orig.call(this, taskId, zone);
-    const isHabit = zone === 'habit' || zone === 'habits';
-    if (taskId) {
-      ledgerClient.run('upsertRewardRules', {
-        activityType: isHabit ? 'habit' : 'task',
-        activityId: String(taskId),
-        active: false
-      }).catch((err) => reportError(err, { service: 'ledgerStoreBridge', op: 'upsertRewardRules.deleteTask' }));
-    }
-    return res;
-  });
 
   // The saved title, so a reward the server doesn't have yet gets its real name.
   const rewardTitle = (rewardId) => {
