@@ -79,6 +79,21 @@ class GiftsTest {
     }
 
     @Test
+    fun `a kid who came later sees no box for a gift they don't have`() = runTest {
+        val setup = home(crate(visor))
+        setup.documents.put("$HOME/heroes/hero_3", "id" to "hero_3", "name" to "New")
+        setup.documents.put("$HOME/wallets/hero_3", "TOKENS" to 0L)
+        assertTrue(setup.waiting("hero_3").isEmpty())
+        assertFalse(setup.sees("hero_3"))
+        for (kid in listOf("hero_1", "hero_2")) setup.services.gifts.open(kid, setup.waiting(kid).single())
+        runCurrent()
+        assertTrue(setup.waiting("hero_1").isEmpty() && setup.sees("hero_1") && setup.sees("hero_2"))
+        assertTrue("still nothing to open", setup.waiting("hero_3").isEmpty())
+        // The box stays in the list for the third kid. Nobody waits for it: each kid's own mark decides.
+        assertEquals(false, setup.crates().single()["unboxed"])
+    }
+
+    @Test
     fun `words a kid shouldn't hear are left out`() = runTest {
         val setup = home(crate(visor + ("petVoiceLine" to "What a scary monster!")))
         assertEquals("", setup.waiting("hero_1").single().voice)
