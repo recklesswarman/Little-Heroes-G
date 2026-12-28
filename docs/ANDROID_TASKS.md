@@ -134,8 +134,10 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 **Approving from the Home screen**
 
-- Approve, Reject and Approve all ask for the parents' PIN each time, in a small window over the Home screen, also when the app itself is still unlocked. Without the right PIN nothing changes. Wrong tries count as they do in the app.
-- The window names what is approved or rejected: the kid, the thing, and the points. Approve all lists everything, takes one PIN, and covers only what was on that list, not a request that came in meanwhile.
+- Approve and Approve all ask for the parents' PIN each time, in a small window over the Home screen, also when the app itself is still unlocked. Without the right PIN nothing changes. Wrong tries count as they do in the app.
+- **Reject never asks for the PIN** (the owner's answer of 28 December), for chores and for rewards.
+- The server asks for an open parent session for `rejectTask` and `rejectReward` today, so this needs a small change in `functions-ledger/`, in a pull request of its own that the lead reviews. For these two actions only, a real account (`isRealAccount`) whose membership is a parent's may go without the session. A kid's device, an anonymous sign-in and a removed parent are still refused. Approving and everything else that pays keep the session. Test each of these. No change to `firestore.rules`.
+- The window names what is approved: the kid, the thing, and the points. Approve all lists everything, takes one PIN, and covers only what was on that list, not a request that came in meanwhile.
 - It uses the app's own `approve` and `reject`, so pay, limits and alerts to the kid stay as they are, and a second tap never pays twice. Without internet it says so and changes nothing.
 - The message button opens a small window to pick all kids or one and to write, because a widget can't take typing. It sends as the app's own page does.
 
@@ -147,9 +149,9 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - When a widget is added, it asks which kid it is for. A device that has joined as a kid's offers only the kid and fridge widgets. The parent widget needs a parent who is signed in.
 - After signing out or leaving the household it shows no family data, only "Open Little Heroes".
 - Home screen only, not the lock screen, because it shows children's names.
-- A tapped widget never gets past the parents' PIN, bedtime or the screen time. Brush follows the same rules as the battle in the app.
+- Apart from Reject, a tapped widget never gets past the parents' PIN. It never gets past bedtime or the screen time. Brush follows the same rules as the battle in the app.
 - It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
-- Tests for the summary, a new day, signing out, each size, a wrong PIN, two taps on Approve, and Approve all while a new request arrives.
+- Tests for the summary, a new day, signing out, each size, a wrong PIN, Reject without a PIN, Reject from a kid's device, two taps on Approve, and Approve all while a new request arrives.
 
 **Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build after the owner's yes and the battle's drawing (#1003). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
 
