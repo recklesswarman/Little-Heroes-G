@@ -126,23 +126,32 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 **Asked for by the owner on 28 December; it was in the plan from the start.** Status: not started. First a sketch that the owner approves, then the build. Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
 
-**Two widgets**
+**Three widgets, with the owner's answers of 28 December**
 
-- *Kid:* the kid's hero, how many of today's quests are left, points, and brushing days in a row. A tap opens that kid's Quests.
-- *Parent:* how many requests wait for a yes. A tap opens the Inbox. At 0 it says that nothing waits.
+- *Kid:* the kid's hero, how many of today's quests are left, points, and brushing days in a row. A tap opens that kid's Quests. A **Brush** button opens the tooth brushing battle straight away, for that kid.
+- *Fridge, for the kids' tablets, a separate one:* what the website's Fridge Display shows (`src/views/FridgeDisplayView.js`, `shared/fridgeSnapshot.js`): each kid's chores and which are done, the calendar's next events, meals, the weather, and this week's family challenge. Large sizes show more of it, small ones only the kids and today. A tap opens Quests.
+- *Parent:* the requests that wait, each with **Approve** and **Reject**, and **Approve all**. A button to **send the kids a message**. A tap elsewhere opens the Inbox. At 0 it says that nothing waits.
+
+**Approving from the Home screen**
+
+- Approve, Reject and Approve all ask for the parents' PIN each time, in a small window over the Home screen, also when the app itself is still unlocked. Without the right PIN nothing changes. Wrong tries count as they do in the app.
+- The window names what is approved or rejected: the kid, the thing, and the points. Approve all lists everything, takes one PIN, and covers only what was on that list, not a request that came in meanwhile.
+- It uses the app's own `approve` and `reject`, so pay, limits and alerts to the kid stay as they are, and a second tap never pays twice. Without internet it says so and changes nothing.
+- The message button opens a small window to pick all kids or one and to write, because a widget can't take typing. It sends as the app's own page does.
 
 **How it should work**
 
-- Built with Jetpack Glance (see the versions in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md), and check for a newer stable one), in a new module `android/widget`. The numbers come from the repositories that the app already has. The widget works nothing out by itself, writes nothing, and never pays anything.
+- Built with Jetpack Glance (see the versions in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md), and check for a newer stable one), in a new module `android/widget`. The numbers come from the repositories that the app already has. The widget works nothing out by itself.
 - It reads a small summary kept on the device. The app refreshes it when it syncs, when an alert arrives, and now and then in between. Without internet it keeps showing the last numbers and says when they were updated, and a new day never shows yesterday's quests as today's.
-- When a widget is added, it asks which kid it is for. A device that has joined as a kid's offers only the kid widget. The parent widget needs a parent who is signed in.
+- **Fridge data:** `/api/fridge/snapshot` answers only on the family's own network, and that must stay so. Chores come from the app's own data. For the calendar, meals and weather, write a short proposal for the lead first: how a device that has joined the household can read them, with its sign-in checked and a rate limit.
+- When a widget is added, it asks which kid it is for. A device that has joined as a kid's offers only the kid and fridge widgets. The parent widget needs a parent who is signed in.
 - After signing out or leaving the household it shows no family data, only "Open Little Heroes".
-- Home screen only, not the lock screen, because it shows a child's name.
-- A tapped widget opens a page and nothing more: it never gets past the parents' PIN, bedtime or the screen time.
+- Home screen only, not the lock screen, because it shows children's names.
+- A tapped widget never gets past the parents' PIN, bedtime or the screen time. Brush follows the same rules as the battle in the app.
 - It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
-- Tests for the summary, a new day, signing out and each size.
+- Tests for the summary, a new day, signing out, each size, a wrong PIN, two taps on Approve, and Approve all while a new request arrives.
 
-**Order:** the sketch after the phone and tablet layout fixes; the build after the owner's yes and the battle's drawing (#1003). It must not hold up Spelling Words.
+**Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build after the owner's yes and the battle's drawing (#1003). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
 
 ## To try on a real tablet
 
