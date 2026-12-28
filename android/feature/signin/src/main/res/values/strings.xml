@@ -64,6 +64,7 @@
     <string name="unlock_for_level">This changes the learning level for %s.</string>
     <string name="unlock_for_screen_time">This changes screen time for %s.</string>
     <string name="unlock_for_internet">This opens the tablet internet controls.</string>
+    <string name="unlock_for_report">This sends the weekly report.</string>
     <string name="unlock_for_songs">This changes the brushing songs.</string>
     <string name="unlock_for_stories">This changes the story controls.</string>
     <string name="unlock_for_story_voice">This changes who reads to %s.</string>
