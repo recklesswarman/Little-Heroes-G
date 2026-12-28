@@ -32,9 +32,9 @@ class IslandTest {
         put(hero, "id" to "hero_1", "name" to "Juniper", "activePetId" to "1", *profile)
         put("$HOME/wallets/hero_1", "balances" to mapOf("HABIT_TOKENS" to 5L))
         put("$HOME/ledger_config/household", "timeZone" to "America/New_York")
-        put("$HOME/reward_rules/r1", "activityType" to "world_chest", "tokens" to 50L, "sparks" to 50L, "points" to 25L, "active" to true)
-        put("$HOME/reward_rules/r2", "activityType" to "world_secret", "activityId" to "shrine_orchard", "tokens" to 40L, "sparks" to 10L, "points" to 20L)
-        put("$HOME/reward_rules/r3", "activityType" to "world_secret", "tokens" to 35L, "sparks" to 15L, "points" to 18L, "active" to false)
+        put("$HOME/reward_rules/world_chest", "activityType" to "world_chest", "tokens" to 50L, "sparks" to 50L, "points" to 25L, "active" to true)
+        put("$HOME/reward_rules/world_secret:shrine_orchard", "activityType" to "world_secret", "activityId" to "shrine_orchard", "tokens" to 40L, "sparks" to 10L, "points" to 20L)
+        put("$HOME/reward_rules/world_secret", "activityType" to "world_secret", "tokens" to 35L, "sparks" to 15L, "points" to 18L, "active" to false)
     }
 
     private fun TestScope.plays(documents: FakeDocuments, server: FakeServer = FakeServer()) =
@@ -68,6 +68,21 @@ class IslandTest {
         assertEquals(3, chest.daysNeeded)
         assertFalse(chest.isFound)
         assertEquals("hearth_cabin", setup.place("cabin").look)
+    }
+
+    /** What `upsertRewardRules` saves for a parent: everything but the item's own ID. */
+    @Test
+    fun `a chest shows the amount its parent chose, and only that chest`() = runTest {
+        val documents = family()
+        documents.put(
+            "$HOME/reward_rules/world_chest:chest_b", "ruleId" to "world_chest:chest_b", "activityType" to "world_chest", "tokens" to 120L, "xp" to 0L,
+            "sparks" to 40L, "petXp" to 0L, "points" to 60L, "dailyCap" to 10L, "maxBuffPercent" to 50L, "approvalGated" to true, "active" to true, "source" to "parent",
+        )
+        val chests = listOf("chest_a", "chest_b").map { mapOf("id" to it, "title" to it, "rewardCoins" to 500L) }
+        documents.put(HOME, "worldAdventureMap" to mapOf("parentHiddenChests" to chests))
+        val setup = plays(documents)
+        assertEquals(listOf(50L, 50L, 25L), setup.place("chest_a").let { listOf(it.coins, it.sparks, it.goldPoints) })
+        assertEquals(listOf(120L, 40L, 60L), setup.place("chest_b").let { listOf(it.coins, it.sparks, it.goldPoints) })
     }
 
     @Test
