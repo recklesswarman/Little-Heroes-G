@@ -99,7 +99,7 @@ console.log('✅ no new round starts behind the lock');
 kid = newKid();
 const before = store.getEffectiveDifficulty(kid.id, 'general');
 for (const id of ['a', 'b', 'c']) {
-  store.recordArcadeResult('maze_explorer', 20, { difficulty: before, roundId: id, startedBeforeLock: true, stoppedByLock: true });
+  store.recordArcadeResult('maze_explorer', 20, { difficulty: before, roundId: id, begun: true, cut: true });
 }
 assert.equal(store.getEffectiveDifficulty(kid.id, 'general'), before, 'rounds that a lock cut short never make the games easier');
 console.log('✅ a cut round says nothing about the level');

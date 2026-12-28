@@ -79,7 +79,7 @@ class HouseholdArcadeTest {
         runCurrent()
         setup.arcade.finishBigGame(round.copy(roundId = "r9"))
         runCurrent()
-        val history = (setup.juniper["arcadeSessionHistory"] as List<*>).map { it.asFields()!!["stoppedByLock"] }
+        val history = (setup.juniper["arcadeSessionHistory"] as List<*>).map { it.asFields()!!["cut"] }
         assertEquals(listOf(null, true), history)
     }
 

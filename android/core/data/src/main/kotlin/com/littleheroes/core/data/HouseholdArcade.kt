@@ -98,7 +98,7 @@ internal fun askedForBigGame(score: Int) = Earned(
 )
 
 private fun BigRound.toHistory(at: Instant): Fields = listOfNotNull(
-    if (stoppedByLock) "stoppedByLock" to true else null,
+    if (stoppedByLock) "cut" to true else null,
     "gameId" to game,
     "score" to score,
     "difficulty" to level.key,

@@ -230,8 +230,8 @@ export class ArcadeModal {
       cleared: false,
       difficulty: this.difficulty,
       roundId: this.roundId,
-      startedBeforeLock: true,
-      stoppedByLock: true
+      begun: true,
+      cut: true
     });
     return result?.coinsWon || 0;
   }
@@ -1012,7 +1012,7 @@ export class ArcadeModal {
       won: Boolean(stats.won || stats.cleared),
       difficulty: this.difficulty,
       roundId: this.roundId,
-      startedBeforeLock: true
+      begun: true
     }) : { coinsWon: 10, sparksWon: 5, isNewHighScore: false, highScores: [finalScore] };
 
     this.lastRewardResult = result;
