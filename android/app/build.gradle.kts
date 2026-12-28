@@ -48,6 +48,7 @@ dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
+    implementation(project(":core:push"))
     implementation(project(":feature:arcade"))
     implementation(project(":feature:brushing"))
     implementation(project(":feature:herohq"))

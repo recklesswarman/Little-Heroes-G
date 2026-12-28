@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
@@ -15,22 +16,57 @@ import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.push.PushDestination
+import com.littleheroes.core.push.PushEffect
 import com.littleheroes.feature.signin.SignInFlow
 import com.littleheroes.feature.signin.UnlockScreen
 
 /** Picks what to show: who uses the device, then joining or signing in, then that side of the app. */
 @Composable
-fun HeroApp(services: HeroServices, device: DeviceRoleStore, idleLock: IdleLock) {
+fun HeroApp(
+    services: HeroServices,
+    device: DeviceRoleStore,
+    idleLock: IdleLock,
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
+) {
     val askAgain = { device.role = null }
+    LaunchedEffect(pushDestination) {
+        when (pushDestination) {
+            is PushDestination.ParentInbox -> {
+                device.role = DeviceRole.Parent
+                onConsumePush()
+            }
+            is PushDestination.KidQuests -> {
+                device.role = DeviceRole.Kid
+                pushDestination.heroId?.let(services.kid.players::choose)
+            }
+            is PushDestination.KidShop -> {
+                device.role = DeviceRole.Kid
+                pushDestination.heroId?.let(services.kid.players::choose)
+            }
+            null -> Unit
+        }
+    }
     Surface(Modifier.fillMaxSize()) {
         when (device.role) {
             null -> WelcomeScreen(onPick = { device.role = it })
-            DeviceRole.Kid -> KidApp(services, idleLock, onParentIsHere = { device.role = DeviceRole.Parent }, onChangeRole = askAgain)
+            DeviceRole.Kid -> KidApp(
+                services,
+                idleLock,
+                onParentIsHere = { device.role = DeviceRole.Parent },
+                onChangeRole = askAgain,
+                pushDestination = pushDestination,
+                onConsumePush = onConsumePush,
+            )
             DeviceRole.Parent -> ParentApp(services, idleLock, onOpenKids = { device.role = DeviceRole.Kid }, onChangeRole = askAgain)
         }
     }
     // One for both sides, so it also covers the way from one to the other.
-    if (device.role != null) UnlockScreen(services)
+    if (device.role != null) {
+        UnlockScreen(services)
+        PushEffect(services, isParentDevice = device.role == DeviceRole.Parent)
+    }
 }
 
 @Composable

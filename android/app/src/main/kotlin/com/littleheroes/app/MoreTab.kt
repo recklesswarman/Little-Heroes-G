@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -44,6 +45,7 @@ import androidx.compose.ui.unit.sp
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.push.PushRegistry
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
@@ -196,6 +198,7 @@ private fun SignOutPart(services: HeroServices, email: String?) {
     var problem by remember { mutableStateOf<Int?>(null) }
     val scope = rememberCoroutineScope()
     val activity = LocalActivity.current
+    val context = LocalContext.current.applicationContext
 
     if (email != null) {
         Text(
@@ -215,6 +218,7 @@ private fun SignOutPart(services: HeroServices, email: String?) {
                 busy = true
                 scope.launch {
                     problem = try {
+                        PushRegistry.unregisterBeforeSignOut(context, services)
                         signOut(services, activity)
                         null
                     } catch (e: HeroException) {

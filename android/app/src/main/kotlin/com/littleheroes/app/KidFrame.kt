@@ -70,6 +70,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.push.PushDestination
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
 @Stable
@@ -102,8 +103,28 @@ internal class KidPath(start: List<KidPlace> = listOf(home)) {
 
 /** The main navigation around the areas: beside them on a wide window, below them on a tall one. */
 @Composable
-internal fun KidFrame(services: HeroServices, kid: KidProfile, openParents: () -> Unit, entryOf: (KidArea) -> KidEntry = ::kidEntry) {
+internal fun KidFrame(
+    services: HeroServices,
+    kid: KidProfile,
+    openParents: () -> Unit,
+    entryOf: (KidArea) -> KidEntry = ::kidEntry,
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
+) {
     val path = rememberSaveable(saver = KidPath.Saver) { KidPath() }
+    LaunchedEffect(pushDestination) {
+        when (pushDestination) {
+            is PushDestination.KidShop -> {
+                path.open(KidPlace(KidArea.Shop))
+                onConsumePush()
+            }
+            is PushDestination.KidQuests -> {
+                path.open(KidPlace(KidArea.Quests))
+                onConsumePush()
+            }
+            is PushDestination.ParentInbox, null -> Unit
+        }
+    }
     val parents by rememberUpdatedState(openParents)
     val nav = remember(path) {
         object : KidNavigator {
