@@ -15,6 +15,10 @@ import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
+import com.littleheroes.core.data.PeopleRepository
+import com.littleheroes.core.data.Parent
+import com.littleheroes.core.data.Household
+import com.littleheroes.core.data.FamilyKid
 import com.littleheroes.core.data.FamilyReward
 import com.littleheroes.core.data.FamilyStories
 import com.littleheroes.core.data.GearBonus
@@ -385,6 +389,36 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
 
     override val storyReading = object : StoryReadingRepository {
         override suspend fun recording(text: String, voice: StoryVoice, patience: Duration): ByteArray? = null
+    }
+
+    override val people = object : PeopleRepository {
+        override val kids = MutableStateFlow(
+            listOf(
+                FamilyKid(Kid("hero_1", "Juniper"), "Dragon Explorer", 5, Wallet("hero_1", 85, 0, 640, 4200)),
+                FamilyKid(Kid("hero_2", "Otis"), "Super Pup", 3, Wallet("hero_2", 40, 0, 310, 1500)),
+            ),
+        )
+        override val household = MutableStateFlow(
+            Household("HERO-0000", listOf(Parent("uid_parent", "parent@example.com", "Alex", isOwner = true, isPending = false))),
+        )
+
+        override suspend fun addParent(email: String, name: String) {
+            record("addParent $email")
+            household.update { it.copy(parents = it.parents + Parent(null, email, name.ifBlank { email.substringBefore('@') }, isOwner = false, isPending = true)) }
+        }
+
+        override suspend fun removeParent(parent: Parent) {
+            record("removeParent ${parent.email}")
+            household.update { it.copy(parents = it.parents - parent) }
+        }
+
+        override suspend fun removeKid(kid: Kid, clientId: String) {
+            record("removeKid ${kid.id}")
+            kids.update { all -> all.filterNot { it.kid.id == kid.id } }
+        }
+
+        override suspend fun setBalances(kid: Kid, seen: Wallet, coins: Long, points: Long, level: Int, clientId: String) =
+            record("setBalances ${kid.id} $coins $points $level")
     }
 
     override val kid = FakeKidServices(::record)

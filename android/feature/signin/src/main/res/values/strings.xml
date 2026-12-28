@@ -70,6 +70,10 @@
     <string name="unlock_for_device">This signs out “%s”.</string>
     <string name="unlock_for_passkey">This adds fingerprint unlock.</string>
     <string name="unlock_for_passkey_removal">This removes a passkey.</string>
+    <string name="unlock_for_add_parent">This adds %s as a parent.</string>
+    <string name="unlock_for_remove_parent">This removes %s as a parent.</string>
+    <string name="unlock_for_remove_kid">This removes %s and their balances.</string>
+    <string name="unlock_for_balance">This changes what %s has.</string>
     <string name="unlock_for_parent_side">This opens the parent side.</string>
     <string name="unlock_for_other">A change is waiting for your PIN.</string>
     <plurals name="unlock_more">
