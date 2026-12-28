@@ -38,6 +38,14 @@ const upsert = (ruleId, activityType, rule) => ledgerClient.run('upsertRewardRul
 
 const amount = (value) => Math.max(0, Math.trunc(Number(value) || 0));
 
+/** What all battles pay when the server has no rule for them yet. */
+const FIRST_BATTLE_RULE = { tokens: 50, xp: 75, sparks: 15, points: 15, dailyCap: 2, approvalGated: true };
+
+/** The villains a parent made, with the coins they chose. The Studio offers 20 to 120. Without an amount, a villain pays what all battles pay. */
+const homemadeVillains = ({ parentCustomBosses }) => (Array.isArray(parentCustomBosses) ? parentCustomBosses : [])
+  .filter((boss) => boss?.id && amount(boss.rewardCoins) > 0)
+  .map((boss) => ({ ruleId: rewardRuleItemDocId(BATTLE, boss.id), tokens: Math.min(120, Math.max(20, amount(boss.rewardCoins))) }));
+
 /** What a chore or habit pays when the server has no rule for it yet: the amounts the parent page shows, the rest as in the ledger seed. */
 const firstRule = (item, approvalGated) => ({
   tokens: amount(item.coins), xp: amount(item.xp ?? 15), sparks: amount(item.sparks ?? 15), points: amount(item.points), dailyCap: 0, approvalGated
@@ -58,10 +66,14 @@ export async function saveRewardAmount(id, field, value, { habit = null, chore =
   const change = { [field === 'coins' ? 'tokens' : 'points']: amount(value) };
   const wanted = [];
   if (id === 'toothbrush_adventure_battle') {
-    // Every built-in villain has a rule of its own, which goes before the one for all battles.
+    // Every villain has a rule of its own, which goes before the one for all battles.
+    // One that a parent made keeps the coins they chose for it.
     const { HYGIENE_BOSSES } = await import('../data/hygieneBossesData.js');
-    wanted.push({ ruleId: rewardRuleDocId(BATTLE), activityType: BATTLE, first: { tokens: 50, xp: 75, sparks: 15, points: 15, dailyCap: 2, approvalGated: true } });
-    for (const boss of HYGIENE_BOSSES) wanted.push({ ruleId: rewardRuleItemDocId(BATTLE, boss.id), activityType: BATTLE });
+    wanted.push({ ruleId: rewardRuleDocId(BATTLE), activityType: BATTLE, first: FIRST_BATTLE_RULE });
+    const homemade = homemadeVillains(store.getState()).map(({ ruleId }) => ruleId);
+    // The list also holds the homemade ones while the battle is loaded.
+    const builtIn = HYGIENE_BOSSES.map((boss) => rewardRuleItemDocId(BATTLE, boss.id)).filter((ruleId) => !homemade.includes(ruleId));
+    for (const ruleId of field === 'points' ? [...builtIn, ...homemade] : builtIn) wanted.push({ ruleId, activityType: BATTLE });
   } else {
     if (habit) wanted.push({ ruleId: rewardRuleItemDocId('habit', habit.id), activityType: 'habit', first: firstRule(habit, false) });
     if (chore) wanted.push({ ruleId: rewardRuleItemDocId('task', chore.id), activityType: 'task', first: firstRule(chore, true) });
@@ -98,14 +110,20 @@ function next(step) {
 }
 
 /**
- * Gives chores, habits, chests and landmarks without a rule the amount their parent chose: new ones, and
- * those from before this existed. The server refuses a chore without a rule. A rule that is already there is left alone, so opening a page writes nothing.
+ * Gives chores, habits, chests, landmarks and homemade villains without a rule the amount their parent chose:
+ * new ones, and those from before this existed. The server refuses a chore without a rule. A rule that is already there is left alone, so opening a page writes nothing.
  */
 export const addMissingRewardRules = () => next(async () => {
   const household = ledgerClient.getActiveHouseholdCode();
-  const items = ownRules(store.getState()).filter(({ ruleId }) => !known.has(`${household} ${ruleId}`));
-  if (items.length === 0) return;
-  const there = await readRules(items.map(({ ruleId }) => ruleId));
+  const isNew = ({ ruleId }) => !known.has(`${household} ${ruleId}`);
+  const items = ownRules(store.getState()).filter(isNew);
+  const villains = homemadeVillains(store.getState()).filter(isNew);
+  if (items.length + villains.length === 0) return;
+  const allBattles = rewardRuleDocId(BATTLE);
+  const there = await readRules([...items, ...villains].map(({ ruleId }) => ruleId).concat(villains.length ? allBattles : []));
+  for (const { ruleId, tokens } of villains) {
+    items.push({ ruleId, rule: { ...(there.get(allBattles) || FIRST_BATTLE_RULE), activityType: BATTLE, tokens } });
+  }
   for (const { rule, ruleId } of items) {
     // Of two items that share a rule, the first one counts, as in the ledger seed.
     if (!there.has(ruleId) && !known.has(`${household} ${ruleId}`)) await upsert(ruleId, rule.activityType, rule);
