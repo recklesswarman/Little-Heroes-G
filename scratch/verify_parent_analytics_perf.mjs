@@ -61,7 +61,6 @@ const flushMicrotasks = async (ticks = 6) => {
 function baselineAggregateMetrics(state, selectedKidId = 'all', timeframe = '7d') {
   const heroes = state.heroes || (state.selectedHero ? [state.selectedHero] : []);
   const completionLogs = Array.isArray(state.taskCompletionLogs) ? state.taskCompletionLogs : [];
-  const ledgerLogs = Array.isArray(state.taskLedgerLogs) ? state.taskLedgerLogs : [];
 
   const daysCount = timeframe === '30d' ? 30 : 7;
   const targetKids = selectedKidId === 'all'
@@ -79,8 +78,13 @@ function baselineAggregateMetrics(state, selectedKidId = 'all', timeframe = '7d'
 
   const screenTimeRate = Number(primaryKid.screenTimeRate) || 2;
   const currentStreak = selectedKidId === 'all'
-    ? Math.max(1, Math.round(heroes.reduce((acc, h) => acc + (Number(h.streak) || 1), 0) / Math.max(1, heroes.length)))
-    : Math.max(1, Number(primaryKid.streak) || 1);
+    ? Math.round(heroes.reduce((acc, h) => acc + (Number(h.streak) || 0), 0) / Math.max(1, heroes.length))
+    : Math.max(0, Number(primaryKid.streak) || 0);
+  const logDays = completionLogs
+    .map(log => new Date(log.completedAt || log.timestamp || log.dateString))
+    .filter(date => !isNaN(date.getTime()))
+    .map(date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime());
+  const firstDay = logDays.length > 0 ? Math.min(...logDays) : null;
 
   const dates = [];
   const completionRates = [];
@@ -118,27 +122,11 @@ function baselineAggregateMetrics(state, selectedKidId = 'all', timeframe = '7d'
     const expectedPerKid = 4;
     const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
     const approvedOrCompleted = logsOnDay.filter(l => l.status === 'approved' || l.status === 'completed');
-    let rate;
-
-    if (approvedOrCompleted.length > 0) {
-      rate = Math.min(100, Math.round((approvedOrCompleted.length / totalExpected) * 100));
-    } else {
-      const dayOffsetFromToday = i;
-      if (dayOffsetFromToday < currentStreak) {
-        const variance = ((i * 13) % 15);
-        rate = Math.min(100, 85 + variance);
-      } else {
-        rate = Math.max(0, 40 - (dayOffsetFromToday * 5));
-      }
-    }
+    const hasRecords = firstDay !== null && d.getTime() >= firstDay;
+    const rate = hasRecords ? Math.min(100, Math.round((approvedOrCompleted.length / totalExpected) * 100)) : null;
     completionRates.push(rate);
 
-    let dayStreak;
-    if (i < currentStreak) {
-      dayStreak = currentStreak - i;
-    } else {
-      dayStreak = Math.max(0, Math.floor((currentStreak - i) / 2));
-    }
+    const dayStreak = i === 0 ? currentStreak : (i < currentStreak ? currentStreak - i : null);
     streaks.push(dayStreak);
 
     if (dayStreak === 3) {
@@ -151,33 +139,13 @@ function baselineAggregateMetrics(state, selectedKidId = 'all', timeframe = '7d'
       milestones.push({ name: '30d Legend', value: '30d 👑', coord: [dates.length - 1, dayStreak] });
     }
 
-    let earned;
-    if (approvedOrCompleted.length > 0) {
-      const pts = approvedOrCompleted.reduce((sum, l) => sum + (Number(l.pointsAwarded) || 0), 0);
-      earned = pts * screenTimeRate;
-    } else {
-      earned = Math.round(rate * 0.45 * screenTimeRate);
-    }
+    const earned = hasRecords
+      ? approvedOrCompleted.reduce((sum, l) => sum + (Number(l.pointsAwarded) || 0), 0) * screenTimeRate
+      : null;
     earnedMinutes.push(earned);
-
-    let redeemed;
-    if (i === 0) {
-      redeemed = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);
-      if (redeemed === 0 && earned > 20) redeemed = 15;
-    } else {
-      const ledgerOnDay = ledgerLogs.filter(entry => {
-        if (!entry.action || !entry.action.toLowerCase().includes('screen')) return false;
-        if (selectedKidId !== 'all' && entry.kid && primaryKid.name && !entry.kid.includes(primaryKid.name)) return false;
-        return true;
-      });
-      if (ledgerOnDay.length > 0) {
-        redeemed = 30;
-      } else {
-        redeemed = Math.min(dailyCap, Math.round(earned * 0.7));
-      }
-    }
+    const redeemed = i === 0 ? targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0) : null;
     redeemedMinutes.push(redeemed);
-    netBalance.push(earned - redeemed);
+    netBalance.push(earned === null || redeemed === null ? null : earned - redeemed);
   }
 
   if (milestones.length === 0 && currentStreak >= 3) {
@@ -412,30 +380,8 @@ async function run() {
         300,
         `Expected exactly 300 completion log reads in ${timeframe} mode (got ${completionSpy.getTotalReads()})`
       );
-      assert.strictEqual(
-        ledgerSpy.getMaxPerElement(),
-        1,
-        `Expected each ledger log to be visited at most once in ${timeframe} mode (got max ${ledgerSpy.getMaxPerElement()})`
-      );
-      assert.ok(
-        ledgerSpy.getTotalReads() <= 300,
-        `Expected <= 300 ledger reads in ${timeframe} mode (got ${ledgerSpy.getTotalReads()})`
-      );
+      assert.strictEqual(ledgerSpy.getTotalReads(), 0, 'The ledger log holds no used minutes, so it is not read');
     }
-
-    // Verify early exit when a matching screen ledger entry is at index 0
-    const earlyLedger = [
-      { id: 'l_first', action: 'Screen Time Redeemed', kid: 'Leo Explorer' },
-      ...dataset.ledgerLogs
-    ];
-    const earlyLedgerSpy = createCountingArrayProxy(earlyLedger);
-    store.state.taskLedgerLogs = earlyLedgerSpy.proxy;
-    aggregateMetrics('all', '30d');
-    assert.strictEqual(
-      earlyLedgerSpy.getTotalReads(),
-      1,
-      `Expected early exit after 1 ledger read when first entry matches (got ${earlyLedgerSpy.getTotalReads()})`
-    );
   });
 
   // 3. Double-call regression test: renderAnalyticsChartsSection + initAnalyticsCharts runs aggregation ONCE
@@ -473,8 +419,8 @@ async function run() {
     );
     assert.strictEqual(
       ledgerSpy.getMaxPerElement(),
-      1,
-      `Ledger logs must not be re-scanned during initAnalyticsCharts (got max ${ledgerSpy.getMaxPerElement()} visits per entry)`
+      0,
+      `Ledger logs must not be read by initAnalyticsCharts (got max ${ledgerSpy.getMaxPerElement()} visits per entry)`
     );
 
     // Full ParentPortalView render + attachParentPortalListeners on analytics tab
