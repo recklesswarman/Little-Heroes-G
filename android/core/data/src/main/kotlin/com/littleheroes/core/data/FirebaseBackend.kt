@@ -128,7 +128,14 @@ internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : D
     }
 
     override suspend fun update(path: String, fields: Fields) {
-        db.document(path).update(fields.mapValues { (_, value) -> if (value is Plus) FieldValue.increment(value.amount) else value }).await()
+        val changes = fields.mapValues { (_, value) ->
+            when (value) {
+                is Plus -> FieldValue.increment(value.amount)
+                is Also -> FieldValue.arrayUnion(*value.items.toTypedArray())
+                else -> value
+            }
+        }
+        db.document(path).update(changes).await()
     }
 
     override suspend fun forget() {

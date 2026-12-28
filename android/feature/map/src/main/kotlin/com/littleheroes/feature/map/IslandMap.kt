@@ -6,6 +6,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,9 +33,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
@@ -56,6 +59,7 @@ import com.littleheroes.core.pictures.WebPicture
 /** The island's own colors. They are part of its picture. */
 private object Ink {
     val sea = Color(0xFF0E3850)
+    val night = Color(0x80071430)
     val trail = Color(0xFFF6E2B6)
     val trailEdge = Color(0x595B3B1F)
     val walked = Color(0xFF1CA35A)
@@ -77,56 +81,75 @@ private class Trail {
 }
 
 /**
- * The flat island with its stops. It fills the room it gets. On a small screen it stays large enough to tap, and
- * scrolls instead. [firstNumber] is the number of the first stop here.
+ * The flat island. It fills the room it gets. On a small screen it stays large enough to tap, and scrolls instead,
+ * to [lookAt] first. [content] gets the size of one step on the island.
  */
 @Composable
-internal fun IslandMap(stops: List<MapStop>, firstNumber: Int, picked: MapStop?, onPick: (MapStop) -> Unit, petPicture: String, modifier: Modifier = Modifier) {
-    val trail = remember { Trail() }
-    val places = remember(stops.map { it.part }) { placesOnTrail(stops.map { it.part }) }
-    BoxWithConstraints(modifier.clip(RoundedCornerShape(28.dp)).background(Ink.sea), contentAlignment = Alignment.Center) {
+internal fun Island(lookAt: Offset?, modifier: Modifier = Modifier, isNight: Boolean = false, content: @Composable BoxScope.(scale: Float) -> Unit) {
+    BoxWithConstraints(modifier.clip(RoundedCornerShape(28.dp)).background(if (isNight) Ink.night.compositeOver(Ink.sea) else Ink.sea), contentAlignment = Alignment.Center) {
         val scale = minOf(maxWidth / ISLAND_WIDTH.dp, maxHeight / ISLAND_HEIGHT.dp).coerceIn(SMALLEST, LARGEST)
         val across = rememberScrollState()
         val down = rememberScrollState()
         val density = LocalDensity.current
-        val pickedAt = stops.indexOf(picked).takeIf { it >= 0 }?.let { trail.at(places[it]) }
-        LaunchedEffect(pickedAt, scale, maxWidth, maxHeight) {
-            // Bring the picked stop into view.
-            if (pickedAt != null) with(density) {
-                across.scrollTo((pickedAt.x.dp * scale - maxWidth / 2).roundToPx().coerceAtLeast(0))
-                down.scrollTo((pickedAt.y.dp * scale - maxHeight / 2).roundToPx().coerceAtLeast(0))
+        LaunchedEffect(lookAt, scale, maxWidth, maxHeight) {
+            if (lookAt != null) with(density) {
+                across.scrollTo((lookAt.x.dp * scale - maxWidth / 2).roundToPx().coerceAtLeast(0))
+                down.scrollTo((lookAt.y.dp * scale - maxHeight / 2).roundToPx().coerceAtLeast(0))
             }
         }
         Box(Modifier.horizontalScroll(across).verticalScroll(down)) {
             Box(Modifier.size(ISLAND_WIDTH.dp * scale, ISLAND_HEIGHT.dp * scale)) {
                 WebPicture("file:///android_asset/map/island.svg", null, Modifier.fillMaxSize(), ContentScale.FillBounds)
-                val walked = places.zip(stops).takeWhile { (_, stop) -> stop.isDone }.lastOrNull()?.first
-                    ?.let { last -> places.getOrNull(places.indexOf(last) + 1) ?: 1f }
-                Canvas(Modifier.fillMaxSize()) {
-                    scale(size.width / ISLAND_WIDTH, size.height / ISLAND_HEIGHT, Offset.Zero) {
-                        translate(top = 4f) { drawPath(trail.path, Ink.trailEdge, style = Stroke(20f, cap = StrokeCap.Round)) }
-                        drawPath(trail.path, Ink.trail, style = Stroke(16f, cap = StrokeCap.Round))
-                        if (walked != null) drawPath(trail.until(walked), Ink.walked, style = Stroke(16f, cap = StrokeCap.Round))
-                    }
-                }
-                stops.forEachIndexed { i, stop ->
-                    StopButton(stop, firstNumber + i, stop == picked, trail.at(places[i]), scale) { onPick(stop) }
-                }
-                if (pickedAt != null) {
-                    WebPicture(
-                        "/$petPicture", null,
-                        Modifier.at(pickedAt, scale, BUDDY, BUDDY, up = 72.dp).size(BUDDY).clip(CircleShape).background(Ink.buddy)
-                            .border(4.dp, Ink.next, CircleShape).clearAndSetSemantics {},
-                        ContentScale.Crop,
-                    )
-                }
+                if (isNight) Box(Modifier.fillMaxSize().background(Ink.night))
+                content(scale)
             }
         }
     }
 }
 
+/** The path over the island, green up to [walked]. */
+@Composable
+private fun TrailPicture(trail: Trail, walked: Float?, modifier: Modifier = Modifier) = Canvas(modifier.fillMaxSize()) {
+    scale(size.width / ISLAND_WIDTH, size.height / ISLAND_HEIGHT, Offset.Zero) {
+        translate(top = 4f) { drawPath(trail.path, Ink.trailEdge, style = Stroke(20f, cap = StrokeCap.Round)) }
+        drawPath(trail.path, Ink.trail, style = Stroke(16f, cap = StrokeCap.Round))
+        if (walked != null) drawPath(trail.until(walked), Ink.walked, style = Stroke(16f, cap = StrokeCap.Round))
+    }
+}
+
+/** The path, for when the way isn't what matters. */
+@Composable
+internal fun QuietTrail(strength: Float) {
+    val trail = remember { Trail() }
+    TrailPicture(trail, null, Modifier.graphicsLayer { alpha = strength })
+}
+
+/** The island with today's stops. [firstNumber] is the number of the first stop here. */
+@Composable
+internal fun IslandMap(stops: List<MapStop>, firstNumber: Int, picked: MapStop?, onPick: (MapStop) -> Unit, petPicture: String, modifier: Modifier = Modifier) {
+    val trail = remember { Trail() }
+    val places = remember(stops.map { it.part }) { placesOnTrail(stops.map { it.part }) }
+    val pickedAt = stops.indexOf(picked).takeIf { it >= 0 }?.let { trail.at(places[it]) }
+    Island(pickedAt, modifier) { scale ->
+        val walked = places.zip(stops).takeWhile { (_, stop) -> stop.isDone }.lastOrNull()?.first
+            ?.let { last -> places.getOrNull(places.indexOf(last) + 1) ?: 1f }
+        TrailPicture(trail, walked)
+        stops.forEachIndexed { i, stop ->
+            StopButton(stop, firstNumber + i, stop == picked, trail.at(places[i]), scale) { onPick(stop) }
+        }
+        if (pickedAt != null) {
+            WebPicture(
+                "/$petPicture", null,
+                Modifier.at(pickedAt, scale, BUDDY, BUDDY, up = 72.dp).size(BUDDY).clip(CircleShape).background(Ink.buddy)
+                    .border(4.dp, Ink.next, CircleShape).clearAndSetSemantics {},
+                ContentScale.Crop,
+            )
+        }
+    }
+}
+
 /** Puts something of this size with its middle at [spot] on the island. */
-private fun Modifier.at(spot: Offset, scale: Float, width: Dp, height: Dp, up: Dp = 0.dp) =
+internal fun Modifier.at(spot: Offset, scale: Float, width: Dp, height: Dp, up: Dp = 0.dp) =
     offset(spot.x.dp * scale - width / 2, (spot.y.dp * scale - height / 2 - up).coerceAtLeast(0.dp))
 
 @Composable

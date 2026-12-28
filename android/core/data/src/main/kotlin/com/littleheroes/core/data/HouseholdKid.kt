@@ -116,9 +116,10 @@ internal class KidHome(
     /**
      * Changes fields of the kid's profile. Shows at once and is sent when there is a connection.
      * Give the time in [stamped] for fields that the web merges by time (`HERO_PROFILE_STAMPED_FIELDS`).
+     * After waiting for something, give the [kidId] it was for: another kid can be playing by now.
      */
-    fun updateHero(changes: Fields, stamped: Set<String> = emptySet()) {
-        val path = "households/${account.ready().householdCode}/heroes/${playingKid().id}"
+    fun updateHero(changes: Fields, stamped: Set<String> = emptySet(), kidId: String = playingKid().id) {
+        val path = "households/${account.ready().householdCode}/heroes/$kidId"
         val stamps = stamped.associate { "profileFieldStamps.$it" to now().toEpochMilli() }
         scope.launch {
             try {
@@ -254,6 +255,12 @@ private fun gameCoinsLeft(wallet: Fields, today: LocalDate): Long {
     return (gameCoinsADay - paid).coerceAtLeast(0)
 }
 
+/** Activities besides habits and chores that the web's reports show, and what it calls their zone. */
+private val otherLogs = mapOf(
+    "ai_quest" to "AI Spark Quests", "toothbrush_battle" to "Habit Islands", "world_secret" to "World Map Secrets",
+    "world_chest" to "World Map Chests", "custom_landmark" to "World Map Landmarks",
+)
+
 internal class HouseholdActivities(private val home: KidHome, private val outbox: Outbox) : ActivityRepository {
     override val unsent = outbox.unsent
 
@@ -297,7 +304,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
         val result = outbox.send(entry)
         val recorded = result?.toRecorded() ?: Recorded.Waiting
         val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
-        if (!alreadyPaid && (isChore || activity.type == "ai_quest" || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        if (!alreadyPaid && (isChore || activity.type in otherLogs)) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
         return recorded
     }
 
@@ -316,8 +323,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "taskTitle" to activity.title,
             "zone" to when (activity.type) {
                 "task" -> "Task Forest"
-                "ai_quest" -> "AI Spark Quests"
-                else -> "Habit Islands"
+                else -> otherLogs[activity.type] ?: "Habit Islands"
             },
             "heroId" to kid.id,
             "heroName" to kid.fields.text("name"),
@@ -389,6 +395,7 @@ internal class HouseholdKid(
     override val quests: QuestRepository = HouseholdQuests(home, activities, helpers, pets)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
+    override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

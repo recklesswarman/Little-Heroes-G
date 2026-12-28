@@ -251,7 +251,8 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 **Milestone 7 progress**
 
 - Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
-- Still to do on the map: Explore with its secrets, and Learn.
+- Done: Explore. The web's secrets, with the ones of each season, the parent's chests and landmarks, and three toys, on the same flat island. Finding something pays once, at the server's price, and its gold points wait for a parent. The kid can change the season, and a hummed lullaby makes it night. Chests count the better of the web's streak and the brushing days, because the web's streak goes up with every won battle and the app has no battles of its own yet.
+- Still to do on the map: Learn.
 
 **Milestone 1 progress**
 
