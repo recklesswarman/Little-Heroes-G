@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -31,7 +33,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,6 +56,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -59,17 +64,19 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.gameCoinsADay
-import com.littleheroes.core.design.SideButton
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.ReadAloudButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
@@ -107,16 +114,16 @@ private fun Shelf(
     open: Shelf, pet: ArcadePet, kidName: String, model: ArcadeViewModel,
     onPlay: (Playing) -> Unit, onWorkout: () -> Unit, modifier: Modifier,
 ) {
+    if (isPhoneWindow()) return PhoneShelf(open, pet, kidName, model, onPlay, onWorkout, modifier)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val isWide = maxWidth > maxHeight && maxWidth >= 720.dp
         // A short window scrolls instead of squeezing the cards.
-        val isSmall = maxWidth < 600.dp
-        val least = if (isWide) 560.dp else if (isSmall) 1500.dp else 900.dp
+        val least = if (isWide) 560.dp else 900.dp
         val room = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).height(maxOf(maxHeight, least * LocalDensity.current.fontScale.coerceAtLeast(1f)))
         val left = @Composable { at: Modifier ->
             Column(at, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 TopRow(open, model)
-                if (open.side == ArcadeSide.Games) Games(open, pet, model, isSmall, Modifier.weight(1f))
+                if (open.side == ArcadeSide.Games) Games(open, pet, model, Modifier.weight(1f))
                 else Dances(open, pet, kidName, model, isWide, onWorkout, Modifier.weight(1f))
             }
         }
@@ -128,50 +135,178 @@ private fun Shelf(
         } else {
             Column(room, verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 left(Modifier.weight(1.85f).fillMaxWidth())
-                Picked(open, pet, model, onPlay, isWide = isSmall, Modifier.weight(if (isSmall) 1.3f else 1f).fillMaxWidth())
+                Picked(open, pet, model, onPlay, isWide = false, Modifier.weight(1f).fillMaxWidth())
             }
         }
+    }
+}
+
+/** One page from the shelf down to what the kid picked. A pick brings its panel into sight. */
+@Composable
+private fun PhoneShelf(
+    open: Shelf, pet: ArcadePet, kidName: String, model: ArcadeViewModel, onPlay: (Playing) -> Unit, onWorkout: () -> Unit, modifier: Modifier,
+) {
+    val scroll = rememberScrollState()
+    val panel = remember { BringIntoViewRequester() }
+    val button = remember { BringIntoViewRequester() }
+    var picks by remember { mutableIntStateOf(0) }
+    LaunchedEffect(picks) {
+        if (picks == 0) return@LaunchedEffect
+        panel.bringIntoView()
+        // On a phone on its side the panel can be higher than the page: then its button counts.
+        button.bringIntoView()
+    }
+    LaunchedEffect(open.side) { if (picks == 0) scroll.scrollTo(0) }
+    Column(modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+        Sides(open, model, Modifier.fillMaxWidth())
+        if (open.side == ArcadeSide.Games) {
+            CoinsToday(open, Modifier.fillMaxWidth())
+            PhoneGames(open, pet) { model.pick(it); picks++ }
+        } else {
+            PhoneDances(open, pet, kidName, onWorkout) { model.pick(it); picks++ }
+        }
+        PhonePicked(open, pet, model, onPlay, button, Modifier.bringIntoViewRequester(panel))
+    }
+}
+
+@Composable
+private fun Sides(open: Shelf, model: ArcadeViewModel, modifier: Modifier) = KidTabs(
+    listOf(
+        KidTab(ArcadeSide.Games, stringResource(R.string.arcade_side_games), R.drawable.arcade_ic_games),
+        KidTab(ArcadeSide.Dance, stringResource(R.string.arcade_side_dance), R.drawable.arcade_ic_dance),
+    ),
+    open.side, model::show, modifier,
+)
+
+@Composable
+private fun CoinsToday(open: Shelf, modifier: Modifier) {
+    val coins = open.coinsToday
+    val label = stringResource(R.string.arcade_coins_today)
+    val count = stringResource(R.string.arcade_coins_of, coins, gameCoinsADay)
+    Column(modifier.clearAndSetSemantics { contentDescription = "$label: $count" }, verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
+            // The count is measured first, so large text wraps the words and never the number.
+            Text(label, Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+            Text(count, color = MaterialTheme.colorScheme.tertiary, style = kidTitle(16.sp))
+        }
+        Bar(coins.toFloat() / gameCoinsADay, MaterialTheme.colorScheme.tertiary, height = 10.dp)
     }
 }
 
 @Composable
 private fun TopRow(open: Shelf, model: ArcadeViewModel) {
     FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        KidTabs(
-            listOf(
-                KidTab(ArcadeSide.Games, stringResource(R.string.arcade_side_games), R.drawable.arcade_ic_games),
-                KidTab(ArcadeSide.Dance, stringResource(R.string.arcade_side_dance), R.drawable.arcade_ic_dance),
-            ),
-            open.side, model::show, Modifier.widthIn(max = 352.dp),
-        )
-        if (open.side == ArcadeSide.Games) {
-            val coins = open.coinsToday
-            val label = stringResource(R.string.arcade_coins_today)
-            val count = stringResource(R.string.arcade_coins_of, coins, gameCoinsADay)
-            Column(
-                Modifier.widthIn(max = 260.dp).clearAndSetSemantics { contentDescription = "$label: $count" },
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
-                    // The count is measured first, so large text wraps the words and never the number.
-                    Text(label, Modifier.weight(1f).padding(end = 8.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
-                    Text(count, color = MaterialTheme.colorScheme.tertiary, style = kidTitle(16.sp))
+        Sides(open, model, Modifier.widthIn(max = 352.dp))
+        if (open.side == ArcadeSide.Games) CoinsToday(open, Modifier.widthIn(max = 260.dp))
+    }
+}
+
+/** Large text gets fewer cards beside each other, so that no word breaks. */
+@Composable
+private fun cardWidth(width: Dp) = width * LocalDensity.current.fontScale.coerceAtLeast(1f)
+
+@Composable
+private fun PhoneGames(open: Shelf, pet: ArcadePet, onPick: (ArcadeGame) -> Unit) {
+    val isLocked = open.lock != null
+    val asleep = stringResource(R.string.arcade_asleep).takeIf { isLocked }
+    KidCards(ArcadeGame.entries.filter { it.isBig }, 150.dp, gap = 10.dp) { game ->
+        CardFrame(open.game == game && !isLocked, 3, 24, asleep, { onPick(game) }, Modifier.fillMaxWidth()) {
+            Column {
+                Box(Modifier.fillMaxWidth().height(96.dp)) {
+                    Image(painterResource(game.picture), null, Modifier.fillMaxSize().alpha(if (isLocked) 0.45f else 1f), contentScale = ContentScale.Crop)
+                    if (game == ArcadeGame.Runner && !isLocked) PetPicture(pet, 92.dp, Modifier.align(Alignment.BottomCenter))
+                    if (isLocked) Moon(Modifier.align(Alignment.TopEnd).padding(8.dp))
                 }
-                Bar(coins.toFloat() / gameCoinsADay, MaterialTheme.colorScheme.tertiary, height = 10.dp)
+                Column(Modifier.padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp)) {
+                    Text(stringResource(game.title), style = kidTitle(16.sp), minLines = 2)
+                    Text(stringResource(game.kind), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(15.sp))
+                    open.kid.bestScores[game.key]?.firstOrNull()?.let { Text(stringResource(R.string.arcade_best, it), color = ArcadeColors.best, style = kidText(15.sp)) }
+                }
             }
+        }
+    }
+    KidCards(ArcadeGame.entries.filterNot { it.isBig }, cardWidth(100.dp), gap = 10.dp) { game ->
+        QuickCard(game, open, { onPick(game) }, Modifier.fillMaxWidth(), Modifier.height(72.dp), lines = 2)
+    }
+}
+
+@Composable
+private fun PhoneDances(open: Shelf, pet: ArcadePet, kidName: String, onWorkout: () -> Unit, onPick: (Dance) -> Unit) {
+    PhoneWarmUp(pet, kidName)
+    KidCards(Dance.entries, 140.dp, gap = 10.dp) { dance ->
+        CardFrame(open.dance == dance, 3, 24, null, { onPick(dance) }, Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(10.dp), Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().height(84.dp).background(KidColors.pictureBack, RoundedCornerShape(16.dp)).padding(8.dp)) {
+                    Image(painterResource(dance.picture), null, Modifier.fillMaxSize())
+                }
+                Column(Modifier.padding(horizontal = 4.dp)) {
+                    Text(stringResource(dance.title), style = kidTitle(16.sp), minLines = 2)
+                    MoveCount(dance)
+                }
+            }
+        }
+    }
+    Workouts(onWorkout) { Column(Modifier.weight(1f)) { WorkoutWords(Modifier) } }
+}
+
+/** Nothing lies over the pet: its words stand above it, and the three moves in a row under it. */
+@Composable
+private fun PhoneWarmUp(pet: ArcadePet, kidName: String) {
+    val poser = remember { Poser() }
+    val voice = LocalReadAloud.current
+    val hello = stringResource(R.string.dance_hello, kidName)
+    var said by remember(hello) { mutableStateOf(hello) }
+    val words = @Composable {
+        Text(stringResource(R.string.dance_warm_up, pet.name), Modifier.semantics { heading() }, style = kidTitle(20.sp))
+        Say(said, Modifier.fillMaxWidth(), 16.sp, lines = 2)
+    }
+    val scene = @Composable { at: Modifier ->
+        BoxWithConstraints(at.height(190.dp).clip(RoundedCornerShape(24.dp)), Alignment.Center) {
+            Image(painterResource(R.drawable.arcade_scene_dance), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            PetPicture(pet, minOf(maxHeight, maxWidth), Modifier.posed(poser))
+        }
+    }
+    val moves = @Composable {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val strike = { pose: Pose, line: String -> poser.strike(pose); said = line; voice.speak(line) }
+            SmallWarmUpButton(R.drawable.arcade_ic_up, R.string.dance_stretch, R.string.dance_stretch_say, Modifier.weight(1f)) { strike(Pose.Up, it) }
+            SmallWarmUpButton(R.drawable.arcade_ic_spin, R.string.dance_spin, R.string.dance_spin_say, Modifier.weight(1f)) { strike(Pose.Spin, it) }
+            SmallWarmUpButton(R.drawable.arcade_ic_paw, R.string.dance_five, R.string.dance_five_say, Modifier.weight(1f)) { strike(Pose.Side, it) }
+        }
+    }
+    BoxWithConstraints {
+        if (maxWidth >= 560.dp) {
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                scene(Modifier.weight(1f))
+                Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) { words(); moves() }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) { words(); scene(Modifier.fillMaxWidth()); moves() }
+        }
+    }
+}
+
+/** The picture above the word: three fit beside each other. */
+@Composable
+private fun SmallWarmUpButton(icon: Int, text: Int, says: Int, modifier: Modifier, onSay: (String) -> Unit) {
+    val words = stringResource(says)
+    Surface({ onSay(words) }, modifier, shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.heightIn(min = 64.dp).padding(horizontal = 4.dp, vertical = 8.dp), Arrangement.spacedBy(4.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp))
+            Text(stringResource(text), style = kidTitle(16.sp), textAlign = TextAlign.Center)
         }
     }
 }
 
 @Composable
-private fun Games(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, isSmall: Boolean, modifier: Modifier) {
+private fun Games(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, modifier: Modifier) {
     Column(modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         ArcadeGame.entries.filter { it.isBig }.chunked(2).forEach { pair ->
             Row(Modifier.weight(1.1f), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                 pair.forEach { BigCard(it, open, pet, { model.pick(it) }, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
-        ArcadeGame.entries.filterNot { it.isBig }.chunked(if (isSmall) 3 else 5).forEach { row ->
+        ArcadeGame.entries.filterNot { it.isBig }.chunked(5).forEach { row ->
             Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 row.forEach { QuickCard(it, open, { model.pick(it) }, Modifier.weight(1f).fillMaxHeight()) }
             }
@@ -207,25 +342,26 @@ private fun BigCard(game: ArcadeGame, open: Shelf, pet: ArcadePet, onClick: () -
                     }
                 }
             }
-            if (isLocked) {
-                Box(Modifier.align(Alignment.TopEnd).padding(12.dp).size(44.dp).background(Color(0xFF2A2F63), CircleShape), Alignment.Center) {
-                    Icon(painterResource(R.drawable.arcade_ic_moon), null, Modifier.size(24.dp), tint = Color(0xFFFFE9B8))
-                }
-            }
+            if (isLocked) Moon(Modifier.align(Alignment.TopEnd).padding(12.dp))
         }
     }
 }
 
 @Composable
-private fun QuickCard(game: ArcadeGame, open: Shelf, onClick: () -> Unit, modifier: Modifier) {
+private fun Moon(modifier: Modifier) = Box(modifier.size(44.dp).background(Color(0xFF2A2F63), CircleShape), Alignment.Center) {
+    Icon(painterResource(R.drawable.arcade_ic_moon), null, Modifier.size(24.dp), tint = Color(0xFFFFE9B8))
+}
+
+@Composable
+private fun QuickCard(game: ArcadeGame, open: Shelf, onClick: () -> Unit, modifier: Modifier, picture: Modifier? = null, lines: Int = 1) {
     val isLocked = open.lock != null
     val asleep = stringResource(R.string.arcade_asleep).takeIf { isLocked }
     CardFrame(open.game == game && !isLocked, 3, 24, asleep, onClick, modifier) {
         Column(Modifier.padding(start = 4.dp, end = 4.dp, top = 9.dp, bottom = 10.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Image(painterResource(game.picture), null, Modifier.weight(1f).fillMaxWidth().alpha(if (isLocked) 0.45f else 1f))
+            Image(painterResource(game.picture), null, (picture ?: Modifier.weight(1f)).fillMaxWidth().alpha(if (isLocked) 0.45f else 1f))
             Text(
                 stringResource(game.title), Modifier.padding(top = 7.dp),
-                style = kidTitle(16.sp), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = kidTitle(16.sp), textAlign = TextAlign.Center, minLines = lines, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
             val coins = words(game.coins(open.level))
             Amount(R.drawable.arcade_ic_coin, coins, stringResource(R.string.arcade_coins_spoken, coins), MaterialTheme.colorScheme.tertiary, 15.sp)
@@ -257,10 +393,7 @@ private fun Dances(
                                 }
                                 Column {
                                     Text(stringResource(dance.title), style = kidTitle(18.sp))
-                                    Text(
-                                        pluralStringResource(R.plurals.dance_moves, dance.pay.moves, dance.pay.moves),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp),
-                                    )
+                                    MoveCount(dance)
                                 }
                             }
                         }
@@ -268,17 +401,29 @@ private fun Dances(
                 }
             }
         }
-        Surface(onWorkout, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
-            Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 20.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-                Text(stringResource(R.string.dance_workouts), style = kidTitle(18.sp))
-                Text(
-                    stringResource(R.string.dance_workouts_about), Modifier.weight(1f),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp),
-                )
-                Icon(painterResource(R.drawable.arcade_ic_right), null, Modifier.size(22.dp))
-            }
+        Workouts(onWorkout) { WorkoutWords(Modifier.weight(1f)) }
+    }
+}
+
+@Composable
+private fun MoveCount(dance: Dance) = Text(
+    pluralStringResource(R.plurals.dance_moves, dance.pay.moves, dance.pay.moves), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp),
+)
+
+@Composable
+private fun Workouts(onWorkout: () -> Unit, words: @Composable RowScope.() -> Unit) {
+    Surface(onWorkout, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 20.dp, vertical = 6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            words()
+            Icon(painterResource(R.drawable.arcade_ic_right), null, Modifier.size(22.dp))
         }
     }
+}
+
+@Composable
+private fun WorkoutWords(modifier: Modifier) {
+    Text(stringResource(R.string.dance_workouts), style = kidTitle(18.sp))
+    Text(stringResource(R.string.dance_workouts_about), modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
 }
 
 @Composable
@@ -328,13 +473,9 @@ private class Pick(
 )
 
 @Composable
-private fun Picked(
-    open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit,
-    isWide: Boolean, modifier: Modifier,
-) {
-    var showsTip by remember(open.dance, open.side) { mutableStateOf(false) }
+private fun pick(open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit, showsTip: Boolean): Pick {
     val lock = open.lock.takeIf { open.side == ArcadeSide.Games }
-    val pick = when {
+    return when {
         lock != null -> lockPick(lock, open, model)
         open.side == ArcadeSide.Games -> Pick(
             open.game.picture, stringResource(open.game.kind), stringResource(open.game.title), stringResource(open.game.text),
@@ -347,6 +488,70 @@ private fun Picked(
             note = if (showsTip) null else stringResource(R.string.dance_end, moveNames(open.dance)),
         )
     }
+}
+
+@Composable
+private fun PhonePicked(
+    open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit, button: BringIntoViewRequester, modifier: Modifier,
+) {
+    var showsTip by remember(open.dance, open.side) { mutableStateOf(false) }
+    val lock = open.lock.takeIf { open.side == ArcadeSide.Games }
+    val pick = pick(open, pet, model, onPlay, showsTip)
+    Surface(modifier.fillMaxWidth(), RoundedCornerShape(24.dp), MaterialTheme.colorScheme.surfaceContainer) {
+        Column(Modifier.padding(14.dp), Arrangement.spacedBy(12.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(88.dp).clip(RoundedCornerShape(18.dp)).background(KidColors.pictureBack), Alignment.Center) {
+                    Image(painterResource(pick.picture), null, Modifier.fillMaxSize(if (pick.isScene) 1f else 0.8f), contentScale = if (pick.isScene) ContentScale.Crop else ContentScale.Fit)
+                    if (lock == null && open.side == ArcadeSide.Games && open.game == ArcadeGame.Runner) PetPicture(pet, 84.dp)
+                }
+                Column {
+                    Text(pick.where, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+                    Text(pick.title, Modifier.semantics { heading() }, style = kidTitle(22.sp))
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { if (lock == null) Pay(open, pet) }
+                if (open.side == ArcadeSide.Dance) TipButton(showsTip) { showsTip = !showsTip }
+                ReadAloudButton("${pick.title}. ${pick.text}", label = stringResource(R.string.arcade_hear, pick.title))
+            }
+            About(pick, showsTip)
+            if (lock == null && open.side == ArcadeSide.Games) HowHard(open, model)
+            KidButton(pick.act, pick.onAct, Modifier.bringIntoViewRequester(button))
+        }
+    }
+}
+
+@Composable
+private fun TipButton(isOn: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    RoundButton(
+        R.drawable.arcade_ic_info, stringResource(R.string.dance_tip), onClick, size = 48.dp,
+        color = if (isOn) colors.secondary else colors.surfaceContainerHighest, ink = if (isOn) colors.onSecondary else colors.onSurface,
+    )
+}
+
+@Composable
+private fun About(pick: Pick, showsTip: Boolean) {
+    if (showsTip) Text(stringResource(R.string.dance_for_parents), color = MaterialTheme.colorScheme.secondary, style = kidTitle(16.sp))
+    Text(pick.text, style = kidText(18.sp))
+    if (pick.note != null) Text(pick.note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+}
+
+/** The best scores so far, and the three levels. */
+@Composable
+private fun HowHard(open: Shelf, model: ArcadeViewModel) {
+    open.kid.bestScores[open.game.key]?.let { BestScores(stringResource(R.string.arcade_best_scores), it) }
+    KidTabs(LearningLevel.entries.map { KidTab(it, stringResource(it.words)) }, open.level, model::setLevel)
+}
+
+@Composable
+private fun Picked(
+    open: Shelf, pet: ArcadePet, model: ArcadeViewModel, onPlay: (Playing) -> Unit,
+    isWide: Boolean, modifier: Modifier,
+) {
+    var showsTip by remember(open.dance, open.side) { mutableStateOf(false) }
+    val lock = open.lock.takeIf { open.side == ArcadeSide.Games }
+    val pick = pick(open, pet, model, onPlay, showsTip)
     val picture = @Composable { at: Modifier ->
         Box(at.clip(RoundedCornerShape(22.dp)).background(KidColors.pictureBack), Alignment.Center) {
             if (pick.isScene) Image(painterResource(pick.picture), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -364,25 +569,13 @@ private fun Picked(
                         Text(pick.where, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
                         Text(pick.title, Modifier.semantics { heading() }, style = kidTitle(23.sp))
                     }
-                    if (open.side == ArcadeSide.Dance) {
-                        val colors = MaterialTheme.colorScheme
-                        RoundButton(
-                            R.drawable.arcade_ic_info, stringResource(R.string.dance_tip), { showsTip = !showsTip }, size = 48.dp,
-                            color = if (showsTip) colors.secondary else colors.surfaceContainerHighest,
-                            ink = if (showsTip) colors.onSecondary else colors.onSurface,
-                        )
-                    }
+                    if (open.side == ArcadeSide.Dance) TipButton(showsTip) { showsTip = !showsTip }
                     ReadAloudButton("${pick.title}. ${pick.text}", label = stringResource(R.string.arcade_hear, pick.title))
                 }
                 if (lock == null) Pay(open, pet)
-                if (showsTip) Text(stringResource(R.string.dance_for_parents), color = MaterialTheme.colorScheme.secondary, style = kidTitle(16.sp))
-                Text(pick.text, style = kidText(18.sp))
-                if (pick.note != null) Text(pick.note, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+                About(pick, showsTip)
             }
-            if (lock == null && open.side == ArcadeSide.Games) {
-                open.kid.bestScores[open.game.key]?.let { BestScores(stringResource(R.string.arcade_best_scores), it) }
-                KidTabs(LearningLevel.entries.map { KidTab(it, stringResource(it.words)) }, open.level, model::setLevel)
-            }
+            if (lock == null && open.side == ArcadeSide.Games) HowHard(open, model)
             KidButton(pick.act, pick.onAct)
         }
     }

@@ -63,6 +63,7 @@ import com.littleheroes.core.data.StoryMakerRepository
 import com.littleheroes.core.data.StorybookRepository
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.readAloud
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidPlace
@@ -72,10 +73,11 @@ import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.softEnd
+import java.time.LocalDate
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.time.LocalDate
 
 internal enum class LookOffer { Asking, Painting, Busy }
 
@@ -155,16 +157,22 @@ internal fun TonightPage(scope: KidScope) {
         }
         if (maxWidth > maxHeight) {
             Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
-                Bed(scope.kid.name, evening.next, pet, reader?.petPicture, Modifier.weight(0.59f).fillMaxHeight())
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+                // A phone's side has no room for the words above the pet's face.
+                val isPhone = isPhoneWindow()
+                val scroll = rememberScrollState()
+                Bed(scope.kid.name, evening.next, pet, reader?.petPicture, Modifier.weight(0.59f).fillMaxHeight(), hasWords = !isPhone)
+                Column(Modifier.weight(1f).then(if (isPhone) Modifier.softEnd(scroll) else Modifier).verticalScroll(scroll), Arrangement.spacedBy(14.dp)) {
+                    if (isPhone) Hello(scope.kid.name, evening.next, Modifier.fillMaxWidth())
                     steps((height - 28.dp - (if (needsLook) 90.dp else 0.dp)) / 3)
                 }
             }
         } else {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                val picture = (height * 0.5f).coerceAtLeast(260.dp)
+            val isPhone = isPhoneWindow()
+            val scroll = rememberScrollState()
+            Column((if (isPhone) Modifier.softEnd(scroll) else Modifier).verticalScroll(scroll), Arrangement.spacedBy(14.dp)) {
+                val picture = (height * 0.5f).coerceAtLeast(if (isPhone) 300.dp else 260.dp)
                 Bed(scope.kid.name, evening.next, pet, reader?.petPicture, Modifier.fillMaxWidth().height(picture))
-                steps((height - picture - 42.dp) / 3)
+                steps(((height - picture - 42.dp) / 3).coerceAtLeast(0.dp))
             }
         }
     }
@@ -198,8 +206,9 @@ private fun LookBanner(model: EveningModel, maker: StoryMakerRepository) {
 private fun Step(number: Int, @StringRes title: Int, detail: String, @StringRes doneWords: Int, step: EveningStep, minHeight: Dp, showsHeld: Boolean = true, action: @Composable () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
-        Row(Modifier.heightIn(min = minHeight).padding(horizontal = 20.dp, vertical = 14.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(52.dp).clip(CircleShape).background(if (step.isDone) colors.primary else colors.surfaceContainerHighest), Alignment.Center) {
+        val isPhone = isPhoneWindow()
+        Row(Modifier.heightIn(min = minHeight).padding(horizontal = if (isPhone) 14.dp else 20.dp, vertical = if (isPhone) 12.dp else 14.dp), Arrangement.spacedBy(if (isPhone) 12.dp else 16.dp), Alignment.CenterVertically) {
+            Box(Modifier.size(if (isPhone) 40.dp else 52.dp).clip(CircleShape).background(if (step.isDone) colors.primary else colors.surfaceContainerHighest), Alignment.Center) {
                 if (step.isDone) Icon(KidIcons.Check, null, Modifier.size(28.dp), tint = colors.onPrimary) else Text(number.toString(), style = KidType.number.copy(fontSize = 24.sp))
             }
             // The button goes below the words when both don't fit beside each other.
@@ -235,7 +244,7 @@ private fun Pay(pay: StepPay) {
 
 /** The sketch's room is 560 by 620. Everything in it is placed on that grid, and it fills the box like a photo. */
 @Composable
-private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String?, modifier: Modifier) {
+private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String?, modifier: Modifier, hasWords: Boolean = true) {
     val words = stringResource(R.string.tonight_in_bed, pet)
     BoxWithConstraints(modifier.clip(MaterialTheme.shapes.large).semantics { if (petPicture != null) contentDescription = words }) {
         val unit = max(maxWidth / 560, maxHeight / 620)
@@ -245,21 +254,26 @@ private fun Bed(kid: String, next: Evening.Next, pet: String, petPicture: String
             if (petPicture != null) PetPicture("/$petPicture", Modifier.offset(unit * 153, unit * 238).size(unit * 254))
             WebPicture("file:///android_asset/bed/blanket.svg", null, Modifier.offset(unit * 37, unit * 391).size(unit * 486, unit * 203), ContentScale.FillBounds)
         }
-        val hello = stringResource(R.string.tonight_hello, kid)
-        val line = stringResource(
-            when (next) {
-                Evening.Next.Teeth -> R.string.tonight_next_teeth
-                Evening.Next.Pajamas -> R.string.tonight_next_pajamas
-                Evening.Next.Story -> R.string.tonight_next_story
-                Evening.Next.Sleep -> R.string.tonight_next_sleep
-            },
-        )
-        Column(
-            Modifier.padding(18.dp).clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)).background(Color.White).readAloud("$hello $line").padding(horizontal = 18.dp, vertical = 12.dp),
-        ) {
-            Text(hello, style = KidType.number, color = bubbleInk)
-            Text(line, style = KidType.body, color = bubbleInk)
-        }
+        if (hasWords) Hello(kid, next, Modifier.padding(18.dp))
+    }
+}
+
+@Composable
+private fun Hello(kid: String, next: Evening.Next, modifier: Modifier) {
+    val hello = stringResource(R.string.tonight_hello, kid)
+    val line = stringResource(
+        when (next) {
+            Evening.Next.Teeth -> R.string.tonight_next_teeth
+            Evening.Next.Pajamas -> R.string.tonight_next_pajamas
+            Evening.Next.Story -> R.string.tonight_next_story
+            Evening.Next.Sleep -> R.string.tonight_next_sleep
+        },
+    )
+    Column(
+        modifier.clip(RoundedCornerShape(20.dp, 20.dp, 20.dp, 4.dp)).background(Color.White).readAloud("$hello $line").padding(horizontal = 18.dp, vertical = 12.dp),
+    ) {
+        Text(hello, style = KidType.number, color = bubbleInk)
+        Text(line, style = KidType.body, color = bubbleInk)
     }
 }
 

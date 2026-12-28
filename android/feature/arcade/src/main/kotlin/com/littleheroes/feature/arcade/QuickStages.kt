@@ -1,7 +1,10 @@
 package com.littleheroes.feature.arcade
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -17,10 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.kidText
@@ -71,8 +73,10 @@ internal fun BerryStage(game: BerryGame, stage: Stage) {
     val poser = remember(game) { Poser() }
     Scene(R.drawable.arcade_scene_glade, Alignment.BottomCenter)
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        PetPicture(stage.pet, if (stage.isWide) 290.dp else 380.dp, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).posed(poser))
-        val bubble = 122.dp
+        val isPhone = isPhoneWindow()
+        val petSize = if (isPhone) (if (stage.isWide) 170.dp else 230.dp) else if (stage.isWide) 290.dp else 380.dp
+        PetPicture(stage.pet, petSize, Modifier.align(Alignment.BottomCenter).padding(bottom = 44.dp).posed(poser))
+        val bubble = if (isPhone) 92.dp else 122.dp
         val words = stringResource(R.string.berry_bubble)
         game.berries.forEachIndexed { i, spot ->
             val (x, y) = spots[spot]
@@ -95,7 +99,7 @@ internal fun MemoryStage(game: MemoryGame, stage: Stage) {
     Scene(R.drawable.arcade_scene_night)
     val count = game.cards.size
     val columns = if (stage.isWide) (if (count == 6) 3 else 4) else (if (count == 12) 3 else 2)
-    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 24.dp), Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(start = edge(), end = edge(), top = 88.dp, bottom = edge()), Arrangement.spacedBy(16.dp)) {
         game.cards.indices.chunked(columns).forEach { row ->
             Row(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
                 row.forEach { Card(game, it, Modifier.weight(1f).fillMaxHeight()) }
@@ -161,19 +165,21 @@ internal fun DiscoStage(game: DiscoGame, stage: Stage) {
         party = false
     }
     Scene(R.drawable.arcade_scene_disco)
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
-        BoxWithConstraints(Modifier.weight(1f).padding(top = 60.dp), Alignment.Center) {
+    Column(Modifier.fillMaxSize().padding(edge()), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+        val isOnItsSide = stage.isWide && isPhoneWindow()
+        // On a phone's side the pet stands between the two buttons above.
+        BoxWithConstraints(Modifier.weight(1f).padding(top = if (isOnItsSide) 0.dp else 60.dp), Alignment.Center) {
             PetPicture(stage.pet, minOf(maxWidth, maxHeight, 460.dp), Modifier.posed(poser))
         }
         Say(call)
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (isPhoneWindow()) 8.dp else 16.dp)) {
             discoPads.forEachIndexed { i, pad ->
-                ColorPad(stringResource(pad.word), pad.color, pad.ink, game.wanted == i, { game.hit(i); poser.strike(pad.pose) }, Modifier.weight(1f).heightIn(min = 150.dp))
+                ColorPad(stringResource(pad.word), pad.color, pad.ink, game.wanted == i, { game.hit(i); poser.strike(pad.pose) }, Modifier.weight(1f).heightIn(min = if (isOnItsSide) 72.dp else 150.dp))
             }
         }
     }
     if (party && !rememberReducedMotion()) Confetti()
-    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), Arrangement.SpaceBetween) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = edge(), vertical = 20.dp), Arrangement.SpaceBetween) {
         GlassButton(stringResource(if (music) R.string.disco_stop_music else R.string.disco_play_music)) { music = !music }
         val coins = stage.model.confettiCoins
         GlassButton(if (coins > 0) pluralStringResource(R.plurals.disco_confetti_pays, coins, coins) else stringResource(R.string.disco_confetti)) {
@@ -225,7 +231,7 @@ internal fun ColorPad(
             val picture: Dp = minOf(96.dp, maxHeight * 0.45f)
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 if (shape != null) Image(painterResource(shape), null, Modifier.size(picture))
-                Text(text, style = kidTitle(26.sp), maxLines = 1)
+                Text(text, style = kidTitle(26.sp), maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(10.sp, 26.sp, 0.5.sp))
             }
         }
     }
@@ -249,25 +255,39 @@ internal fun ColorStage(game: ColorGame, stage: Stage) {
     val find = stringResource(R.string.color_find, stringResource(game.wanted.paint.word))
     LaunchedEffect(game.round, game) { stage.say(find) }
     Scene(R.drawable.arcade_scene_night)
-    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 24.dp), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+    val card = @Composable { at: Modifier ->
+        val isPhone = isPhoneWindow()
+        val air = if (isPhone) 16.dp else 28.dp
         Column(
-            Modifier.widthIn(max = 760.dp).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp))
-                .padding(start = 28.dp, end = 28.dp, top = 18.dp, bottom = 22.dp),
+            at.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp)).padding(start = air, end = air, top = 18.dp, bottom = 22.dp),
             Arrangement.spacedBy(14.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(stringResource(R.string.color_round, game.round, game.rounds), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(17.sp))
-                    Text(find, style = kidTitle(46.sp))
+                    Text(find, style = kidTitle(if (isPhone) 30.sp else 46.sp))
                 }
-                Box(Modifier.size(92.dp).background(game.wanted.paint.color, RoundedCornerShape(26.dp)).padding(12.dp)) {
+                Box(Modifier.size(if (isPhone) 76.dp else 92.dp).background(game.wanted.paint.color, RoundedCornerShape(26.dp)).padding(12.dp)) {
                     Image(painterResource(game.wanted.paint.shape), null, Modifier.fillMaxSize())
                 }
             }
             Bar(game.clock.seconds.toFloat() / game.roundSeconds, MaterialTheme.colorScheme.secondary)
         }
-        PadGrid(game.choices, if (stage.isWide) (if (game.choices.size > 5) 4 else game.choices.size) else 2, Modifier.weight(1f)) { color, at ->
-            ColorPad(stringResource(color.paint.word), color.paint.color, color.paint.ink, false, { game.tap(color) }, at, shape = color.paint.shape)
+    }
+    val pads = @Composable { columns: Int, at: Modifier ->
+        PadGrid(game.choices, columns, at) { color, pad ->
+            ColorPad(stringResource(color.paint.word), color.paint.color, color.paint.ink, false, { game.tap(color) }, pad, shape = color.paint.shape)
+        }
+    }
+    if (stage.isWide && isPhoneWindow()) {
+        Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 60.dp, bottom = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            card(Modifier.weight(0.8f))
+            pads(if (game.choices.size > 4) 3 else 2, Modifier.weight(1f).fillMaxHeight())
+        }
+    } else {
+        Column(Modifier.fillMaxSize().padding(start = edge(), end = edge(), top = 88.dp, bottom = edge()), Arrangement.spacedBy(24.dp), Alignment.CenterHorizontally) {
+            card(Modifier.widthIn(max = 760.dp).fillMaxWidth())
+            pads(if (stage.isWide) (if (game.choices.size > 5) 4 else game.choices.size) else 2, Modifier.weight(1f))
         }
     }
     Box(Modifier.fillMaxSize()) {
@@ -294,8 +314,8 @@ internal fun EchoStage(game: EchoGame, stage: Stage) {
         onDispose { game.onNote = {} }
     }
     Scene(R.drawable.arcade_scene_night)
-    Column(Modifier.fillMaxSize().padding(start = 24.dp, end = 24.dp, top = 88.dp, bottom = 24.dp), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
-        PadGrid(game.pads, if (stage.isWide && game.pads.size == 3) 3 else 2, Modifier.weight(1f).widthIn(max = 860.dp)) { color, at ->
+    val pads = @Composable { columns: Int, area: Modifier ->
+        PadGrid(game.pads, columns, area) { color, at ->
             val isLit = game.lit == color
             val grown by animateFloatAsState(if (isLit) 1.03f else 1f, label = "lit")
             val isAwake = isLit || game.turn == EchoGame.Turn.Play || game.turn == EchoGame.Turn.Ready
@@ -304,8 +324,21 @@ internal fun EchoStage(game: EchoGame, stage: Stage) {
                 at.alpha(if (isAwake) 1f else 0.5f).graphicsLayer { scaleX = grown; scaleY = grown }, shape = color.paint.shape,
             )
         }
-        Box(Modifier.width(340.dp).heightIn(min = 72.dp), Alignment.Center) {
+    }
+    val listen = @Composable { at: Modifier ->
+        Box(at.heightIn(min = 72.dp), Alignment.Center) {
             if (game.turn == EchoGame.Turn.Ready) KidButton(stringResource(R.string.echo_play_tune), game::listen)
+        }
+    }
+    if (stage.isWide && isPhoneWindow()) {
+        Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 12.dp, top = 60.dp, bottom = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            pads(if (game.pads.size == 3) 3 else 2, Modifier.weight(1f).fillMaxHeight())
+            listen(Modifier.width(210.dp))
+        }
+    } else {
+        Column(Modifier.fillMaxSize().padding(start = edge(), end = edge(), top = 88.dp, bottom = edge()), Arrangement.spacedBy(20.dp), Alignment.CenterHorizontally) {
+            pads(if (stage.isWide && game.pads.size == 3) 3 else 2, Modifier.weight(1f).widthIn(max = 860.dp))
+            listen(Modifier.widthIn(max = 340.dp).fillMaxWidth())
         }
     }
     Box(Modifier.fillMaxSize()) {

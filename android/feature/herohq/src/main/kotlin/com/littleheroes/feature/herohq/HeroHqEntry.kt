@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidEntry
 import com.littleheroes.core.kid.KidPlace
@@ -19,5 +20,5 @@ val heroHqEntry = KidEntry(ready = true) { scope, _ ->
             is HqExit.Battle -> scope.nav.open(KidPlace(KidArea.Brushing, exit.villainId))
         }
     }
-    HqScreen(scope.services, scope.kid.id, voice::speak, go, Modifier.padding(24.dp), canBattle = scope.nav.isReady(KidArea.Brushing))
+    HqScreen(scope.services, scope.kid.id, voice::speak, go, if (isPhoneWindow()) Modifier.padding(horizontal = 16.dp, vertical = 10.dp) else Modifier.padding(24.dp), canBattle = scope.nav.isReady(KidArea.Brushing))
 }

@@ -26,7 +26,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,6 +48,7 @@ import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.kid.KidScope
@@ -99,11 +99,11 @@ private fun Opening(model: StoryModel, pet: String, onLeave: () -> Unit) {
             val problem = model.problem
             Text(
                 stringResource(if (problem == null) R.string.tell_opening else R.string.tell_not_open, pet),
-                Modifier.semantics { heading() }, style = KidType.title.copy(fontSize = 36.sp, lineHeight = 44.sp), textAlign = TextAlign.Center,
+                Modifier.semantics { heading() }, style = KidType.title.copy(fontSize = if (isPhoneWindow()) 26.sp else 36.sp, lineHeight = if (isPhoneWindow()) 32.sp else 44.sp), textAlign = TextAlign.Center,
             )
             Text(
                 if (problem == null) stringResource(R.string.tell_opening_detail) else problemWords(problem, pet),
-                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body.copy(fontSize = 22.sp, lineHeight = 30.sp), textAlign = TextAlign.Center,
+                Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body.copy(fontSize = if (isPhoneWindow()) 18.sp else 22.sp, lineHeight = if (isPhoneWindow()) 25.sp else 30.sp), textAlign = TextAlign.Center,
             )
             if (problem == null) {
                 if (!rememberReducedMotion()) LinearProgressIndicator(Modifier.width(320.dp), color = colors.tertiary, trackColor = colors.surfaceContainerHighest)
@@ -130,7 +130,8 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
     val chapter = story.chapters.last()
     val place = StoryPlace.of(story.placeId)
     val voice = LocalReadAloud.current
-    val isLargeText = LocalDensity.current.fontScale > 1.3f
+    // With large text, or on a phone, the end of the story and its prizes don't fit under each other.
+    val endsInText = LocalDensity.current.fontScale > 1.3f || isPhoneWindow()
     StoryPage(
         title = stringResource(place.title),
         detail = stringResource(R.string.tell_chapter, at + 1, NewStory.CHAPTERS, lessonTitle(story.lessonId).replaceFirstChar { it.lowercase() }),
@@ -151,32 +152,29 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
             ScenePicker(model.scene, { model.scene = it }, Modifier.align(Alignment.BottomCenter).padding(14.dp))
         },
         words = {
-            key(at) {
-                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
-                    FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            chapter.title.ifEmpty { stringResource(R.string.reading_chapter_name, at + 1) },
-                            Modifier.padding(end = 12.dp).semantics { heading() }, style = KidType.title.copy(fontSize = 25.sp, lineHeight = 31.sp),
-                        )
-                        SmallButton(
-                            stringResource(if (model.isReading) R.string.reading_stop else if (model.draft.grownUpReads) R.string.tell_hear else R.string.tell_hear_again),
-                            { if (model.isReading) model.stopReading() else model.read() }, icon = KidIcons.Speaker,
-                        )
-                    }
-                    StoryWords(chapter, model.tapped) { word ->
-                        model.tapped = word
-                        if (!model.isReading) voice.speak(word)
-                    }
-                    // With large text the two don't fit under each other.
-                    if (story.isDone && isLargeText) Finished(scope, model, story, onLeave)
-                }
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    chapter.title.ifEmpty { stringResource(R.string.reading_chapter_name, at + 1) },
+                    Modifier.padding(end = 12.dp).semantics { heading() }, style = KidType.title.copy(fontSize = 25.sp, lineHeight = 31.sp),
+                )
+                SmallButton(
+                    stringResource(if (model.isReading) R.string.reading_stop else if (model.draft.grownUpReads) R.string.tell_hear else R.string.tell_hear_again),
+                    { if (model.isReading) model.stopReading() else model.read() }, icon = KidIcons.Speaker,
+                )
             }
-            model.tapped?.let { word -> WordCard(word, isName(word, scope.kid.name, pet), scope.services.kid.words) { model.tapped = null } }
+            StoryWords(chapter, model.tapped) { word ->
+                model.tapped = word
+                if (!model.isReading) voice.speak(word)
+            }
+            if (story.isDone && endsInText) Finished(scope, model, story, onLeave)
+        },
+        card = model.tapped?.let { word -> { WordCard(word, isName(word, scope.kid.name, pet), scope.services.kid.words) { model.tapped = null } } },
+        below = {
             if (model.hasNoVoice) Note(stringResource(R.string.reading_no_voice))
             val problem = model.problem
             when {
                 problem != null -> Problem(problemWords(problem, pet), model::write, onLeave)
-                story.isDone -> if (!isLargeText) Finished(scope, model, story, onLeave)
+                story.isDone -> if (!endsInText) Finished(scope, model, story, onLeave)
                 else -> KidButton(stringResource(if (model.isWriting) R.string.tell_writing else R.string.tell_turn, pet), model::write, busy = model.isWriting)
             }
         },

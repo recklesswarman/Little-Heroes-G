@@ -16,20 +16,26 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.itemsIndexed
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -82,6 +88,7 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.design.KidDialog
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.HeroPicture
 import com.littleheroes.core.kid.HeroPictureChoice
 import com.littleheroes.core.kid.KidAvatar
@@ -90,10 +97,12 @@ import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.readyMadePicture
 import com.littleheroes.core.kid.readyMadePictures
 import com.littleheroes.core.pictures.KidButton
+import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -178,7 +187,20 @@ internal fun PhotoPage(scope: KidScope, camera: PhotoCamera = LocalContext.curre
                         pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                     }
                 }
-                if (maxWidth > maxHeight) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (isPhoneWindow()) {
+                    val scroll = rememberScrollState()
+                    val isOnItsSide = maxWidth > maxHeight
+                    val least = (maxHeight - 12.dp) / 2
+                    Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll)) {
+                        if (isOnItsSide) Row(Modifier.height(IntrinsicSize.Max).heightIn(min = this@BoxWithConstraints.maxHeight), Arrangement.spacedBy(12.dp)) {
+                            take(Modifier.weight(1f).fillMaxHeight())
+                            choose(Modifier.weight(1f).fillMaxHeight())
+                        } else Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            take(Modifier.fillMaxWidth().heightIn(min = least))
+                            choose(Modifier.fillMaxWidth().heightIn(min = least))
+                        }
+                    }
+                } else if (maxWidth > maxHeight) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     take(Modifier.weight(1f).fillMaxHeight())
                     choose(Modifier.weight(1f).fillMaxHeight())
                 } else Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
@@ -203,10 +225,11 @@ private fun Modifier.circled() = drawWithContent {
 @Composable
 private fun ColumnScope.PictureAndWords(picture: @Composable BoxScope.() -> Unit, words: @Composable ColumnScope.() -> Unit) = BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
     val frame = Modifier.clip(panel).background(MaterialTheme.colorScheme.surfaceContainer)
-    if (maxWidth >= 700.dp && maxWidth > maxHeight) {
+    val isPhone = isPhoneWindow()
+    if ((isPhone || maxWidth >= 700.dp) && maxWidth > maxHeight) {
         Row(Modifier.fillMaxSize(), Arrangement.spacedBy(20.dp), Alignment.CenterVertically) {
             Box(frame.weight(1f).fillMaxHeight(), Alignment.Center, content = picture)
-            Column(Modifier.width(330.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp), content = words)
+            Column(Modifier.width(if (isPhone) 270.dp else 330.dp).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp), content = words)
         }
     } else {
         Column(Modifier.fillMaxSize(), Arrangement.spacedBy(16.dp)) {
@@ -219,11 +242,14 @@ private fun ColumnScope.PictureAndWords(picture: @Composable BoxScope.() -> Unit
 @Composable
 private fun BigChoice(icon: ImageVector, title: String, text: String, modifier: Modifier, onClick: () -> Unit) =
     Surface(onClick, modifier, shape = panel, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-            Box(Modifier.size(124.dp).background(MaterialTheme.colorScheme.primary, CircleShape), Alignment.Center) {
-                Icon(icon, null, Modifier.size(60.dp), tint = MaterialTheme.colorScheme.onPrimary)
+        // On a phone the page scrolls, and not each choice.
+        val isPhone = isPhoneWindow()
+        val scroll = if (isPhone) Modifier else Modifier.verticalScroll(rememberScrollState())
+        Column(scroll.padding(20.dp), Arrangement.spacedBy(12.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+            Box(Modifier.size(if (isPhone) 88.dp else 124.dp).background(MaterialTheme.colorScheme.primary, CircleShape), Alignment.Center) {
+                Icon(icon, null, Modifier.size(if (isPhone) 44.dp else 60.dp), tint = MaterialTheme.colorScheme.onPrimary)
             }
-            Text(title, style = kidTitle(28.sp), textAlign = TextAlign.Center)
+            Text(title, style = kidTitle(if (isPhone) 23.sp else 28.sp), textAlign = TextAlign.Center)
             Text(text, style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         }
     }
@@ -265,13 +291,50 @@ internal fun DesignPage(scope: KidScope) {
                     picked = -1
                 })
             }
+            val pickStyle = { i: Int ->
+                styleIndex = i
+                roll = 0
+                picked = -1
+            }
+            val credit = @Composable {
+                Text(stringResource(R.string.design_credit, style.credit), style = KidType.body.copy(fontSize = 15.sp, lineHeight = 20.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (isPhoneWindow()) {
+                val scroll = rememberLazyGridState()
+                LazyVerticalGrid(
+                    GridCells.Adaptive(if (maxWidth > maxHeight) 130.dp else 96.dp), Modifier.fillMaxSize().softEnd(scroll), scroll,
+                    verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        Row(
+                            Modifier.clip(panel).background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp),
+                            Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+                        ) {
+                            preview(92.dp)
+                            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+                                words(TextAlign.Start)
+                                buttons()
+                            }
+                        }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) {
+                        FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                            maker.styles.forEachIndexed { i, one -> KidPill(one.label, i == styleIndex, { pickStyle(i) }) }
+                        }
+                    }
+                    itemsIndexed(shown) { i, one ->
+                        val spoken = stringResource(R.string.design_face, style.label, i + 1)
+                        PictureCard(i == picked, { picked = i }, Modifier.semantics { contentDescription = spoken }) {
+                            HeroPicture(one.picture, Modifier.fillMaxWidth(0.9f).aspectRatio(1f).clip(CircleShape))
+                        }
+                    }
+                    item(span = { GridItemSpan(maxLineSpan) }) { credit() }
+                }
+                return@BoxWithConstraints
+            }
             val choices: @Composable (Modifier) -> Unit = { modifier ->
                 Column(modifier, Arrangement.spacedBy(14.dp)) {
-                    KidTabs(maker.styles.mapIndexed { i, one -> KidTab(i, one.label) }, styleIndex, {
-                        styleIndex = it
-                        roll = 0
-                        picked = -1
-                    })
+                    KidTabs(maker.styles.mapIndexed { i, one -> KidTab(i, one.label) }, styleIndex, pickStyle)
                     Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
                         if (shown.isEmpty()) {
                             val loading = stringResource(R.string.design_loading)
@@ -286,7 +349,7 @@ internal fun DesignPage(scope: KidScope) {
                             }
                         }
                     }
-                    Text(stringResource(R.string.design_credit, style.credit), style = KidType.body.copy(fontSize = 15.sp, lineHeight = 20.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    credit()
                 }
             }
             val surface = MaterialTheme.colorScheme.surfaceContainer
@@ -331,7 +394,7 @@ private fun PictureCard(isPicked: Boolean, onClick: () -> Unit, modifier: Modifi
     onClick, modifier.semantics { selected = isPicked }, shape = panel, color = MaterialTheme.colorScheme.surfaceContainer,
     border = BorderStroke(3.dp, if (isPicked) MaterialTheme.colorScheme.primary else Color.Transparent),
 ) {
-    Column(Modifier.padding(vertical = 22.dp, horizontal = 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally, content)
+    Column(Modifier.padding(vertical = if (isPhoneWindow()) 12.dp else 22.dp, horizontal = if (isPhoneWindow()) 6.dp else 12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally, content)
 }
 
 /** Boards 101 and 102: the web's own pictures. A photo only goes away after a question. */
@@ -346,8 +409,10 @@ internal fun ReadyPage(scope: KidScope) {
     }
     KidPage(scope, stringResource(R.string.profile_ready), onBack = scope.nav::back) {
         Text(stringResource(if (hasPhoto) R.string.ready_has_photo else R.string.ready_tap), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val scroll = rememberLazyGridState()
+        val isPhone = isPhoneWindow()
         LazyVerticalGrid(
-            GridCells.Adaptive(190.dp), Modifier.weight(1f).fillMaxWidth(),
+            GridCells.Adaptive(if (isPhone) 140.dp else 190.dp), Modifier.weight(1f).fillMaxWidth().then(if (isPhone) Modifier.softEnd(scroll) else Modifier), scroll,
             verticalArrangement = Arrangement.spacedBy(14.dp), horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             val mine = readyMadePicture(me?.kid?.avatarUrl)
@@ -361,10 +426,11 @@ internal fun ReadyPage(scope: KidScope) {
     }
     asking?.let { choice ->
         KidDialog(stringResource(R.string.ready_swap), { asking = null }, text = stringResource(R.string.ready_swap_text, choice.name)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(20.dp), verticalAlignment = Alignment.CenterVertically) {
-                me?.let { KidAvatar(it.kid, size = 110.dp) }
+            val size = if (isPhoneWindow()) 84.dp else 110.dp
+            Row(horizontalArrangement = Arrangement.spacedBy(if (isPhoneWindow()) 12.dp else 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                me?.let { KidAvatar(it.kid, size = size) }
                 Icon(ProfileIcons.Swap, null, Modifier.size(32.dp))
-                HeroPicture(choice.url, Modifier.size(110.dp).clip(CircleShape))
+                HeroPicture(choice.url, Modifier.size(size).clip(CircleShape))
             }
             KidButton(stringResource(R.string.ready_swap_it), { use(choice) })
             KidQuietButton(stringResource(R.string.ready_keep), { asking = null })

@@ -1,8 +1,8 @@
 package com.littleheroes.feature.arcade
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -31,6 +31,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
@@ -53,15 +54,17 @@ internal fun DanceStage(round: DanceRound, dance: Dance, stage: Stage) {
     LaunchedEffect(round, round.move, round.frozen) { stage.say(if (round.frozen) frozen else "$name. $text") }
     Music(stage, dance.beat, isOn = !round.frozen)
 
+    val isPhone = isPhoneWindow()
     Scene(R.drawable.arcade_scene_dance)
     val card = @Composable { at: Modifier ->
         Column(
-            at.background(ArcadeColors.glass, RoundedCornerShape(28.dp)).padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 28.dp),
-            Arrangement.spacedBy(14.dp),
+            at.background(ArcadeColors.glass, RoundedCornerShape(28.dp))
+                .then(if (isPhone) Modifier.padding(horizontal = 16.dp, vertical = if (stage.isWide) 8.dp else 16.dp) else Modifier.padding(start = 28.dp, end = 28.dp, top = 24.dp, bottom = 28.dp)),
+            Arrangement.spacedBy(if (isPhone) 6.dp else 14.dp),
         ) {
-            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(10.dp)) {
-                Text(name, style = kidTitle(38.sp))
-                Text(text, style = kidText(22.sp))
+            Column(Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }, Arrangement.spacedBy(if (isPhone) 4.dp else 10.dp)) {
+                Text(name, style = kidTitle(if (isPhone) 26.sp else 38.sp))
+                Text(text, style = kidText(if (isPhone) 18.sp else 22.sp))
                 Text(stringResource(move.power), color = MaterialTheme.colorScheme.secondary, style = kidTitle(18.sp))
             }
             Bar(round.clock.seconds.toFloat() / round.moveSeconds, MaterialTheme.colorScheme.tertiary)
@@ -69,8 +72,8 @@ internal fun DanceStage(round: DanceRound, dance: Dance, stage: Stage) {
     }
     val groove = @Composable { at: Modifier ->
         Row(
-            at.background(ArcadeColors.glass, RoundedCornerShape(28.dp)).padding(horizontal = 20.dp, vertical = 16.dp),
-            Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+            at.background(ArcadeColors.glass, RoundedCornerShape(28.dp)).padding(horizontal = if (isPhone) 14.dp else 20.dp, vertical = if (isPhone) 8.dp else 16.dp),
+            Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp), Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), Arrangement.spacedBy(7.dp)) {
                 Text(
@@ -83,13 +86,13 @@ internal fun DanceStage(round: DanceRound, dance: Dance, stage: Stage) {
             GlassButton(stringResource(if (isLast) R.string.move_finish else R.string.move_next), color = Color.White, ink = ArcadeColors.sayInk, onClick = round::next)
         }
     }
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(16.dp)) {
+    Column(Modifier.fillMaxSize().padding(edge()), Arrangement.spacedBy(if (isPhone) 8.dp else 16.dp)) {
         if (stage.isWide) {
             Row(Modifier.weight(1f), Arrangement.spacedBy(24.dp)) {
                 BoxWithConstraints(Modifier.weight(1f).fillMaxHeight(), Alignment.Center) {
                     PetPicture(stage.pet, minOf(maxWidth, maxHeight, 440.dp), Modifier.posed(poser))
                 }
-                Column(Modifier.weight(1.05f).fillMaxHeight().padding(top = 16.dp, end = 16.dp), Arrangement.SpaceBetween) {
+                Column(Modifier.weight(1.05f).fillMaxHeight().then(if (isPhone) Modifier else Modifier.padding(top = 16.dp, end = 16.dp)), Arrangement.SpaceBetween) {
                     card(Modifier.fillMaxWidth())
                     groove(Modifier.fillMaxWidth())
                 }
@@ -101,8 +104,8 @@ internal fun DanceStage(round: DanceRound, dance: Dance, stage: Stage) {
             }
             groove(Modifier.fillMaxWidth())
         }
-        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-            val at = Modifier.weight(1f).heightIn(min = 104.dp)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(if (isPhone) 8.dp else 16.dp)) {
+            val at = Modifier.weight(1f).heightIn(min = if (isPhone && stage.isWide) 52.dp else if (isPhone) 72.dp else 104.dp)
             val beat = { pose: Pose ->
                 round.beat()
                 poser.strike(pose)
@@ -121,7 +124,7 @@ internal fun DanceStage(round: DanceRound, dance: Dance, stage: Stage) {
     if (round.frozen) {
         Column(Modifier.fillMaxSize().background(Color(0xED1C5C86)).pointerInput(Unit) {}, Arrangement.spacedBy(22.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
             BoxWithConstraints(Modifier.weight(1f, fill = false)) { PetPicture(stage.pet, minOf(maxHeight, 300.dp)) }
-            Text(frozen, color = Color.White, style = kidTitle(54.sp), textAlign = TextAlign.Center)
+            Text(frozen, color = Color.White, style = kidTitle(if (isPhone) 38.sp else 54.sp), textAlign = TextAlign.Center)
             Text(stringResource(R.string.move_hold), color = Color.White, style = kidText(22.sp), textAlign = TextAlign.Center)
             KidButton(stringResource(R.string.move_go), round::unfreeze, Modifier.width(300.dp))
         }

@@ -44,6 +44,10 @@ internal const val FRAME_TALL = "w800dp-h1180dp-port-mdpi"
 internal const val WIDE = "w1280dp-h800dp-land-mdpi"
 internal const val TALL = "w800dp-h1280dp-port-mdpi"
 
+/** A phone upright and on its side. */
+internal const val PHONE = "w360dp-h792dp-port-mdpi"
+internal const val PHONE_ON_ITS_SIDE = "w792dp-h360dp-land-mdpi"
+
 abstract class ArcadeTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()

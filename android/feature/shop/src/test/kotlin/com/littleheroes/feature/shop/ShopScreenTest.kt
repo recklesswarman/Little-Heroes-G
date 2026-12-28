@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -18,14 +21,16 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
@@ -53,6 +58,8 @@ import java.time.Duration
 /** The room the shop gets inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
 private const val WIDE = "w1172dp-h692dp-land-mdpi"
 private const val TALL = "w800dp-h1080dp-port-mdpi"
+private const val PHONE = "w360dp-h792dp-port-mdpi"
+private const val PHONE_ON_ITS_SIDE = "w792dp-h360dp-land-mdpi"
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -95,7 +102,7 @@ class ShopScreenTest {
             compose.waitForIdle()
         }
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
@@ -252,11 +259,66 @@ class ShopScreenTest {
         compose.onNode(hasText("Ask a parent") and hasClickAction()).assertHeightIsAtLeast(48.dp)
     }
 
-    @Test
-    @Config(qualifiers = "w500dp-h800dp-port-mdpi")
-    fun aSmallWindowStillWorks() {
+    private fun assertPhone(picture: String) {
         open()
+        assertOnePage()
+        savePicture("$picture-treats")
+        compose.onAllNodesWithText("Ask a parent").assertCountEquals(0)
+        pick("Pick the movie")
+        compose.waitForIdle()
+        savePicture("$picture-picked")
+        assertShown("You will have 40 points left.")
+        compose.onNode(hasText("Ask a parent") and hasClickAction()).assertIsDisplayed().assertHeightIsAtLeast(48.dp).performClick()
+        assertShown("Waiting for a yes")
+    }
+
+    private fun assertItemsOnAPhone(picture: String) {
+        open()
+        press("Digital items")
+        assertOnePage()
+        savePicture("$picture-items")
+        press("Snacks")
+        assertShown("1 to choose from")
+        press("All")
+        pick("Sky-Captain Goggles")
+        assertShown("95 more coins to go")
+    }
+
+    /** The page scrolls up and down, and nothing in it scrolls by itself. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+    }
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aPhoneOpensATreatFromBelow() = assertPhone("shop-phone")
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aPhoneOpensAnItemFromBelow() = assertItemsOnAPhone("shop-phone")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneOpensATreatFromBelow() = assertPhone("shop-large-phone")
+
+    @Test
+    @Config(qualifiers = PHONE_ON_ITS_SIDE)
+    fun aPhoneOnItsSideOpensATreatFromBelow() = assertPhone("shop-phone-side")
+
+    @Test
+    @Config(qualifiers = PHONE_ON_ITS_SIDE)
+    fun aPhoneOnItsSideOpensAnItemFromBelow() = assertItemsOnAPhone("shop-phone-side")
+
+    @Test
+    @Config(qualifiers = PHONE)
+    fun aTapBesideThePanelClosesIt() {
+        open()
+        pick("Pick the movie")
         assertShown("Ask a parent")
-        savePicture("shop-small-window")
+        compose.onNodeWithContentDescription("Close sheet").performSemanticsAction(SemanticsActions.OnClick)
+        compose.waitForIdle()
+        compose.onAllNodesWithText("Ask a parent").assertCountEquals(0)
+        assertShown("6 to choose from")
     }
 }

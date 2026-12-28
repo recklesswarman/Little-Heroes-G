@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -64,8 +65,10 @@ import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.core.voice.AndroidStorySpeaker
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
@@ -164,16 +167,16 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
             if (chapter.pictureUrl != null && chapter.bigPictureUrl != null) ScenePicker(scene, { scene = it }, Modifier.align(Alignment.BottomCenter).padding(14.dp))
         },
         words = {
-            key(at) { SavedChapter(
-                    story, chapter, at, onFavorite = { book.setFavorite(story, it) }, tapped,
-                    onWord = { word ->
-                        tapped = word
-                        if (!isReading) voice.speak(word)
-                    },
-                    Modifier.weight(1f),
-                )
-            }
-            tapped?.let { word -> WordCard(word, isName(word, scope.kid.name, reader?.petName), scope.services.kid.words) { tapped = null } }
+            SavedChapter(
+                story, chapter, at, onFavorite = { book.setFavorite(story, it) }, tapped,
+                onWord = { word ->
+                    tapped = word
+                    if (!isReading) voice.speak(word)
+                },
+            )
+        },
+        card = tapped?.let { word -> { WordCard(word, isName(word, scope.kid.name, reader?.petName), scope.services.kid.words) { tapped = null } } },
+        below = {
             problem?.let { Text(stringResource(it), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = MaterialTheme.colorScheme.secondary) }
             reader?.let { (petName, voice) ->
                 SmallButton(
@@ -186,8 +189,8 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
 }
 
 @Composable
-private fun SavedChapter(story: SavedStory, chapter: StoryChapter, at: Int, onFavorite: (Boolean) -> Unit, tapped: String?, onWord: (String) -> Unit, modifier: Modifier) {
-    Column(modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
+private fun SavedChapter(story: SavedStory, chapter: StoryChapter, at: Int, onFavorite: (Boolean) -> Unit, tapped: String?, onWord: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(chapter.title.ifEmpty { stringResource(R.string.reading_chapter_name, at + 1) }, Modifier.weight(1f).semantics { heading() }, style = KidType.section.copy(fontSize = 22.sp, lineHeight = 28.sp))
             FavoriteButton(story, onFavorite)
@@ -217,7 +220,10 @@ internal fun StoryWords(chapter: StoryChapter, tapped: String?, onWord: (String)
     }
 }
 
-/** The picture beside the words, or above them on an upright tablet. */
+/**
+ * The picture beside the words, or above them on an upright tablet. Only the words scroll, on an upright phone together
+ * with the picture. [card] explains a word, and [below] stays in sight.
+ */
 @Composable
 internal fun StoryPage(
     title: String,
@@ -228,7 +234,10 @@ internal fun StoryPage(
     actions: @Composable () -> Unit,
     scene: @Composable BoxScope.() -> Unit,
     words: @Composable ColumnScope.() -> Unit,
+    card: (@Composable () -> Unit)?,
+    below: @Composable ColumnScope.() -> Unit,
 ) {
+    if (isPhoneWindow()) return PhoneStoryPage(title, detail, at, chapters, onBack, actions, scene, words, card, below)
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp), Arrangement.spacedBy(16.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -244,7 +253,11 @@ internal fun StoryPage(
             val picture = @Composable { modifier: Modifier -> Box(modifier.clip(MaterialTheme.shapes.large), content = scene) }
             val text = @Composable { modifier: Modifier ->
                 Surface(modifier, shape = MaterialTheme.shapes.large, color = colors.surfaceContainer) {
-                    Column(Modifier.padding(22.dp), Arrangement.spacedBy(16.dp), content = words)
+                    Column(Modifier.padding(22.dp), Arrangement.spacedBy(16.dp)) {
+                        key(at) { Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp), content = words) }
+                        card?.invoke()
+                        below()
+                    }
                 }
             }
             if (maxWidth > maxHeight) {
@@ -257,6 +270,61 @@ internal fun StoryPage(
                     picture(Modifier.weight(0.82f).fillMaxWidth())
                     text(Modifier.weight(1f).fillMaxWidth())
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PhoneStoryPage(
+    title: String, detail: String, at: Int, chapters: Int, onBack: () -> Unit, actions: @Composable () -> Unit,
+    scene: @Composable BoxScope.() -> Unit, words: @Composable ColumnScope.() -> Unit, card: (@Composable () -> Unit)?, below: @Composable ColumnScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        val isOnItsSide = maxWidth > maxHeight
+        val picture = @Composable { modifier: Modifier -> Box(modifier.fillMaxWidth().clip(MaterialTheme.shapes.large), content = scene) }
+        // A new chapter starts at its top.
+        val scroll = key(at) { rememberScrollState() }
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                KidIconButton(KidIcons.Back, stringResource(R.string.stories_back), onBack, Modifier.size(48.dp), color = colors.onSurface, background = colors.surfaceContainerHighest)
+                Column(Modifier.weight(1f)) {
+                    Text(title, Modifier.semantics { heading() }, style = KidType.section.copy(fontSize = 19.sp, lineHeight = 23.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(detail, style = KidType.body.copy(fontSize = 15.sp, lineHeight = 19.sp), color = colors.onSurfaceVariant)
+                }
+                if (isOnItsSide) {
+                    Dots(at, chapters)
+                    actions()
+                }
+            }
+            if (!isOnItsSide) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                    Dots(at, chapters)
+                    actions()
+                }
+            }
+            val text = @Composable { modifier: Modifier, isAlone: Boolean ->
+                Column(modifier.softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(14.dp)) {
+                    if (isAlone) picture(Modifier.height(240.dp))
+                    words()
+                }
+            }
+            if (isOnItsSide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
+                        picture(Modifier.weight(1f))
+                        card?.invoke()
+                    }
+                    Column(Modifier.weight(1.2f), Arrangement.spacedBy(8.dp)) {
+                        text(Modifier.weight(1f), false)
+                        below()
+                    }
+                }
+            } else {
+                text(Modifier.weight(1f), true)
+                card?.invoke()
+                below()
             }
         }
     }
@@ -278,7 +346,7 @@ private fun StepButton(icon: ImageVector, @StringRes label: Int, enabled: Boolea
     val colors = MaterialTheme.colorScheme
     KidIconButton(
         icon, stringResource(label), { if (enabled) onClick() },
-        Modifier.size(56.dp).alpha(if (enabled) 1f else 0.4f).semantics { if (!enabled) disabled() },
+        Modifier.size(if (isPhoneWindow()) 48.dp else 56.dp).alpha(if (enabled) 1f else 0.4f).semantics { if (!enabled) disabled() },
         color = colors.onSurface, background = colors.surfaceContainerHighest,
     )
 }

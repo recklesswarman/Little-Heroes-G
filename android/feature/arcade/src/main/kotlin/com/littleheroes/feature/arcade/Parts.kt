@@ -50,12 +50,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
-import com.littleheroes.core.pictures.PetPicture as CutOutPet
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.core.pictures.loadPetPicture
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.sin
+import com.littleheroes.core.pictures.PetPicture as CutOutPet
 
 /** Colors that only the arcade's sketches use. */
 internal object ArcadeColors {
@@ -77,6 +78,10 @@ internal object ArcadeColors {
     val green = Color(0xFF2ECC71)
     val night = Color(0xFF0D1C33)
 }
+
+/** The air around what a game shows. A phone has little of it to give. */
+@Composable
+internal fun edge(): Dp = if (isPhoneWindow()) 12.dp else 24.dp
 
 /** A round 48dp or larger button with one picture. */
 @Composable
@@ -102,7 +107,7 @@ internal fun Badge(description: String, modifier: Modifier = Modifier, content: 
     Row(
         modifier.clearAndSetSemantics { contentDescription = description }
             .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(28.dp))
-            .heightIn(min = 56.dp).padding(horizontal = 18.dp),
+            .heightIn(min = if (isPhoneWindow()) 48.dp else 56.dp).padding(horizontal = if (isPhoneWindow()) 13.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) { content() }
@@ -122,12 +127,12 @@ internal fun Amount(@DrawableRes icon: Int, text: String, spoken: String, ink: C
 
 /** A white bubble with a hint. TalkBack reads it when it changes. */
 @Composable
-internal fun Say(text: String, modifier: Modifier = Modifier, size: TextUnit = 19.sp) {
+internal fun Say(text: String, modifier: Modifier = Modifier, size: TextUnit = 19.sp, lines: Int = 1) {
     Text(
         text,
         modifier.semantics { liveRegion = LiveRegionMode.Polite }
             .background(ArcadeColors.say, RoundedCornerShape(26.dp)).padding(horizontal = 22.dp, vertical = 12.dp),
-        color = ArcadeColors.sayInk, textAlign = TextAlign.Center, style = kidTitle(size),
+        color = ArcadeColors.sayInk, textAlign = TextAlign.Center, style = kidTitle(size), minLines = lines,
     )
 }
 

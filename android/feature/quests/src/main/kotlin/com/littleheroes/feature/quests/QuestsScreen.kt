@@ -47,9 +47,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -70,6 +70,7 @@ import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.ReadAloudButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidHomeHeader
 import com.littleheroes.core.kid.KidPlace
@@ -85,6 +86,7 @@ import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.groundShadow
+import com.littleheroes.core.pictures.softEnd
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
@@ -117,7 +119,9 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
         return
     }
 
-    Column(Modifier.fillMaxSize().padding(start = 24.dp, top = 24.dp, end = 24.dp), Arrangement.spacedBy(16.dp)) {
+    val isPhone = isPhoneWindow()
+    val edge = if (isPhone) 16.dp else 24.dp
+    Column(Modifier.fillMaxSize().padding(start = edge, top = if (isPhone) 10.dp else 24.dp, end = edge), Arrangement.spacedBy(if (isPhone) 10.dp else 16.dp)) {
         KidHomeHeader(scope)
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
             if (maxWidth >= 900.dp && maxHeight >= 560.dp) {
@@ -167,6 +171,7 @@ private fun QuestGrid(
 ) {
     LazyVerticalGrid(
         columns,
+        if (isPhoneWindow()) Modifier.softEnd(place) else Modifier,
         state = place,
         contentPadding = PaddingValues(bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
