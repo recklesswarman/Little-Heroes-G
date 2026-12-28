@@ -2,11 +2,15 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { createHash, randomBytes } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { Readable } from 'node:stream';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { ANDROID_RELEASE_FOLDER, createAndroidReleaseHandlers, readRelease } from '../server/androidRelease.js';
+import { createAndroidReleaseHandlers } from '../server/androidRelease.js';
+import { ANDROID_RELEASE_FOLDER, readRelease } from '../shared/androidRelease.js';
 import { fetchAndroidApp, findAndroidApp, renderAndroidAppCard, resetAndroidAppCard } from '../src/views/AndroidAppCard.js';
 
 const NOW = 1_800_000_000_000;
@@ -158,6 +162,28 @@ const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
 for (const path of ['release', 'release/file']) {
   assert.ok(server.includes(`app.post('/api/android/${path}', androidReleaseLimiter, `), `${path} is limited`);
 }
+
+// --- What the release workflow uploads is what the page can offer ---
+const work = mkdtempSync(path.join(tmpdir(), 'android-release-'));
+try {
+  const prepare = (outputFile, to) => {
+    writeFileSync(path.join(work, 'output-metadata.json'), JSON.stringify({ elements: [{ versionCode: 57, versionName: '0.1.0', outputFile }] }));
+    writeFileSync(path.join(work, outputFile), apk);
+    execFileSync(process.execPath, ['scripts/android/prepare-release.mjs', work, path.join(work, to)], { stdio: 'pipe' });
+    return path.join(work, to);
+  };
+  const out = prepare('app-release.apk', 'out');
+  assert.deepEqual(readdirSync(out).sort(), ['latest.json', 'little-heroes-57.apk']);
+  const latest = readRelease(JSON.parse(readFileSync(path.join(out, 'latest.json'), 'utf8')));
+  assert.equal(latest.sha256, good.sha256);
+  assert.equal(latest.versionCode, 57);
+  assert.throws(() => prepare('app-release-unsigned.apk', 'unsigned'), /not a signed build/);
+} finally {
+  rmSync(work, { recursive: true, force: true });
+}
+const workflow = readFileSync(new URL('../.github/workflows/android-release.yml', import.meta.url), 'utf8');
+assert.ok(workflow.includes(`gs://little-heroes-quest-8842.firebasestorage.app/${ANDROID_RELEASE_FOLDER}\n`), 'the workflow fills the folder that the server reads');
+assert.ok(!/upload-artifact|gh release/.test(workflow), 'a build is never public');
 
 // --- The card, and the private folder ---
 resetAndroidAppCard();
