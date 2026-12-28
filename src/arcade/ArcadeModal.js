@@ -108,6 +108,8 @@ export class ArcadeModal {
     this.handleResize = this.handleResize.bind(this);
     this.handleVisibilityChange = this.handleVisibilityChange.bind(this);
     this.screenTimeTimer = null;
+    // Coins from the round that the lock ended, for the lock screen.
+    this.keptCoins = Math.max(0, Math.trunc(Number(options.keptCoins) || 0));
   }
 
   mintRoundId() {
@@ -214,10 +216,24 @@ export class ArcadeModal {
       if (typeof document !== 'undefined' && document.hidden) return;
       const res = store.consumeScreenTime(this.hero.id, 1);
       if (res && res.locked) {
+        this.keptCoins = this.payStoppedRound();
         this.close();
         this.renderCurfewLockModal();
       }
     }, ArcadeModal.SCREEN_TIME_TICK_MS);
+  }
+
+  // The lock ends the round here. It pays the same as leaving with these points.
+  payStoppedRound() {
+    if (this.isGameOver || !(this.currentScore > 0) || !store.recordArcadeResult) return 0;
+    const result = store.recordArcadeResult(this.gameId, this.currentScore, {
+      cleared: false,
+      difficulty: this.difficulty,
+      roundId: this.roundId,
+      begun: true,
+      cut: true
+    });
+    return result?.coinsWon || 0;
   }
 
   stopScreenTimeTracking() {
@@ -301,6 +317,7 @@ export class ArcadeModal {
         <h2 class="font-headline text-xl font-black text-amber-300">Screen Time Lock Active</h2>
         ${reasonLabel ? `<p class="text-xs font-black uppercase tracking-wider text-amber-200/80">${escapeHtml(reasonLabel)}</p>` : ''}
         <p class="text-sm font-bold text-inverse-surface leading-relaxed">${escapeHtml(lockMsg)}</p>
+        ${this.keptCoins > 0 ? `<p data-kept-coins class="text-sm font-black text-amber-300">You keep the ${this.keptCoins} ${this.keptCoins === 1 ? 'coin' : 'coins'} from this round! 🪙</p>` : ''}
         <button id="curfew-close-btn" class="w-full bg-primary text-on-primary font-headline text-sm font-black py-3.5 rounded-2xl chunky-btn shadow-chunky-sm active:scale-95">
           ${exitButtonLabel}
         </button>
@@ -621,6 +638,14 @@ export class ArcadeModal {
 
   restartRound() {
     if (this.isClosed || !this.modalEl || !this.gameInstance) return;
+
+    // The last round could finish, but no new one starts while games are locked.
+    if (store.isScreenTimeLocked && store.isScreenTimeLocked(this.hero)) {
+      this.keptCoins = 0;
+      this.close();
+      this.renderCurfewLockModal();
+      return;
+    }
 
     this.currentScore = 0;
     this.lastRewardResult = null;
@@ -986,7 +1011,8 @@ export class ArcadeModal {
       cleared: Boolean(stats.won || stats.cleared),
       won: Boolean(stats.won || stats.cleared),
       difficulty: this.difficulty,
-      roundId: this.roundId
+      roundId: this.roundId,
+      begun: true
     }) : { coinsWon: 10, sparksWon: 5, isNewHighScore: false, highScores: [finalScore] };
 
     this.lastRewardResult = result;

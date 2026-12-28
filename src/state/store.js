@@ -8355,9 +8355,12 @@ class Store {
       return { ...this._settledArcadeRounds.get(roundId) };
     }
 
-    if (this.isScreenTimeLocked(h)) {
+    // A round that began before the lock still pays; a new one doesn't.
+    if (options?.begun !== true && this.isScreenTimeLocked(h)) {
       return { success: false, locked: true, lockMessage: this.getScreenTimeLockMessage(h) };
     }
+    // The lock ended it, not the kid, so it says nothing about how hard the game was.
+    const cut = options?.cut === true;
 
     if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') {
       h.arcadeHighScores = {};
@@ -8370,11 +8373,6 @@ class Store {
       currentScores.push(score);
       currentScores.sort((a, b) => b - a);
       h.arcadeHighScores[gameId] = currentScores.slice(0, 3);
-      // Sync deep-cloned high scores into this.state.heroes as well
-      const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-      if (matchedHero && matchedHero !== h) {
-        matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
-      }
     }
 
     // Base coins: 5–15 coins based on performance/options
@@ -8403,14 +8401,15 @@ class Store {
       cleared: isCleared,
       strongRound: isStrongRound,
       timestamp: nowMs,
-      dateIso: new Date(nowMs).toISOString()
+      dateIso: new Date(nowMs).toISOString(),
+      ...(cut ? { cut } : {})
     };
     const prevArcadeHistory = Array.isArray(h.arcadeSessionHistory) ? h.arcadeSessionHistory : [];
     h.arcadeSessionHistory = [sessionEntry, ...prevArcadeHistory].slice(0, 50);
 
     // Record verified skill attempt, per-hero game completion, and optional adaptive tier shift
     let tierShift = null;
-    if (numericScore > 0 || isCleared) {
+    if (!cut && (numericScore > 0 || isCleared)) {
       if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
         this.state.gameProgress = {};
       }
@@ -8432,7 +8431,7 @@ class Store {
       });
 
       if (numericScore > 0 && this.isHeroAutoAdaptive(h.id)) {
-        const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0);
+        const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0 && !entry.cut);
         const tierIdx = VALID_ADAPTIVE_TIERS.indexOf(roundDifficulty);
         const hasThreeStrong = recentNonZero.length >= 3 && recentNonZero.slice(0, 3).every(
           (entry) => entry.strongRound === true && (normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
@@ -8465,12 +8464,11 @@ class Store {
     // Trigger dynamic companion voice cheers
     try {
       const petId = activePet ? activePet.id : 'rex';
-      if (isNewHighScore) {
-        speakCompanion("New High Score! You're an arcade superstar!", petId).catch((err) => {
-          reportError(err, { service: 'store', op: 'speakArcadeScore' });
-        });
-      } else if (options.cleared || score > 0) {
-        speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch((err) => {
+      if (isNewHighScore || options.cleared || score > 0) {
+        speakCompanion(
+          isNewHighScore ? "New High Score! You're an arcade superstar!" : "Awesome job, Little Hero! That was so much fun!",
+          petId
+        ).catch((err) => {
           reportError(err, { service: 'store', op: 'speakArcadeScore' });
         });
       }

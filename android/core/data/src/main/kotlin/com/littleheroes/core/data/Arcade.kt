@@ -34,6 +34,8 @@ data class BigRound(
     val score: Int,
     val level: LearningLevel,
     val cleared: Boolean,
+    /** Bedtime or the end of the play minutes stopped it, so it says nothing about how hard the game was. */
+    val stoppedByLock: Boolean = false,
 )
 
 /**

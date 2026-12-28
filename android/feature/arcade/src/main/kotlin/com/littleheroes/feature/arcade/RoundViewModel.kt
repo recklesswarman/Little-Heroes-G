@@ -53,8 +53,8 @@ internal sealed interface Phase {
         val coinsUsedUp: Boolean = false,
     ) : Phase
 
-    /** Bedtime came, a parent paused play, or the minutes ran out. */
-    data object Locked : Phase
+    /** Bedtime came, a parent paused play, or the minutes ran out. [kept] is from the round that this ended. */
+    data class Locked(val kept: Earned = Earned()) : Phase
 }
 
 /**
@@ -97,6 +97,9 @@ internal class RoundViewModel(
     private var scoresBefore = emptyList<Int>()
     private var secondsPlayed = 0f
 
+    /** A lock ended the round. It pays what is earned so far, and there is no other round after it. */
+    private var isCutShort = false
+
     init {
         listen()
         showNumbers()
@@ -128,9 +131,23 @@ internal class RoundViewModel(
     /** Dances and exercise stay open. */
     private fun lockIfNeeded() {
         if (playing is Playing.Dancing || phase !is Phase.On && phase !is Phase.Paused) return
-        // Nothing is lost by closing before the first tap or in the middle of a round: the web does the same.
-        if (lock != null) phase = Phase.Locked
+        if (lock == null) return
+        showNumbers()
+        if (hasPart) {
+            isCutShort = true
+            pay()
+        } else {
+            phase = Phase.Locked()
+        }
     }
+
+    /** Whether the round that runs now has earned something already. */
+    private val hasPart: Boolean
+        get() = when (val now = round) {
+            is Round.Big -> score > 0
+            is Round.Quick -> now.game.coinsSoFar > 0
+            is Round.Moves -> false
+        }
 
     fun begin() {
         if (phase is Phase.On) started = true
@@ -234,11 +251,18 @@ internal class RoundViewModel(
         phase = Phase.Paying
         viewModelScope.launch {
             phase = try {
-                payFor(round)
+                if (isCutShort) Phase.Locked(payForPart(round)) else payFor(round)
             } catch (_: HeroException) {
                 Phase.NotPaid
             }
         }
+    }
+
+    /** As on the web: a big game pays the same as leaving it with these points. */
+    private suspend fun payForPart(round: Round): Earned = when (round) {
+        is Round.Big -> services.arcade.finishBigGame(BigRound((playing as Playing.Game).game.key, roundId, score, level, cleared = false, stoppedByLock = true))
+        is Round.Quick -> services.arcade.finishQuickGame((playing as Playing.Game).game.key, roundId, round.game.coinsSoFar, petXp = 0)
+        is Round.Moves -> Earned()
     }
 
     private suspend fun payFor(round: Round): Phase {
