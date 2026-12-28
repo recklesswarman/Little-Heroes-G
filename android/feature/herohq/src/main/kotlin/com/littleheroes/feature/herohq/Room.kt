@@ -115,6 +115,7 @@ internal fun Room(state: HqUiState.Open, model: HqViewModel?, isWide: Boolean, m
         WebPicture(drawing("room_${hq.roomId}${plan.name}"), null, Modifier.matchParentSize(), ContentScale.Crop)
         if (hq.isNight) WebPicture(drawing("night${plan.name}"), null, Modifier.matchParentSize(), ContentScale.Crop)
         val scale = minOf(maxWidth / plan.width, maxHeight / plan.height)
+        val beside = (maxWidth - scale * plan.width) / 2
         Box(Modifier.size(scale * plan.width, scale * plan.height)) {
             if (hq.isNight) {
                 Box(Modifier.at(plan.glow, scale).background(Brush.radialGradient(listOf(Color(0x80FFE296), Color.Transparent))))
@@ -127,7 +128,7 @@ internal fun Room(state: HqUiState.Open, model: HqViewModel?, isWide: Boolean, m
                 if (model == null) Box(place) { picture() }
                 else Box(place.press(spokenFor(thing, hq.buddy.name)) { use(thing, state, model) }) { picture() }
             }
-            Buddy(state, model, plan, scale)
+            Buddy(state, model, plan, scale, beside)
         }
     }
 }
@@ -190,8 +191,10 @@ private fun Shelf(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
 
 private const val SHELF_PLACES = 4
 
+private fun isWide(plan: Plan) = plan === wide
+
 @Composable
-private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale: Dp) {
+private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale: Dp, beside: Dp) {
     val hq = state.hq
     val play = state.choices.play
     val place = when (play) {
@@ -214,7 +217,15 @@ private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
     val isPhone = isPhoneWindow()
     // On a phone it stands outside the room, where it hides nothing.
     if (!state.choices.hasMissions && !isPhone) {
-        Column(Modifier.offset(scale * plan.bubble.x, scale * plan.bubble.y).width(scale * plan.bubble.width), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Bubble(state, Modifier) }
+        if (isWide(plan) && scale < 0.7.dp * LocalDensity.current.fontScale) {
+            // In a low room the words don't fit over the pet's head, so they stand left of it, over the bed.
+            Row(
+                Modifier.offset(-beside, scale * (plan.shelf.y + 24)).width(beside + scale * plan.pet.x).padding(start = 16.dp),
+                Arrangement.spacedBy(6.dp, Alignment.End), Alignment.CenterVertically,
+            ) { Bubble(state, Modifier.weight(1f, fill = false)) }
+        } else {
+            Column(Modifier.offset(scale * plan.bubble.x, scale * plan.bubble.y).width(scale * plan.bubble.width), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Bubble(state, Modifier) }
+        }
     }
     val below = plan.pet
     Box(Modifier.offset(scale * (below.x - 60), scale * (below.y + below.height + 8)).width(scale * (below.width + 120)), Alignment.TopCenter) {
@@ -253,31 +264,35 @@ private fun said(state: HqUiState.Open): String = when (state.choices.play) {
 @Composable
 internal fun HomePage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit, isWide: Boolean) {
     if (isPhoneWindow()) return PhoneHome(state, model, go)
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Box(Modifier.weight(1f)) {
-            Room(state, model, isWide, Modifier.fillMaxSize())
-            if (state.choices.hasMissions) Missions(state, model, Modifier.align(Alignment.TopEnd).padding(20.dp))
-        }
-        val gear = @Composable { at: Modifier -> PetGear(state, isWide, at) { go(HqExit.DressUp) } }
-        val doors = @Composable { at: Modifier ->
-            Row(at, Arrangement.spacedBy(14.dp)) { Doors(state, model, Modifier.weight(1f)) }
-        }
-        if (isWide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                gear(Modifier.widthIn(max = 520.dp))
-                doors(Modifier.weight(1f))
+    BoxWithConstraints {
+        // A small tablet: the gear and the doors share less than what they need at full size.
+        val isSmall = isWide && maxWidth < 1000.dp
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.weight(1f)) {
+                Room(state, model, isWide, Modifier.fillMaxSize())
+                if (state.choices.hasMissions) Missions(state, model, Modifier.align(Alignment.TopEnd).padding(20.dp))
             }
-        } else {
-            gear(Modifier.fillMaxWidth())
-            doors(Modifier.fillMaxWidth())
+            val gear = @Composable { at: Modifier -> PetGear(state, isWide, at, isSmall) { go(HqExit.DressUp) } }
+            val doors = @Composable { at: Modifier ->
+                Row(at, Arrangement.spacedBy(14.dp)) { Doors(state, model, Modifier.weight(1f), isSmall) }
+            }
+            if (isWide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    gear(Modifier.widthIn(max = 520.dp))
+                    doors(Modifier.weight(1f))
+                }
+            } else {
+                gear(Modifier.fillMaxWidth())
+                doors(Modifier.fillMaxWidth())
+            }
         }
     }
 }
 
 @Composable
-private fun Doors(state: HqUiState.Open, model: HqViewModel, modifier: Modifier) {
-    Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.svg", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), modifier) { model.open(HqPage.Trophies) }
-    Door(state.weapon?.picture, stringResource(R.string.hq_battle_gear), state.weapon?.title ?: stringResource(R.string.hq_no_battle_gear), modifier) { model.open(HqPage.Gear) }
+private fun Doors(state: HqUiState.Open, model: HqViewModel, modifier: Modifier, isSmall: Boolean = false) {
+    Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.svg", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), modifier, isSmall) { model.open(HqPage.Trophies) }
+    Door(state.weapon?.picture, stringResource(R.string.hq_battle_gear), state.weapon?.title ?: stringResource(R.string.hq_no_battle_gear), modifier, isSmall) { model.open(HqPage.Gear) }
 }
 
 /** One page: what the pet says stands beside the room and never over a face, and the gear and the doors stand below. */
@@ -312,7 +327,7 @@ private fun PhoneHome(state: HqUiState.Open, model: HqViewModel, go: (HqExit) ->
 }
 
 @Composable
-private fun PetGear(state: HqUiState.Open, isWide: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun PetGear(state: HqUiState.Open, isWide: Boolean, modifier: Modifier, isSmall: Boolean = false, onClick: () -> Unit) {
     if (isPhoneWindow()) {
         Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(12.dp), Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 4.dp), style = kidTitle(18.sp))
@@ -322,8 +337,8 @@ private fun PetGear(state: HqUiState.Open, isWide: Boolean, modifier: Modifier, 
     }
     val colors = MaterialTheme.colorScheme
     Row(modifier.background(colors.surfaceContainer, RoundedCornerShape(28.dp)).padding(10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 8.dp).widthIn(max = if (isWide) 84.dp else 130.dp), style = kidTitle(18.sp))
-        for (part in gearParts) GearButton(part, state, hasDetail = !isWide, if (isWide) Modifier.width(92.dp) else Modifier.weight(1f), onClick)
+        Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 8.dp).widthIn(max = if (isSmall) 56.dp * LocalDensity.current.fontScale else if (isWide) 84.dp else 130.dp), style = kidTitle(18.sp))
+        for (part in gearParts) GearButton(part, state, hasDetail = !isWide, if (isWide) Modifier.width(if (isSmall) 72.dp else 92.dp) else Modifier.weight(1f), onClick)
     }
 }
 
@@ -350,15 +365,15 @@ private fun GearButton(gear: Triple<GearPart, Int, Int>, state: HqUiState.Open, 
 }
 
 @Composable
-private fun Door(picture: String?, title: String, detail: String, modifier: Modifier, onClick: () -> Unit) {
+private fun Door(picture: String?, title: String, detail: String, modifier: Modifier, isSmall: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick, modifier, shape = RoundedCornerShape(28.dp), color = colors.surfaceContainer) {
-        Row(Modifier.heightIn(min = 88.dp).padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp)) {
+        Row(Modifier.heightIn(min = 88.dp).padding(horizontal = if (isSmall) 12.dp else 16.dp, vertical = 8.dp), Arrangement.spacedBy(if (isSmall) 10.dp else 14.dp), Alignment.CenterVertically) {
+            Box(Modifier.size(if (isSmall) 44.dp else 56.dp)) {
                 if (picture != null) WebPicture(picture, null, Modifier.fillMaxSize())
             }
             Column {
-                Text(title, style = kidTitle(20.sp))
+                Text(title, style = kidTitle(if (isSmall) 18.sp else 20.sp))
                 Text(detail, color = colors.onSurfaceVariant, style = kidText(16.sp))
             }
         }
