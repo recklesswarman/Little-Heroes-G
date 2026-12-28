@@ -119,8 +119,7 @@ internal class HouseholdStoryMaker(
 
     private fun lookOf(kidId: String, hero: Fields, house: Fields): LookOf {
         val petId = hero.text("activePetId") ?: "1"
-        // Everyone wears pajamas until the web's table of avatars can be read here.
-        return LookOf(kidId, outfit = "", petId, StoryLook.species(petOf(petId, house).fullName))
+        return LookOf(kidId, StoryLook.outfitOf(hero.text("avatar")), petId, StoryLook.species(petOf(petId, house).fullName))
     }
 
     private val family: Flow<Fields> = home.forPlayer { path, _ -> home.documents.watch(path, "parentSettings", "pets").mapNotNull { it.value } }

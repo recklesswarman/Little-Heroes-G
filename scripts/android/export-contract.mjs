@@ -100,7 +100,7 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
 }
 
@@ -108,12 +108,15 @@ export async function buildData() {
 async function buildStoryRules() {
   const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
   const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
-  const { AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
+  const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
   const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
   return {
     story_lessons: BEDTIME_MORALS.map(({ id, seasonId }) => ({ id, ...(seasonId ? { season: seasonId } : {}) })),
     story_places: ALL_BEDTIME_REALMS.map(({ id, name }) => ({ id, name })),
     story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
+    // Where a picture used to load from still counts as that picture.
+    story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
     story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
     story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
   };

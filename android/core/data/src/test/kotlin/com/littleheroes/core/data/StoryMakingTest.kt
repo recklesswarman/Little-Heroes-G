@@ -86,13 +86,14 @@ class StoryMakingTest {
 
     @Test
     fun `the server hears what the parent decided, and who is asking`() = runTest {
-        val setup = home("storyProfile" to mapOf("ageBand" to "3-4", "tone" to "cozy", "pronouns" to "she", "petPronouns" to "he"), "interests" to listOf("Space"))
+        val setup = home("storyProfile" to mapOf("ageBand" to "3-4", "tone" to "cozy", "pronouns" to "she", "petPronouns" to "he"), "interests" to listOf("Space"), "avatar" to "assets/avatars/super-pup.svg")
         setup.maker.begin(plan)
         val body = asked.single()
         assertEquals(listOf("3-4", "cozy", "she", "he"), listOf("ageBand", "tone", "pronouns", "petPronouns").map { body[it] })
         assertEquals(listOf("spiders", "thunder"), body["avoidTopics"])
         assertEquals(false, body["researchEnabled"])
         assertEquals(listOf<Any?>("Rex", "T-Rex", "a moon picnic", "Hero Cowl", listOf("Space")), listOf("petName", "petSpecies", "customWish", "equippedGear", "heroInterests").map { body[it] })
+        assertEquals("in a puppy-ear hood and small blue cape", body["heroLook"])
         assertEquals("Bearer token of uid_parent", headers["Authorization"])
         assertEquals("TESTFAM", headers["X-Household-Code"])
     }

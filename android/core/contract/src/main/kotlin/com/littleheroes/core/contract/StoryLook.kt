@@ -55,6 +55,11 @@ object StoryLook {
         ).joinToString(" ")
     }
 
+    private val avatars by lazy { WebData.load("story_avatars").jsonObject.mapValues { it.value.jsonPrimitive.content } }
+
+    /** What the kid's avatar wears. Empty, which means pajamas, for a picture of their own. */
+    fun outfitOf(avatarUrl: String?): String = avatars[avatarUrl].orEmpty()
+
     private val outfits by lazy { WebData.load("story_outfits").jsonObject.mapValues { it.value.jsonPrimitive.content } }
 
     /** "Rex the T-Rex" is a T-Rex. */

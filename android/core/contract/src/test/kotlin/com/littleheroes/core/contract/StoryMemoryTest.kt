@@ -80,6 +80,14 @@ class StoryMemoryTest {
     }
 
     @Test
+    fun anAvatarBringsItsOutfit() {
+        assertEquals("in a green dragon-hood explorer outfit", StoryLook.outfitOf("assets/avatars/dragon-explorer.svg"))
+        assertEquals("in a green dragon-hood explorer outfit", StoryLook.outfitOf("assets/avatars/dragon-explorer.webp"))
+        assertEquals("", StoryLook.outfitOf("data:image/png;base64,AAAA"))
+        assertEquals("", StoryLook.outfitOf(null))
+    }
+
+    @Test
     fun aLessonRestsForThirtyDays() {
         val day = 24 * 60 * 60 * 1000L
         val now = 100 * day
