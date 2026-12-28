@@ -1,0 +1,155 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="brushing_title">Toothbrush battle</string>
+    <string name="brushing_back_quests">Back to quests</string>
+    <string name="brushing_back_hq">Back to Hero HQ</string>
+    <string name="brushing_beat">Beat the %1$s!</string>
+    <string name="brushing_how">You brush, and your tooth warriors shoot. Tap or drag to help them aim.</string>
+    <string name="brushing_floss_first">Floss first today. Then the battle!</string>
+    <string name="brushing_start">Start brushing</string>
+    <string name="brushing_start_how">The teeth shoot while you brush along.</string>
+    <string name="brushing_together">Brush together</string>
+    <string name="brushing_together_how">Two heroes, one tablet. You both win.</string>
+    <string name="brushing_both">%1$s and %2$s</string>
+    <string name="brushing_both_how">One on each side. Tap to go back to one hero.</string>
+    <string name="brushing_who">Who is with you?</string>
+    <string name="brushing_guest">A guest</string>
+    <string name="brushing_guest_short">a guest</string>
+    <string name="brushing_pick">Pick another villain</string>
+    <string name="brushing_picked">Done</string>
+    <string name="brushing_get_ready">Get your toothbrush ready!</string>
+    <string name="brushing_stop_song">Stop</string>
+    <string name="brushing_battle_in">Battle in %1$d</string>
+    <string name="brushing_skip">Skip</string>
+    <string name="brushing_song_mute">Turn the song’s sound off</string>
+    <string name="brushing_song_volume">Song volume</string>
+    <string name="brushing_song_loud">Turn the song’s sound on</string>
+    <string name="brushing_stop">Stop brushing</string>
+    <string name="brushing_bugs">Sugar bugs</string>
+    <string name="brushing_golden">Golden %1$s</string>
+    <string name="brushing_left">%1$s: %2$d%% left</string>
+    <string name="brushing_percent">%1$d%%</string>
+    <string name="brushing_options">Options</string>
+    <string name="brushing_close_options">Close options</string>
+    <string name="brushing_pause">Pause</string>
+    <string name="brushing_play">Play</string>
+    <string name="brushing_paused">Paused. Tap play to go on.</string>
+    <string name="brushing_floss_start">Floss first! Pop the sugar bugs hiding between the teeth.</string>
+    <string name="brushing_floss_half">Halfway! Now the back teeth.</string>
+    <string name="brushing_flossed">Done flossing!</string>
+    <string name="brushing_keep_on">Keep brushing! That is what loads the blasters.</string>
+    <plurals name="brushing_combo">
+        <item quantity="one">%1$d hit!</item>
+        <item quantity="other">%1$d hits!</item>
+    </plurals>
+    <string name="brushing_star">Hit the star 8 times!</string>
+    <string name="brushing_blast">Blast</string>
+    <string name="brushing_blast_ready">Blast, ready</string>
+    <string name="brushing_blast_part">Blast, %1$d%% full</string>
+    <string name="brushing_shield">Shield</string>
+    <string name="brushing_shield_ready">Shield, ready</string>
+    <string name="brushing_shield_part">Shield, %1$d%% full</string>
+    <string name="brushing_shield_up">Shield up, %1$d</string>
+    <string name="brushing_song_and_sounds">Song and sounds</string>
+    <string name="brushing_song_on">Song video on</string>
+    <string name="brushing_song_off">Song video off</string>
+    <string name="brushing_beat_on">Beat on</string>
+    <string name="brushing_beat_off">Beat off</string>
+    <string name="brushing_switch">Switch villain</string>
+    <string name="brushing_won">You won!</string>
+    <string name="brushing_won_both">You both won!</string>
+    <string name="brushing_clean">%1$s is clean now. It might come back to help you!</string>
+    <string name="brushing_counting">Counting your prizes…</string>
+    <string name="brushing_plus">+%1$d</string>
+    <string name="brushing_pay_later">Your prizes are safe on this tablet. You get them when it is online again.</string>
+    <string name="brushing_pay_done">You already won the coins for this brush today. Your teeth still love it!</string>
+    <string name="brushing_pay_parent">Your last brush still waits for a grown-up’s yes. Then you can win coins for this one again.</string>
+    <string name="brushing_pay_failed">Your coins didn’t save this time. Please tell a grown-up.</string>
+    <string name="brushing_rinse">Tap when you have rinsed</string>
+    <string name="brushing_rinsed">Rinsed! So minty.</string>
+    <string name="brushing_points_wait">Waiting for a yes</string>
+    <plurals name="brushing_golden_bonus">
+        <item quantity="one">Golden bonus: %1$d more coin</item>
+        <item quantity="other">Golden bonus: %1$d more coins</item>
+    </plurals>
+    <string name="brushing_golden_rare">Golden villains are super rare!</string>
+    <string name="brushing_in_gold">%1$s in gold</string>
+    <string name="brushing_new_trophy">New: %1$s</string>
+    <string name="brushing_trophy_place">It is in your Hero HQ</string>
+    <string name="brushing_level">%1$s is now level %2$d</string>
+    <string name="brushing_levels">You both reached a new level</string>
+    <plurals name="brushing_bonus">
+        <item quantity="one">%1$d bonus coin!</item>
+        <item quantity="other">%1$d bonus coins!</item>
+    </plurals>
+    <string name="brushing_mate">%1$s brushed with you</string>
+    <string name="brushing_teamwork">Great teamwork!</string>
+    <string name="brushing_mate_won">%1$s won too! Coins: %2$d. Gold points: %3$d</string>
+    <string name="brushing_mate_done">%1$s already won the coins for this brush</string>
+    <string name="brushing_mate_later">%1$s gets the prizes when this tablet is online again</string>
+    <string name="brushing_mate_parent">%1$s has an earlier brush that waits for a grown-up’s yes</string>
+    <string name="brushing_mate_failed">The coins for %1$s didn’t save. Please tell a grown-up.</string>
+    <string name="brushing_streak_first">Day 1 of a new streak</string>
+    <string name="brushing_streak_hero">What a brushing hero!</string>
+    <string name="brushing_fight_again">Fight again</string>
+    <string name="brushing_my_trophy">My trophy</string>
+    <string name="brushing_story">Next: story time</string>
+    <string name="brushing_away">The villain got away!</string>
+    <string name="brushing_away_how">Brush the whole time next time. Then you clean the villain and win coins, sparks and a trophy.</string>
+    <string name="brushing_try_again">Try again</string>
+
+    <string-array name="brushing_places">
+        <item>Brush your top right teeth!</item>
+        <item>Now your top left teeth!</item>
+        <item>Bottom right teeth now!</item>
+        <item>Bottom left teeth!</item>
+        <item>Brush your tongue! Finish it!</item>
+    </string-array>
+
+    <string-array name="brushing_voices">
+        <item>Voices off</item>
+        <item>Voices soft</item>
+        <item>Voices loud</item>
+    </string-array>
+
+    <string-array name="brushing_sounds">
+        <item>Sounds off</item>
+        <item>Sounds soft</item>
+        <item>Sounds loud</item>
+    </string-array>
+
+    <plurals name="brushing_coins">
+        <item quantity="one">coin</item>
+        <item quantity="other">coins</item>
+    </plurals>
+
+    <plurals name="brushing_xp">
+        <item quantity="one">hero XP</item>
+        <item quantity="other">hero XP</item>
+    </plurals>
+
+    <plurals name="brushing_sparks">
+        <item quantity="one">spark</item>
+        <item quantity="other">sparks</item>
+    </plurals>
+
+    <plurals name="brushing_points">
+        <item quantity="one">%1$d gold point</item>
+        <item quantity="other">%1$d gold points</item>
+    </plurals>
+
+    <plurals name="brushing_badges">
+        <item quantity="one">New badge</item>
+        <item quantity="other">%1$d new badges</item>
+    </plurals>
+
+    <plurals name="brushing_streak">
+        <item quantity="one">%1$d day in a row</item>
+        <item quantity="other">%1$d days in a row</item>
+    </plurals>
+
+    <plurals name="brushing_streak_next">
+        <item quantity="one">%1$d more day for %2$d bonus coins</item>
+        <item quantity="other">%1$d more days for %2$d bonus coins</item>
+    </plurals>
+</resources>

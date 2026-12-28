@@ -28,9 +28,44 @@ export const DATASETS = Object.freeze({
   pets: ['src/data/petsData.js', 'PETS_DATABASE'],
   pet_gear: ['src/data/petGearStudioData.js', 'PET_GEAR_CATALOG'],
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
+  hq_rooms: ['src/data/heroHQData.js', 'ROOM_THEMES'],
+  dental_badges: ['src/data/hygieneBossesData.js', 'DENTAL_BADGES'],
+  map_secrets: ['src/data/worldMapData.js', 'SECRET_SHRINES'],
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
-  phet_sims: ['shared/phetSims.js', 'PHET_SIMS']
+  learning_games: ['src/data/learningGamesData.js', 'ADVENTURE_GAMES'],
+  letter_sounds: ['shared/phonics.js', 'LETTER_SOUNDS'],
+  math_quick_checks: ['src/data/mathQuickChecks.js', 'MATH_QUICK_CHECKS'],
+  math_sim_standards: ['src/services/adaptiveMasteryEngine.js', 'MATH_SIM_STANDARDS'],
+  phet_sims: ['shared/phetSims.js', 'PHET_SIMS'],
+  game_coins_a_day: ['shared/ledger/playRewards.js', 'GAME_COINS_A_DAY'],
+  message_replies: ['shared/ledger/messages.js', 'MESSAGE_REPLIES'],
+  school_calendar: ['shared/schoolCalendar.js', 'BUNDLED_SCHOOL_CALENDAR'],
+  game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
+  dances: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINES'],
+  dance_points: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINE_PENDING_GOLD_POINTS'],
+  starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
+  weekly_challenges: ['src/data/weeklyChallengesData.js', 'WEEKLY_CHALLENGES_POOL'],
+  golden_villain_coins: ['shared/ledger/goldenVillain.js', 'GOLDEN_VILLAIN_BONUS_TOKENS'],
+  profile_themes: ['src/data/profileThemesData.js', 'PROFILE_THEMES'],
+  reward_pictures: ['src/utils/rewardGraphics.js', 'REWARD_ASSET_MAP'],
+  game_icons: ['src/utils/gameIcons.js', 'GAME_ICONS'],
+  emoji_pictures: ['src/utils/emojiArt.js', 'OPENMOJI_AVAILABLE'],
+  workout_move_clips: ['src/data/workoutVoices.js', 'MOVE_CLIPS'],
+  workout_coach_clips: ['src/data/workoutVoices.js', 'COACH_CLIPS'],
+  workout_coach_lines: ['src/data/workoutVoices.js', 'COACH_LINES'],
+  snack_servings: ['shared/ledger/currencies.js', 'SNACK_SERVINGS'],
+  starter_pets: ['src/data/petsData.js', 'STARTER_COMPANION_IDS'],
+  pet_treats: ['src/data/petsData.js', 'SANCTUARY_TREATS'],
+  pet_toys: ['src/data/penToys.js', 'STARTER_PEN_TOYS'],
+  pet_moves: ['src/data/petsData.js', 'DINO_WORKOUTS'],
+  move_lengths: ['src/data/petsData.js', 'DURATION_TIERS'],
+  trip_lands: ['src/data/petExpeditionsData.js', 'EXPEDITION_BIOMES'],
+  trip_lengths: ['src/data/petExpeditionsData.js', 'EXPEDITION_DURATIONS'],
+  trip_treasures: ['src/data/petExpeditionsData.js', 'EXPEDITION_ARTIFACTS'],
+  trip_postcards: ['src/data/petExpeditionsData.js', 'EXPEDITION_POSTCARD_TEMPLATES'],
+  picture_books: ['src/data/storyweaverSeedBooks.js', 'STORYWEAVER_SEED_BOOKS'],
+  story_stickers: ['src/data/bedtimeUiCatalog.js', 'CONSTELLATION_STICKERS']
 });
 
 const load = (rel) => import(pathToFileURL(path.join(repoRoot, rel)).href);
@@ -54,12 +89,100 @@ export function assertPlainJson(value, where) {
 export async function buildData() {
   const out = {};
   for (const [name, [file, key]] of Object.entries(DATASETS)) {
-    const value = (await load(file))[key];
+    const exported = (await load(file))[key];
+    const value = exported instanceof Set ? [...exported] : exported;
     if (value === undefined) throw new Error(`${file} no longer exports ${key}`);
     assertPlainJson(value, name);
     out[name] = value;
   }
+  out.story_voices = await buildStoryVoices();
+  Object.assign(out, await buildStoryRules());
+  out.battle = { ...(await load('src/battle/battleData.js')) };
+  out.quiz_safety = await buildQuizSafety();
+  out.extra_quests = await buildExtraQuests();
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
+}
+
+/** The choices behind a new bedtime story. Their words are in the app itself. */
+async function buildStoryRules() {
+  const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
+  const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
+  const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
+  const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
+  return {
+    story_lessons: BEDTIME_MORALS.map(({ id, seasonId }) => ({ id, ...(seasonId ? { season: seasonId } : {}) })),
+    story_places: ALL_BEDTIME_REALMS.map(({ id, name }) => ({ id, name })),
+    story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
+    // Where a picture used to load from still counts as that picture.
+    story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
+    story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
+    story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
+  };
+}
+
+const BROAD_TOPICS = ['dinosaur', 'dinosaurs', 'dino', 'dragon', 'dragons', 'bug', 'bugs', 'animal', 'animals'];
+
+/** What a parent's blocked topic also covers in quizzes, and the questions for when it leaves none. */
+async function buildQuizSafety() {
+  const { expandBlockedTopics, getNeutralFallbackChallenges } = await load('src/services/offlinePersonalization.js');
+  const covers = Object.fromEntries(BROAD_TOPICS.map((topic) => [topic, expandBlockedTopics([topic])]));
+  for (const [topic, words] of Object.entries(covers)) {
+    if (words.length < 3) throw new Error(`Blocking "${topic}" no longer covers related words`);
+  }
+  const byLevel = (options) => Object.fromEntries(
+    ['easy', 'medium', 'hard'].map((tier) => [tier, getNeutralFallbackChallenges({ ...options, tier })])
+  );
+  return {
+    covers,
+    neutral: Object.fromEntries(['math', 'reading', 'general'].map((domain) => [domain, byLevel({ domain })])),
+    neutralReadAlong: byLevel({ mode: 'read-along' })
+  };
+}
+
+/**
+ * The quests the web makes up by itself when no new ideas come from the server, for each reading level and
+ * part of the day, best first. The web picks three; the app does the same from the whole list.
+ */
+async function buildExtraQuests() {
+  const { buildFallbackMicroQuests } = await load('shared/fallbackMicroQuests.js');
+  const listFor = (readingLevel, timePhase) => {
+    const found = new Map();
+    for (;;) {
+      const { quests } = buildFallbackMicroQuests({ readingLevel, timePhase, completedTaskIds: [...found.keys()] });
+      const fresh = quests.map((q) => [q.id.replace(/^ai_quest_|_\d+$/g, ''), q]).filter(([key]) => !found.has(key));
+      if (fresh.length === 0) return [...found].map(([id, q]) => ({ id, title: q.title, description: q.description, targetAction: q.targetAction }));
+      fresh.forEach(([key, q]) => found.set(key, q));
+    }
+  };
+  const phases = ['morning', 'afternoon', 'evening', 'bedtime'];
+  return Object.fromEntries(['pre_reader', 'early', 'independent'].map((level) => [
+    level, Object.fromEntries(phases.map((phase) => [phase, listFor(level, phase)]))
+  ]));
+}
+
+const PET_KINDS = ['dino', 'dinosaur', 'dragon', 'mystic', 'mystics', 'beast', 'aquatic', 'mech', 'robot'];
+
+/** Who can read a bedtime story: the family Pi's voice name, and the pitch and speed for a device's own voice. */
+async function buildStoryVoices() {
+  const { PETS_DATABASE } = await load('src/data/petsData.js');
+  const { PET_VOICE_PROFILE_DATA, PET_KOKORO_VOICES } = await load('src/data/petVoices.js');
+  const { getCustomPetVoiceKey } = await load('src/data/petKinds.js');
+  const voice = (key) => {
+    const profile = PET_VOICE_PROFILE_DATA.find((p) => p.key === key);
+    if (!profile || !PET_KOKORO_VOICES[key]) throw new Error(`No story voice for ${key}`);
+    return { recorded: PET_KOKORO_VOICES[key], pitch: profile.pitch, rate: profile.rate };
+  };
+  return {
+    pets: PETS_DATABASE.map((pet) => ({
+      id: String(pet.id), name: pet.shortName || pet.name, kind: pet.archetype, picture: pet.avatar,
+      ...voice(PET_VOICE_PROFILE_DATA.find((p) => p.id === String(pet.id))?.key)
+    })),
+    // A pet made in the Parent Studio sounds like its kind.
+    byKind: Object.fromEntries(PET_KINDS.map((kind) => [kind, voice(getCustomPetVoiceKey({ archetype: kind }))])),
+    otherKinds: voice(getCustomPetVoiceKey({}))
+  };
 }
 
 const LONG_ID = 'x'.repeat(200);
@@ -115,6 +238,140 @@ const CURVE_CASES = {
   buffPercentFromObserved: [[10, 10, 50], [10, 9, 50], [10, 11, 50], [30, 40, 50], [10, 90, 50], [0, 5, 50]]
 };
 
+const SONG_ID = 'gdcn9KbNTQY';
+const SONG_CASES = {
+  parseYouTubeVideoId: [
+    `https://youtu.be/${SONG_ID}`, `https://youtu.be/${SONG_ID}?si=abc&t=4`, `youtu.be/${SONG_ID}/`,
+    `https://www.youtube.com/watch?v=${SONG_ID}`, `http://m.youtube.com/watch?list=x&v=${SONG_ID}#t=1`,
+    `HTTPS://MUSIC.YOUTUBE.COM/watch?v=${SONG_ID}`, `  youtube.com/shorts/${SONG_ID}  `, `youtube.com/live/${SONG_ID}?feature=share`,
+    `https://www.youtube-nocookie.com/embed/${SONG_ID}`, `https://youtube.com/v/${SONG_ID}`, `https://youtube.com:443/watch?v=${SONG_ID}`,
+    `https://youtube.com.example.com/watch?v=${SONG_ID}`, `https://example.com/watch?v=${SONG_ID}`,
+    `https://youtube.com@example.com/watch?v=${SONG_ID}`, `https://www.youtube.com/playlist?list=${SONG_ID}`,
+    `https://youtube.com/watch?v=${SONG_ID}x`, 'https://youtu.be/a1b2c3', 'https://youtube.com/shorts', 'https://youtube.com/watch?v=',
+    `https://youtube.com/watch?vv=1&v=${SONG_ID}&v=other`, SONG_ID, 'a song about teeth', 'https://', ''
+  ].map((text) => [text]),
+  resolveBattleVideos: [
+    [null], ['none'], [[]],
+    [[{ id: SONG_ID, title: ' A song ' }, { id: SONG_ID, title: 'Again' }, { id: 'short' }, null, 4, { id: 'wCio_xVlgQ0' }, { id: '3X4Udn7lbuY', title: 7 }]],
+    [[{ id: SONG_ID, title: 'x'.repeat(120) }]],
+    [Array.from({ length: 25 }, (_, i) => ({ id: `video_id_${String(i).padStart(2, '0')}`, title: `Song ${i}` }))]
+  ]
+};
+
+const LEVEL_CASES = {
+  resolveHeroPersonalization: ['easy', ' HARD ', 'extreme', undefined].flatMap((gameDifficulty) =>
+    ['pre_reader', 'early', 'Independent', 'fluent', undefined].flatMap((readingLevel) =>
+      ['3-4', '5-6', '7-8', '9-10', undefined].map((ageBand) => [JSON.parse(JSON.stringify({
+        gameDifficulty, readingLevel, ...(ageBand ? { storyProfile: { ageBand } } : {})
+      }))])))
+};
+
+const EVENT = { t: 5000, kind: 'wish-blocked', heroId: 'otis', reason: 'wish-filtered' };
+const FRIEND = { name: 'Pip', role: 'firefly', trait: 'shy', count: 2, lastSeen: 1000 };
+const STORY_CASES = {
+  cleanTopic: [
+    'Spiders', '  being   LOST ', 'x', '', 'needles!!', "bee's nest", 'bee\u2019s nest', 'a/b.c', '\u00c9clairs', 'ghost-train',
+    'y'.repeat(40), `${'z'.repeat(29)} zz`, '🦖', 7
+  ].map((topic) => [topic]),
+  normalizeStoryProfile: [
+    [null], [{}], [{ ageBand: '3-4', tone: 'silly', pronouns: 'she', petPronouns: 'it' }],
+    [{ ageBand: '9', tone: 'loud', pronouns: 'it', petPronouns: 4 }]
+  ],
+  // Only the shape of an idea. The word list behind it stays on the server, which checks it again.
+  checkParentIdea: [
+    'a dragon who collects lullabies', 'A picnic on the MOON with soup...', '  a   lighthouse \n at night ', '', '  ', 'Two suns. One moon', 'is it soup?!',
+    '3 owls', 'see www.example.com', 'http://example.com', 'the "big" owl', 'the \u201cbig\u201d owl', 'mail me@home', 'a {sleepy} owl',
+    `o${'w'.repeat(118)}`, `o${'w'.repeat(119)}`
+  ].map((idea) => [idea]),
+  normalizeSafetyLog: [
+    [null], [[]],
+    [[EVENT, { ...EVENT, t: 9000, reason: 'blocked-term:boo' }, { ...EVENT, kind: 'made-up' }, 3, { kind: 'plan-fallback' }]],
+    [Array.from({ length: 35 }, (_, i) => ({ ...EVENT, t: i }))]
+  ]
+};
+const MEMORY_CASES = {
+  normalizeStoryMemory: [
+    [null], [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'pip', role: 'moth', count: 1, lastSeen: 2000 }, { name: ' ' }, 4] }],
+    [{ recurringCharacters: [FRIEND, { name: 'Moss', count: 5 }, { ...FRIEND, name: 'Drift', lastSeen: 3000 }] }],
+    [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'Drift', lastSeen: 3000 }], removedFriends: { pip: 1000, drift: 2000 } }],
+    [{ recurringCharacters: [FRIEND, { ...FRIEND, name: 'Drift', lastSeen: 3000 }], clearedAt: 1500 }],
+    [{ recurringCharacters: Array.from({ length: 14 }, (_, i) => ({ name: `Pal ${i}`, count: i })) }]
+  ]
+};
+
+const PLOT = { setting: 'a  cave', conflict: 'the bell is lost', problemType: 'lost-thing', twistType: 'made-up', arc: 'y'.repeat(50) };
+const BIBLE = {
+  title: 'The Lost Bell', archetypeId: 'finders', plotDNA: PLOT,
+  characters: [
+    { name: 'Juniper', role: 'hero' }, { name: 'Rex', role: 'friend' }, { name: 'Pip', role: 'moth', traits: ['brave', 'x'] },
+    { name: 'Ollie', role: 'companion' }, { name: 'Moss', role: '', traits: [] }, { name: ' ' }
+  ]
+};
+const STORY = { id: 'story_9', title: 'Bell Night', moralId: 'brave_dark', realmId: 'space', petName: 'Rex the T-Rex', storyBible: BIBLE };
+const PLOTS = Array.from({ length: 32 }, (_, i) => ({ id: `s${i}`, t: 1000 + i, title: `Story ${i}`, pt: 'lost-thing', fp: { conflict: 'x' }, characters: ['A', 4, '', 'B', 'C', 'D', 'E'] }));
+const MEMORY = { ledger: [...PLOTS, { ...PLOTS[3], t: 5000, title: 'Newer' }, { t: 1 }, 7], recurringCharacters: [FRIEND, { name: 'Moss', role: 'owl', trait: 'wise', count: 5, lastSeen: 10 }, { name: 'Drift' }, { name: 'Dot' }] };
+const NOW = { now: 90000 };
+const COMMIT_CASES = {
+  normalizeStoryMemory: [[null], [MEMORY], [{ ...MEMORY, clearedAt: 1020, removedFriends: { ' MOSS ': 2000, pip: 900, '': 5000 } }]],
+  memoryForRequest: [[null], [MEMORY]],
+  commitStory: [
+    [null, STORY, NOW], [MEMORY, STORY, NOW], [{ ...MEMORY, ledger: [{ id: 'story_9', t: 500, title: 'Old' }] }, STORY, NOW],
+    [MEMORY, { ...STORY, storyBible: null }, NOW], [null, { id: 'story_1' }, NOW], [null, { ...STORY, title: '' }, NOW],
+    [{ ...MEMORY, removedFriends: { moss: 80000 } }, STORY, NOW]
+  ]
+};
+const SHEETS = [
+  { heroId: 'hero_1', heroLook: 'in a golden lion-mane hood', petId: '1', petSpecies: 'T-Rex' }, { heroId: 'Kid_2', heroLook: '', petId: '9', petSpecies: 'Lion' },
+  { heroId: 'k', heroLook: 'in a <red> coat', petId: 'custom_1', petSpecies: '' }
+];
+const VERDICT = { characters: 2, standingFacingViewer: false, hasLettering: false, hasPinkOrPurple: false, petColour: 'green', hasAnimal: true };
+const VERDICTS = [
+  null, VERDICT, { ...VERDICT, standingFacingViewer: true }, { ...VERDICT, hasLettering: true }, { ...VERDICT, hasPinkOrPurple: true }, { ...VERDICT, petColour: 'blue' },
+  { ...VERDICT, petColour: 'other' }, { ...VERDICT, petColour: null }, { ...VERDICT, hasAnimal: false }, { ...VERDICT, characters: 1 }, { ...VERDICT, characters: null, hasAnimal: null }
+];
+const SKINS = ['soft emerald green', 'sunny golden yellow', ''];
+const CHECKS = VERDICTS.flatMap((verdict) => SKINS.map((petSkin) => [verdict, { petSkin }]));
+const PICTURE_CASES = {
+  shouldRedrawForPose: CHECKS, sheetRejected: CHECKS,
+  petColourMismatch: VERDICTS.flatMap((verdict) => SKINS.map((skin) => [verdict, skin])),
+  redrawLine: [...CHECKS, [VERDICT, { petSkin: SKINS[0], petNoun: 'sea <lion>' }]]
+};
+const LOOK_CASES = {
+  characterSheetSignature: SHEETS.map((look) => [look]), characterSheetPrompt: SHEETS.map((look) => [look]), characterSheetSeed: [['v1|a', 0], ['v1|a', 2]],
+
+  heroHairFor: [['hero_1'], ['hero_2'], ['otis'], [''], ['kid 🦖']],
+  petSkinFor: [['hero_1', '1', 'T-Rex'], ['hero_2', '9', 'Lion'], ['hero_1', '4', 'baby bear'], ['', '', ''], ['otis', '3', 'Stegosaurus'], ['otis', '3', 'Dandelion']]
+};
+
+const COVER = 'https://storage.googleapis.com/static.storyweaver.org.in/illustration_crops/1/size4/a.jpg';
+const BOOK = { slug: '12-a-sleepy-spider', title: 'A Sleepy  Spider ', level: 2, description: 'Spiders nap.', authors: ['Ann', ' '], illustrators: [], publisher: 'Pratham Books', cover: COVER, hasAudio: true };
+const BOOK_CASES = {
+  normalizeStoryWeaverBook: [
+    BOOK, { ...BOOK, slug: '12 a' }, { ...BOOK, slug: 'spider' }, { ...BOOK, title: ' ' }, { ...BOOK, level: '3', hasAudio: false },
+    { ...BOOK, level: 'x', cover: 'https://example.com/a.jpg' }, { ...BOOK, cover: 'https://static.storyweaver.org.in/a.jpg' },
+    { ...BOOK, title: 'y'.repeat(200), description: 'z'.repeat(500), authors: ['a', 'b', 'c', 'd', 'e', 'f', 'g'] }
+  ].map((book) => [book]),
+  storyWeaverBookUrl: [['12-a-sleepy-spider'], ['12-../x'], ['']]
+};
+const BOOK_SAFETY_CASES = {
+  checkBookSafety: [
+    [BOOK, { avoidTopics: ['spider'] }], [BOOK, { avoidTopics: ['sleepy spider'] }], [BOOK, { avoidTopics: ['thunder'] }],
+    [{ slug: '9-the-big-storm' }, { avoidTopics: ['big storm'] }], [{ ...BOOK, title: 'Calm', slug: '1-calm' }, { avoidTopics: ['NAP'] }], [BOOK, { avoidTopics: [] }]
+  ]
+};
+const RECENT = { slug: '12-a-sleepy-spider', title: 'A Sleepy Spider', level: 2, cover: COVER, hasAudio: true, openedAt: 5000 };
+const SHELF_CASES = {
+  normalizeStoredPictureBookLibrary: [
+    [null], [{ preferredLevel: 2, readAlongOnly: false, savedSlugs: ['1-a', 'bad', '1-a', '2-b'], recentlyOpened: [RECENT, RECENT, { ...RECENT, slug: 'bad' }, { ...RECENT, slug: '3-c', level: 9, cover: 'http://x' }] }],
+    [{ preferredLevel: '4', readAlongOnly: 'yes' }], [{ preferredLevel: 'all', savedSlugs: Array.from({ length: 35 }, (_, i) => `${i}-b`) }],
+    [{ recentlyOpened: Array.from({ length: 25 }, (_, i) => ({ ...RECENT, slug: `${i}-b` })) }]
+  ]
+};
+
+/** Runs only the listed functions: for web modules where Android needs just a few. */
+const runSome = (module, cases, file) =>
+  runCases(Object.fromEntries(Object.keys(cases).map((fn) => [fn, module[fn]])), cases, file);
+
 /** Runs the web's own functions; `error: true` means the web refuses that input. */
 function runCases(module, cases, file) {
   const exported = Object.keys(module).filter((k) => typeof module[k] === 'function').sort();
@@ -132,11 +389,107 @@ function runCases(module, cases, file) {
   }));
 }
 
+const CHORES = [
+  { id: 'morning_brush', title: 'Morning Toothbrush AR Battle' }, { id: 'make_bed', title: 'Make Your Hero Bed' },
+  { id: 'custom_1', title: 'Clean your ROOM' }, { id: 'custom_2', title: 'Wind-down time' }, { id: 'custom_3', title: 'Practice piano' },
+  { id: 'homework', title: '' }, { title: 'Eat a snack' }, { id: 'x', title: 'Feed the dog' }
+];
+const FOCUS_LISTS = [
+  [], ['brushing_teeth', 'cleaning_toys'], ['cleaning_toys', 'healthy_meals', 'bedtime_rest'], ['practice_piano'],
+  ['drinking_water', 'reading_homework']
+];
+const FOCUS_CASES = {
+  matchFocusHabit: CHORES.flatMap((chore) => FOCUS_LISTS.map((focus) => [chore, focus])),
+  resolveEffectiveFocusHabits: [
+    [{ focusHabits: ['brushing_teeth', ' Cleaning_Toys ', 'brushing_teeth', 'no good!', 7] }, null],
+    [{ focusHabits: [] }, { focusAreas: ['healthy_meals'] }], [{}, {}],
+    [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
+  ]
+};
+const MAP_CASES = {
+  buildDynamicWaypoints: [
+    {}, { gameDifficulty: 'easy' }, { focusHabits: ['reading_homework', 'cleaning_toys'] }, { focusHabits: ['bedtime_rest', 'practice_piano'], gameDifficulty: 'hard' }
+  ].map((hero) => [{
+    hero: { id: 'hero_1', ...hero },
+    todayKey: '2026-12-25',
+    taskForest: [
+      { id: 'homework', title: 'Homework' }, { id: 'custom_1', title: 'Practice piano', timeWindow: 'After school' },
+      { id: 'cal_2', title: 'Pack for the zoo', fromCalendar: true, timeWindow: 'Morning' }, { id: 'set_table', title: 'Set the table', timeWindow: 'Dinner' },
+      { id: 'clean_room', title: 'Clean room' }, { id: 'clean_toys', title: 'Tidy the toys' }, { id: 'task_9', title: 'Read a book', timeWindow: '8:15 PM' },
+      { id: 'custom_3', title: 'Water plants', timeWindow: '7:00 am' }, { id: 'custom_4', title: 'Lunch box', timeWindow: '1:30 PM' },
+      { id: 'homework_reading', title: 'Reading', heroIds: ['hero_1'] }, { id: 'custom_1', title: 'Twice' }
+    ],
+    habitIslands: [
+      { id: 'sleep_on_time', title: 'Bedtime' }, { id: 'bedtime_brush', title: 'Brush teeth', timeWindow: 'Morning' }, { id: 'morning_brush', title: 'Brush' },
+      { id: 'make_bed', title: 'Make the bed', timeWindow: 'Bedtime' }, { id: 'drink_water', title: 'Drink water' }, { id: 'custom_5', title: 'Be kind' }
+    ]
+  }])
+};
+
+/** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
+const petHabitCases = (getTaskAliasGroup) => {
+  const pets = [
+    ['brush_teeth', '+20% coins'], ['Clean Room', '3 % more'], ['bedtime', '+400%'], ['nutrition', ''], ['homework', 'more coins'],
+    ['practice_piano', '+30%'], ['', '+30%'], [undefined, '+30%']
+  ].map(([assignedHabit, habitBonus]) => ({ id: 'custom_1', name: 'Pip', isCustom: true, ...(assignedHabit === undefined ? {} : { assignedHabit }), habitBonus }));
+  const chores = [
+    ['bedtime_brush', 'Brush'], ['make_bed', 'Make the bed'], ['custom_9', 'Clean Room please'], ['custom_8', 'Practice Piano'],
+    ['drink_water', 'Drink'], ['wp_homework', 'Study'], ['custom_7', 'Feed the dog']
+  ];
+  return pets.flatMap((pet) => chores.map(([id, title]) => [pet, id, title, getTaskAliasGroup(id)]));
+};
+const SCHOOL_CASES = {
+  schoolDayInfo: ['2026-08-30', '2026-08-31', '2026-09-01', '2026-09-03', '2026-09-07', '2026-12-25', '2027-01-04', '2027-01-09', '2027-06-02',
+    '2027-06-17', '2027-06-21', '2027-08-31', '2027-09-01', 'nonsense']
+    .flatMap((day) => [{}, { age: 4 }, { age: 6 }, { age: 9, schoolGroup: 'prek_k' }].map((kid) => [day, kid]))
+};
+
+const DAYS = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 1 + i * 7)).toISOString().slice(0, 10));
+const GOLDEN_CASES = {
+  isGoldenVillain: DAYS.flatMap((day) => [[day, 'morning_brush'], [day, 'bedtime_brush']])
+};
+const WEEK_CASES = {
+  getCurrentWeeklyChallenge: ['2026-12-27', '2026-12-28', '2027-01-03', '2027-01-04', '2024-12-30', '2021-01-01', '2028-02-29', ...DAYS].map((day) => [`${day}T12:00:00Z`])
+};
+
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
   const fixtures = {
     ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
     curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
+    songs: runSome(await load('src/data/battleVideos.js'), SONG_CASES, 'src/data/battleVideos.js'),
+    levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.gameDifficulty })),
+    book_levels: runSome(await load('shared/heroPersonalization.js'), LEVEL_CASES, 'shared/heroPersonalization.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.bookLevel })),
+    interests: runSome(await load('shared/heroPersonalization.js'), {
+      sanitizeInterests: [[null], [['Space', ' space ', 'Dino <b>saurs</b>', '', 4, "bee's & ants", 'x'.repeat(30)]], [Array.from({ length: 10 }, (_, i) => `tag ${i}`)]]
+    }, 'shared/heroPersonalization.js'),
+    books: runSome(await load('shared/storyweaver/normalize.js'), BOOK_CASES, 'shared/storyweaver/normalize.js'),
+    book_safety: runSome(await load('shared/storyweaver/safety.js'), BOOK_SAFETY_CASES, 'shared/storyweaver/safety.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.ok })),
+    book_shelf: runSome(await load('shared/storyweaver/library.js'), SHELF_CASES, 'shared/storyweaver/library.js'),
+    stories: runSome(await load('shared/storyEngine/controls.js'), STORY_CASES, 'shared/storyEngine/controls.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: fn === 'checkParentIdea' ? (result.ok ? result.text : null) : result })),
+    story_friends: runSome(await load('shared/storyEngine/memory.js'), MEMORY_CASES, 'shared/storyEngine/memory.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.recurringCharacters })),
+    story_memory: runSome(await load('shared/storyEngine/memory.js'), COMMIT_CASES, 'shared/storyEngine/memory.js'),
+    picture_check: runSome(await load('shared/storyEngine/picturePose.js'), PICTURE_CASES, 'shared/storyEngine/picturePose.js'),
+    story_look: [
+      ...runSome(await load('shared/storyEngine/characterSheet.js'), LOOK_CASES, 'shared/storyEngine/characterSheet.js'),
+      ...runSome(await load('shared/storyEngine/engine.js'), { petSpeciesFromName: [['Rex the T-Rex'], ['Luna'], ['Theo THE  Big Lion '], ['']] }, 'shared/storyEngine/engine.js')
+    ],
+    focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
+    golden: runSome(await load('shared/ledger/goldenVillain.js'), GOLDEN_CASES, 'shared/ledger/goldenVillain.js'),
+    weeks: runSome(await load('src/data/weeklyChallengesData.js'), WEEK_CASES, 'src/data/weeklyChallengesData.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),
+    school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
+    map_order: runSome(await load('src/utils/dynamicWaypoints.js'), MAP_CASES, 'src/utils/dynamicWaypoints.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.map((stop) => [stop.choreId, stop.category, stop.isBedtimeStory]) })),
+    pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
+      evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
+    }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,

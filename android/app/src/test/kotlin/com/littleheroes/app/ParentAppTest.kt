@@ -111,7 +111,7 @@ class ParentAppTest {
     @Test
     fun moreOpensTheWebApp() {
         tab("More").performClick()
-        compose.onNodeWithText("Open on the web").performClick()
+        compose.onNodeWithText("Tasks and routines").performScrollTo().performClick()
         val opened = shadowOf(compose.activity).nextStartedActivity
         assertTrue(opened.dataString!!.endsWith("/parent-portal"))
     }

@@ -1,6 +1,5 @@
 package com.littleheroes.app
 
-import androidx.activity.compose.BackHandler
 import androidx.annotation.StringRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -25,7 +24,6 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.littleheroes.core.design.SideButton
 
 /** First screen on a new device. */
 @Composable
@@ -35,17 +33,6 @@ fun WelcomeScreen(onPick: (DeviceRole) -> Unit) {
         Title(R.string.role_question)
         RoleCard(R.string.role_kid, R.string.role_kid_detail, colors.primary, colors.onPrimary) { onPick(DeviceRole.Kid) }
         RoleCard(R.string.role_parent, R.string.role_parent_detail, colors.tertiary, colors.onTertiary) { onPick(DeviceRole.Parent) }
-    }
-}
-
-/** Says plainly what this version can't do, with a way back to the question. */
-@Composable
-fun NotReadyScreen(@StringRes title: Int, @StringRes detail: Int, onBack: () -> Unit) {
-    BackHandler(onBack = onBack)
-    CenteredPage {
-        Title(title)
-        Text(stringResource(detail), style = MaterialTheme.typography.bodyLarge, textAlign = TextAlign.Center)
-        SideButton(stringResource(R.string.go_back), onBack)
     }
 }
 

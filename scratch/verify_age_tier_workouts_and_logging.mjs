@@ -177,12 +177,12 @@ async function main() {
   const scaled45 = baseline.map(t => scaleCadenceTimestamp(t, 45));
   const scaled60 = baseline.map(t => scaleCadenceTimestamp(t, 60));
   assert(
-    JSON.stringify(scaled30) === JSON.stringify([30, 25, 20, 15, 10, 5, 2]),
-    '30s tier scales cadence cues proportionally with halfway at 15s',
+    JSON.stringify(scaled30) === JSON.stringify([30, 25, 20, 15, 10, 10, 3]),
+    '30s tier scales cadence cues proportionally with halfway at 15s, and "ten seconds left" at ten seconds',
     `Got: ${JSON.stringify(scaled30)}`
   );
   assert(
-    JSON.stringify(scaled45) === JSON.stringify([45, 38, 30, 23, 15, 8, 2]),
+    JSON.stringify(scaled45) === JSON.stringify([45, 38, 30, 23, 15, 10, 3]),
     '45s tier scales cadence cues proportionally with halfway at 23s',
     `Got: ${JSON.stringify(scaled45)}`
   );

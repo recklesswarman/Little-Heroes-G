@@ -1,24 +1,9 @@
 import './setup_mock_env.js';
 import assert from 'assert';
-import fs from 'fs';
 import { store } from '../src/state/store.js';
 import { getBattleCoachAdvice } from '../src/services/heroAgentService.js';
 
 console.log('🧪 Verifying Battle Coach Companion, Hero, and Boss Context...\n');
-
-// 1. Verify BattleView passes resolved boss from getBattleBoss(selectedBossId)
-const battleViewSrc = fs.readFileSync('src/views/BattleView.js', 'utf8');
-assert.ok(
-  battleViewSrc.includes('const activeBoss = getBattleBoss(selectedBossId);'),
-  'BattleView must resolve activeBoss via getBattleBoss(selectedBossId)'
-);
-assert.ok(
-  battleViewSrc.includes(
-    'getBattleCoachAdvice(selectedBossId, hpPercent, activeQuad.number, micCadenceScore, getActiveCombatWeapon().id, null, activeBoss)'
-  ),
-  'BattleView must pass resolved activeBoss to getBattleCoachAdvice'
-);
-console.log('  ✅ PASS: BattleView resolves and passes activeBoss to getBattleCoachAdvice');
 
 // Save original store state and fetch
 const originalFetch = globalThis.fetch;

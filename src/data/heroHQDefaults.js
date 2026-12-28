@@ -218,7 +218,10 @@ export function computeHeroHQProgressionStats(state = {}, heroId = null, options
   const dentalBadges = Array.isArray(matchedHero?.dentalBadges)
     ? matchedHero.dentalBadges
     : (isSingleHeroHousehold && Array.isArray(safeState.dentalBadges) ? safeState.dentalBadges : []);
-  const hasDefeatedCavityKing = Boolean(
+  // The sugarfang and cavity_crusher checks keep unlocks earned from an older villain that is no longer in battles.
+  const hasDefeatedCavityKnight = Boolean(
+    colosseumBossesDefeated.includes('cavity_knight') ||
+    dentalBattleHistory.some((b) => b && b.bossId === 'cavity_knight') ||
     dentalBadges.includes('cavity_crusher') ||
     colosseumBossesDefeated.includes('sugarfang') ||
     dentalBattleHistory.some((b) => b && b.bossId === 'sugarfang') ||
@@ -247,7 +250,7 @@ export function computeHeroHQProgressionStats(state = {}, heroId = null, options
     bossDefeatCount,
     colosseumBossesDefeated,
     dentalBadges,
-    hasDefeatedCavityKing,
+    hasDefeatedCavityKnight,
     expeditionCount: expeditionHistory.length,
     unlockedArtifacts,
     heroLevel

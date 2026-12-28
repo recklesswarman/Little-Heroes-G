@@ -1,0 +1,262 @@
+package com.littleheroes.feature.shop
+
+import android.graphics.Bitmap
+import android.os.Looper
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.unit.dp
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.KidShop
+import com.littleheroes.core.data.KidShopRepository
+import com.littleheroes.core.data.Reason
+import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.testing.FakeHeroServices
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.time.Duration
+
+
+/** The room the shop gets inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
+private const val WIDE = "w1172dp-h692dp-land-mdpi"
+private const val TALL = "w800dp-h1080dp-port-mdpi"
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36, 37], qualifiers = WIDE)
+class ShopScreenTest {
+    @get:Rule
+    val compose = createAndroidComposeRule<ComponentActivity>()
+
+    private val services = FakeHeroServices()
+    private val shop get() = services.kidShop.shop
+    private val spoken = mutableListOf<String>()
+
+    private fun open(services: HeroServices = this.services) {
+        compose.activityRule.scenario.onActivity {
+            it.setContent {
+                LittleHeroesTheme {
+                    Surface(Modifier.fillMaxSize()) {
+                        ShopScreen(services, "hero_1", { text -> spoken += text }, Modifier.padding(horizontal = 24.dp, vertical = 12.dp))
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+    }
+
+    private fun press(text: String) = compose.onNode(hasText(text) and hasClickAction()).performClick()
+
+    private fun pick(title: String) {
+        compose.onNode(hasScrollToNodeAction() and !hasText("Battle")).performScrollToNode(hasText(title))
+        compose.onAllNodesWithText(title).onFirst().performClick()
+    }
+
+    private fun assertShown(text: String) = compose.onNodeWithText(text).assertIsDisplayed()
+
+    private fun savePicture(name: String) {
+        // Pictures load on another thread.
+        repeat(8) {
+            Thread.sleep(60)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60))
+            compose.waitForIdle()
+        }
+        val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test
+    fun askingForATreat() {
+        open()
+        assertShown("6 to choose from")
+        pick("Pick the movie")
+        assertShown("You will have 40 points left.")
+        savePicture("shop-treats-wide")
+        press("Ask a parent")
+        assertShown("Waiting for a yes")
+        assertShown("You get your points back if the answer is no.")
+        assertTrue(services.calls.single().startsWith("ask hero_1 movie_night_choice "))
+        savePicture("shop-treats-waiting-wide")
+    }
+
+    @Test
+    fun whatIsTooExpensiveStaysInSight() {
+        open()
+        pick("Bake together")
+        assertShown("20 more points to go")
+        compose.onAllNodesWithText("Ask a parent").assertCountEquals(0)
+        press("Digital items")
+        pick("Sky-Captain Goggles")
+        assertShown("95 more coins to go")
+        savePicture("shop-items-saving-wide")
+        pick("Minty Frost Guard Brush")
+        assertShown("5 more pet sparks to go")
+        compose.onAllNodesWithText("Get it").assertCountEquals(0)
+    }
+
+    @Test
+    fun buyingAndUsingAnItem() {
+        open()
+        press("Digital items")
+        assertShown("9 to choose from")
+        assertShown("You will have 35 coins left.")
+        savePicture("shop-items-wide")
+        press("Get it")
+        assertShown("It's yours!")
+        press("Use it")
+        assertShown("Ready for battle")
+        assertEquals(35L, shop.value.coins)
+        assertEquals(listOf("buy hero_1 weapon_hydro_blaster", "use hero_1 weapon_hydro_blaster"), services.calls.map { it.split(" ").take(3).joinToString(" ") })
+        savePicture("shop-items-using-wide")
+    }
+
+    @Test
+    fun snacksCanBeBoughtAgainAndFed() {
+        open()
+        press("Digital items")
+        press("Snacks")
+        assertShown("1 to choose from")
+        press("Get it")
+        assertShown("1 left")
+        press("Get more")
+        assertShown("2 left")
+        press("Feed Rex")
+        assertShown("Rex loved it!")
+        assertShown("1 left")
+        savePicture("shop-snack-wide")
+        press("Feed Rex")
+        assertShown("Get it")
+    }
+
+    @Test
+    fun thingsToCollectHaveNothingToPress() {
+        open()
+        press("Digital items")
+        press("Trophies and stickers")
+        press("Get it")
+        assertShown("It's yours!")
+        compose.onNodeWithContentDescription("Hear about Splash Kingdom Bubble Sticker").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp).performClick()
+        assertEquals(listOf("Splash Kingdom Bubble Sticker. Sparkling holographic bubble sticker."), spoken)
+    }
+
+    @Test
+    fun aTryThatMayHaveReachedTheServerKeepsItsId() {
+        open()
+        press("Digital items")
+        services.failWith = Reason.Offline
+        press("Get it")
+        assertShown("No internet right now. Try again in a bit.")
+        services.failWith = null
+        press("Get it")
+        assertShown("It's yours!")
+        val ids = services.calls.map { it.substringAfterLast(' ') }
+        assertEquals(2, ids.size)
+        assertEquals(ids[0], ids[1])
+    }
+
+    @Test
+    fun aRefusalCostsNothingAndTheNextTryIsANewOne() {
+        open()
+        pick("Trip to the park")
+        services.failWith = Reason.Refused
+        press("Ask a parent")
+        assertShown("That didn't work. Your points are still here.")
+        press("Ask a parent")
+        val ids = services.calls.map { it.substringAfterLast(' ') }
+        assertEquals(2, ids.toSet().size)
+        assertEquals(140L, shop.value.points)
+    }
+
+    @Test
+    fun anEmptyShopSaysWhatToDo() {
+        shop.update { it.copy(treats = emptyList(), items = emptyList()) }
+        open()
+        assertShown("No family treats yet")
+        press("Digital items")
+        assertShown("Nothing here yet")
+    }
+
+    @Test
+    fun aShopThatCantOpenCanBeTriedAgain() {
+        var isDown = true
+        val repository = object : KidShopRepository by services.kidShop {
+            override fun shop(heroId: String): Flow<KidShop> = flow {
+                if (isDown) throw HeroException(Reason.Offline)
+                services.kidShop.shop.collect { emit(it) }
+            }
+        }
+        open(object : HeroServices by services {
+            override val kidShop = repository
+        })
+        assertShown("The shop can't open right now.")
+        isDown = false
+        press("Try again")
+        assertShown("Pick the movie")
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun theUprightTabletShowsTheSame() {
+        open()
+        compose.onNodeWithText("Family treats").assertIsSelected()
+        pick("Pick the movie")
+        assertShown("You will have 40 points left.")
+        savePicture("shop-treats-tall")
+        press("Digital items")
+        assertShown("You will have 35 coins left.")
+        savePicture("shop-items-tall")
+        press("Looks")
+        savePicture("shop-looks-tall")
+    }
+
+    @Test
+    @Config(qualifiers = TALL, fontScale = 1.5f)
+    fun largeTextKeepsTheButtonInSight() {
+        open()
+        savePicture("shop-treats-tall-large-text")
+        assertShown("Ask a parent")
+        compose.onNode(hasText("Ask a parent") and hasClickAction()).assertHeightIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w500dp-h800dp-port-mdpi")
+    fun aSmallWindowStillWorks() {
+        open()
+        assertShown("Ask a parent")
+        savePicture("shop-small-window")
+    }
+}

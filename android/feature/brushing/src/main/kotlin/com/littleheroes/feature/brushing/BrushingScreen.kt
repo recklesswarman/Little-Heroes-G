@@ -1,0 +1,267 @@
+package com.littleheroes.feature.brushing
+
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.changedToDown
+import androidx.compose.ui.input.pointer.changedToUp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.max
+import androidx.core.content.edit
+import androidx.core.graphics.withScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.littleheroes.core.data.Brush
+import com.littleheroes.core.design.LocalKidSounds
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.rememberReducedMotion
+import com.littleheroes.core.kid.KidArea
+import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.sound.Speaker
+import com.littleheroes.feature.brushing.battle.AssetArt
+import com.littleheroes.feature.brushing.battle.BattleEngine
+import com.littleheroes.feature.brushing.battle.CanvasPen
+import com.littleheroes.feature.brushing.battle.Spot
+import com.littleheroes.feature.brushing.battle.Stage
+import com.littleheroes.feature.brushing.battle.battleTypeface
+import com.littleheroes.feature.brushing.battle.draw
+import com.littleheroes.feature.brushing.battle.heard
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+
+/** The brushing battle, for the whole screen. Never locked: teeth come first. */
+@Composable
+internal fun BrushingScreen(scope: KidScope, detail: String?) {
+    val context = LocalContext.current
+    val voice = LocalReadAloud.current
+    val isQuiet = LocalKidSounds.current.muted
+    val isCalm = rememberReducedMotion()
+    val model = viewModel {
+        val speaker = Speaker(context)
+        val work = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+        val art = AssetArt(context, work)
+        val sound = BattleSpeaker(speaker, work, voice::speak)
+        BrushingViewModel(
+            scope.services.kid, detail, SavedChoices(context), isQuiet,
+            hush = { if (it) speaker.pause() else speaker.resume() },
+            onClose = {
+                work.cancel()
+                speaker.close()
+            },
+        ) { onPartyOver ->
+            BattleEngine(art, sound, isCalm, onPartyOver = onPartyOver).also { sound.onHeard = it::heard }
+        }
+    }
+    val nav = scope.nav
+    val ways = Ways(
+        back = nav::back,
+        backText = stringResource(if (model.isForVillain) R.string.brushing_back_hq else R.string.brushing_back_quests),
+        trophy = if (!nav.isReady(KidArea.HeroHq)) null else ({ if (!model.isForVillain) nav.back(); nav.open(KidArea.HeroHq) }),
+        story = if (model.isForVillain || !nav.isReady(KidArea.Stories)) null else ({ nav.back(); nav.open(KidArea.Stories) }),
+    )
+    BrushingPages(model, ways, isCalm)
+}
+
+/** Where a kid can go from here. */
+internal class Ways(val back: () -> Unit, val backText: String, val trophy: (() -> Unit)? = null, val story: (() -> Unit)? = null)
+
+/** Kept on this tablet for the next battles. */
+private class SavedChoices(context: Context) : SoundChoices {
+    private val saved = context.getSharedPreferences("brushing", Context.MODE_PRIVATE)
+    override var voice: Int
+        get() = saved.getInt("voice", 2).coerceIn(0, 2)
+        set(value) = saved.edit { putInt("voice", value) }
+    override var loud: Int
+        get() = saved.getInt("loud", 2).coerceIn(0, 2)
+        set(value) = saved.edit { putInt("loud", value) }
+    override var beat: Boolean
+        get() = saved.getBoolean("beat", true)
+        set(value) = saved.edit { putBoolean("beat", value) }
+    override var songVolume: Int
+        get() = saved.getInt("songVolume", 100).coerceIn(0, 100)
+        set(value) = saved.edit { putInt("songVolume", value) }
+    override var lastSong: String?
+        get() = saved.getString("lastSong", null)
+        set(value) = saved.edit { putString("lastSong", value) }
+}
+
+/** The web draws no more often than this either. */
+private const val FRAME_NANOS = 30_000_000L
+
+@Composable
+internal fun BrushingPages(
+    model: BrushingViewModel, ways: Ways, isCalm: Boolean = false,
+    song: @Composable (id: String, isWanted: Boolean, volume: Int, events: SongEvents) -> Unit = { id, isWanted, volume, events ->
+        SongVideo(id, isWanted, volume, events, Modifier.fillMaxSize())
+    },
+) {
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(model) {
+        owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                delay(1000)
+                model.second()
+            }
+        }
+    }
+    LifecycleResumeEffect(model) {
+        model.comeBack()
+        onPauseOrDispose { model.leave() }
+    }
+    val view = LocalView.current
+    DisposableEffect(model.isBusy) {
+        view.keepScreenOn = model.isBusy
+        onDispose { view.keepScreenOn = false }
+    }
+    val leave = { if (!model.stop()) ways.back() }
+    BackHandler(onBack = leave)
+
+    val title = stringResource(R.string.brushing_title)
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF09141E)).semantics { paneTitle = title }) {
+        val stage = remember(maxWidth, maxHeight) { Stage.of(maxWidth.value.toDouble(), maxHeight.value.toDouble()) }
+        val units = Units((maxWidth.value / stage.W).toFloat(), stage.isWide)
+        CompositionLocalProvider(LocalUnits provides units) {
+            BattlePicture(model, maxWidth.value.toDouble(), maxHeight.value.toDouble())
+            SongPlace(model, stage, isCalm, song)
+            when (model.screen) {
+                Screen.Ready -> if (model.setup != null && model.villain != null) ReadyPage(model, ways.backText, ways.back)
+                Screen.Song -> SongPage(model, stage, ways.back)
+                Screen.Play -> if (model.isOptionsOpen) OptionsPage(model) else PlayPage(model, leave)
+                Screen.Ending -> Unit
+                Screen.Win -> WinPage(model, ways)
+                Screen.Away -> AwayPage(model, ways)
+            }
+        }
+    }
+}
+
+/** The battle itself. Everything on it can also be done with the buttons, or by brushing. */
+@Composable
+private fun BattlePicture(model: BrushingViewModel, width: Double, height: Double) {
+    val engine = model.engine
+    val context = LocalContext.current
+    val pen = remember(context) { CanvasPen(battleTypeface(context)) }
+    DisposableEffect(engine, width, height) {
+        engine.fit(width, height)
+        onDispose {}
+    }
+    LaunchedEffect(engine) {
+        var last = 0L
+        while (true) {
+            withInfiniteAnimationFrameNanos { now ->
+                if (last != 0L && now - last < FRAME_NANOS) return@withInfiniteAnimationFrameNanos
+                if (last != 0L) engine.tick(((now - last) / 1e9).coerceAtMost(0.5))
+                last = now
+                model.look()
+            }
+        }
+    }
+    Canvas(
+        Modifier.fillMaxSize().clearAndSetSemantics {}.pointerInput(engine) {
+            awaitPointerEventScope {
+                while (true) {
+                    for (touch in awaitPointerEvent().changes) {
+                        val place = Spot(touch.position.x * engine.W / size.width, touch.position.y * engine.H / size.height)
+                        when {
+                            touch.changedToDown() -> engine.down(touch.id.value, place)
+                            touch.changedToUp() || !touch.pressed -> engine.lift(touch.id.value)
+                            else -> engine.move(touch.id.value, place)
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        if (model.frame < 0) return@Canvas // Reading it is what draws the next frame.
+        val scale = (size.width / engine.W).toFloat()
+        drawIntoCanvas {
+            it.nativeCanvas.withScale(scale, scale) {
+                pen.start(this)
+                engine.draw(pen)
+                pen.end()
+            }
+        }
+    }
+}
+
+/** Big before the battle, and in the corner during it. */
+@Composable
+private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, song: @Composable (String, Boolean, Int, SongEvents) -> Unit) {
+    val id = model.songId ?: return
+    val unit = LocalUnits.current.unit
+    val part by animateFloatAsState(if (model.screen == Screen.Song) 0f else 1f, if (isCalm) snap() else tween(700), label = "song")
+    val big = stage.songBig
+    val small = stage.songSmall
+    fun between(a: Double, b: Double) = lerp((a * unit).dp, (b * unit).dp, part)
+    val isShown = !model.isOptionsOpen && model.isSongOn
+    val shape = RoundedCornerShape((20 * unit).dp)
+    val events = remember(model) {
+        object : SongEvents {
+            override fun loads() = model.songLoads()
+            override fun plays(on: Boolean) = model.songPlays(on)
+            override fun failed() = model.songFailed()
+            override fun ended() = model.songEnded()
+        }
+    }
+    val x = between(big.x, small.x)
+    val y = max(between(big.y, small.y), 64.dp)
+    val high = between(big.height, small.height)
+    Box(
+        Modifier.offset(x, y).size(between(big.width, small.width), high).alpha(if (isShown) 1f else 0f)
+            .clip(shape).background(Color.Black).border(4.dp, Color.White, shape).clearAndSetSemantics {},
+    ) {
+        song(id, model.isSongWanted, model.songLoudness, events)
+    }
+    if (isShown) {
+        Row(Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width)), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+            SongMute(model)
+            // During the battle it is in the options.
+            if (model.screen == Screen.Song) SongVolume(model, Modifier.weight(1f), Inks.glass)
+        }
+    }
+}
+
+/** Bedtime in the web's battle: the next thing is a story. */
+internal val BrushingViewModel.isEvening get() = brush == Brush.Bedtime

@@ -1,0 +1,95 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="map_title">Map</string>
+    <string name="map_loading">Getting your map</string>
+    <plurals name="map_done">
+        <item quantity="one">%1$d of %2$d stop done today</item>
+        <item quantity="other">%1$d of %2$d stops done today</item>
+    </plurals>
+    <string name="map_all_done">Every stop done. Great job!</string>
+    <string name="map_no_stops">No stops today. Enjoy your free time!</string>
+    <string name="map_more">More stops</string>
+    <string name="map_stop">Stop %1$d: %2$s</string>
+    <string name="map_stop_done">Stop %1$d: %2$s, done</string>
+    <string name="map_stop_again">Stop %1$d: %2$s, one more try</string>
+    <string name="map_meadow">Morning Meadow</string>
+    <string name="map_lagoon">Splash Lagoon</string>
+    <string name="map_volcano">Volcano Forge</string>
+    <string name="map_peak">Crystal Peak</string>
+    <string name="map_hear">Hear about %s</string>
+    <string name="map_battle">Start the battle</string>
+    <string name="map_story">Open a story</string>
+    <string name="map_did_it">I did it</string>
+    <string name="map_again">Do it again</string>
+    <string name="map_photo">Show a photo</string>
+    <string name="map_waiting">Waiting for a yes</string>
+    <string name="map_sending">Waiting to send</string>
+    <string name="map_done_today">Done today</string>
+    <string name="map_try_again">Your parent asks for one more try.</string>
+    <string name="map_failed">That didn\'t work. Try again in a moment, or ask a parent.</string>
+    <string name="map_today">Today</string>
+    <string name="map_explore">Explore</string>
+    <plurals name="map_found">
+        <item quantity="one">%1$d of %2$d secret found</item>
+        <item quantity="other">%1$d of %2$d secrets found</item>
+    </plurals>
+    <string name="map_spring">Spring</string>
+    <string name="map_summer">Summer</string>
+    <string name="map_autumn">Autumn</string>
+    <string name="map_winter">Winter</string>
+    <string name="map_season_is">Season: %s</string>
+    <string name="map_next_season">change to %s</string>
+    <string name="map_lullaby">Lullaby</string>
+    <string name="map_stop_song">Stop song</string>
+    <string name="map_hidden">A secret place</string>
+    <string name="map_hidden_name">Something is hiding</string>
+    <string name="map_hear_clue">Hear the clue</string>
+    <string name="map_clue">Rex\'s clue</string>
+    <string name="map_secret_found">Secret found</string>
+    <string name="map_from_parent">From your parent</string>
+    <string name="map_play_here">Play here</string>
+    <string name="map_look_closer">Look closer</string>
+    <string name="map_open_it">Open it</string>
+    <string name="map_look_inside">Look inside</string>
+    <string name="map_tree">Snack tree</string>
+    <string name="map_tree_text">Give the tree a shake and see what falls down.</string>
+    <string name="map_tree_do">Shake it</string>
+    <plurals name="map_tree_count">
+        <item quantity="one">%d apple picked</item>
+        <item quantity="other">%d apples picked</item>
+    </plurals>
+    <string name="map_falls">Lagoon falls</string>
+    <string name="map_falls_text">Splash in the waterfall with your pet.</string>
+    <string name="map_falls_do">Splash</string>
+    <plurals name="map_falls_count">
+        <item quantity="one">%d splash</item>
+        <item quantity="other">%d splashes</item>
+    </plurals>
+    <string name="map_chimes">Singing crystals</string>
+    <string name="map_chimes_text">Touch the crystals and hear them hum.</string>
+    <string name="map_chimes_do">Make them hum</string>
+    <plurals name="map_chimes_count">
+        <item quantity="one">%d song</item>
+        <item quantity="other">%d songs</item>
+    </plurals>
+    <plurals name="map_chest_ready">
+        <item quantity="one">It opens after %1$d good day, and you have %2$d!</item>
+        <item quantity="other">It opens after %1$d good days in a row, and you have %2$d!</item>
+    </plurals>
+    <plurals name="map_chest_wait">
+        <item quantity="one">%d more good day and it opens. Keep going!</item>
+        <item quantity="other">%d more good days in a row and it opens. Keep going!</item>
+    </plurals>
+    <string name="map_chest_open">You did it! Great job keeping your good days going.</string>
+    <plurals name="map_got_coins">
+        <item quantity="one">You got %d coin!</item>
+        <item quantity="other">You got %d coins!</item>
+    </plurals>
+    <string name="map_got">You found it!</string>
+    <string name="map_got_open">You opened it!</string>
+    <string name="map_got_later">Found! Your coins come when the tablet is online.</string>
+    <plurals name="map_points_wait">
+        <item quantity="one">%d gold point is waiting for a yes.</item>
+        <item quantity="other">%d gold points are waiting for a yes.</item>
+    </plurals>
+</resources>

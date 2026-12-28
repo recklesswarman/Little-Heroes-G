@@ -29,6 +29,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { handleLogStorySafety, handleSaveKidLearning, handleSaveParentSettings } from "./settings";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -43,6 +44,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from "./core/goldenVillain.js";
 import { playIsSpent, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
@@ -437,7 +439,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -652,6 +654,15 @@ async function dispatchLedgerActionInner(
   if (action === "setBedtime") {
     return handleSetBedtime(db, code, auth, args, nowMs);
   }
+  if (action === "saveParentSettings") {
+    return handleSaveParentSettings(db, code, auth, args, nowMs);
+  }
+  if (action === "saveKidLearning") {
+    return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "logStorySafety") {
+    return handleLogStorySafety(db, code, auth, args, nowMs);
+  }
   if (action === "sendKidMessage") {
     return handleSendKidMessage(db, code, auth, args, nowMs);
   }
@@ -765,6 +776,15 @@ async function dispatchLedgerActionInner(
     const itemId = String(args.itemId || "").trim();
     if (!kind || !itemId) throw new HttpsError("invalid-argument", "kind and itemId required");
     const docId = ids.catalogDocId(kind, itemId);
+    const normalizedHeroIds = args.heroIds !== undefined
+      ? (Array.isArray(args.heroIds)
+        ? [...new Set((args.heroIds as unknown[])
+          .filter((id): id is string => typeof id === "string")
+          .map((id) => id.trim())
+          .filter(Boolean))]
+          .slice(0, 20)
+        : [])
+      : undefined;
     const entry = {
       itemId,
       kind,
@@ -785,6 +805,7 @@ async function dispatchLedgerActionInner(
             .filter((r) => currenciesMod.MEMBER_GRANT_REASONS.has(r))
         }
         : {}),
+      ...(normalizedHeroIds !== undefined ? { heroIds: normalizedHeroIds } : {}),
       active: args.active !== false,
       updatedAt: nowIso
     };
@@ -794,8 +815,8 @@ async function dispatchLedgerActionInner(
       return { saved: true, docId, entry };
     }
     // A new shop item: tell the kids it is for, once.
-    const forHeroIds: Array<string | null> = Array.isArray(args.heroIds) && args.heroIds.length > 0
-      ? args.heroIds.slice(0, 20).map((id) => String(id))
+    const forHeroIds: Array<string | null> = normalizedHeroIds && normalizedHeroIds.length > 0
+      ? normalizedHeroIds
       : [null];
     await db.runTransaction(async (tx) => {
       const isNew = !(await tx.get(catRef)).exists;
@@ -1000,6 +1021,17 @@ async function dispatchLedgerActionInner(
           genericSnap = wave1Snaps[5];
           specificSnap = includeSpecific ? wave1Snaps[6] : null;
           day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(householdConfigSnap));
+
+          // Pajamas and stories also wait for a parent. After "one more try" the same
+          // cycle opens once more, as it does for chores. The lock is shared with other
+          // activities, so only a request that came from this very one counts.
+          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          if (existing.exists && redo?.rejectedAt && String(redo.requestId || "").startsWith(`req_${txnId}`)) {
+            cycleId = `${cycleId}_redo_${ids.sanitizeIdSegment(String(redo.rejectedAt), "rejectedAt")}`;
+            txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+            txnRef = hRef.collection("ledger_transactions").doc(txnId);
+            existing = await tx.get(txnRef);
+          }
         } else {
           // Wave 1: fetch all upfront documents in a single batch.
           const wave1Refs: FirebaseFirestore.DocumentReference[] = [
@@ -1116,9 +1148,18 @@ async function dispatchLedgerActionInner(
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+        let rule: FirebaseFirestore.DocumentData = ctx.paidPlay
           ? playRewardRule(ctx.paidPlay, args)
           : ruleSnap?.data() || {};
+        // The app says it showed a golden villain; the bonus is paid only when this
+        // brush really is a golden one.
+        if (
+          brushSlot &&
+          (args.metadata as { combatStats?: { goldenVillain?: unknown } } | undefined)?.combatStats?.goldenVillain === true &&
+          isGoldenVillain(ctx.day, brushSlot)
+        ) {
+          rule = { ...rule, tokens: (Number(rule.tokens) || 0) + GOLDEN_VILLAIN_BONUS_TOKENS };
+        }
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);

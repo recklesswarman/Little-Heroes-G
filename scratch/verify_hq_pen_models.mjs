@@ -30,7 +30,9 @@ await check('new HQ furniture covers every slot, has files, credits and unique i
   for (const slot of ['bed', 'petLounge', 'desk', 'decor', 'rug']) assert.ok(real.some((f) => f.slot === slot), `no real model for ${slot}`);
   for (const f of real) {
     assert.ok(fs.existsSync(local(f.modelUrl)) && fs.existsSync(local(f.thumbnail)), `${f.id} files`);
-    assert.ok(f.credit && f.credit.license === 'CC0', `${f.id} credit`);
+    // Free models must be CC0. The only other source allowed is a model made for this app.
+    const madeHere = f.credit?.author === 'Little Heroes' && f.credit.license === 'own work' && f.modelUrl.includes('models/littleheroes/');
+    assert.ok(f.credit?.license === 'CC0' || madeHere, `${f.id} credit`);
     assert.ok(f.costCoins > 0 && !f.unlockedByDefault, `${f.id} is bought, not free`);
   }
 });

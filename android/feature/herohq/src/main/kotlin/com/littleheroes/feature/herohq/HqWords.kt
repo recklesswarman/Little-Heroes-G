@@ -1,0 +1,130 @@
+package com.littleheroes.feature.herohq
+
+/*
+ * Short words for what the app knows. HqWordsTest checks that none is missing. Something newer than
+ * this app shows the web's own words.
+ */
+
+internal val aboutWords: Map<String, Int> = mapOf(
+    "dino_treehouse" to R.string.hq_room_dino_treehouse,
+    "galactic_starship" to R.string.hq_room_galactic_starship,
+    "coral_grotto" to R.string.hq_room_coral_grotto,
+    "wizard_spire" to R.string.hq_room_wizard_spire,
+    "superhero_neon" to R.string.hq_room_superhero_neon,
+    "dino_leaf_canopy" to R.string.hq_about_dino_leaf_canopy,
+    "starship_sleep_pod" to R.string.hq_about_starship_sleep_pod,
+    "coral_shell_hammock" to R.string.hq_about_coral_shell_hammock,
+    "wizard_cloud_futon" to R.string.hq_about_wizard_cloud_futon,
+    "superhero_bunker_bunk" to R.string.hq_about_superhero_bunker_bunk,
+    "classic_bunk_bed" to R.string.hq_about_classic_bunk_bed,
+    "giant_beanbag" to R.string.hq_about_giant_beanbag,
+    "mini_trampoline" to R.string.hq_about_mini_trampoline,
+    "coral_bubble_perch" to R.string.hq_about_coral_bubble_perch,
+    "wizard_hover_cushion" to R.string.hq_about_wizard_hover_cushion,
+    "mecha_pet_charging_dock" to R.string.hq_about_mecha_pet_charging_dock,
+    "relax_lounge_chair" to R.string.hq_about_relax_lounge_chair,
+    "cuddle_teddy_corner" to R.string.hq_about_cuddle_teddy_corner,
+    "hologram_mission_table" to R.string.hq_about_hologram_mission_table,
+    "galactic_star_chart_desk" to R.string.hq_about_galactic_star_chart_desk,
+    "alchemist_potion_bench" to R.string.hq_about_alchemist_potion_bench,
+    "underwater_sonar_station" to R.string.hq_about_underwater_sonar_station,
+    "quantum_supercomputer" to R.string.hq_about_quantum_supercomputer,
+    "study_desk_classic" to R.string.hq_about_study_desk_classic,
+    "starlight_projector_lamp" to R.string.hq_about_starlight_projector_lamp,
+    "neon_water_fountain" to R.string.hq_about_neon_water_fountain,
+    "jurassic_amber_lamp" to R.string.hq_about_jurassic_amber_lamp,
+    "arcane_crystal_spire" to R.string.hq_about_arcane_crystal_spire,
+    "superhero_signal_beacon" to R.string.hq_about_superhero_signal_beacon,
+    "reading_lamp_floor" to R.string.hq_about_reading_lamp_floor,
+    "story_bookcase" to R.string.hq_about_story_bookcase,
+    "leafy_plant_pot" to R.string.hq_about_leafy_plant_pot,
+    "hero_road_rug" to R.string.hq_about_hero_road_rug,
+    "galaxy_spiral_rug" to R.string.hq_about_galaxy_spiral_rug,
+    "dino_footprint_mat" to R.string.hq_about_dino_footprint_mat,
+    "ocean_tide_carpet" to R.string.hq_about_ocean_tide_carpet,
+    "mystic_runic_circle" to R.string.hq_about_mystic_runic_circle,
+    "round_play_rug" to R.string.hq_about_round_play_rug,
+    "forest_amber" to R.string.hq_about_forest_amber,
+    "amethyst_geode" to R.string.hq_about_amethyst_geode,
+    "star_coral" to R.string.hq_about_star_coral,
+    "phoenix_feather" to R.string.hq_about_phoenix_feather,
+)
+
+/** Drawn for the app. The rest have a picture on the web. */
+internal val drawnFurniture = setOf(
+    "dino_leaf_canopy",
+    "starship_sleep_pod",
+    "coral_shell_hammock",
+    "wizard_cloud_futon",
+    "superhero_bunker_bunk",
+    "giant_beanbag",
+    "mini_trampoline",
+    "coral_bubble_perch",
+    "wizard_hover_cushion",
+    "mecha_pet_charging_dock",
+    "cuddle_teddy_corner",
+    "hologram_mission_table",
+    "galactic_star_chart_desk",
+    "alchemist_potion_bench",
+    "underwater_sonar_station",
+    "quantum_supercomputer",
+    "starlight_projector_lamp",
+    "neon_water_fountain",
+    "jurassic_amber_lamp",
+    "arcane_crystal_spire",
+    "superhero_signal_beacon",
+    "hero_road_rug",
+    "galaxy_spiral_rug",
+    "dino_footprint_mat",
+    "ocean_tide_carpet",
+    "mystic_runic_circle",
+)
+
+internal val drawnTrophies = setOf(
+    "rookie_hero_crest",
+    "trophy_sugar_bandit",
+    "trophy_plaque_kraken",
+    "trophy_flawless_zones",
+    "trophy_dance_star",
+    "trophy_scholar_owl",
+    "trophy_explorer_compass",
+    "trophy_habit_flame",
+    "trophy_chore_shield",
+)
+
+/** [how] is null when it depends on how many times. */
+internal class TrophyWords(val name: Int, val how: Int?, val about: Int, val praise: Int)
+
+internal val trophyWords: Map<String, TrophyWords> = mapOf(
+    "rookie_hero_crest" to TrophyWords(R.string.hq_rookie_hero_crest_name, R.string.hq_rookie_hero_crest_how, R.string.hq_rookie_hero_crest_about, R.string.hq_rookie_hero_crest_praise),
+    "trophy_sugar_bandit" to TrophyWords(R.string.hq_trophy_sugar_bandit_name, R.string.hq_trophy_sugar_bandit_how, R.string.hq_trophy_sugar_bandit_about, R.string.hq_trophy_sugar_bandit_praise),
+    "trophy_plaque_kraken" to TrophyWords(R.string.hq_trophy_plaque_kraken_name, R.string.hq_trophy_plaque_kraken_how, R.string.hq_trophy_plaque_kraken_about, R.string.hq_trophy_plaque_kraken_praise),
+    "trophy_flawless_zones" to TrophyWords(R.string.hq_trophy_flawless_zones_name, R.string.hq_trophy_flawless_zones_how, R.string.hq_trophy_flawless_zones_about, R.string.hq_trophy_flawless_zones_praise),
+    "trophy_dance_star" to TrophyWords(R.string.hq_trophy_dance_star_name, null, R.string.hq_trophy_dance_star_about, R.string.hq_trophy_dance_star_praise),
+    "trophy_scholar_owl" to TrophyWords(R.string.hq_trophy_scholar_owl_name, R.string.hq_trophy_scholar_owl_how, R.string.hq_trophy_scholar_owl_about, R.string.hq_trophy_scholar_owl_praise),
+    "trophy_explorer_compass" to TrophyWords(R.string.hq_trophy_explorer_compass_name, null, R.string.hq_trophy_explorer_compass_about, R.string.hq_trophy_explorer_compass_praise),
+    "trophy_habit_flame" to TrophyWords(R.string.hq_trophy_habit_flame_name, null, R.string.hq_trophy_habit_flame_about, R.string.hq_trophy_habit_flame_praise),
+    "trophy_chore_shield" to TrophyWords(R.string.hq_trophy_chore_shield_name, null, R.string.hq_trophy_chore_shield_about, R.string.hq_trophy_chore_shield_praise),
+    "trophy_flawless_sweep" to TrophyWords(R.string.hq_trophy_flawless_sweep_name, R.string.hq_trophy_flawless_sweep_how, R.string.hq_trophy_flawless_sweep_about, R.string.hq_trophy_flawless_sweep_praise),
+    "trophy_biome_cartographer" to TrophyWords(R.string.hq_trophy_biome_cartographer_name, R.string.hq_trophy_biome_cartographer_how, R.string.hq_trophy_biome_cartographer_about, R.string.hq_trophy_biome_cartographer_praise),
+    "trophy_realm_mastermind" to TrophyWords(R.string.hq_trophy_realm_mastermind_name, R.string.hq_trophy_realm_mastermind_how, R.string.hq_trophy_realm_mastermind_about, R.string.hq_trophy_realm_mastermind_praise),
+    "trophy_cavity_knight" to TrophyWords(R.string.hq_trophy_cavity_knight_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_tartar_titan" to TrophyWords(R.string.hq_trophy_tartar_titan_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_fizz_serpent" to TrophyWords(R.string.hq_trophy_fizz_serpent_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_cookie_colossus" to TrophyWords(R.string.hq_trophy_cookie_colossus_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_gummy_ghost" to TrophyWords(R.string.hq_trophy_gummy_ghost_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_tartar_tyrant" to TrophyWords(R.string.hq_trophy_tartar_tyrant_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_donut_dragon" to TrophyWords(R.string.hq_trophy_donut_dragon_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_popcorn_crab" to TrophyWords(R.string.hq_trophy_popcorn_crab_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_syrup_snail" to TrophyWords(R.string.hq_trophy_syrup_snail_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_sour_scorpion" to TrophyWords(R.string.hq_trophy_sour_scorpion_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_marshmallow_mammoth" to TrophyWords(R.string.hq_trophy_marshmallow_mammoth_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_jawbreaker_bear" to TrophyWords(R.string.hq_trophy_jawbreaker_bear_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+)
+
+internal val countedTrophies: Map<String, Int> = mapOf(
+    "trophy_dance_star" to R.plurals.hq_trophy_dance_star_how,
+    "trophy_explorer_compass" to R.plurals.hq_trophy_explorer_compass_how,
+    "trophy_habit_flame" to R.plurals.hq_trophy_habit_flame_how,
+    "trophy_chore_shield" to R.plurals.hq_trophy_chore_shield_how,
+)

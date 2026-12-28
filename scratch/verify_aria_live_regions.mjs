@@ -438,19 +438,9 @@ check('Messages sent to the shared announcer are not also live regions on screen
     noLive(settingsSrc, `id="${id}"`);
   }
 
-  const battleSrc = readRepoFile('src/views/BattleView.js');
-  for (const id of ['deflect-flurry-banner', 'boss-shield-banner', 'mini-challenge-banner']) {
-    noLive(battleSrc, `id="${id}"`);
-  }
-  assert.ok(battleSrc.includes('lastAnnouncedAlertSlot'));
-  assert.ok(battleSrc.includes("nextSlotPoliteness = 'assertive';"));
-  assert.ok(battleSrc.includes("nextSlotPoliteness = 'polite';"));
-  const tickStart = battleSrc.indexOf('function updateMiniChallengeTick');
-  const tickEnd = battleSrc.indexOf('function resolveMiniChallenge');
-  assert.ok(tickStart > 0 && tickEnd > tickStart);
-  const tickBody = battleSrc.slice(tickStart, tickEnd);
-  assert.equal(tickBody.includes('announceStatus'), false, 'mini-challenge 1s tick must not announce');
-  assert.equal(tickBody.includes('syncPriorityAlertSlot'), false, 'mini-challenge 1s tick must not re-sync slot');
+  const battleSrc = readRepoFile('src/battle/battleHud.js');
+  assert.match(battleSrc, /id="battle-tip" role="status"/, 'what Rex says is read out');
+  for (const id of ['battle-combo', 'boss-hp-percent', 'battle-shield-t']) noLive(battleSrc, `id="${id}"`);
 
   // Unrelated live regions stay as they were
   const indexHtml = readRepoFile('index.html');

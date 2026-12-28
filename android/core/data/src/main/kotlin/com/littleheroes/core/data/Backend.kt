@@ -19,8 +19,16 @@ internal interface Documents {
     /** Null while the document doesn't exist. With [only], just those fields are read. */
     fun watch(path: String, vararg only: String): Flow<Seen<Fields?>>
 
-    /** In document ID order. [where] keeps the documents whose field has that value. */
-    fun watchAll(path: String, where: Pair<String, Any>? = null): Flow<Seen<List<Doc>>>
+    /**
+     * In document ID order unless [orderBy] is set (`field to descending`).
+     * [where] keeps the documents whose field has that value, and [limit] caps how many are read.
+     */
+    fun watchAll(
+        path: String,
+        where: Pair<String, Any>? = null,
+        orderBy: Pair<String, Boolean>? = null,
+        limit: Long? = null,
+    ): Flow<Seen<List<Doc>>>
 
     /** The server turned a listener down, for example because this device was logged out elsewhere. */
     val refusals: Flow<Unit>
@@ -36,9 +44,37 @@ internal interface Documents {
      */
     suspend fun edit(path: String, field: String, edit: (Any?) -> Any?)
 
+    /**
+     * Changes fields of an existing document, also without a connection: listeners see it at once and
+     * it is sent later. Returns once the server has it, which can take days. A dot in a name leads
+     * into a map, [Plus] adds to a number, and [Also] to a list.
+     */
+    suspend fun update(path: String, fields: Fields)
+
+    /** Returns once the server has every change made on this device so far. */
+    suspend fun waitUntilSent()
+
     /** Deletes the copy kept on this device. */
     suspend fun forget()
 }
+
+/** The web's helpers for quests: photos of finished ones, the check a parent gets as advice, and new ideas. */
+internal interface QuestHelpers {
+    /** Returns the address a parent's device can load. */
+    suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String
+
+    /** `verifyChoreSubmission` in functions/src/subagents.ts. */
+    suspend fun check(chore: Fields): Fields?
+
+    /** `generateDailyMicroQuests` in functions/src/subagents.ts. It keeps to the parent's blocked topics. */
+    suspend fun newQuests(about: Fields): Fields?
+}
+
+/** Adds [amount] to whatever the server has, so two devices can both count. */
+internal data class Plus(val amount: Long)
+
+/** Adds these to whatever list the server has. Nothing gets in twice. */
+internal data class Also(val items: List<String>)
 
 internal interface LedgerTransport {
     suspend fun call(payload: Fields): Any?
@@ -49,8 +85,14 @@ internal data class User(val uid: String, val email: String?)
 internal interface SignIn {
     val user: Flow<User?>
     fun currentUser(): User?
+
+    /** Proves to the web app's server who is asking. Null when signed out. */
+    suspend fun idToken(): String?
     suspend fun withEmail(email: String, password: String)
     suspend fun withGoogle(idToken: String)
+
+    /** An account without a name, for a kids' tablet. */
+    suspend fun anonymously()
     suspend fun sendPasswordReset(email: String)
     fun signOut()
 }
@@ -70,4 +112,11 @@ internal interface DeviceStore {
 
     /** Kept between starts, so that closing the app doesn't give more tries. */
     var wrongPins: WrongPins
+
+    /** The kid who plays on this tablet. */
+    var kidId: String?
+
+    /** Until when this kid has seen the news on this tablet. */
+    fun newsSeen(kidId: String): Instant?
+    fun setNewsSeen(kidId: String, until: Instant)
 }

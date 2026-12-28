@@ -159,11 +159,15 @@ await check('store: household controls and the log persist through the parent se
   assert.deepStrictEqual([f.pronouns, f.avoidTopics, f.researchEnabled, f.parentIdeas.length], ['he', ['spiders'], false, 1]);
   store.logStorySafetyEvent({ kind: 'wish-blocked', reason: 'wish-filtered', heroId: 'hero_a' });
   assert.strictEqual(store.getStorySafetyLog().length, 1);
+  const old = store.getStorySafetyLog();
   store.clearStorySafetyLog();
   assert.strictEqual(store.getStorySafetyLog().length, 0);
+  store.hydrateFromCloud({ heroes: [mkHero('hero_a', 'Ada')], deletedHeroIds: [], parentSettings: { storySafetyLog: old } });
+  assert.strictEqual(store.getStorySafetyLog().length, 0, 'a device that still has the old log does not bring it back');
 });
 await check('store: a second device\'s settings merge in (the newer settings change wins, logs are unioned, garbage neutralized)', () => {
   resetTwoKids();
+  store.updateParentSettings({ storySafetyLog: [], storySafetyLogClearedAt: 0 });
   store.setStoryProfile('hero_a', { tone: 'cozy' });
   store.logStorySafetyEvent({ kind: 'plan-fallback', reason: 'plan-unusable', heroId: 'hero_a' });
   const localT = store.getStorySafetyLog()[0].t;

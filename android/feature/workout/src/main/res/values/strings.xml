@@ -1,0 +1,111 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="workout_title">Dino Workout</string>
+    <string name="workout_close">Close</string>
+    <string name="workout_music_on">Music is on</string>
+    <string name="workout_music_off">Music is off</string>
+    <string name="workout_voice_on">Coach voice is on</string>
+    <string name="workout_voice_off">Coach voice is off</string>
+    <string name="workout_step">Move %1$d of %2$d</string>
+
+    <string name="workout_all">All 8 moves</string>
+    <string name="workout_one">One move</string>
+    <string name="workout_ready_question">Ready to move like a dinosaur, %1$s?</string>
+    <string name="workout_card">Move %1$d, %2$s</string>
+    <string name="workout_card_done">Move %1$d, %2$s, done today</string>
+    <string name="workout_today">Today</string>
+    <string name="workout_how_long">How long is each move?</string>
+    <string name="workout_short">Short</string>
+    <string name="workout_middle">Middle</string>
+    <string name="workout_long">Long</string>
+    <plurals name="workout_seconds">
+        <item quantity="one">%1$d second</item>
+        <item quantity="other">%1$d seconds</item>
+    </plurals>
+    <string name="workout_picked">%1$s is picked for you, %2$s.</string>
+    <plurals name="workout_left_to_earn">
+        <item quantity="one">%d move left to earn today</item>
+        <item quantity="other">%d moves left to earn today</item>
+    </plurals>
+    <string name="workout_you_earn">You earn</string>
+    <string name="workout_paid">You earned coins for this one today. It pays again tomorrow!</string>
+    <string name="workout_paid_all">You earned coins for all 8 moves today. They pay again tomorrow!</string>
+    <string name="workout_start">Start</string>
+    <string name="workout_start_at">Start at move %1$d</string>
+    <plurals name="workout_minutes">
+        <item quantity="one">About %1$d minute, with water breaks</item>
+        <item quantity="other">About %1$d minutes, with water breaks</item>
+    </plurals>
+    <plurals name="workout_with">
+        <item quantity="one">%1$d second with %2$s</item>
+        <item quantity="other">%1$d seconds with %2$s</item>
+    </plurals>
+
+    <string name="workout_coins">coins</string>
+    <string name="workout_sparks">sparks</string>
+    <string name="workout_pet_xp">pet XP</string>
+    <string name="workout_amount">%1$d %2$s</string>
+    <string name="workout_plus">+%1$d</string>
+
+    <string name="workout_coach">Coach %1$s</string>
+    <string name="workout_you">You</string>
+    <string name="workout_how_to">How to do %1$s</string>
+    <string name="workout_listen">Listen and watch</string>
+    <string name="workout_go">Go!</string>
+    <string name="workout_hear_again">Hear it again</string>
+    <string name="workout_get_ready">Get ready</string>
+    <string name="workout_paused">Paused</string>
+    <string name="workout_almost">Almost there!</string>
+    <string name="workout_halfway">Halfway! Keep moving</string>
+    <string name="workout_other_side">Other side!</string>
+    <string name="workout_switch">Switch sides!</string>
+    <string name="workout_going">You are doing it!</string>
+    <string name="workout_pause">Pause</string>
+    <string name="workout_play">Play</string>
+    <string name="workout_again">Start over</string>
+    <string name="workout_skip">Next move</string>
+
+    <string name="workout_water">Water break!</string>
+    <string name="workout_water_how">Take a sip and shake out your arms and legs.</string>
+    <string name="workout_next_up">Next up</string>
+    <string name="workout_im_ready">I’m ready</string>
+
+    <string name="workout_done">You did it!</string>
+    <string name="workout_trophy">All 8 moves done!</string>
+    <string name="workout_trophy_how">You are a true Dinosaur Hero, %1$s! Here is what you earned today.</string>
+    <string name="workout_trophy_picture">A gold trophy</string>
+    <plurals name="workout_row">
+        <item quantity="one">%d day of moving</item>
+        <item quantity="other">%d days of moving in a row</item>
+    </plurals>
+    <string name="workout_pet_happy">Your pet is full of joy</string>
+    <string name="workout_waiting">Your coins are on their way. They come when the tablet is online again.</string>
+    <string name="workout_failed">Your coins did not come through. Please tell a grown-up.</string>
+    <string name="workout_adding">Adding your coins…</string>
+    <string name="workout_another">Pick another move</string>
+    <string name="workout_repeat">Do it again</string>
+    <string name="workout_all_done">All done</string>
+    <string name="workout_more">Move some more</string>
+
+    <!-- In the order of the moves. -->
+    <string-array name="workout_how">
+        <item>Run in place as fast as you can.</item>
+        <item>Hands and feet on the floor, hips up high. Stomp 4 steps forward and 4 steps back.</item>
+        <item>Spread your arms like wings. Circle them fast, then jump as high as you can.</item>
+        <item>Make short T-Rex arms. March and lift your knees up high.</item>
+        <item>Jump left and right. Cross one leg behind the other as you land.</item>
+        <item>Feet together, arms up. Stand on your tiptoes and reach for the sky.</item>
+        <item>Hands and knees down. Stretch one arm forward and the other leg back. Wag your tail leg!</item>
+        <item>Hands and knees down. Round your back up high, then gently sink down.</item>
+    </string-array>
+    <string-array name="workout_tip">
+        <item>Stay on your toes and pump your arms.</item>
+        <item>Push your hips to the sky and stomp loudly.</item>
+        <item>Bend your knees before you jump.</item>
+        <item>Keep your elbows tight at your sides.</item>
+        <item>Bend your knees and land softly.</item>
+        <item>If you wobble, that’s OK. Just start again.</item>
+        <item>Keep your back flat like a table.</item>
+        <item>Breathe in going up, breathe out going down.</item>
+    </string-array>
+</resources>

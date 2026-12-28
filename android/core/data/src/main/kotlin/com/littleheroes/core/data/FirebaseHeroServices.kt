@@ -7,34 +7,45 @@ import com.google.firebase.FirebaseOptions
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.functions.FirebaseFunctions
+import com.google.firebase.storage.FirebaseStorage
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import java.io.File
 import java.security.MessageDigest
 import java.time.Instant
 import java.util.Base64
 import kotlin.coroutines.CoroutineContext
 
-/** The web app's ID, until the Android app is registered in Firebase and has its own. */
-private const val FIREBASE_APPLICATION_ID = "1:592754457115:web:ba8b65d9f22a6ab78e16be"
+/** The Android app's registered Firebase App ID. */
+private const val FIREBASE_APPLICATION_ID = "1:592754457115:android:e98a94428f126cbb8e16be"
 
 /** Call once, when the app starts, and keep the result for as long as the app runs. */
 fun createHeroServices(context: Context): HeroServices {
     val app = context.applicationContext
     val firebase = firebaseApp(app)
+    val functions = FirebaseFunctions.getInstance(firebase, "us-central1")
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     return FirebaseHeroServices(
         signIn = FirebaseSignIn(FirebaseAuth.getInstance(firebase)),
         documents = FirestoreDocuments { FirebaseFirestore.getInstance(firebase) },
-        transport = FunctionsTransport(FirebaseFunctions.getInstance(firebase, "us-central1")),
+        transport = FunctionsTransport(functions),
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
         scope = scope,
-        remoteConfig = FirebaseRemoteConfigStore.from(firebase, scope),
+        outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
+        looks = LooksFile(File(app.noBackupFilesDir, "story_looks.json")),
+        online = onlineState(app),
+        disk = Dispatchers.IO,
+        helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
+        sendLater = { sendOutboxLater(app) },
+        switches = FirebaseSwitches(firebase, scope),
     )
 }
 
-/** Everything the parent screens need, from the family's real household. */
+/** Everything the screens need, from the family's real household. */
 class FirebaseHeroServices internal constructor(
     signIn: SignIn,
     documents: Documents,
@@ -42,23 +53,42 @@ class FirebaseHeroServices internal constructor(
     device: DeviceStore,
     passkeyOrigin: () -> String,
     scope: CoroutineScope,
+    helpers: QuestHelpers,
     background: CoroutineContext = Dispatchers.Default,
     now: () -> Instant = Instant::now,
-    override val remoteConfig: RemoteConfigRepository = object : RemoteConfigRepository {
-        override val flags = kotlinx.coroutines.flow.MutableStateFlow(RemoteConfigFlags())
-        override suspend fun refresh() = false
-    },
+    stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
+    web: PublicWeb = PlainWeb(),
+    server: HomeServer = HostedServer(),
+    outbox: OutboxStore = MemoryOutbox(),
+    online: StateFlow<Boolean> = MutableStateFlow(true),
+    disk: CoroutineContext = background,
+    sendLater: () -> Unit = {},
+    looks: LookStore = MemoryLooks(),
+    override val switches: SwitchesRepository = FixedSwitches,
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
     private val session = ParentSession(ledger, household.account, device, passkeyOrigin, scope, now)
+    private val streams = HouseholdStreams(documents, household.account, scope)
+    private val householdFamily = HouseholdFamily(documents, household.account, streams, scope, stopTimeoutMillis)
 
     override val account: AccountRepository = household
     override val unlock: ParentUnlock = session
-    override val family: FamilyRepository = HouseholdFamily(documents, household.account)
-    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, ledger, session, now)
-    override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, ledger, session, background, now)
-    override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session)
+    override val family: FamilyRepository = householdFamily
+    override val inbox: InboxRepository = HouseholdInbox(documents, household.account, streams, householdFamily.kids, ledger, session, now, scope, stopTimeoutMillis)
+    override val rewards: RewardsRepository = HouseholdRewards(documents, household.account, streams, householdFamily.kids, ledger, session, background, now, scope, stopTimeoutMillis)
+    override val security: SecurityRepository = HouseholdSecurity(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
+    override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
+    override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
+    override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
+    override val kidHq: KidHqRepository = HouseholdKidHq(documents, household.account, ledger, background, now, kidPets, kidShop)
+
+    // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
+    override val kid: KidServices by lazy {
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks)
+    }
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */

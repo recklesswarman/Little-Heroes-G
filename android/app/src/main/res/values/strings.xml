@@ -5,9 +5,30 @@
     <string name="role_kid_detail">Quests, pets and games</string>
     <string name="role_parent">A parent</string>
     <string name="role_parent_detail">Approvals, rewards and settings</string>
-    <string name="kid_not_ready">Kids\' screens aren\'t in this app yet</string>
-    <string name="kid_not_ready_detail">For now, open Little Heroes in the browser on this device.</string>
-    <string name="go_back">Go back</string>
+    <string name="kid_not_ready">Not here yet</string>
+    <string name="kid_not_ready_detail">This part is still being built. For now, open Little Heroes in the browser on this device.</string>
+    <string name="kid_resting">Taking a little rest</string>
+    <string name="kid_resting_detail">We\'re fixing something here. Try another place, and come back soon!</string>
+    <string name="too_old">Little Heroes needs an update</string>
+    <string name="too_old_detail">This version is too old. Ask a parent to install the newest one. Nothing you earned is lost.</string>
+    <string name="too_old_check">Check again</string>
+    <string name="kid_cant_load">Looking for your family</string>
+    <string name="kid_cant_load_detail">This tablet needs internet to start. It keeps trying by itself.</string>
+    <string name="who_is_playing">Who is playing?</string>
+    <string name="who_nobody">No heroes here yet</string>
+    <string name="who_nobody_detail">A parent can add you in the Parent Portal. You\'ll show up here by yourself.</string>
+    <string name="who_parents">Parents</string>
+
+    <string name="area_quests">Quests</string>
+    <string name="area_map">Map</string>
+    <string name="area_pets">Pets</string>
+    <string name="area_shop">Shop</string>
+    <string name="area_arcade">Arcade</string>
+    <string name="area_learning">Learn</string>
+    <string name="area_stories">Stories</string>
+    <string name="area_profile">My profile</string>
+    <string name="area_hero_hq">Hero HQ</string>
+    <string name="area_brushing">Brushing battle</string>
     <string name="loading">Loading</string>
 
     <string name="not_parent_title">This isn\'t a parent account</string>
@@ -22,22 +43,26 @@
     <string name="tab_security">Security</string>
     <string name="tab_more">More</string>
 
-    <string name="more_detail">These are still only on the web.</string>
-    <string name="more_open_web">Open on the web</string>
+    <string name="more_some_on_web">Some of these still open on the web.</string>
+    <string name="more_on_web">Opens on the web</string>
     <string name="more_no_browser">No browser found on this device.</string>
     <string name="more_family">Family and habits</string>
     <string name="more_kids">Kids and household</string>
+    <string name="more_level">Learning level</string>
     <string name="more_tasks">Tasks and routines</string>
+    <string name="more_songs">Brushing songs</string>
     <string name="more_meals">Meal planner</string>
     <string name="more_safety">Safety and screen time</string>
-    <string name="more_screen_time">Screen time</string>
+    <string name="more_screen_time">Screen time and bedtime</string>
     <string name="more_rex">Rex companion</string>
     <string name="more_story">Story controls</string>
     <string name="more_insights">Insights</string>
     <string name="more_progress">Progress overview</string>
     <string name="more_standards">Learning standards</string>
     <string name="more_activity">Activity and ledger</string>
-    <string name="more_reports">Coaching and reports</string>
+    <string name="more_reports">AI coaching and reports</string>
+    <string name="more_kid_side">Kids\' side</string>
+    <string name="more_open_kid_side">Open the kids\' screens</string>
     <string name="more_account">Account</string>
 
     <string name="sign_out">Sign out</string>

@@ -22,6 +22,7 @@ const CODE = 'FAMILY01';
 const PARENT = { uid: 'fam_parent', email: 'parent@example.com', emailVerified: true, signInProvider: 'google.com' };
 const KID = { uid: 'fam_tablet', email: null, emailVerified: false, signInProvider: 'anonymous' };
 const OUTSIDER = { uid: 'fam_outsider', email: null, emailVerified: false, signInProvider: 'anonymous' };
+const { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } = await import('../shared/ledger/goldenVillain.js');
 // 7 AM on December 25 in New York.
 const MORNING = Date.parse('2026-12-25T12:00:00.000Z');
 const LAST_NIGHT = '2026-12-25T01:00:00.000Z'; // 8 PM on December 24
@@ -71,6 +72,32 @@ try {
   const request = (await hRef.collection('approval_requests').doc(task.txnDoc.refs.requestId).get()).data();
   assert.equal(request.occurredAt, LAST_NIGHT, 'the parent can see when it was done');
   assert.equal(request.createdAt, new Date(MORNING).toISOString());
+
+  // --- Golden villains: 50 more coins, only when that brush really is golden ---
+  await call(PARENT, 'upsertRewardRules', { activityType: 'toothbrush_battle', tokens: 60 });
+  const DAY = 24 * 60 * 60 * 1000;
+  const dayOf = (ms) => new Date(ms - 5 * 60 * 60 * 1000).toISOString().slice(0, 10); // New York in winter
+  const findDay = (golden, from) => {
+    for (let ms = from; ; ms += DAY) if (isGoldenVillain(dayOf(ms), 'morning_brush') === golden) return ms;
+  };
+  const battle = (heroId, goldenVillain, nowMs) =>
+    call(KID, 'recordActivity', {
+      heroId, activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush',
+      cycleId: `win_${heroId}_${nowMs}`, metadata: { combatStats: { goldenVillain } }
+    }, nowMs);
+  const coinsOf = async (heroId) => (await hRef.collection('wallets').doc(heroId).get()).data().balances.HABIT_TOKENS;
+  const paid = async (...args) => {
+    const before = await coinsOf(args[0]);
+    await battle(...args);
+    return (await coinsOf(args[0])) - before;
+  };
+  const goldenDay = findDay(true, MORNING);
+  const plainDay = findDay(false, goldenDay + DAY);
+  const plain = await paid('kid_a', false, goldenDay);
+  assert.ok(plain > 0);
+  assert.equal(await paid('kid_b', true, goldenDay), plain + GOLDEN_VILLAIN_BONUS_TOKENS, 'a golden brush pays the bonus');
+  assert.equal(await paid('kid_b', true, goldenDay + 60_000), 0, 'the same brush is paid once');
+  assert.equal(await paid('kid_a', true, plainDay), await paid('kid_b', false, plainDay), 'claiming gold on an ordinary brush pays nothing more');
 
   // --- Bedtime ---
   assert.deepEqual((await call(PARENT, 'setBedtime', { start: '20:30', end: '06:45' })).bedtime, { enabled: true, start: '20:30', end: '06:45' });

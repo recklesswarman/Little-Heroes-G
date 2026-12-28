@@ -6,46 +6,12 @@
 import { createKokoroAudioClient } from './kokoroAudioClient.js';
 import { normalizePetKey, speakCompanion, stopCompanionAudio } from './voiceService.js';
 import { resolveCustomPet, getCustomPetVoiceKey } from '../state/petProfileResolver.js';
+import { PET_KOKORO_VOICES } from '../data/petVoices.js';
 
 export const DEFAULT_STORY_VOICE = 'af_heart';
 const KOKORO_VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
 
-/**
- * Maps canonical companion pet keys (from normalizePetKey) to verified Kokoro v1.0 voice IDs
- * present in standard voices-v1.0.bin.
- */
-export const PET_KOKORO_VOICES = Object.freeze({
-  rex: 'am_adam',
-  raptor: 'am_adam',
-  stego: 'bf_emma',
-  pterry: 'af_sky',
-  chomper: 'af_sky',
-  brachio: 'bm_george',
-  dippy: 'am_michael',
-  spino: 'am_michael',
-  sparky: 'am_adam',
-  aero: 'bf_emma',
-  blaze: 'af_bella',
-  hydra: 'bm_george',
-  luna: 'af_heart',
-  kira: 'bf_emma',
-  boulder: 'am_michael',
-  cosmo: 'am_adam',
-  leo: 'am_michael',
-  stripe: 'af_bella',
-  fang: 'bm_george',
-  scout: 'af_sarah',
-  gnasher: 'am_michael',
-  'shadow-sm': 'bm_george',
-  shadow_sm: 'bm_george',
-  barnaby: 'bm_george',
-  ollie: 'af_sky',
-  aqua_drake: 'bm_george',
-  aqua: 'bm_george',
-  bella: 'af_bella',
-  pip: 'af_sky',
-  bedtime_narrator: 'af_heart'
-});
+export { PET_KOKORO_VOICES };
 
 /** Resolves a companion pet ID or canonical key to a verified Kokoro v1.0 voice ID. */
 export function kokoroVoiceForPet(petId) {
@@ -159,6 +125,34 @@ export function speakStoryChapter(text, petId, onEnded, options = {}) {
   prepareStoryAudio(text, { petId, voice: options.voice }); // so a replay (or the next night's reread) can use it
   speakCompanion(text, petId, onEnded, options);
   return 'voice';
+}
+
+let previewRun = 0;
+
+/**
+ * Plays a short sample in the voice that would read a story for this pet. Waits briefly for the
+ * Pi's Kokoro voice (it keeps rendering for the next tap), else uses the usual voice.
+ * Resolves to 'kokoro', 'voice' or 'stopped'. `onEnded` runs when the sample ends by itself.
+ */
+export async function previewStoryVoice(text, petId, { onEnded = null, waitMs = 4000 } = {}) {
+  stopStoryVoicePreview();
+  const run = previewRun;
+  let timer = null;
+  await Promise.race([
+    prepareStoryAudio(text, { petId, pollMs: 1500, pollForMs: 20000 }),
+    new Promise((resolve) => { timer = setTimeout(resolve, waitMs); })
+  ]);
+  clearTimeout(timer);
+  if (run !== previewRun) return 'stopped';
+  return speakStoryChapter(text, petId, () => {
+    if (run === previewRun) onEnded?.();
+  });
+}
+
+export function stopStoryVoicePreview() {
+  previewRun += 1;
+  stopStoryAudio();
+  stopCompanionAudio();
 }
 
 /** For tests. */

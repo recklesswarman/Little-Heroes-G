@@ -41,12 +41,15 @@ interface AccountRepository {
 
     /** [pairingToken] comes from a pairing code, when the household asks for one. */
     suspend fun joinHousehold(code: String, pairingToken: String? = null)
+
+    /** For a kids' tablet: joins with an account that has no name or email, unless one is signed in already. */
+    suspend fun joinAsKid(code: String, pairingToken: String? = null)
     suspend fun signOut()
 }
 
 enum class ParentTask {
     Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, ChangeShopItem, ChangeGearBonus,
-    SetBedtime, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey,
+    ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
 }
 
 /** An action that waits for the PIN, so the parent can see what entering it will do. */
@@ -77,6 +80,12 @@ interface ParentUnlock {
     /** Options for Android's passkey sheet, as JSON. [Reason.NoLongerThere] when the household has no passkey. */
     suspend fun passkeyRequestJson(): String
     suspend fun unlockWithPasskey(responseJson: String)
+
+    /**
+     * Asks for the PIN or fingerprint now, also when a session is still open. Returns once a parent has
+     * proved it's them, and fails with [Reason.Cancelled] when they close the screen.
+     */
+    suspend fun askForParent(task: WaitingTask)
 
     /** The parent closed the unlock screen. Waiting actions fail with [Reason.Cancelled]. */
     fun cancelUnlock()
@@ -141,21 +150,7 @@ interface SecurityRepository {
     suspend fun removePasskey(id: String)
 }
 
-data class RemoteConfigFlags(
-    val minVersionCode: Long = 1L,
-    val kidModeEnabled: Boolean = false,
-    val pushEnabled: Boolean = true,
-    val passkeyEnabled: Boolean = false,
-)
-
-interface RemoteConfigRepository {
-    val flags: StateFlow<RemoteConfigFlags>
-
-    /** Fetches and activates the latest template, returning true if new values were activated. */
-    suspend fun refresh(): Boolean
-}
-
-/** Everything the parent screens need. */
+/** Everything the screens need. */
 interface HeroServices {
     val account: AccountRepository
     val unlock: ParentUnlock
@@ -163,11 +158,12 @@ interface HeroServices {
     val inbox: InboxRepository
     val rewards: RewardsRepository
     val security: SecurityRepository
-    val remoteConfig: RemoteConfigRepository
-        get() = StaticRemoteConfigRepository
-}
-
-private object StaticRemoteConfigRepository : RemoteConfigRepository {
-    override val flags = kotlinx.coroutines.flow.MutableStateFlow(RemoteConfigFlags())
-    override suspend fun refresh(): Boolean = false
+    val kidShop: KidShopRepository
+    val kidPets: KidPetsRepository
+    val kidHq: KidHqRepository
+    val settings: SettingsRepository
+    val storyControls: StoryControlsRepository
+    val storyReading: StoryReadingRepository
+    val kid: KidServices
+    val switches: SwitchesRepository
 }

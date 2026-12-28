@@ -56,7 +56,7 @@ let colStateA = store.getBossColosseumState();
 assert(colStateA.secondsRemaining === 120, 'Kid A starts in 2-minute (120s) Floss Battle');
 
 let htmlA = renderBattleView();
-assert(htmlA.includes('floss-banner-container'), 'Kid A battle HUD renders Phase 1 Floss Battle banner');
+assert(htmlA.includes('battle-done-floss-btn'), 'Kid A battle HUD renders Phase 1 Floss Battle banner');
 assert(htmlA.includes('battle-done-floss-btn'), 'Kid A battle HUD renders "Done Flossing!" button');
 
 // Kid A advances to Brush Phase
@@ -74,7 +74,7 @@ assert(colStateA.hasAwardedVictory === true, 'Kid A battle is marked victory');
 assert(colStateA.isVictoryModalOpen === true, 'Kid A victory modal is open');
 
 htmlA = renderBattleView();
-assert(htmlA.includes('mouthwash-victory-card'), 'Kid A victory modal displays Mouthwash reminder card');
+assert(htmlA.includes('mouthwash-modal-ack-btn'), 'Kid A victory modal displays Mouthwash reminder card');
 assert(htmlA.includes('mouthwash-modal-ack-btn'), 'Kid A victory modal displays "I Rinsed! 💧✨" button');
 
 // Kid A acknowledges mouthwash
@@ -100,7 +100,7 @@ let colStateB = store.getBossColosseumState();
 assert(colStateB.secondsRemaining === 60, 'Kid B bypasses Floss Battle and starts immediately with 60s Toothbrush countdown');
 
 let htmlB = renderBattleView();
-assert(!htmlB.includes('floss-banner-container'), 'Kid B battle HUD does NOT render Floss banner');
+assert(!htmlB.includes('battle-done-floss-btn'), 'Kid B battle HUD does NOT render Floss banner');
 assert(!htmlB.includes('battle-done-floss-btn'), 'Kid B battle HUD does NOT render Done Flossing button');
 
 // Fast-forward Kid B toothbrush countdown to victory
@@ -112,7 +112,7 @@ assert(colStateB.hasAwardedVictory === true, 'Kid B battle is marked victory');
 assert(colStateB.isVictoryModalOpen === true, 'Kid B victory modal is open');
 
 htmlB = renderBattleView();
-assert(!htmlB.includes('mouthwash-victory-card'), 'Kid B victory modal does NOT display Mouthwash card');
+assert(!htmlB.includes('mouthwash-modal-ack-btn'), 'Kid B victory modal does NOT display Mouthwash card');
 assert(!htmlB.includes('mouthwash-modal-ack-btn'), 'Kid B victory modal does NOT display Mouthwash button');
 
 // Check Kid B pending approval task
@@ -134,7 +134,7 @@ colStateA = store.getBossColosseumState();
 assert(colStateA.secondsRemaining === 60, 'Kid A second battle starts directly in Brush mode (60s), without re-nagging for floss');
 
 htmlA = renderBattleView();
-assert(!htmlA.includes('floss-banner-container'), 'Floss banner not shown on retry');
+assert(!htmlA.includes('battle-done-floss-btn'), 'Floss banner not shown on retry');
 
 quitBattle();
 

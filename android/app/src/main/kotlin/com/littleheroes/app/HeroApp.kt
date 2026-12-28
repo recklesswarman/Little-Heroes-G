@@ -7,8 +7,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -18,35 +20,50 @@ import com.littleheroes.core.data.HeroServices
 import com.littleheroes.feature.signin.SignInFlow
 import com.littleheroes.feature.signin.UnlockScreen
 
-/** Picks what to show: who uses the device, then sign-in, then the parent's tabs. */
+/** Picks what to show: who uses the device, then joining or signing in, then that side of the app. */
 @Composable
 fun HeroApp(services: HeroServices, device: DeviceRoleStore, idleLock: IdleLock) {
     val askAgain = { device.role = null }
+    val switches by services.switches.switches.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }
+    if (version < switches.oldestVersion) {
+        Surface(Modifier.fillMaxSize()) { TooOldScreen(services.switches::refresh) }
+        return
+    }
     Surface(Modifier.fillMaxSize()) {
         when (device.role) {
             null -> WelcomeScreen(onPick = { device.role = it })
-            DeviceRole.Kid -> NotReadyScreen(R.string.kid_not_ready, R.string.kid_not_ready_detail, askAgain)
-            DeviceRole.Parent -> ParentApp(services, idleLock, onChangeRole = askAgain)
+            DeviceRole.Kid -> KidApp(services, idleLock, onParentIsHere = { device.role = DeviceRole.Parent }, onChangeRole = askAgain)
+            DeviceRole.Parent -> ParentApp(services, idleLock, onOpenKids = { device.role = DeviceRole.Kid }, onChangeRole = askAgain)
         }
     }
+    // One for both sides, so it also covers the way from one to the other.
+    if (device.role != null) UnlockScreen(services)
 }
 
 @Composable
-private fun ParentApp(services: HeroServices, idleLock: IdleLock, onChangeRole: () -> Unit) {
+private fun ParentApp(services: HeroServices, idleLock: IdleLock, onOpenKids: () -> Unit, onChangeRole: () -> Unit) {
     val account by services.account.account.collectAsStateWithLifecycle()
     when (val current = account) {
         Account.Loading -> Loading()
         is Account.CantLoad -> CantLoadScreen(services, current.reason)
         Account.SignedOut, is Account.NoHousehold -> SignInFlow(services, onBack = onChangeRole)
         is Account.Ready -> key(current.uid, current.householdCode) {
-            if (current.isParent) ParentTabs(services, current, idleLock) else NotParentScreen(services, current.email)
+            if (current.isParent) {
+                ParentTabs(services, current, idleLock, onOpenKids = {
+                    idleLock.endVisit()
+                    onOpenKids()
+                })
+            } else {
+                NotParentScreen(services, current.email)
+            }
         }
     }
-    UnlockScreen(services)
 }
 
 @Composable
-private fun Loading() {
+internal fun Loading() {
     val words = stringResource(R.string.loading)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         CircularProgressIndicator(Modifier.semantics { contentDescription = words })

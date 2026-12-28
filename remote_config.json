@@ -1,32 +1,14 @@
 {
   "parameters": {
     "min_android_version_code": {
-      "defaultValue": {
-        "value": "1"
-      },
-      "description": "Minimum supported Android versionCode. Older builds prompt for an update.",
+      "defaultValue": { "value": "1" },
+      "description": "The oldest versionCode of the Android app that still works. An older app only shows that it needs an update.",
       "valueType": "NUMBER"
     },
-    "android_kid_mode_enabled": {
-      "defaultValue": {
-        "value": "false"
-      },
-      "description": "Enables Kid Tablet Mode in the native Android app once Milestones 1-2 ship.",
-      "valueType": "BOOLEAN"
-    },
-    "android_push_enabled": {
-      "defaultValue": {
-        "value": "true"
-      },
-      "description": "Controls Firebase Cloud Messaging push alerts in the Android app.",
-      "valueType": "BOOLEAN"
-    },
-    "android_passkey_enabled": {
-      "defaultValue": {
-        "value": "false"
-      },
-      "description": "Enables Android passkey sign-in/unlock once ANDROID_CERT_SHA256 is registered.",
-      "valueType": "BOOLEAN"
+    "android_resting_areas": {
+      "defaultValue": { "value": "" },
+      "description": "Kid areas to close while something in them is broken, with commas: map, pets, shop, arcade, learning, stories, profile, herohq, brushing. Empty: all are open.",
+      "valueType": "STRING"
     }
   }
 }

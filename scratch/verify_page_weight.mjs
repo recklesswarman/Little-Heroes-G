@@ -172,9 +172,8 @@ await test('the heavy libraries load on the screens that use them, not with the 
   assert.ok(!/^import [^;]*echartsSetup/m.test(charts), 'no static echartsSetup import');
   assert.ok(!/import\(\s*['"]echarts\//.test(charts), 'no dynamic ECharts barrel imports (use lazy echartsSetup wrapper for tree-shaking)');
   assert.ok(charts.includes("import('./echartsSetup.js')"), 'ParentAnalyticsCharts.js dynamically imports ./echartsSetup.js');
-  const battle = readFileSync('src/services/hanaBattle3DService.js', 'utf8');
-  assert.ok(!/^import [^;]*from '@splinetool\/runtime'/m.test(battle), 'no static Spline import');
-  assert.ok(battle.includes("await import('@splinetool/runtime')"));
+  const router = readFileSync('src/main.js', 'utf8');
+  assert.ok(!/^import [^;]*from '[^']*\/(?:BattleView|battleEngine|battleHud)\.js'/m.test(router), 'the brushing battle loads with its own screen');
   const profile = readFileSync('src/views/ProfileView.js', 'utf8');
   assert.ok(!/^import [^;]*heroAvatarMaker/m.test(profile), 'the avatar maker is not imported up front');
   assert.ok(profile.includes("import('../services/heroAvatarMaker.js')"));

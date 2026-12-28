@@ -42,7 +42,7 @@ await runCheck('DashboardView keeps heroContextPayload and companionSafety insid
 
 // ── 2. Deterministic local-time trigger selector ─────────────────────────────
 await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_checkin, weekly_recap, or null deterministically', () => {
-  const baseHero = { id: 'h1', name: 'Nova', bedtimeCurfew: '20:00', lastBrushedEvening: '', lastBrushedMorning: '' };
+  const baseHero = { id: 'h1', name: 'Nova', lastBrushedEvening: '', lastBrushedMorning: '' };
   const baseState = { selectedHero: baseHero, parentSettings: { bedtimeHour: 20 } };
 
   // Wednesday 08:30 -> morning_streak
@@ -53,7 +53,7 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   const wedAfternoon = new Date(2026, 2, 18, 14, 0, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedAfternoon), null);
 
-  // Wednesday 18:30 (pre-curfew 20:00, not brushed) -> bedtime_checkin
+  // Wednesday 18:30 (before Rex's bedtime 20:00, not brushed) -> bedtime_checkin
   const wedEvening = new Date(2026, 2, 18, 18, 30, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedEvening), 'bedtime_checkin');
 
@@ -64,7 +64,7 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   };
   assert.equal(selectProactiveTriggerType(brushedState, wedEvening), null);
 
-  // Wednesday 20:15 (past curfew 20:00) -> null
+  // Wednesday 20:15 (past Rex's bedtime 20:00) -> null
   const wedLate = new Date(2026, 2, 18, 20, 15, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedLate), null);
 
@@ -72,22 +72,19 @@ await runCheck('selectProactiveTriggerType selects morning_streak, bedtime_check
   const wedEarly = new Date(2026, 2, 18, 5, 30, 0, 0);
   assert.equal(selectProactiveTriggerType(baseState, wedEarly), null);
 
-  // Custom hero.bedtimeCurfew = '19:30' -> 17:45 is inside pre-curfew window
-  const earlyCurfewState = {
-    selectedHero: { ...baseHero, bedtimeCurfew: '19:30' },
-    parentSettings: { bedtimeHour: 21 }
-  };
-  const wed1745 = new Date(2026, 2, 18, 17, 45, 0, 0);
-  assert.equal(selectProactiveTriggerType(earlyCurfewState, wed1745), 'bedtime_checkin');
+  // A household bedtime of 7:30 PM comes before Rex's 9 PM -> 17:45 is inside the window
+  const lateRexState = { selectedHero: baseHero, parentSettings: { bedtimeHour: 21 } };
+  store.bedtime = { enabled: true, start: '19:30', end: '07:00' };
+  assert.equal(selectProactiveTriggerType(lateRexState, new Date(2026, 2, 18, 17, 45, 0, 0)), 'bedtime_checkin');
 
-  // Empty hero.bedtimeCurfew falls back to parentSettings.bedtimeHour (21 -> 19:00..21:00)
-  const fallbackHourState = {
-    selectedHero: { ...baseHero, bedtimeCurfew: '' },
-    parentSettings: { bedtimeHour: 21 }
-  };
-  assert.equal(selectProactiveTriggerType(fallbackHourState, wedEvening), null);
+  // Off, or after midnight: Rex's own hour decides (21 -> 19:00..21:00)
   const wed1930 = new Date(2026, 2, 18, 19, 30, 0, 0);
-  assert.equal(selectProactiveTriggerType(fallbackHourState, wed1930), 'bedtime_checkin');
+  for (const bedtime of [{ enabled: false, start: '19:30', end: '07:00' }, { enabled: true, start: '00:30', end: '07:00' }]) {
+    store.bedtime = bedtime;
+    assert.equal(selectProactiveTriggerType(lateRexState, wedEvening), null);
+    assert.equal(selectProactiveTriggerType(lateRexState, wed1930), 'bedtime_checkin');
+  }
+  store.bedtime = { enabled: true, start: '21:00', end: '07:00' };
 
   // Sunday 14:00 -> weekly_recap (2026-03-22 is a Sunday)
   const sunAfternoon = new Date(2026, 2, 22, 14, 0, 0, 0);
@@ -326,6 +323,92 @@ await runCheck('buildProactiveCacheKey includes heroId, active petId, and trigge
     assert.ok(keyMorningLuna.includes(':2:morning_streak:'), `expected petId and triggerType in key, got ${keyMorningLuna}`);
   } finally {
     store.state.selectedHero = origSelectedHero;
+    store.getActivePet = origGetActivePet;
+  }
+});
+
+// ── 6. Custom activePet forwarding on /api/rex/proactive ─────────────────────
+await runCheck('checkProactiveTriggerAGY sends compact custom activePet when isCustom is true and omits it for built-in pets', async () => {
+  const origFetch = globalThis.fetch;
+  const origLocation = window.location;
+  const origHousehold = store.state.household;
+  const origParentSettings = store.state.parentSettings;
+  const origSelectedHero = store.state.selectedHero;
+  const origHeroes = store.state.heroes;
+  const origGetActivePet = store.getActivePet;
+
+  const sentBodies = [];
+  try {
+    window.location = { ...origLocation, hostname: '127.0.0.1', port: '8000' };
+    const hero = {
+      id: 'h_custom_pet',
+      name: 'Maya',
+      streak: 5,
+      activePetId: 'custom_owl_1',
+      readingLevel: 'independent',
+      gameDifficulty: 'hard'
+    };
+    store.state.heroes = [hero];
+    store.state.selectedHero = hero;
+    store.state.household = { syncCode: 'FAM_5555', onboardingStage: 'completed' };
+    store.state.parentSettings = { ...(origParentSettings || {}), companionEnabled: true };
+
+    globalThis.fetch = async (url, init) => {
+      sentBodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          should_notify: true,
+          trigger_type: 'bedtime_checkin',
+          rex_message: {
+            reply: 'Time to brush, Maya!',
+            emotion: 'happy',
+            voice_tone: 'gentle'
+          }
+        })
+      };
+    };
+
+    // 6a. Built-in pet must omit activePet
+    store.getActivePet = () => ({ id: '2', name: 'Luna the Owl', shortName: 'Luna', isCustom: false });
+    await checkProactiveTriggerAGY({ triggerType: 'bedtime_checkin', heroName: 'Maya', petId: '2' });
+    assert.equal(sentBodies.length, 1);
+    assert.equal('activePet' in sentBodies[0], false, 'built-in pet must omit activePet from proactive payload');
+
+    // 6b. Custom pet must include compact sanitized activePet
+    store.getActivePet = () => ({
+      id: 'custom_owl_1',
+      name: '  Starlight Owl  ',
+      shortName: 'Star',
+      species: 'owl',
+      archetype: 'celestial owl',
+      backstory: 'Guards sleepy dreams across the galaxy ' + 'x'.repeat(140),
+      assignedHabit: 'Brushing Teeth',
+      customVoiceLines: ['  Hoot hooray!  ', 'Shine bright!', 'Third line ignored'],
+      secretInternalBlob: 'must-not-be-sent',
+      isCustom: true
+    });
+    await checkProactiveTriggerAGY({ triggerType: 'bedtime_checkin', heroName: 'Maya', petId: 'custom_owl_1' });
+    assert.equal(sentBodies.length, 2);
+    const customPetPayload = sentBodies[1].activePet;
+    assert.ok(customPetPayload, 'custom pet must include activePet in proactive payload');
+    assert.equal(customPetPayload.isCustom, true);
+    assert.equal(customPetPayload.id, 'custom_owl_1');
+    assert.equal(customPetPayload.name, 'Starlight Owl');
+    assert.equal(customPetPayload.shortName, 'Star');
+    assert.equal(customPetPayload.archetype, 'celestial owl');
+    assert.equal(customPetPayload.assignedHabit, 'Brushing Teeth');
+    assert.equal(customPetPayload.backstory.length, 120, 'backstory must be capped at 120 chars');
+    assert.deepEqual(customPetPayload.customVoiceLines, ['Hoot hooray!', 'Shine bright!']);
+    assert.equal('secretInternalBlob' in customPetPayload, false, 'unrecognized custom pet fields must not be forwarded');
+  } finally {
+    globalThis.fetch = origFetch;
+    window.location = origLocation;
+    store.state.household = origHousehold;
+    store.state.parentSettings = origParentSettings;
+    store.state.selectedHero = origSelectedHero;
+    store.state.heroes = origHeroes;
     store.getActivePet = origGetActivePet;
   }
 });

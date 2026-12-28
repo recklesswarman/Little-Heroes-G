@@ -110,6 +110,23 @@ export function getPetDisplayAvatar(pet) {
 let arcadeMode = 'hub'; // 'hub', 'movement_session', 'treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'
 let activeArcadeSegment = 'games'; // 'games' | 'move'
 let openParentTipId = null;
+const warmupPetTimeouts = new Set();
+
+function scheduleWarmupPetTimeout(callback, delayMs) {
+  const timeoutId = setTimeout(() => {
+    warmupPetTimeouts.delete(timeoutId);
+    callback();
+  }, delayMs);
+  warmupPetTimeouts.add(timeoutId);
+  return timeoutId;
+}
+
+function clearWarmupPetTimeouts() {
+  for (const timeoutId of warmupPetTimeouts) {
+    clearTimeout(timeoutId);
+  }
+  warmupPetTimeouts.clear();
+}
 
 export function getArcadeSegment() {
   return activeArcadeSegment;
@@ -195,6 +212,36 @@ let petHearts = false;
 // -------------------------------------------------------------
 // MAIN VIEW ENTRYPOINT
 // -------------------------------------------------------------
+const QUICK_GAME_MODES = ['treat_catch', 'memory_match', 'disco_party', 'color_dash', 'echo_match'];
+const LOCK_CHECK_MS = 30000;
+let lockTimer = null;
+
+// Coins that a running round has counted so far. The other quick games pay only for a win.
+function coinsSoFar() {
+  if (arcadeMode === 'treat_catch' && treatGameActive) return Math.floor(treatScore / 2);
+  if (arcadeMode === 'color_dash' && colorDashActive) return colorDashScore * 5;
+  return 0;
+}
+
+// The quick games lock when the big ones do (paused, used up or bedtime), and show the same lock screen.
+function stopIfLocked() {
+  if (!store.isScreenTimeLocked()) return false;
+  // The kid keeps those coins, once: the round is over after this.
+  const isSameKid = sessionHeroId === store.getState().selectedHero?.id;
+  const keptCoins = isSameKid ? Math.min(coinsSoFar(), store.getGameCoinsLeft()) : 0;
+  if (keptCoins > 0) {
+    store.awardDancePartyRewards(keptCoins, arcadeMode === 'treat_catch' ? 'treat_catcher' : 'color_dash', sessionHeroId);
+  }
+  treatGameActive = false;
+  colorDashActive = false;
+  cleanupMovementSession();
+  cleanupTimers();
+  arcadeMode = 'hub';
+  store.notify();
+  launchArcadeGame('starlight_runner', { keptCoins }); // opens the lock screen while games are locked
+  return true;
+}
+
 // Kids can play on after today's 50 game coins; this says so before they start.
 function gameCoinsNote(hero) {
   if (store.getGameCoinsLeft(hero) > 0) return '';
@@ -1487,7 +1534,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Hehehe! That tickles! Let\'s stretch our superhero muscles!';
       petHearts = true;
       petAnimation = 'animate-bounce';
-      setTimeout(() => {
+      scheduleWarmupPetTimeout(() => {
         petHearts = false;
         petAnimation = 'animate-bounce-slow';
         store.notify();
@@ -1503,7 +1550,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Big stretch up high! ☀️ Waking up our hero energy!';
       petAnimation = 'animate-bounce';
       confetti({ particleCount: 25, spread: 40, origin: { y: 0.6 } });
-      setTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1200);
+      scheduleWarmupPetTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1200);
       store.notify();
     });
   }
@@ -1514,7 +1561,7 @@ export function attachDancePartyEvents() {
       Sound.laser();
       petSpeech = 'Tornado Spin! Whoooosh! Look at that rotation!';
       petAnimation = 'animate-spin';
-      setTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1000);
+      scheduleWarmupPetTimeout(() => { petAnimation = 'animate-bounce-slow'; store.notify(); }, 1000);
       store.notify();
     });
   }
@@ -1526,7 +1573,7 @@ export function attachDancePartyEvents() {
       petSpeech = 'Hero High-Five! 🐾 You and me are the ultimate team!';
       petHearts = true;
       confetti({ particleCount: 30, spread: 50, origin: { y: 0.6 } });
-      setTimeout(() => { petHearts = false; store.notify(); }, 1200);
+      scheduleWarmupPetTimeout(() => { petHearts = false; store.notify(); }, 1200);
       store.notify();
     });
   }
@@ -1602,10 +1649,15 @@ export function attachDancePartyEvents() {
     });
   });
 
+  if (QUICK_GAME_MODES.includes(arcadeMode) && !lockTimer) {
+    lockTimer = setInterval(stopIfLocked, LOCK_CHECK_MS);
+  }
+
   // --- LAUNCH CLASSIC ARCADE CABINETS ---
   const launchTreatBtn = document.getElementById('launch-treat-catch-btn');
   if (launchTreatBtn) {
     launchTreatBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'treat_catch';
       startTreatCatchGame(hero);
@@ -1617,6 +1669,7 @@ export function attachDancePartyEvents() {
   const launchMemoryBtn = document.getElementById('launch-memory-match-btn');
   if (launchMemoryBtn) {
     launchMemoryBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       arcadeMode = 'memory_match';
       initMemoryGame(hero);
@@ -1628,6 +1681,7 @@ export function attachDancePartyEvents() {
   const launchDiscoBtn = document.getElementById('launch-disco-party-btn');
   if (launchDiscoBtn) {
     launchDiscoBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'disco_party';
@@ -1639,6 +1693,7 @@ export function attachDancePartyEvents() {
   const launchColorDashBtn = document.getElementById('launch-color-dash-btn');
   if (launchColorDashBtn) {
     launchColorDashBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'color_dash';
@@ -1654,6 +1709,7 @@ export function attachDancePartyEvents() {
   const launchEchoMatchBtn = document.getElementById('launch-echo-match-btn');
   if (launchEchoMatchBtn) {
     launchEchoMatchBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       cleanupMovementSession();
       sessionHeroId = hero?.id || store.getState().selectedHero?.id || null;
       arcadeMode = 'echo_match';
@@ -1670,6 +1726,7 @@ export function attachDancePartyEvents() {
   const startTreatBtn = document.getElementById('start-treat-game-btn');
   if (startTreatBtn) {
     startTreatBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startTreatCatchGame(hero);
       Sound.fanfare();
       store.notify();
@@ -1700,6 +1757,7 @@ export function attachDancePartyEvents() {
   const resetMemoryBtn = document.getElementById('reset-memory-game-btn');
   if (resetMemoryBtn) {
     resetMemoryBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       initMemoryGame(hero);
       Sound.click();
       store.notify();
@@ -1710,6 +1768,7 @@ export function attachDancePartyEvents() {
   const startColorDashBtn = document.getElementById('start-color-dash-btn');
   if (startColorDashBtn) {
     startColorDashBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startColorDashGame(hero);
       Sound.click();
       store.notify();
@@ -1728,6 +1787,7 @@ export function attachDancePartyEvents() {
   const startEchoMatchBtn = document.getElementById('start-echo-match-btn');
   if (startEchoMatchBtn) {
     startEchoMatchBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startEchoMatchGame(hero);
       Sound.click();
     });
@@ -1744,6 +1804,7 @@ export function attachDancePartyEvents() {
   const discoStartChallengeBtn = document.getElementById('disco-start-challenge-btn');
   if (discoStartChallengeBtn) {
     discoStartChallengeBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       startDiscoChallenge(hero);
       Sound.click();
     });
@@ -1753,6 +1814,7 @@ export function attachDancePartyEvents() {
   const discoMusicBtn = document.getElementById('disco-toggle-music-btn');
   if (discoMusicBtn) {
     discoMusicBtn.addEventListener('click', () => {
+      if (stopIfLocked()) return;
       if (isDancing) {
         Sound.stopDisco();
         isDancing = false;
@@ -2195,6 +2257,9 @@ function cleanupMovementSession() {
 // TREAT CATCH & MEMORY MATCH HELPERS
 // -------------------------------------------------------------
 function cleanupTimers() {
+  clearWarmupPetTimeouts();
+  clearInterval(lockTimer);
+  lockTimer = null;
   echoSessionToken++;
   echoActivePad = null;
   echoIsPlaying = false;
@@ -2224,6 +2289,7 @@ function cleanupTimers() {
 // or switches siblings -- stops all timers, audio, and ArcadeModal, and resets
 // arcadeMode back to 'hub' with all routine and sub-game flags cleared.
 export function abandonDancePartyIfRunning() {
+  clearWarmupPetTimeouts();
   cleanupMovementSession();
   cleanupTimers();
   closeActiveArcadeGame();

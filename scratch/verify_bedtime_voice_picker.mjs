@@ -74,6 +74,32 @@ async function run() {
     assert.strictEqual(optionCount, PETS_DATABASE.length + 1, `Expected ${PETS_DATABASE.length + 1} options (24 pets + match-active default), got ${optionCount}`);
   });
 
+  check('Every voice has its own "Hear it" button, and the default one plays the pet the child has out', () => {
+    store.state.selectedHero.activePetId = '24';
+    setActiveAdminTab('story');
+    const html = renderParentPortalView();
+    const previews = [...html.matchAll(/data-bedtime-voice-preview="([^"]*)" data-voice-name="([^"]*)" aria-label="([^"]*)"/g)];
+    assert.strictEqual(previews.length, PETS_DATABASE.length + 1);
+    assert.deepStrictEqual(previews[0].slice(1), ['24', 'Ollie', 'Hear Ollie']);
+    assert.ok(previews.every(([, id, name]) => id && name), 'Every button names a voice');
+    store.state.selectedHero.activePetId = '1';
+  });
+
+  const { previewStoryVoice, stopStoryVoicePreview } = await import('../src/services/storyAudioService.js');
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = () => new Promise(() => {}); // the Pi never answers
+  const before = store.getBedtimeNarratorPetId('hero_voice_test');
+  const usual = await previewStoryVoice('Hello there', '2', { waitMs: 20 });
+  const stoppedRun = previewStoryVoice('Hello again', '3', { waitMs: 50 });
+  stopStoryVoicePreview();
+  const stopped = await stoppedRun;
+  globalThis.fetch = realFetch;
+  check('A sample falls back to the usual voice when the Pi is slow, stops on request and saves nothing', () => {
+    assert.strictEqual(usual, 'voice');
+    assert.strictEqual(stopped, 'stopped');
+    assert.strictEqual(store.getBedtimeNarratorPetId('hero_voice_test'), before);
+  });
+
   console.log(`\n${passed} passed, ${failed} failed.`);
   if (failed > 0) process.exitCode = 1;
   process.exit(process.exitCode || 0);
