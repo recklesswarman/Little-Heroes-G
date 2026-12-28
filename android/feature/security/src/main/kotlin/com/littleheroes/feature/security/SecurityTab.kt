@@ -26,6 +26,13 @@ fun SecurityTab(services: HeroServices, modifier: Modifier = Modifier) {
     SecurityPages(services, passkeys, Instant::now, { requestAlertsOn(context) }, modifier)
 }
 
+/** The bedtime hours and alerts by themselves, for other places that link to them. */
+@Composable
+fun BedtimePage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    BedtimePage(viewModel { BedtimeViewModel(services) }, { requestAlertsOn(context) }, onBack, modifier)
+}
+
 private enum class Page { Security, Pin, Pair, Bedtime }
 
 @Composable

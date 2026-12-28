@@ -107,7 +107,7 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
 }
 
@@ -116,6 +116,7 @@ async function buildStoryRules() {
   const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
   const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
   const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { HERO_INTEREST_QUICK_PICKS, HERO_FOCUS_HABIT_OPTIONS } = await load('shared/heroPersonalizationPresets.js');
   const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
   const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
   return {
@@ -124,6 +125,12 @@ async function buildStoryRules() {
     story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
     // Where a picture used to load from still counts as that picture.
     story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
+    // What a parent picks from for a kid.
+    kid_choices: {
+      avatars: KID_AVATARS.map(({ url, label }) => ({ url, label })),
+      interests: HERO_INTEREST_QUICK_PICKS,
+      habits: HERO_FOCUS_HABIT_OPTIONS.map(({ id, label }) => ({ id, label }))
+    },
     story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
     story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
   };
