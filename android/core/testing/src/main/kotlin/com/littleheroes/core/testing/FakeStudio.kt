@@ -19,6 +19,13 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
         ),
     )
 
+    override val notReceived = MutableStateFlow(emptyMap<String, List<String>>())
+
+    override suspend fun giveAgain(thing: StudioThing) {
+        record("giveAgain ${thing.id}")
+        notReceived.update { it - thing.id }
+    }
+
     override val blockedTopics = MutableStateFlow(listOf("spiders"))
 
     /** What was made, newest last. */

@@ -31,6 +31,14 @@ sourceSets {
     test { resources.srcDir(exportFixtures) }
 }
 
+// Other modules' tests can compare their ports with the web's results too.
+val fixturesJar = tasks.register<Jar>("webFixturesJar") {
+    archiveClassifier = "web-fixtures"
+    from(exportFixtures)
+}
+val webFixtures = configurations.consumable("webFixtures")
+artifacts.add(webFixtures.name, fixturesJar)
+
 dependencies {
     api(libs.kotlinx.serialization.json)
     testImplementation(libs.junit)

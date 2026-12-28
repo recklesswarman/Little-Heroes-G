@@ -21,6 +21,8 @@ import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
 import { addMissingRewardRules, dropRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
+import { findMissingGifts, giveAgain, kidsStillWaiting, setGiftReaderForTest } from '../src/services/giveAgain.js';
+import { kidsWithoutGift } from '../src/utils/giftDelivery.js';
 import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
 import { buildRewardRules } from '../scripts/ledger/seed_ledger.mjs';
 import { recordWorkoutCompletion } from '../src/state/workflows/workoutWorkflow.js';
@@ -595,6 +597,91 @@ async function run() {
       store.state.heroes = store.state.heroes.filter((h) => h.id !== others[0].id);
       await syncSnapshot();
       console.log('  ✅ the Parent Studio sells at the parent\'s price, and gifts arrive once');
+    }
+
+    // --- Give again: a gift that never reached a kid arrives once, wrapped ---
+    {
+      const inventory = async () => (await hRef.collection('inventory').get()).docs.map((d) => d.data());
+      const entries = async (itemId) => (await hRef.collection('ledger_transactions').where('refs.itemId', '==', itemId).get()).docs.map((d) => d.data());
+      const reader = async (field, value) => (field ? (await hRef.collection('ledger_transactions').where(field, '==', value).get()).docs.map((d) => d.data()) : inventory());
+      setGiftReaderForTest(reader);
+      const qtyOf = async (kid, item) => (await hRef.collection('inventory').doc(`${kid}__${item}`).get()).data()?.qty || 0;
+      const late = { id: 'hero_late', name: 'Late Kid' };
+      const waits = async (id) => { await findMissingGifts(); return kidsStillWaiting(id); };
+      const boxOf = async (kid, id) => { await syncSnapshot(); return store.getGiftCratesForHero(kid).filter((c) => c.item.id === id).length; };
+
+      // A kid who came after the gift for everyone.
+      await op(() => store.publishCustomAIToy({ id: 'again_toy', name: 'Again Toy', deliveryMethod: 'instant_gift', targetChildProfile: 'all' }));
+      await op(() => store.publishCustomAIToy({ id: 'again_shop', name: 'Shop Toy', deliveryMethod: 'hero_shop', costCoins: 5 }));
+      assert.deepEqual(await waits('again_toy'), []);
+      await parent('openWallet', { heroId: late.id, profile: { name: late.name }, starting: {} });
+      store.state.heroes.push(late);
+      assert.deepEqual(await waits('again_toy'), ['Late Kid']);
+      assert.deepEqual(kidsStillWaiting('again_shop'), [], 'a shop item is no gift');
+      assert.equal(await boxOf(late.id, 'again_toy'), 0, 'and until then that kid sees no box');
+      const crateId = store.getGiftCratesForHero('hero_a').find((c) => c.item.id === 'again_toy').id;
+      await op(() => store.openGiftCrate(crateId, 'hero_a'));
+      const coins = (await wallet()).balances;
+      await giveAgain('again_toy');
+      assert.deepEqual([await qtyOf(late.id, 'again_toy'), await qtyOf('hero_a', 'again_toy')], [1, 1], 'only the kid without it gets it');
+      assert.deepEqual([await boxOf(late.id, 'again_toy'), await boxOf('hero_a', 'again_toy')], [1, 0], 'in a wrapped box, and the opened one stays open');
+      assert.deepEqual(kidsStillWaiting('again_toy'), []);
+      assert.deepEqual((await wallet()).balances, coins, 'no coins move');
+
+      // Given, taken back, given again: it arrives again, also twice, and two phones at once give one.
+      const revoke = (n) => parent('revokeItem', { heroId: late.id, itemId: 'again_toy', clientUuid: `test_${n}` });
+      for (const n of [1, 2]) {
+        await revoke(n);
+        assert.deepEqual(await waits('again_toy'), ['Late Kid']);
+        const kids = kidsWithoutGift({ id: 'again_toy', deliveryMethod: 'instant_gift' }, [late.id], await inventory(), await entries('again_toy'), await reader('type', 'BACKFILL'));
+        const otherPhone = parent('grantItem', { heroId: late.id, kind: 'studio_item', itemId: 'again_toy', reason: 'parent_gift', uniqueSuffix: kids[0].uniqueSuffix });
+        await Promise.all([giveAgain('again_toy'), otherPhone]);
+        assert.equal(await qtyOf(late.id, 'again_toy'), 1, `round ${n}: one, not two`);
+        assert.equal(await boxOf(late.id, 'again_toy'), 1);
+      }
+
+      // An old gift that never arrived, and its box is gone. A snack comes with its bites, once.
+      store.state.parentCustomFood.push({ id: 'again_soup', name: 'Old Soup', deliveryMethod: 'instant_gift', targetChildProfile: late.id, quantityPerPurchase: 4 });
+      assert.deepEqual(await waits('again_soup'), ['Late Kid']);
+      await giveAgain('again_soup');
+      await giveAgain('again_soup');
+      const soup = async () => (await hRef.collection('inventory').doc(`${late.id}__again_soup`).get()).data();
+      assert.equal((await soup()).servingsRemaining, 4);
+      assert.equal(await boxOf(late.id, 'again_soup'), 1);
+      for (let i = 0; i < 4; i++) await parent('consume', { heroId: late.id, itemId: 'again_soup', quantity: 1, petId: '1', clientUuid: `soup_${i}` });
+      assert.ok(!(await soup())?.servingsRemaining, 'eaten up');
+      assert.deepEqual(await waits('again_soup'), [], 'and an eaten snack did arrive');
+
+      // Offline: nothing is said, and a try that fails leaves the kid without an empty box.
+      await revoke(3);
+      await findMissingGifts();
+      const send = (fail) => ledgerClient.setCallableForTest(async (payload) => {
+        if (fail) throw Object.assign(new Error('offline'), { code: 'unavailable' });
+        return dispatchLedgerAction(db, TABLET, payload);
+      });
+      send(true);
+      await assert.rejects(giveAgain('again_toy'));
+      assert.equal(await boxOf(late.id, 'again_toy'), 0);
+      assert.deepEqual(kidsStillWaiting('again_toy'), ['Late Kid'], 'it can be tried again');
+      send(false);
+      await giveAgain('again_toy');
+      assert.deepEqual([await qtyOf(late.id, 'again_toy'), await boxOf(late.id, 'again_toy')], [1, 1]);
+      setGiftReaderForTest(async () => { throw new Error('offline'); });
+      assert.deepEqual(await waits('again_toy'), [], 'without the server, no gift is called missing');
+      setGiftReaderForTest();
+      ledgerClient.setCallableForTest(async (payload) => {
+        try {
+          const res = await dispatchLedgerAction(db, TABLET, payload);
+          results.push({ payload, ok: true, res });
+          return res;
+        } catch (err) {
+          results.push({ payload, ok: false, err });
+          throw err;
+        }
+      });
+      store.state.heroes = store.state.heroes.filter((h) => h.id !== late.id);
+      await syncSnapshot();
+      console.log('  ✅ a gift that never arrived is given again, once, in a wrapped box');
     }
 
     // Everything else the app can send: no call may be malformed for the server.

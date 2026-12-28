@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.vectorResource
@@ -145,8 +146,8 @@ data class KidTab<T>(val value: T, val text: String, @param:DrawableRes val icon
 fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp)) {
-        // In a small window the words need the room more than the signs do.
-        val hasIcons = maxWidth / tabs.size >= 120.dp
+        // In a small window, or with large text, the words need the room more than the signs do.
+        val hasIcons = maxWidth / tabs.size / LocalDensity.current.fontScale >= 120.dp
         Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
             for (tab in tabs) {
                 val isOn = tab.value == chosen

@@ -59,7 +59,8 @@ internal fun InboxPage(
     }
 
     BoxWithConstraints(modifier.fillMaxSize()) {
-        val short = isShort(maxHeight)
+        // Large text makes a screen as good as lower: a fixed bar would cover what is under it.
+        val short = isShort(maxHeight / LocalDensity.current.fontScale.coerceAtLeast(1f))
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             val width = Modifier.widthIn(max = PageWidth).fillMaxWidth()
             val rowWidth = width.padding(horizontal = 16.dp)
