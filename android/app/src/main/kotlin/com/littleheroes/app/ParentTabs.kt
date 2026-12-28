@@ -30,6 +30,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -68,10 +69,23 @@ enum class ParentTab(@param:StringRes val label: Int, @param:DrawableRes val ico
 private data class TabKey(val tab: ParentTab, val owner: String, val visit: Int = 0) : NavKey
 
 @Composable
-fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLock, onOpenKids: () -> Unit) {
+fun ParentTabs(
+    services: HeroServices,
+    account: Account.Ready,
+    idleLock: IdleLock,
+    onOpenKids: () -> Unit,
+    toInbox: Boolean = false,
+    onInboxShown: () -> Unit = {},
+) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
     val kid by rememberSaveable { mutableStateOf(idleLock.takeKidToShow()) }
-    TabFrame(owner = account.uid, securityVisit = timesLocked, first = if (kid == null) ParentTab.Inbox else ParentTab.More) { tab ->
+    TabFrame(
+        owner = account.uid,
+        securityVisit = timesLocked,
+        first = if (kid == null) ParentTab.Inbox else ParentTab.More,
+        toInbox = toInbox,
+        onInboxShown = onInboxShown,
+    ) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(services)
             ParentTab.Rewards -> RewardsTab(services)
@@ -83,11 +97,24 @@ fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLoc
 
 /**
  * Tabs that each keep their place. Back goes to Inbox first, then leaves the app.
- * A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
+ * [toInbox] is true when a tapped alert asks for it. A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
  */
 @Composable
-internal fun TabFrame(owner: String, securityVisit: Int, first: ParentTab = ParentTab.Inbox, content: @Composable (ParentTab) -> Unit) {
+internal fun TabFrame(
+    owner: String,
+    securityVisit: Int,
+    first: ParentTab = ParentTab.Inbox,
+    toInbox: Boolean = false,
+    onInboxShown: () -> Unit = {},
+    content: @Composable (ParentTab) -> Unit,
+) {
     var tab by rememberSaveable { mutableStateOf(first) }
+    LaunchedEffect(toInbox) {
+        if (toInbox) {
+            tab = ParentTab.Inbox
+            onInboxShown()
+        }
+    }
     val currentContent by rememberUpdatedState(content)
     val entries = ParentTab.entries.associateWith { each ->
         rememberDecoratedNavEntries(
