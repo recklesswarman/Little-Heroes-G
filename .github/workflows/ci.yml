@@ -397,10 +397,20 @@ jobs:
   android:
     needs: changes
     if: needs.changes.outputs.android == 'true'
+    # Side by side, because all of it together takes about 25 minutes. `test` needs both parts.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: tests
+            tasks: test
+          - part: lint and builds
+            tasks: lintDebug assembleDebug assembleRelease
+    name: android (${{ matrix.part }})
     permissions:
       contents: read
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -418,9 +428,13 @@ jobs:
             android/**/*.gradle.kts
             android/gradle/libs.versions.toml
             android/gradle/wrapper/gradle-wrapper.properties
-      - name: Test, lint and build
+      - name: Run ${{ matrix.part }}
         working-directory: android
-        run: ./gradlew test lintDebug assembleDebug assembleRelease --continue
+        env:
+          TASKS: ${{ matrix.tasks }}
+        run: |
+          read -ra tasks <<< "${TASKS}"
+          ./gradlew "${tasks[@]}" --continue
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:

@@ -63,6 +63,7 @@ class SecurityTabTest {
     private val family = TestFamily()
     private val phone = FakePasskeys()
     private var alerts: Boolean? = true
+    private val memoryAddress = Regex("(@|0x)[0-9a-f]+")
 
     private fun show() = compose.setContent {
         rememberSaveable { SAVED_MARK }
@@ -133,8 +134,8 @@ class SecurityTabTest {
         compose.onNodeWithText("New PIN again").performTextInput("7392")
         tap("Save PIN")
         compose.onNodeWithText("The PINs don't match. Type it again.").assertIsDisplayed()
-        // What TalkBack can read: dots, never digits.
-        compose.onAllNodes(SemanticsMatcher("shows the PIN") { "7391" in it.config.toString() && SemanticsProperties.InputText !in it.config })
+        // What TalkBack can read: dots, never digits. Memory addresses are left out: they can hold any digits.
+        compose.onAllNodes(SemanticsMatcher("shows the PIN") { "7391" in it.config.toString().replace(memoryAddress, "") && SemanticsProperties.InputText !in it.config })
             .fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
         compose.onNodeWithText("New PIN again").performTextInput("7391")
         tap("Save PIN")
