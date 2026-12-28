@@ -252,7 +252,8 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 
 - Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
 - Done: Explore. The web's secrets, with the ones of each season, the parent's chests and landmarks, and three toys, on the same flat island. Finding something pays once, at the server's price, and its gold points wait for a parent. The kid can change the season, and a hummed lullaby makes it night. Chests open by the web's own streak.
-- Still to do on the map: Learn.
+- Done: the kid's profile. Name, level, brushing days, pet, looks, and who is playing, without a PIN for switching kids. A new picture can be a photo from the front camera or the tablet, one of the web's nine pictures, or a drawn face in one of the web's five styles. The faces are the very ones the web draws; `scripts/android/export-faces.mjs` writes their parts, because the Android build runs without npm packages.
+- Done: Learn. The learning games come in the web's own order, with the one that helps most first, checked against the web's function. Each says what to work on next, with its stars and how much the kid knows. Math Lab, Letter Sounds and picture books are there for practice.
 
 **Milestone 1 progress**
 
@@ -300,6 +301,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
 - Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pets are cut out of their pictures (`core/pictures/src/main/assets/cutouts`), so they stand in the room. A new pet on the web needs a cut-out with the same file name. A pet that parents made has none and keeps a round frame. Checked with automatic tests only.
 - Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
+- The website keeps most of what it saves for the family inside `stateSnapshot` of the household document, not at its top. Read those fields with `Documents.watchHousehold`, which looks in both places as the server does. `scratch/verify_android_household_doc.mjs` saves a made-up family with the website's own code, and the data tests refuse a household field that isn't where that family has it.
 - Done: the parent's Meal planner (`:feature:meals`). It shows a week of the school's menu and the family's meals, adds and removes meals, and has the meal settings. It changes the same plan as the web, one edit at a time, so nothing another device or recipe app adds is lost. The school's menu comes from MealViewer, or from our own server when that doesn't answer, and is kept in memory for three hours; unlike the web, it isn't kept after the app closes.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.

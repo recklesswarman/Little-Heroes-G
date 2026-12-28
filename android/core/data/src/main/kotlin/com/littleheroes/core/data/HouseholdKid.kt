@@ -78,6 +78,9 @@ internal class KidHome(
         if (all == null || hero == null) null else Now(all.home, hero)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
+    /** Every kid's whole profile, in the household's own order. */
+    val profiles: Flow<List<Doc>> = heroes.mapNotNull { it?.docs }.distinctUntilChanged()
+
     override val kids: Flow<List<KidProfile>> = heroes.mapNotNull { all -> all?.docs?.map { it.toKidProfile() } }.distinctUntilChanged()
 
     override val player: StateFlow<Player> = combine(heroes, current) { all, playing ->
@@ -220,8 +223,8 @@ internal class HouseholdPlayTime(private val home: KidHome, private val walletDo
     }
 }
 
-private const val DEFAULT_BANK = 45L
-private const val DEFAULT_DAY_LIMIT = 60L
+internal const val DEFAULT_BANK = 45L
+internal const val DEFAULT_DAY_LIMIT = 60L
 
 /** What gets a line in the parent's history besides chores. */
 private val LOGGED = setOf(TOOTHBRUSH_BATTLE, "pajamas_tidy", "bedtime_story", "ai_quest") + PlaceKind.entries.map { it.type }
@@ -426,6 +429,7 @@ internal class HouseholdKid(
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
     override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
+    override val profile: ProfileRepository = HouseholdProfile(home)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

@@ -381,7 +381,7 @@ internal class HouseholdQuests(
         val mine = pets.pets(kid).first()
         val worn = mine.gear.filter { it.isWorn }.groupBy({ it.bonusKind }, { it.bonusPercent })
         val path = "households/${home.account.ready().householdCode}"
-        val made = byId(home.documents.watch(path, "customPets").mapNotNull { it.value }.first()["customPets"])[mine.buddy.id]
+        val made = byId(homemadePetsIn(home.documents.watchHousehold(path, *HOMEMADE_PETS).mapNotNull { it.value }.first()))[mine.buddy.id]
         val helps = PetHabits.bonusPercent(made?.text("assignedHabit"), made?.text("habitBonus"), quest.id, quest.title)
         PetBonus(coins = worn["coin_boost"].orEmpty().sum() + helps, xp = worn["xp_boost"].orEmpty().sum())
     } ?: PetBonus.None

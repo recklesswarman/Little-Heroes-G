@@ -33,7 +33,8 @@ internal interface Documents {
     /** The server turned a listener down, for example because this device was logged out elsewhere. */
     val refusals: Flow<Unit>
 
-    suspend fun get(path: String): Fields?
+    /** With [only], just those fields. A dot leads into a map. */
+    suspend fun get(path: String, vararg only: String): Fields?
 
     /** Writes these fields and leaves the document's other fields alone. */
     suspend fun merge(path: String, fields: Fields)

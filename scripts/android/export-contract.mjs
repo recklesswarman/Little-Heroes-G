@@ -35,6 +35,8 @@ export const DATASETS = Object.freeze({
   map_stops: ['src/data/worldMapData.js', 'PATH_OF_VALOR_WAYPOINTS'],
   math_facts: ['src/data/mathFactsData.js', 'MATH_FACT_CHALLENGES'],
   learning_games: ['src/data/learningGamesData.js', 'ADVENTURE_GAMES'],
+  learning_standards: ['src/data/gradeLevelSkillsData.js', 'STANDARD_DESCRIPTIONS'],
+  interest_words: ['src/services/offlinePersonalization.js', 'INTEREST_SYNONYMS'],
   letter_sounds: ['shared/phonics.js', 'LETTER_SOUNDS'],
   math_quick_checks: ['src/data/mathQuickChecks.js', 'MATH_QUICK_CHECKS'],
   math_sim_standards: ['src/services/adaptiveMasteryEngine.js', 'MATH_SIM_STANDARDS'],
@@ -105,7 +107,7 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
 }
 
@@ -114,6 +116,7 @@ async function buildStoryRules() {
   const { BEDTIME_MORALS, ALL_BEDTIME_REALMS } = await load('shared/storyEngine/bedtimeRealms.js');
   const { HAIR_LOOKS, PET_SKINS, NATURAL_PET_SKINS } = await load('shared/storyEngine/characterSheet.js');
   const { KID_AVATARS } = await load('src/data/kidAvatars.js');
+  const { HERO_INTEREST_QUICK_PICKS, HERO_FOCUS_HABIT_OPTIONS } = await load('shared/heroPersonalizationPresets.js');
   const { lookForAvatarId, AVATAR_LOOKS_DETAILED, DEFAULT_HERO_LOOK_DETAILED } = await load('shared/storyEngine/avatarLook.js');
   const { PROBLEM_TYPES, TWIST_TYPES } = await load('shared/storyEngine/ledger.js');
   return {
@@ -122,6 +125,12 @@ async function buildStoryRules() {
     story_looks: { hair: HAIR_LOOKS, pet: PET_SKINS, ...NATURAL_PET_SKINS },
     // Where a picture used to load from still counts as that picture.
     story_avatars: Object.fromEntries(KID_AVATARS.flatMap(({ id, url, legacyUrls = [] }) => [url, ...legacyUrls].map((at) => [at, lookForAvatarId(id)]))),
+    // What a parent picks from for a kid.
+    kid_choices: {
+      avatars: KID_AVATARS.map(({ url, label }) => ({ url, label })),
+      interests: HERO_INTEREST_QUICK_PICKS,
+      habits: HERO_FOCUS_HABIT_OPTIONS.map(({ id, label }) => ({ id, label }))
+    },
     story_outfits: { ...AVATAR_LOOKS_DETAILED, '': DEFAULT_HERO_LOOK_DETAILED },
     story_plot_types: { problems: PROBLEM_TYPES, twists: TWIST_TYPES }
   };
@@ -516,6 +525,14 @@ const MAP_CASES = {
   }])
 };
 
+/** A level, a kid's skills as the web saves them, and what they like. The web gets its own games with these. */
+const LEARNING_CASES = [
+  ['easy', {}, []], ['medium', {}, ['Space', 'animals']], ['hard', {}, ['Trains', 'rhymes']],
+  ['medium', { 'K.OA.A.5': { m: 30, a: 3 }, 'K.OA.A.4': { m: 60, a: 2 }, 'realm:number_galaxy': { m: 80, a: 4 } }, []],
+  ['easy', { 'K.CC.B.5': { m: 90, a: 5, nr: 900 }, 'K.CC.A.3': { m: 70, a: 2, nr: 5000 }, 'realm:science_lab': { m: 100, a: 9 } }, ['Dragons']],
+  ['hard', { 'RF.2.4.b': { m: 64, a: 1 }, 'RF.2.3.a': { m: 12, lp: 400 }, 'realm:emotion_safari': { m: 66, a: 3, nr: 1000 } }, ['music', 'soccer']]
+];
+
 /** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
 const petHabitCases = (getTaskAliasGroup) => {
   const pets = [
@@ -565,6 +582,8 @@ async function motionCases() {
 
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
+  const { getRecommendedNextQuest } = await load('src/services/adaptiveMasteryEngine.js');
+  const { ADVENTURE_GAMES } = await load('src/data/learningGamesData.js');
   const fixtures = {
     ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
     curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
@@ -599,6 +618,12 @@ export async function buildFixtures() {
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
     map_order: runSome(await load('src/utils/dynamicWaypoints.js'), MAP_CASES, 'src/utils/dynamicWaypoints.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.map((stop) => [stop.choreId, stop.category, stop.isBedtimeStory]) })),
+    learning_order: LEARNING_CASES.map(([level, skills, interests]) => ({
+      fn: 'getRecommendedNextQuest',
+      args: [level, skills, interests],
+      result: getRecommendedNextQuest(ADVENTURE_GAMES, level, { skills }, {}, { now: 1000, interests, activePet: { name: 'Rex' } })
+        .realms.map((realm) => [realm.gameId, realm.masteryPercent, realm.isDue, realm.focusStandard])
+    })),
     pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
