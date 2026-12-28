@@ -20,6 +20,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -91,7 +92,11 @@ private fun Code(label: String, code: String, copyLabel: String) {
     val spoken = stringResource(R.string.security_code_spoken, label, code.toList().joinToString(" "))
     Text(label, Modifier.clearAndSetSemantics {}, style = RowTitle)
     FlowRow(
-        Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = spoken },
+        // Screen readers say it; other accessibility services don't get it.
+        Modifier.fillMaxWidth().clearAndSetSemantics {
+            contentDescription = spoken
+            isSensitiveData = true
+        },
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {

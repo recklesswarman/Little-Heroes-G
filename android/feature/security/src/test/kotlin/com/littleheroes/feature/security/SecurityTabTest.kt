@@ -7,12 +7,13 @@ import android.os.Bundle
 import android.os.Parcel
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -20,8 +21,8 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -38,6 +39,9 @@ import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.Passkey
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
+import java.io.File
+import java.time.LocalTime
+import java.util.Collections
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -49,9 +53,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
-import java.io.File
-import java.time.LocalTime
-import java.util.Collections
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -63,7 +64,6 @@ class SecurityTabTest {
     private val family = TestFamily()
     private val phone = FakePasskeys()
     private var alerts: Boolean? = true
-    private val memoryAddress = Regex("(@|0x)[0-9a-f]+")
 
     private fun show() = compose.setContent {
         rememberSaveable { SAVED_MARK }
@@ -80,6 +80,16 @@ class SecurityTabTest {
     private fun tapInDialog(text: String) = compose.onNode(hasText(text) and hasAnyAncestor(isDialog())).performClick()
     private val isSecret
         get() = compose.runOnIdle { compose.activity.window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0 }
+
+    /** What an accessibility service is handed for the page, read from the real nodes. */
+    private fun handedToServices(): String {
+        val nodes = compose.onAllNodes(SemanticsMatcher("below the root") { it.parent != null }, useUnmergedTree = true)
+            .fetchSemanticsNodes()
+        return compose.runOnUiThread {
+            nodes.mapNotNull { (it.root as ViewRootForTest).view.accessibilityNodeProvider.createAccessibilityNodeInfo(it.id) }
+                .joinToString("\n") { listOf(it.text, it.hintText, it.error, it.stateDescription, it.contentDescription).joinToString("|") }
+        }
+    }
 
     @Test
     fun fingerprintUnlockTurnsOnAndOff() {
@@ -134,14 +144,29 @@ class SecurityTabTest {
         compose.onNodeWithText("New PIN again").performTextInput("7392")
         tap("Save PIN")
         compose.onNodeWithText("The PINs don't match. Type it again.").assertIsDisplayed()
-        // What TalkBack can read: dots, never digits. Memory addresses are left out: they can hold any digits.
-        compose.onAllNodes(SemanticsMatcher("shows the PIN") { "7391" in it.config.toString().replace(memoryAddress, "") && SemanticsProperties.InputText !in it.config })
-            .fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        handedToServices().let {
+            assertFalse("7391" in it)
+            assertFalse("7392" in it)
+            assertTrue("\u2022\u2022\u2022\u2022" in it)
+        }
         compose.onNodeWithText("New PIN again").performTextInput("7391")
         tap("Save PIN")
         compose.onNodeWithText("Your new PIN is saved.").assertIsDisplayed()
         assertFalse(isSecret)
         assertFalse(family.fake.calls.any { "7391" in it })
+    }
+
+    @Test
+    fun thePairingCodesAreOnlyForScreenReaders() {
+        show()
+        tap("Pair a device")
+        compose.onNodeWithText("kJ8a", useUnmergedTree = true).assertExists()
+        // The test asks as a service that isn't a screen reader.
+        handedToServices().let {
+            assertTrue("Copy" in it)
+            assertFalse("k J 8 a" in it)
+            assertFalse("kJ8a" in it)
+        }
     }
 
     @Test

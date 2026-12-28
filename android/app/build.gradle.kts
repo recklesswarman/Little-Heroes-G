@@ -16,6 +16,9 @@ android {
         versionName = "0.1.0"
     }
 
+    // The app is in English only; this leaves out the libraries' other languages.
+    androidResources { localeFilters += "en" }
+
     buildTypes {
         debug {
             // Installs beside the real app, so test builds never replace it.
