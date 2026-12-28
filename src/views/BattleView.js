@@ -30,7 +30,7 @@ import {
 import { VILLAINS } from '../battle/battleData.js';
 import { battleLayout } from '../battle/battleLayout.js';
 import { createBattleEngine } from '../battle/battleEngine.js';
-import { battleHudHtml, battleHudKey, patchBattleHud } from '../battle/battleHud.js';
+import { battleHudHtml, battleHudKey, patchBattleHud, patchSongVolume } from '../battle/battleHud.js';
 
 // What a new level pays (store.addXP).
 const LEVEL_UP_COINS = 50;
@@ -886,6 +886,7 @@ function getHudModel() {
       front: cameraFacingMode === 'user'
     };
   if (screen === 'win') model.win = getWinModel();
+  if (screen === 'song' || screen === 'play') model.songVolume = battleMediaController.getVolume();
   return model;
 }
 
@@ -938,7 +939,16 @@ const onClick = (id, handler) => {
   if (node) node.addEventListener('click', handler);
 };
 
+function bindSongVolume() {
+  const slider = document.getElementById('battle-song-volume');
+  slider?.addEventListener?.('input', () => {
+    battleMediaController.setVolume(slider.value);
+    patchSongVolume(battleMediaController.getVolume());
+  });
+}
+
 function bindHud(model) {
+  bindSongVolume();
   onClick('battle-quit-btn', quitBattle);
   if (model.screen === 'ready' || model.screen === 'off') {
     onClick('battle-preflight-enable-btn', () => {
