@@ -39,6 +39,9 @@ interface KidNavigator {
 
     /** Asks for the parent's PIN first. */
     fun openParents()
+
+    /** Also with the PIN, and then the parent's page about the kid who is playing. */
+    fun openMyDetails() = openParents()
 }
 
 /** What every kid's screen gets. A new one is made when another kid starts to play. */

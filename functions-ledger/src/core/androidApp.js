@@ -8,6 +8,3 @@ export const ANDROID_PACKAGE = "com.littleheroes.app";
  * links, so never add a debug key. While this is empty, no Android app is accepted.
  */
 export const ANDROID_CERT_SHA256 = Object.freeze([]);
-
-/** The oldest versionCode that still works. An older app asks for an update. */
-export const MIN_ANDROID_VERSION_CODE = 1;

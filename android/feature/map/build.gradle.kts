@@ -24,9 +24,11 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:contract"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
+    implementation(project(":core:sound"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

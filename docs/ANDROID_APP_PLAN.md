@@ -235,7 +235,7 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 **Milestone 0 progress**
 
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
-- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, `/api/android/config`).
+- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, Remote Config `min_android_version_code`).
 - Next: the web app reading the shared bedtime (rest of S8), then the trials on real devices.
 
 **Milestone 4 progress**
@@ -248,16 +248,24 @@ The Parent Portal is being built before milestones 1 to 3, together with the par
 - Waiting for the owner: the Firebase registration (S6) and the signing key. Google sign-in and fingerprint unlock need them. `scripts/android/create-signing-key.sh` does both from Google Cloud Shell, also on a phone.
 - Next: a first try on the parent's phone, push alerts in the app, then the sections still under More.
 
+**Milestone 7 progress**
+
+- Done: the map's Today page. The island is the approved drawing, today's quests are its stops in the web's order of the day, and they can be done in any order. More than eight stops go on a second page.
+- Done: Explore. The web's secrets, with the ones of each season, the parent's chests and landmarks, and three toys, on the same flat island. Finding something pays once, at the server's price, and its gold points wait for a parent. The kid can change the season, and a hummed lullaby makes it night. Chests open by the web's own streak.
+- Done: the kid's profile. Name, level, brushing days, pet, looks, and who is playing, without a PIN for switching kids. A new picture can be a photo from the front camera or the tablet, one of the web's nine pictures, or a drawn face in one of the web's five styles. The faces are the very ones the web draws; `scripts/android/export-faces.mjs` writes their parts, because the Android build runs without npm packages.
+- Done: Learn. The learning games come in the web's own order, with the one that helps most first, checked against the web's function. Each says what to work on next, with its stars and how much the kid knows. Math Lab, Letter Sounds and picture books are there for practice.
+
 **Milestone 1 progress**
 
 - Done: joining a kids' tablet with the household code, choosing who plays, the wide and tall frame with the main navigation, the parent's PIN on the way to the parent's side, live points and coins, play time and bedtime for games, and the outbox. Checked with automatic tests only. `android/README.md` says how an area is filled; until then it shows "Not here yet".
-- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. Sending in the background with WorkManager is still to do, and so is the page where a parent sees chores the server refused.
+- The outbox is one small file that is replaced as a whole, not a Room database: it holds a short list and needs no queries. It sends while the app is open. When something still waits, WorkManager sends it once there is internet, also with the app closed or after a restart; both use the same outbox, so nothing goes twice. Checked with automatic tests only. Still to do is the page where a parent sees chores the server refused.
 
 **Milestone 2 progress**
 
 - Done: the kids' daily screen. Habits and chores are one Today list with a picture for each, finishing one works without a connection, a parent's yes or "one more try" shows at the top until the kid has seen it, the parent's latest message takes one of six emoji answers, and the brushing streak shows as seven boxes. Checked with automatic tests only.
 - Done: photo proof (`:core:camera`, which the Magic Mirror can use too). Every quest but brushing takes a photo from the camera or from the tablet's pictures. It is made smaller, kept only in memory, uploaded to the household's folder, and checked by the web's own function as advice for the parent. When the check can't run, the parent is told so. A photo needs a connection; without one the kid can finish the quest without it. The camera itself is still to be tried on a real tablet.
-- Still to do: the Extra quests tab, the pet's bonus on chores, and alerts while the app is closed.
+- Done: the Extra quests tab, with three ideas from the web's own function, or from the app's copy of the web's list when that can't be reached; both keep to the parent's blocked topics. A finished chore gets the coins and XP that the pet's clothes and a parent-made pet add, within the server's limit, and brings pets on a trip home sooner.
+- Still to do: alerts while the app is closed.
 
 **Kid stories progress**
 
@@ -265,7 +273,20 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 
 - Done: picture books. The list, filters and shelf follow the web's rules, and blocked topics hide the same books. A book opens in a web view that can't leave it: other pages, other apps, advertisers and trackers are blocked, and StoryWeaver's menus are hidden. Checked with automatic tests only.
 - Done: the server action `logStorySafety`, so a kid's tablet can add to the parent's safety log.
-- Next: Tonight and saved stories, then making, reading and finishing a story.
+- Done: the three steps to bed (teeth, pajamas, tonight's story), the lullaby, and the shelf of saved stories. Checked with automatic tests only.
+- Done: making a story, hearing it page by page and finishing it. The family's server writes and checks every chapter with the parent's own story settings, the story goes on the shelf after each page, and what the filters did goes to the parent's safety log. Pages turn by themselves unless the kid or the family's timer setting says no. Checked with automatic tests only.
+- Different from the web on purpose: without the internet no new story is made (the web writes a simpler one itself), and the lullaby is hummed, because the app has no bells or chimes.
+- Done: tapping a word shows a short meaning and how to sound it out. Unlike on the web, the names of the kid and the pet are never looked up.
+- Done: two painted pictures for each chapter, through the family's own server. The words never wait for them, and the drawn place stays until they come. The app keeps them small enough to be saved with the story.
+- Done: one picture of the kid and the pet that every painting follows, the server's check of each painting with one more try, and the offer to draw the kid again when that picture came out wrong. The kid wears the outfit of their avatar. As on the web, new hero gear doesn't change it.
+- Next: a try on a real tablet with real paintings and voices. Then the area opens.
+
+**Milestone 6 progress**
+
+- Done: the brushing battle (`:feature:brushing`). The engine is the web's, checked step by step against `src/battle` by `BattleParityTest`; the pictures and voices are copied into the app, so it plays without a connection. It has the song video before and during the battle, Brush together, flossing first, golden villains, all options, and prizes that are kept and sent later when the tablet is offline. Checked with automatic tests only: nobody has heard its sound or measured its speed on a tablet.
+- Done: the camera in the brushing battle. A kid can pick "Brush with the camera", and only then the tablet asks for it. The teeth stop shooting for a few seconds when the camera sees no brushing, with the web's own numbers and the parent's sensitivity setting. The kid never sees the picture, and the tiny frames (64 by 48) stay in memory and are never saved or sent. It can be turned off or to the other side in Options, and the battle works the same without it. The microphone isn't used yet. Checked with made-up frames only; a real camera on a real tablet is still to be tried.
+- Different from the web for now: no camera, so the battle goes along with the clock. It comes with `:core:camera`. The kid's interests aren't mentioned before the battle, and battle music from the shop isn't played.
+- YouTube's player runs in a web view that can't be touched or leave its page.
 
 **Milestone 5 progress**
 
@@ -278,8 +299,13 @@ The kids' shop, pets and Hero HQ are being built in their own modules.
 - Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
 - The Moves tab starts Dino Workout with the move and the length the kid picked, and the kid comes back to it.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
-- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
+- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pets are cut out of their pictures (`core/pictures/src/main/assets/cutouts`), so they stand in the room. A new pet on the web needs a cut-out with the same file name. A pet that parents made has none and keeps a round frame. Checked with automatic tests only.
 - Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
+- The website keeps most of what it saves for the family inside `stateSnapshot` of the household document, not at its top. Read those fields with `Documents.watchHousehold`, which looks in both places as the server does. `scratch/verify_android_household_doc.mjs` saves a made-up family with the website's own code, and the data tests refuse a household field that isn't where that family has it.
+- Done: the parent's Meal planner (`:feature:meals`). It shows a week of the school's menu and the family's meals, adds and removes meals, and has the meal settings. It changes the same plan as the web, one edit at a time, so nothing another device or recipe app adds is lost. The school's menu comes from MealViewer, or from our own server when that doesn't answer, and is kept in memory for three hours; unlike the web, it isn't kept after the app closes.
+- Done: the parent's Reward studio (`:feature:studio`) for weapons, pet gear, furniture, pet toys, snacks and villains, and "Things you made", which takes them back. It saves the same fields as the web. "Make" asks our own server for a picture, only when the parent taps it; names, stories and Rex's lines start from the ready-made looks. A photo of a drawing is used as the picture and goes only to the family's folder. Rewards for a habit are hidden until the server can check them. Pet eggs and map surprises come later. A villain gets a reward rule of its own (`toothbrush_battle:ID`) that differs from the rule for all battles in the coins alone; the website does the same in `src/services/rewardRules.js`.
+- Done: gift boxes for kids (`:feature:gifts`). A kid has the gift from the moment the parent gives it, but no page shows it until the kid opens the box. Boxes from before parents' gifts went through the server hold nothing the kid has, so they aren't shown.
+- Done: the parent's Rex page (`feature/rex`): kids can chat or not, his voice, bedtime, way of talking, chats a day, habits and phrases. Saved through `saveParentSettings`, which also tells Rex's chat. Left out because they do nothing: "Rex starts by himself" (no code on the web reads it), "Save voices offline" (Android has its own voices) and "Try talking with Rex" (needs the kid chat).
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
 

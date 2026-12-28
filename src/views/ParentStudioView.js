@@ -14,6 +14,7 @@ import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicServic
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
+import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
@@ -331,10 +332,11 @@ function stopStudioVoiceRecognition({ abort = true } = {}) {
 export function renderParentStudioContent() {
   const state = store.getState();
   const heroes = state.heroes || [];
-              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }) : [];
+              const notTakenBack = (item) => item?.deliveryMethod !== 'taken_back';
+              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons().filter(notTakenBack) : [];
+              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear().filter(notTakenBack) : [];
+              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture().filter(notTakenBack) : [];
+              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }).filter(notTakenBack) : [];
               const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses({ includeAll: true }) : [];
               const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
               const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
@@ -343,7 +345,7 @@ export function renderParentStudioContent() {
                 ...customPetsList.map((p) => p?.id).filter(Boolean)
               ]);
               const publishedCustomPetsCount = Math.max(unhatchedPetEggs.length, publishedPetIds.size);
-              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
+              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood().filter(notTakenBack) : [];
               const worldMapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
               const publishedMapStashesCount =
                 (worldMapState.parentHiddenChests || []).length +
@@ -3704,6 +3706,7 @@ export function attachParentStudioListeners() {
           isCustom: true
         };
         store.publishCustomAIBoss(bossToPublish);
+        addMissingRewardRules();
         publishedName = bossToPublish.name;
       } else if (studioActiveCategory === 'world_stash') {
         const delivery = studioDeliveryFields();
@@ -3725,6 +3728,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.addCustomWorldLandmark(landmarkToPublish);
+          addMissingRewardRules();
           publishedName = landmarkToPublish.name;
           store.showNotice({
             title: '3D Landmark Placed on Island!',
@@ -3748,6 +3752,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.placeParentWorldChest(stashToPublish);
+          addMissingRewardRules();
           publishedName = stashToPublish.title;
           store.showNotice({
             title: 'Secret Stash Placed on 3D Map!',
@@ -3890,6 +3895,7 @@ export function attachParentStudioListeners() {
         Sound.bloop();
         store.saveState();
         store.notify();
+        dropRewardRule('world_chest', chestId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3900,6 +3906,7 @@ export function attachParentStudioListeners() {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
+        dropRewardRule('custom_landmark', landmarkId);
       }
     }, studioDeleteConfirmOpts);
   });

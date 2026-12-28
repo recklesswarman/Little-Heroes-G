@@ -39,6 +39,11 @@ object PushRegistry {
         }
     }
 
+    /** Without a registrar the app isn't open, and it signs up with the new ID when it opens. */
+    suspend fun idChanged(installationId: String) {
+        registrar?.idChanged(installationId)
+    }
+
     suspend fun unregisterBeforeSignOut(context: Context, services: HeroServices) {
         registrar(context, services.push).unregister(services.account.account.value)
     }

@@ -78,6 +78,9 @@ internal class KidHome(
         if (all == null || hero == null) null else Now(all.home, hero)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
+    /** Every kid's whole profile, in the household's own order. */
+    val profiles: Flow<List<Doc>> = heroes.mapNotNull { it?.docs }.distinctUntilChanged()
+
     override val kids: Flow<List<KidProfile>> = heroes.mapNotNull { all -> all?.docs?.map { it.toKidProfile() } }.distinctUntilChanged()
 
     override val player: StateFlow<Player> = combine(heroes, current) { all, playing ->
@@ -107,6 +110,9 @@ internal class KidHome(
         .flatMapLatest { it?.let { (home, kid) -> watch("households/$home", kid) } ?: emptyFlow() }
         .distinctUntilChanged()
 
+    /** The profile of any kid of the household. */
+    fun kid(kidId: String): Doc? = heroes.value?.docs?.find { it.id == kidId }
+
     fun playingKid(): Doc = current.value?.hero ?: throw HeroException(Reason.NotAllowed)
 
     /** For actions that need the server's answer, such as buying. Activities go through [ActivityRepository]. */
@@ -116,13 +122,17 @@ internal class KidHome(
     /**
      * Changes fields of the kid's profile. Shows at once and is sent when there is a connection.
      * Give the time in [stamped] for fields that the web merges by time (`HERO_PROFILE_STAMPED_FIELDS`).
+     * After waiting for something, give the [kidId] it was for: another kid can be playing by now.
      */
-    fun updateHero(changes: Fields, stamped: Set<String> = emptySet()) {
-        val path = "households/${account.ready().householdCode}/heroes/${playingKid().id}"
-        val stamps = stamped.associate { "profileFieldStamps.$it" to now().toEpochMilli() }
+    fun updateHero(changes: Fields, stamped: Set<String> = emptySet(), kidId: String = playingKid().id) =
+        update("heroes/$kidId", changes + stamped.associate { "profileFieldStamps.$it" to now().toEpochMilli() })
+
+    /** Changes fields of `households/CODE`, or of a document [below] it. */
+    fun update(below: String, changes: Fields) {
+        val path = listOf("households/${account.ready().householdCode}", below).filter { it.isNotEmpty() }.joinToString("/")
         scope.launch {
             try {
-                heroErrors { documents.update(path, changes + stamps) }
+                heroErrors { documents.update(path, changes) }
             } catch (_: HeroException) {
                 // Firestore has already put back what the server refused.
             }
@@ -213,8 +223,11 @@ internal class HouseholdPlayTime(private val home: KidHome, private val walletDo
     }
 }
 
-private const val DEFAULT_BANK = 45L
-private const val DEFAULT_DAY_LIMIT = 60L
+internal const val DEFAULT_BANK = 45L
+internal const val DEFAULT_DAY_LIMIT = 60L
+
+/** What gets a line in the parent's history besides chores. */
+private val LOGGED = setOf(TOOTHBRUSH_BATTLE, "pajamas_tidy", "bedtime_story", "ai_quest") + PlaceKind.entries.map { it.type }
 
 /** The web's Date.toDateString(), on this tablet's clock. */
 internal fun webDate(now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
@@ -259,9 +272,18 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
 
     override fun dismiss(key: String) = outbox.dismiss(key)
 
-    override suspend fun record(activity: Activity): Recorded {
+    override suspend fun sendWaiting(): Boolean {
+        if (!outbox.sendAll()) return false
+        // The lines for the reports, and anything else that was done without a connection.
+        home.documents.waitUntilSent()
+        return true
+    }
+
+    override suspend fun record(activity: Activity): Recorded = record(activity, home.playingKid())
+
+    /** [more] goes to the server and [moreLog] into the reports, on top of what every activity has. */
+    suspend fun record(activity: Activity, kid: Doc, more: Fields = emptyMap(), moreLog: Fields = emptyMap()): Recorded {
         val code = home.account.ready().householdCode
-        val kid = home.playingKid()
         val isChore = activity.type == "habit" || activity.type == "task"
         val key = UUID.randomUUID().toString()
         val args = mapOf(
@@ -284,18 +306,20 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "requestedXp" to activity.xp,
             "requestedSparks" to activity.sparks,
             "requestedPetXp" to activity.petXp,
+            "buffPercentTokens" to activity.petBonus.coins.takeIf { it > 0 },
+            "buffPercentXp" to activity.petBonus.xp.takeIf { it > 0 },
             "photoProof" to activity.photo?.let {
                 mapOf(
                     "hasPhotoProof" to true, "photoUrl" to it.url, "aiConfidence" to (it.confidence ?: 0),
                     "aiFeedback" to it.feedback, "badgeEarned" to it.badge,
                 )
             },
-        ).filterValues { it != null }
+        ).plus(more).filterValues { it != null }
         val entry = OutboxEntry(key, code, kid.id, activity.type, activity.id, activity.title, toJson(args) as JsonObject)
         val result = outbox.send(entry)
         val recorded = result?.toRecorded() ?: Recorded.Waiting
         val alreadyPaid = (recorded as? Recorded.Saved)?.alreadyPaid == true
-        if (!alreadyPaid && (isChore || activity.type == "toothbrush_battle")) writeLog(key, code, kid, activity, recorded, result?.text("txnId"))
+        if (!alreadyPaid && (isChore || activity.type in LOGGED)) writeLog(key, code, kid, activity, recorded, result?.text("txnId"), moreLog)
         return recorded
     }
 
@@ -303,7 +327,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
      * The line the web's reports, streaks and "done today" read, in the web's own shape
      * (`toggleHabitIsland` in src/state/store.js). It pays nothing.
      */
-    private fun writeLog(key: String, code: String, kid: Doc, activity: Activity, recorded: Recorded, txnId: String?) {
+    private fun writeLog(key: String, code: String, kid: Doc, activity: Activity, recorded: Recorded, txnId: String?, more: Fields) {
         val paid = recorded as? Recorded.Saved ?: Recorded.Saved()
         val now = home.now()
         val here = now.atZone(ZoneId.systemDefault())
@@ -312,14 +336,24 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "id" to id,
             "taskId" to (activity.taskId ?: activity.id),
             "taskTitle" to activity.title,
-            "zone" to if (activity.type == "task") "Task Forest" else "Habit Islands",
+            "zone" to when (activity.type) {
+                "task" -> "Task Forest"
+                "pajamas_tidy" -> "Bedtime Sanctuary"
+                "bedtime_story" -> "Today's Path"
+                "ai_quest" -> "AI Spark Quests"
+                "world_secret" -> "World Map Secrets"
+                "world_chest" -> "World Map Chests"
+                "custom_landmark" -> "World Map Landmarks"
+                else -> "Habit Islands"
+            },
             "heroId" to kid.id,
             "heroName" to kid.fields.text("name"),
             "completedAt" to now.toString(),
             "timestamp" to now.toEpochMilli(),
             "dateString" to DateTimeFormatter.ofPattern("M/d/yyyy", Locale.US).format(here),
             "timeString" to DateTimeFormatter.ofPattern("hh:mm a", Locale.US).format(here),
-            "coinsAwarded" to paid.coins,
+            // The web leaves the coins of a story out of its log.
+            "coinsAwarded" to if (activity.type == "bedtime_story") 0 else paid.coins,
             "pointsAwarded" to activity.goldPoints,
             "xpAwarded" to paid.xp,
             "sparksAwarded" to paid.sparks,
@@ -333,7 +367,7 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             "approvedAt" to null,
             "rejectedAt" to null,
             "_domainUpdatedAt" to now.toString(),
-        )
+        ) + more
         // Not tied to the screen: without a connection this returns only once it is sent.
         home.scope.launch {
             try {
@@ -355,17 +389,22 @@ internal class HouseholdActivities(private val home: KidHome, private val outbox
             sparks = added.number("PET_SPARKS") ?: 0,
             petXp = added.number("PET_XP") ?: 0,
             newLevel = level?.takeIf { it > (receipt.number("levelBefore") ?: it) }?.toInt(),
+            levelCoins = receipt["metadata"].asFields()?.number("levelUpBonusTokens") ?: 0,
         )
     }
 }
 
 internal class HouseholdKid(
     home: KidHome,
-    photos: ChorePhotos,
+    helpers: QuestHelpers,
+    pets: KidPetsRepository,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
     server: HomeServer,
+    idToken: suspend () -> String?,
+    sendLater: () -> Unit,
+    looks: LookStore,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -376,12 +415,21 @@ internal class HouseholdKid(
     override val players: PlayerRepository = home
     override val wallet: Flow<KidWallet> = walletDoc.map { it.toKidWallet() }.distinctUntilChanged()
     override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
-    override val activities: ActivityRepository =
-        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk))
+    private val recorder =
+        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk, sendLater))
+    override val activities: ActivityRepository = recorder
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
-    override val quests: QuestRepository = HouseholdQuests(home, activities, photos)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
+    private val daily = HouseholdQuests(home, activities, helpers, pets)
+    override val quests: QuestRepository = daily
+    override val brushing: BrushingRepository = HouseholdBrushing(home, recorder, daily)
+    override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
+    override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)
+    override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
+    override val learning: LearningRepository = HouseholdLearning(home, activities)
+    override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
+    override val profile: ProfileRepository = HouseholdProfile(home)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

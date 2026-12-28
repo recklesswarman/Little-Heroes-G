@@ -511,7 +511,10 @@ const extractEventPaths = (workflow, eventName) => {
   check(
     'ci.yml: android job is gated on its scope, runs tests, lint and builds, and holds no secrets',
     /android:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.android == 'true'/.test(ci) &&
-      androidJob.includes('./gradlew test lintDebug assembleDebug assembleRelease') &&
+      /tasks: test\n/.test(androidJob) &&
+      /tasks: lintDebug assembleDebug assembleRelease\n/.test(androidJob) &&
+      androidJob.includes('TASKS: ${{ matrix.tasks }}') &&
+      androidJob.includes('./gradlew "${tasks[@]}" --continue') &&
       !androidJob.includes('secrets.')
   );
   check(

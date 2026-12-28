@@ -4,6 +4,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.sign
+import kotlin.math.sqrt
 
 /** Samples a second of everything here. Opus recordings always come out at this rate. */
 const val RATE = 48_000
@@ -35,7 +36,17 @@ class Playing internal constructor(
     @Volatile var isOver = false
         internal set
 
+    /** How loud the recording is right now, before [volume]: the root mean square, from 0 to 1. */
+    @Volatile var loudness = 0.0
+        private set
+
     internal fun addTo(out: FloatArray, count: Int) {
+        var squares = 0.0
+        mixInto(out, count) { squares += it * it }
+        loudness = sqrt(squares / count)
+    }
+
+    private inline fun mixInto(out: FloatArray, count: Int, heard: (Double) -> Unit) {
         val end = min(to, samples.size)
         if (end <= from) isOver = true
         for (i in 0 until count) {
@@ -54,7 +65,9 @@ class Playing internal constructor(
             val whole = at.toInt()
             val next = if (whole + 1 < end) whole + 1 else if (isLoop) from else whole
             val part = (at - whole).toFloat()
-            out[i] += (samples[whole] * (1 - part) + samples[next] * part) / Short.MAX_VALUE * loud
+            val sample = (samples[whole] * (1 - part) + samples[next] * part) / Short.MAX_VALUE
+            heard(sample.toDouble())
+            out[i] += sample * loud
             at += speed
             if (at >= end) if (isLoop) at -= end - from else isOver = true
         }

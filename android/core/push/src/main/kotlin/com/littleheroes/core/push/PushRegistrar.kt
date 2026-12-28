@@ -55,7 +55,11 @@ data class RegistrationKey(
 )
 
 class PushRegistrar(private val transport: PushTransport) {
+    @Volatile
     private var lastKey: RegistrationKey? = null
+
+    @Volatile
+    private var lastId: String? = null
 
     suspend fun sync(
         account: Account,
@@ -82,11 +86,27 @@ class PushRegistrar(private val transport: PushTransport) {
         val fid = transport.installationId() ?: return
         try {
             transport.register(desired.code, desired.role, desired.heroId, fid)
+            lastId = fid
             lastKey = desired
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             // Will retry on the next session or player change when online.
+        }
+    }
+
+    /** Firebase gave the device a new ID, so the family has to know it by that one. */
+    suspend fun idChanged(installationId: String) {
+        val key = lastKey ?: return // Not signed up yet, or not since the app started: the next [sync] does it.
+        if (installationId == lastId) return
+        try {
+            transport.register(key.code, key.role, key.heroId, installationId)
+            lastId = installationId
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Offline, or a parent whose session has ended: sign up again at the next [sync].
+            lastKey = null
         }
     }
 

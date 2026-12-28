@@ -95,6 +95,37 @@ class PushRegistrarTest {
     }
 
     @Test
+    fun `a new installation ID reaches the server once`() = runTest {
+        val transport = FakePushTransport()
+        val registrar = PushRegistrar(transport)
+
+        registrar.idChanged("fid_new_12345")
+        assertEquals(emptyList<String>(), transport.calls)
+
+        registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
+        registrar.idChanged("fid_test_12345")
+        registrar.idChanged("fid_new_12345")
+        registrar.idChanged("fid_new_12345")
+        assertEquals(
+            listOf("register:FAM1:kid:hero_1:fid_test_12345", "register:FAM1:kid:hero_1:fid_new_12345"),
+            transport.calls,
+        )
+    }
+
+    @Test
+    fun `a new installation ID that was not saved is tried again`() = runTest {
+        val transport = FakePushTransport()
+        val registrar = PushRegistrar(transport)
+
+        registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
+        transport.failNext = true
+        transport.fid = "fid_new_12345"
+        registrar.idChanged("fid_new_12345")
+        registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
+        assertEquals("register:FAM1:kid:hero_1:fid_new_12345", transport.calls.last())
+    }
+
+    @Test
     fun `parent account never registers as kid even when device shows kids side`() = runTest {
         val transport = FakePushTransport()
         val registrar = PushRegistrar(transport)

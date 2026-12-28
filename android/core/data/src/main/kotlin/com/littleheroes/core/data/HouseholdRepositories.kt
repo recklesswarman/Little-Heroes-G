@@ -329,7 +329,7 @@ internal class HouseholdRewards(
     }
 
     private suspend fun savedReward(home: String, id: String): FamilyReward? {
-        val household = heroErrors { documents.get(home) } ?: throw HeroException(Reason.NoLongerThere)
+        val household = heroErrors { documents.get(home, REWARDS) } ?: throw HeroException(Reason.NoLongerThere)
         return rewardsIn(household[REWARDS]).find { it.id == id }
     }
 

@@ -76,14 +76,13 @@ class KidShopPetsHqTest {
         tab("Moves").assertIsSelected()
     }
 
-    /** The brushing battle isn't in the app yet, so nothing may lead to it. */
     @Test
-    fun villainsCanBeSeenButNotFoughtYet() {
+    fun aVillainOpensTheBrushingBattle() {
         compose.onNodeWithContentDescription("Hero HQ").performClick()
         compose.onNodeWithText("Trophy room").performClick()
         tab("Villains").performClick()
-        compose.onAllNodesWithText("Battle").assertCountEquals(0)
-        compose.onAllNodesWithText("Battle again").assertCountEquals(0)
+        compose.onAllNodesWithText("Battle").onFirst().performClick()
+        compose.onNodeWithText("Brush together").assertExists()
     }
 
     private fun tab(label: String) = compose.onNode(hasText(label) and isSelectable())

@@ -20,8 +20,9 @@ import {
   isBrushPaidToday,
   isGoldenBattle
 } from '../src/state/workflows/battleWorkflow.js';
+import { battleMediaController } from '../src/services/battleMediaController.js';
 import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../shared/ledger/goldenVillain.js';
-import { battleHudHtml, battleTip, formatBattleTime } from '../src/battle/battleHud.js';
+import { battleHudHtml, battleHudKey, battleTip, formatBattleTime } from '../src/battle/battleHud.js';
 
 let failed = 0;
 async function test(name, fn) {
@@ -142,11 +143,46 @@ await test('pause and options stop the clock; the battle goes on after', () => {
   byId('battle-voices-btn').click();
   assert.match(hud(), /Voices off/);
   byId('battle-voices-btn').click();
+  assert.doesNotMatch(hud(), /battle-song-volume/, 'no slider without songs');
   brush(5);
   assert.equal(getBattleTelemetryState().secondsRemaining, left);
   byId('battle-options-close-btn').click();
   brush(1);
   assert.equal(getBattleTelemetryState().secondsRemaining, left - 1);
+});
+
+await test('the song volume slider is there before and during the battle', () => {
+  store.state.parentSettings.battleVideoEnabled = true;
+  window.YT = { PlayerState: { PLAYING: 1, PAUSED: 2 }, Player: class { destroy() {} } };
+  const { search } = window.location;
+  window.location.search = '';
+  try {
+    open();
+    byId('battle-preflight-fallback-btn').click();
+    assert.match(hud(), /id="battle-song-volume"[^>]*value="100"/);
+    byId('battle-skip-intro-btn').click();
+    byId('battle-options-toggle-btn').click();
+    const slider = byId('battle-song-volume');
+    slider.value = '30';
+    slider.dispatchEvent({ type: 'input' });
+    assert.equal(battleMediaController.getVolume(), 30);
+    assert.match(byId('battle-song-volume-text').textContent, /30%/);
+    assert.equal(slider.getAttribute('aria-valuetext'), '30 percent');
+    byId('battle-voices-btn').click();
+    byId('battle-voices-btn').click();
+    byId('battle-voices-btn').click();
+    assert.match(hud(), /id="battle-song-volume"[^>]*value="30"/);
+    byId('rhythm-toggle-btn').click();
+    assert.doesNotMatch(hud(), /battle-song-volume/, 'no slider while the song is off');
+    byId('rhythm-toggle-btn').click();
+    const model = { screen: 'play', songVolume: 30 };
+    assert.equal(battleHudKey(model), battleHudKey({ ...model, songVolume: 80 }), 'the slider stays under the finger');
+  } finally {
+    store.state.parentSettings.battleVideoEnabled = false;
+    battleMediaController.setVolume(100);
+    delete window.YT;
+    window.location.search = search;
+  }
 });
 
 await test('without a camera the teeth never stop shooting', () => {
@@ -225,6 +261,24 @@ await test('winning pays once, asks the parent for the points and never plays a 
 const second = store.addHero({ name: 'Second Kid', switchToHero: false, gameDifficulty: 'hard' });
 store.switchHero(first.id, { quiet: true });
 
+await test('a pet that levels up from the win does it without a chime', () => {
+  freshDay();
+  const petId = String(first.activePetId || '1');
+  (first.petLevelMap ||= {})[petId] = 1;
+  (first.petXpMap ||= {})[petId] = 99;
+  const real = Sound.fanfare;
+  let chimes = 0;
+  Sound.fanfare = () => chimes++;
+  try {
+    store.initColosseumBattle('sugar_bandit', 60);
+    store.completeToothbrushBattle('sugar_bandit', 60, 85, { quietCelebration: true });
+  } finally {
+    Sound.fanfare = real;
+  }
+  assert.ok(store.getPetLevel(petId) > 1, 'the pet did level up');
+  assert.equal(chimes, 0);
+});
+
 await test('Brush together pays both kids in full and asks for both kids\' points', () => {
   freshDay();
   open();
@@ -286,12 +340,25 @@ await test('the golden bonus is 50 coins on top', () => {
     store.completeToothbrushBattle('sugar_bandit', 60, 85, { quietCelebration: true, goldenVillain });
     return colosseum().victoryReward;
   };
-  win(false);
-  const plain = win(false);
-  abandonBattleIfRunning();
-  const gold = win(true);
-  assert.equal(gold.goldenBonusCoins, 50);
-  assert.equal(gold.coins - plain.coins, 50);
+  // About one brush in ten is golden, so the test picks its own day.
+  const slot = getBrushSlot(store, 'sugar_bandit');
+  const days = Array.from({ length: 200 }, (_, i) => new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10));
+  const ownDayKey = store.householdDayKey;
+  const on = (day) => (store.householdDayKey = () => day);
+  try {
+    on(days.find((day) => isGoldenVillain(day, slot)));
+    win(false);
+    const plain = win(false);
+    abandonBattleIfRunning();
+    const gold = win(true);
+    assert.equal(gold.goldenBonusCoins, 50);
+    assert.equal(gold.coins - plain.coins, 50);
+    abandonBattleIfRunning();
+    on(days.find((day) => !isGoldenVillain(day, slot)));
+    assert.equal(win(true).goldenBonusCoins, 0, 'no bonus on a day without a golden villain');
+  } finally {
+    store.householdDayKey = ownDayKey;
+  }
 });
 
 await test('mouthwash: the card shows only when a parent asked for it, and remembers the tap', () => {

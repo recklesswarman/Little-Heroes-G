@@ -14,6 +14,7 @@ import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.Reason
 import com.littleheroes.feature.arcade.game.BerryGame
 import com.littleheroes.feature.arcade.game.GameCue
+import com.littleheroes.feature.arcade.game.ColorGame
 import com.littleheroes.feature.arcade.game.GermGame
 import com.littleheroes.feature.arcade.game.MazeGame
 import com.littleheroes.feature.arcade.game.MemoryGame
@@ -139,6 +140,86 @@ class RoundTest : ArcadeTest() {
     }
 
     @Test
+    fun eachConfettiPaysFiveUntilTodaysCoinsAreGone() {
+        kid.playTime.playTime.update { it.copy(gameCoinsLeft = 8) }
+        open(ArcadeGame.Disco)
+        press("Confetti +5 coins")
+        press("Confetti +3 coins")
+        press("Confetti")
+        assertEquals(listOf("finishQuickGame disco_confetti 5 0", "finishQuickGame disco_confetti 3 0"), services.calls.filter { "confetti" in it })
+        assertEquals(0L, kid.playTime.playTime.value.gameCoinsLeft)
+    }
+
+    @Test
+    fun confettiThatCouldNotBePaidLeavesTheRoundAlone() {
+        val model = open(ArcadeGame.Disco)
+        services.failWith = Reason.Refused
+        press("Confetti +5 coins")
+        assertTrue(model.phase is Phase.On)
+    }
+
+    @Test
+    fun aLockPaysABigGameForItsPointsOnce() {
+        val model = open(ArcadeGame.Germs)
+        model.score(100)
+        val points = model.score
+        lock(PlayLock.Bedtime)
+        compose.onNodeWithText("You keep the ${5 + points / 50} coins from this round!").assertIsDisplayed()
+        savePicture("round-lock-kept")
+        lock(null)
+        lock(PlayLock.DailyLimit)
+        assertEquals(listOf("finishBigGame germ_busters $points"), services.calls)
+        press("Back to the arcade")
+        assertEquals(listOf<String?>("closed"), opened)
+        assertEquals(1, services.calls.size)
+    }
+
+    @Test
+    fun aLockAlsoPaysAGameThatIsPaused() {
+        val model = open(ArcadeGame.Germs)
+        model.score(50)
+        model.pause()
+        lock(PlayLock.Paused)
+        assertTrue((model.phase as Phase.Locked).kept.coins >= 5)
+    }
+
+    @Test
+    fun quickGamesKeepTheCoinsTheyCounted() {
+        val berries = open(ArcadeGame.Berry)
+        repeat(4) { (berries.quick as BerryGame).pop(0) }
+        lock(PlayLock.DailyLimit)
+        lock(null)
+        val colors = open(ArcadeGame.Color)
+        repeat(2) { (colors.quick as ColorGame).let { it.tap(it.wanted) } }
+        lock(PlayLock.DailyLimit)
+        lock(null)
+        val memory = open(ArcadeGame.Memory)
+        (memory.quick as MemoryGame).turn(0)
+        lock(PlayLock.DailyLimit)
+        assertTrue(memory.phase is Phase.Locked)
+        assertEquals(listOf("finishQuickGame treat_catcher 20 0", "finishQuickGame color_dash 10 0"), services.calls)
+    }
+
+    @Test
+    fun aCutRoundThatCouldNotBePaidCanTryAgain() {
+        val model = open(ArcadeGame.Germs)
+        model.score(50)
+        services.failWith = Reason.Refused
+        lock(PlayLock.Bedtime)
+        services.failWith = null
+        press("Try again")
+        assertTrue((model.phase as Phase.Locked).kept.coins >= 5)
+    }
+
+    @Test
+    fun withoutInternetTheCutRoundIsOnItsWay() {
+        kid.online.value = false
+        open(ArcadeGame.Germs).score(50)
+        lock(PlayLock.Bedtime)
+        compose.onNodeWithText("Your coins from this round are on their way.").assertIsDisplayed()
+    }
+
+    @Test
     fun everyGameClosesWhenPlayIsLocked() {
         ArcadeGame.entries.forEach { game ->
             lock(null)
@@ -211,11 +292,12 @@ class RoundTest : ArcadeTest() {
 
     @Test
     fun soundOffAlsoStopsTheVoice() {
-        open(ArcadeGame.Color)
+        val game = open(ArcadeGame.Color).quick as ColorGame
         assertEquals(1, spoken.size)
         press("Turn sound off")
         compose.onNodeWithContentDescription("Turn sound on").assertIsDisplayed()
-        press("Red".takeIf { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: "Blue")
+        press(compose.activity.getString(game.wanted.paint.word))
+        assertEquals(2, game.round)
         assertEquals(1, spoken.size)
     }
 

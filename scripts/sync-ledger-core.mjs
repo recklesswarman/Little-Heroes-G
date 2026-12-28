@@ -10,6 +10,15 @@ import { fileURLToPath } from 'node:url';
 /** The website's rules that saveParentSettings and saveKidLearning also follow. */
 export const WEB_RULES = [
   'src/data/battleVideos.js',
+  'src/data/kidAvatars.js',
+  'src/data/parentSettingsSchema.js',
+  'src/data/rexVoicePersonas.js',
+  'src/data/companionPhrasesData.js',
+  // The built-in villains, whose pay follows the brushing habit, and the file it re-exports.
+  'src/data/hygieneBossesData.js',
+  'src/data/weeklyChallengesData.js',
+  'shared/heroPersonalization.js',
+  'shared/heroPersonalizationPresets.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];

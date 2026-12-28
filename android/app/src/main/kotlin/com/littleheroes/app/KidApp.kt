@@ -76,7 +76,7 @@ internal fun KidApp(
         })
         is Account.Ready -> key(current.uid, current.householdCode) {
             when {
-                !visiting -> SoundAndVoice { KidSide(services, openParents = idleLock::startVisit, pushDestination, onConsumePush) }
+                !visiting -> SoundAndVoice { KidSide(services, idleLock::startVisit, pushDestination, onConsumePush) }
                 current.isParent -> LaunchedEffect(Unit) { onParentIsHere() }
                 else -> ParentTabs(services, current, idleLock, onOpenKids = idleLock::endVisit)
             }
@@ -87,14 +87,14 @@ internal fun KidApp(
 @Composable
 private fun KidSide(
     services: HeroServices,
-    openParents: () -> Unit,
-    pushDestination: PushDestination? = null,
-    onConsumePush: () -> Unit = {},
+    openParents: (kidId: String?) -> Unit,
+    pushDestination: PushDestination?,
+    onConsumePush: () -> Unit,
 ) {
     val player by services.kid.players.player.collectAsStateWithLifecycle()
     when (val now = player) {
         Player.Loading -> Loading()
-        is Player.Nobody -> WhoIsPlaying(now.kids, services.kid.players::choose, openParents)
+        is Player.Nobody -> WhoIsPlaying(now.kids, services.kid.players::choose) { openParents(null) }
         is Player.Playing -> key(now.kid.id) { KidFrame(services, now.kid, openParents, pushDestination = pushDestination, onConsumePush = onConsumePush) }
     }
 }

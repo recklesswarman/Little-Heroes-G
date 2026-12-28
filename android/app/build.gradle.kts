@@ -16,6 +16,9 @@ android {
         versionName = "0.1.0"
     }
 
+    // The app is in English only; this leaves out the libraries' other languages.
+    androidResources { localeFilters += "en" }
+
     buildTypes {
         debug {
             // Installs beside the real app, so test builds never replace it.
@@ -51,19 +54,25 @@ dependencies {
     implementation(project(":core:push"))
     implementation(project(":feature:arcade"))
     implementation(project(":feature:brushing"))
+    implementation(project(":feature:gifts"))
     implementation(project(":feature:herohq"))
     implementation(project(":feature:inbox"))
+    implementation(project(":feature:insights"))
     implementation(project(":feature:learning"))
     implementation(project(":feature:map"))
+    implementation(project(":feature:meals"))
     implementation(project(":feature:pets"))
     implementation(project(":feature:profile"))
     implementation(project(":feature:quests"))
     implementation(project(":feature:rewards"))
+    implementation(project(":feature:rex"))
+    implementation(project(":feature:screentime"))
     implementation(project(":feature:security"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:shop"))
     implementation(project(":feature:signin"))
     implementation(project(":feature:stories"))
+    implementation(project(":feature:studio"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)

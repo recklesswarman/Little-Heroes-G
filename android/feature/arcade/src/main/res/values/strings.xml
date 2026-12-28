@@ -72,6 +72,11 @@
     <string name="lock_minutes">Time for something else</string>
     <string name="lock_minutes_text">Ask a grown-up about more minutes.</string>
     <string name="lock_dance_act">Dance instead</string>
+    <plurals name="lock_kept">
+        <item quantity="one">You keep the %1$d coin from this round!</item>
+        <item quantity="other">You keep the %1$d coins from this round!</item>
+    </plurals>
+    <string name="lock_kept_later">Your coins from this round are on their way.</string>
     <string name="lock_close">Back to the arcade</string>
 
     <string name="dance_warm_up">Warm up with %1$s</string>
@@ -279,6 +284,10 @@
     <string name="disco_play_music">Play music</string>
     <string name="disco_stop_music">Stop the music</string>
     <string name="disco_confetti">Confetti</string>
+    <plurals name="disco_confetti_pays">
+        <item quantity="one">Confetti +%1$d coin</item>
+        <item quantity="other">Confetti +%1$d coins</item>
+    </plurals>
     <string name="color_round">Round %1$d of %2$d</string>
     <string name="color_find">Find %1$s</string>
     <string name="color_hint">Find it fast!</string>
