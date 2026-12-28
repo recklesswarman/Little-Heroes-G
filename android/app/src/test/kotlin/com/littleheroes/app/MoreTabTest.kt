@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -71,8 +72,41 @@ class MoreTabTest {
     }
 
     @Test
+    fun theInsightPagesOpenAndBackGoesWhereTheParentCameFrom() {
+        show()
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        for ((row, title) in mapOf(
+            "Progress overview" to "Progress", "Learning standards" to "Learning skills", "Activity and ledger" to "Activity",
+            "AI coaching and reports" to "Coaching", "Sunday report" to "Sunday report",
+        )) {
+            compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
+            compose.onNodeWithText(title).assertExists()
+            back()
+            compose.onNodeWithText("Family and habits").assertExists()
+        }
+        compose.onNodeWithText("Progress overview").performScrollTo().performClick()
+        compose.onNodeWithText("Coaching").performScrollTo().performClick()
+        compose.onNodeWithText("Ask a question").performScrollTo().performClick()
+        back()
+        compose.onNodeWithText("Write it").assertExists()
+        back()
+        compose.onNodeWithText("Tasks and habits done").assertExists()
+    }
+
+    @Test
+    fun theFridgeDisplayOpensOnTheWebsite() {
+        show()
+        compose.onNodeWithText("Sunday report").performScrollTo().performClick()
+        compose.onNodeWithText("Fridge display").assert(onWeb).performScrollTo().performClick()
+        assertEquals(
+            "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge",
+            shadowOf(compose.activity).nextStartedActivity.dataString,
+        )
+    }
+
+    @Test
     fun rowsOnTheWebSaySo() {
         show()
-        compose.onNodeWithText("Activity and ledger").assert(onWeb)
+        compose.onNodeWithText("Rex companion").assert(onWeb)
     }
 }

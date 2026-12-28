@@ -251,6 +251,7 @@ private fun WaitingTask.words(): String = when (task) {
     ParentTask.ChangeSongs -> stringResource(R.string.unlock_for_songs)
     ParentTask.ChangeScreenTime -> named(R.string.unlock_for_screen_time)
     ParentTask.TabletInternet -> stringResource(R.string.unlock_for_internet)
+    ParentTask.SendReport -> stringResource(R.string.unlock_for_report)
     ParentTask.ChangeStories -> stringResource(R.string.unlock_for_stories)
     ParentTask.ChangePin -> stringResource(R.string.unlock_for_pin)
     ParentTask.Pair -> stringResource(R.string.unlock_for_pair)
