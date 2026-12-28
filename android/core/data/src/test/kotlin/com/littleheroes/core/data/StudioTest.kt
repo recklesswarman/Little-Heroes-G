@@ -1,11 +1,13 @@
 package com.littleheroes.core.data
 
 import android.graphics.Bitmap
+import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -265,5 +267,75 @@ class StudioTest {
         )
         assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })
         assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" || it == "upsertRewardRules" })
+    }
+
+    private fun Setup.entry(kid: String, item: String, type: String, version: Long) =
+        documents.put("$HOME/ledger_transactions/${kid}_${item}_$version", "heroId" to kid, "type" to type, "walletVersionAfter" to version, "refs" to mapOf("itemId" to item))
+
+    private suspend fun TestScope.givenHome(gift: Fields): Setup = Setup(this).apply {
+        documents.put(HOME, SNAPSHOT to mapOf("parentCustomToys" to listOf(gift), "pendingGiftCrates" to listOf(crate(gift, "hero_1", "hero_2"))))
+        for (kid in listOf("hero_1", "hero_2")) {
+            documents.put("$HOME/heroes/$kid", "id" to kid, "name" to kid)
+            documents.put("$HOME/wallets/$kid", "TOKENS" to 0L)
+        }
+        owns("hero_1", "ball")
+        unlocked()
+    }
+
+    private val ball = mapOf("id" to "ball", "name" to "Moon Ball", "deliveryMethod" to "instant_gift", "targetChildProfile" to "all")
+
+    @Test
+    fun `a gift is given again to the kid who never got it`() = runTest {
+        val setup = givenHome(ball)
+        assertEquals(mapOf("ball" to listOf("hero_2")), setup.services.studio.notReceived.first { it.isNotEmpty() })
+        setup.services.studio.giveAgain(setup.thing("ball"))
+        val grants = setup.server.calls.filter { it.action == "grantItem" }.map { it.args }
+        assertEquals(listOf("hero_2 studio_item parent_gift gift_hero_2_ball"), grants.map { "${it["heroId"]} ${it["kind"]} ${it["reason"]} ${it["uniqueSuffix"]}" })
+        val entry = setup.server.last("upsertCatalog").args
+        assertEquals("studio_item 0", "${entry["kind"]} ${entry["costCoins"]}")
+        assertEquals("the other kid's box stays open", listOf("hero_1"), setup.list("pendingGiftCrates").single()["openedByHeroIds"])
+        setup.owns("hero_2", "ball")
+        runCurrent()
+        assertTrue(setup.services.studio.notReceived.first().isEmpty())
+        setup.server.calls.clear()
+        setup.services.studio.giveAgain(setup.thing("ball"))
+        assertTrue("it is there now", setup.server.actions().isEmpty())
+    }
+
+    @Test
+    fun `after a gift went back it is a new one, and an eaten one did arrive`() = runTest {
+        val setup = givenHome(ball)
+        setup.entry("hero_2", "ball", "GIFT_GRANT", 4)
+        setup.entry("hero_2", "ball", "ITEM_REVOKE", 9)
+        setup.services.studio.giveAgain(setup.thing("ball"))
+        assertEquals("gift_hero_2_ball_9", setup.server.last("grantItem").args["uniqueSuffix"])
+        setup.entry("hero_2", "ball", "GIFT_GRANT", 10)
+        setup.entry("hero_2", "ball", "CONSUME", 11)
+        runCurrent()
+        assertTrue(setup.services.studio.notReceived.first().isEmpty())
+    }
+
+    @Test
+    fun `nothing is said about gifts before the server has answered, and a failed try can be made again`() = runTest {
+        val setup = givenHome(ball)
+        setup.documents.offline.value = true
+        runCurrent()
+        assertNull(withTimeoutOrNull(1_000) { setup.services.studio.notReceived.first { it.isNotEmpty() } })
+        val thing = setup.thing("ball")
+        assertEquals(Reason.Offline, reasonOf { setup.services.studio.giveAgain(thing) })
+        setup.documents.offline.value = false
+        setup.unlocked { throw refusal(Code.UNAVAILABLE, "offline") }
+        assertTrue(reasonOf { setup.services.studio.giveAgain(thing) } != null)
+        setup.unlocked()
+        setup.services.studio.giveAgain(thing)
+        assertEquals("gift_hero_2_ball", setup.server.last("grantItem").args["uniqueSuffix"])
+        assertEquals("still one box", 1, setup.list("pendingGiftCrates").size)
+    }
+
+    @Test
+    fun `shop items and things taken back are never called missing`() = runTest {
+        for (way in listOf("hero_shop", "taken_back", "habit_bounty")) {
+            assertTrue(way, givenHome(ball + ("deliveryMethod" to way)).services.studio.notReceived.first().isEmpty())
+        }
     }
 }
