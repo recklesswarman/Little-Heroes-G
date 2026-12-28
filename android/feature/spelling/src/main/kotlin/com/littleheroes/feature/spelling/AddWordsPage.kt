@@ -55,9 +55,9 @@ internal fun AddWordsPage(kids: List<Kid>, kid: Kid, state: SpellingState, model
     val full = picked.filter { !state.of(it).hasRoomFor(found.words) }
 
     Column(modifier.fillMaxSize().imePadding()) {
-        SpellingScreen(stringResource(R.string.add_title), onBack, Modifier.weight(1f)) {
+        SpellingScreen(stringResource(R.string.spelling_add_title), onBack, Modifier.weight(1f)) {
             Problems(state)
-            val label = stringResource(R.string.add_label)
+            val label = stringResource(R.string.spelling_add_label)
             Text(label, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.titleSmall)
             OutlinedTextField(
                 text, { text = it.take(MAX_TEXT) },
@@ -66,32 +66,32 @@ internal fun AddWordsPage(kids: List<Kid>, kid: Kid, state: SpellingState, model
                 textStyle = MaterialTheme.typography.bodyLarge,
                 shape = MaterialTheme.shapes.medium,
             )
-            Hint(stringResource(R.string.add_help))
-            if (found.refused.isNotEmpty()) Notice(stringResource(R.string.add_refused, someOf(found.refused.map { it.take(30) })), isError = true)
+            Hint(stringResource(R.string.spelling_add_help))
+            if (found.refused.isNotEmpty()) Notice(stringResource(R.string.spelling_add_refused, someOf(found.refused.map { it.take(30) })), isError = true)
             if (found.words.isNotEmpty()) {
-                Heading(pluralStringResource(R.plurals.add_found, found.words.size, found.words.size))
+                Heading(pluralStringResource(R.plurals.spelling_add_found, found.words.size, found.words.size))
                 Flow { found.words.forEach { word -> FoundWord(word) { text = SpellingRules.without(text, word) } } }
             }
             if (kids.size > 1) {
-                Heading(stringResource(R.string.add_for))
+                Heading(stringResource(R.string.spelling_add_for))
                 Flow {
                     kids.forEach { one ->
                         KidChip(one, one.id in pickedIds) { on -> pickedIds = if (on) pickedIds + one.id else pickedIds - one.id }
                     }
                 }
-                Hint(stringResource(R.string.add_for_detail))
+                Hint(stringResource(R.string.spelling_add_for_detail))
             }
-            if (full.isNotEmpty()) Notice(stringResource(R.string.add_full, someOf(full.map { it.name })), isError = true)
+            if (full.isNotEmpty()) Notice(stringResource(R.string.spelling_add_full, someOf(full.map { it.name })), isError = true)
         }
         Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surfaceContainer) {
             Box(Modifier.padding(16.dp), Alignment.Center) {
                 Column(Modifier.widthIn(max = 608.dp)) {
                     SideBySide(
-                        { SideButton(stringResource(R.string.add_cancel), onBack, it) },
+                        { SideButton(stringResource(R.string.spelling_add_cancel), onBack, it) },
                         {
                             val count = found.words.size
                             MainButton(
-                                if (count == 0) stringResource(R.string.add_none_yet) else pluralStringResource(R.plurals.add_words, count, count),
+                                if (count == 0) stringResource(R.string.spelling_add_none_yet) else pluralStringResource(R.plurals.spelling_add_words, count, count),
                                 { model.change(done = onBack) { addWords(picked, found.words) } },
                                 it, enabled = count > 0 && picked.isNotEmpty() && full.isEmpty(), busy = state.busy,
                             )
@@ -113,7 +113,7 @@ private fun Flow(content: @Composable () -> Unit) =
 
 @Composable
 private fun FoundWord(word: String, onTakeOut: () -> Unit) {
-    val spoken = stringResource(R.string.add_take_out, word)
+    val spoken = stringResource(R.string.spelling_add_take_out, word)
     Surface(onTakeOut, Modifier.semantics { contentDescription = spoken }, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
             Text(word, style = RowTitle)

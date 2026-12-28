@@ -46,39 +46,39 @@ internal fun ChangeWordForm(kid: Kid, week: SpellingWeek, word: SpellingWord, st
         model.hush()
         onClose()
     }
-    SheetTitle(stringResource(R.string.change_title))
+    SheetTitle(stringResource(R.string.spelling_change_title))
     Field(
-        stringResource(R.string.change_word), text, { text = it.take(2 * SpellingRules.MAX_WORD_LENGTH) },
+        stringResource(R.string.spelling_change_word), text, { text = it.take(2 * SpellingRules.MAX_WORD_LENGTH) },
         when {
-            isTwin -> stringResource(R.string.change_twin)
-            newText == null && text.isNotBlank() -> stringResource(R.string.change_bad_word)
+            isTwin -> stringResource(R.string.spelling_change_twin)
+            newText == null && text.isNotBlank() -> stringResource(R.string.spelling_change_bad_word)
             else -> null
         },
         // The keyboard must not "correct" a word into another one, or begin it with a capital.
         KeyboardOptions(KeyboardCapitalization.None, autoCorrectEnabled = false),
     )
     Field(
-        stringResource(R.string.change_hint), hint, { hint = it.take(2 * SpellingRules.MAX_HINT_LENGTH) },
-        if (newHint == null) stringResource(R.string.change_bad_hint) else null,
+        stringResource(R.string.spelling_change_hint), hint, { hint = it.take(2 * SpellingRules.MAX_HINT_LENGTH) },
+        if (newHint == null) stringResource(R.string.spelling_change_bad_hint) else null,
         KeyboardOptions(KeyboardCapitalization.Sentences),
     )
-    Hint(stringResource(R.string.change_hint_detail))
+    Hint(stringResource(R.string.spelling_change_hint_detail))
     val isPlaying = state.hearing == word.id
     SideButton(
-        stringResource(if (isPlaying) R.string.change_stop else R.string.change_hear),
+        stringResource(if (isPlaying) R.string.spelling_change_stop else R.string.spelling_change_hear),
         { model.hear(word.id, newText ?: word.text, newHint.orEmpty()) },
         Modifier.fillMaxWidth(), icon = if (isPlaying) R.drawable.spelling_close else R.drawable.spelling_speaker,
     )
     SideBySide(
         {
             SideButton(
-                stringResource(R.string.change_remove), { model.change(done) { removeWord(kid, week, word) } }, it,
+                stringResource(R.string.spelling_change_remove), { model.change(done) { removeWord(kid, week, word) } }, it,
                 enabled = !state.busy, color = MaterialTheme.colorScheme.error, icon = R.drawable.spelling_trash,
             )
         },
         {
             MainButton(
-                stringResource(R.string.change_save),
+                stringResource(R.string.spelling_change_save),
                 { if (newText != null && newHint != null) model.change(done) { changeWord(kid, week, word, newText, newHint) } },
                 it,
                 enabled = newText != null && newHint != null && !isTwin && (newText != word.text || newHint != word.hint),
@@ -107,17 +107,17 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, prob
 internal fun NewWeekSheet(kid: Kid, week: SpellingWeek, state: SpellingState, model: SpellingViewModel, onClose: () -> Unit) = Sheet(state, model, onClose) {
     var keep by rememberSaveable { mutableStateOf(false) }
     val tricky = week.tricky
-    SheetTitle(stringResource(R.string.new_title, kid.name))
-    Text(pluralStringResource(R.plurals.new_detail, week.words.size, week.words.size, kid.name), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    SheetTitle(stringResource(R.string.spelling_new_title, kid.name))
+    Text(pluralStringResource(R.plurals.spelling_new_detail, week.words.size, week.words.size, kid.name), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
     if (tricky.isNotEmpty()) {
         Rows {
-            val detail = pluralStringResource(R.plurals.new_keep_detail, tricky.size, tricky.size, someOf(tricky.map { it.text }))
-            SwitchRow(R.drawable.spelling_star, stringResource(R.string.new_keep), detail, keep, !state.busy) { keep = it }
+            val detail = pluralStringResource(R.plurals.spelling_new_keep_detail, tricky.size, tricky.size, someOf(tricky.map { it.text }))
+            SwitchRow(R.drawable.spelling_star, stringResource(R.string.spelling_new_keep), detail, keep, !state.busy) { keep = it }
         }
     }
     SideBySide(
-        { SideButton(stringResource(R.string.new_no), onClose, it, enabled = !state.busy) },
-        { MainButton(stringResource(R.string.new_yes), { model.change(onClose) { startNewWeek(kid, week, keep && tricky.isNotEmpty()) } }, it, busy = state.busy) },
+        { SideButton(stringResource(R.string.spelling_new_no), onClose, it, enabled = !state.busy) },
+        { MainButton(stringResource(R.string.spelling_new_yes), { model.change(onClose) { startNewWeek(kid, week, keep && tricky.isNotEmpty()) } }, it, busy = state.busy) },
     )
 }
 
@@ -129,37 +129,37 @@ internal fun CopySheet(others: List<Kid>, kid: Kid, week: SpellingWeek, state: S
     val theirs = state.of(to).words
     // Together they may be more than a week can have. Then only replacing works.
     val fits = (theirs + week.words).distinctBy { SpellingRules.key(it.text) }.size <= SpellingRules.MAX_WEEK_WORDS
-    SheetTitle(pluralStringResource(R.plurals.copy_title, week.words.size, week.words.size, to.name))
+    SheetTitle(pluralStringResource(R.plurals.spelling_copy_title, week.words.size, week.words.size, to.name))
     if (others.size > 1) KidPicker(others, to) { toId = it.id }
-    val detail = if (theirs.isEmpty()) stringResource(R.string.copy_detail_none, to.name) else pluralStringResource(R.plurals.copy_detail, theirs.size, theirs.size, to.name)
+    val detail = if (theirs.isEmpty()) stringResource(R.string.spelling_copy_detail_none, to.name) else pluralStringResource(R.plurals.spelling_copy_detail, theirs.size, theirs.size, to.name)
     Text(detail, Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
     if (theirs.isNotEmpty()) {
-        val how = stringResource(R.string.copy_how)
+        val how = stringResource(R.string.spelling_copy_how)
         Column(Modifier.selectableGroup().semantics { contentDescription = how }, Arrangement.spacedBy(8.dp)) {
             SideBySide(
-                { Choice(stringResource(R.string.copy_add, to.name), pluralStringResource(R.plurals.copy_add_detail, theirs.size, theirs.size), !replace, { replace = false }, it) },
-                { Choice(stringResource(R.string.copy_replace, to.name), pluralStringResource(R.plurals.copy_replace_detail, theirs.size, theirs.size), replace, { replace = true }, it) },
+                { Choice(stringResource(R.string.spelling_copy_add, to.name), pluralStringResource(R.plurals.spelling_copy_add_detail, theirs.size, theirs.size), !replace, { replace = false }, it) },
+                { Choice(stringResource(R.string.spelling_copy_replace, to.name), pluralStringResource(R.plurals.spelling_copy_replace_detail, theirs.size, theirs.size), replace, { replace = true }, it) },
             )
         }
-        if (!fits && !replace) Hint(stringResource(R.string.add_full, to.name))
+        if (!fits && !replace) Hint(stringResource(R.string.spelling_add_full, to.name))
     }
     SideBySide(
-        { SideButton(stringResource(R.string.copy_cancel), onClose, it, enabled = !state.busy) },
-        { MainButton(stringResource(R.string.copy_yes), { model.change(onClose) { copyWords(kid, to, replace && theirs.isNotEmpty()) } }, it, enabled = fits || replace, busy = state.busy) },
+        { SideButton(stringResource(R.string.spelling_copy_cancel), onClose, it, enabled = !state.busy) },
+        { MainButton(stringResource(R.string.spelling_copy_yes), { model.change(onClose) { copyWords(kid, to, replace && theirs.isNotEmpty()) } }, it, enabled = fits || replace, busy = state.busy) },
     )
 }
 
 @Composable
 internal fun DeleteWeekSheet(kid: Kid, week: SpellingWeek, state: SpellingState, model: SpellingViewModel, onClose: () -> Unit, onDeleted: () -> Unit) = Sheet(state, model, onClose) {
-    SheetTitle(stringResource(R.string.past_delete_title, dayName(week.startedAt)))
-    Text(stringResource(R.string.past_delete_detail, kid.name), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
+    SheetTitle(stringResource(R.string.spelling_past_delete_title, dayName(week.startedAt)))
+    Text(stringResource(R.string.spelling_past_delete_detail, kid.name), Modifier.padding(horizontal = 4.dp), style = MaterialTheme.typography.bodyLarge)
     SideBySide(
-        { SideButton(stringResource(R.string.past_keep), onClose, it, enabled = !state.busy) },
+        { SideButton(stringResource(R.string.spelling_past_keep), onClose, it, enabled = !state.busy) },
         {
             Button(
                 { model.change(onDeleted) { deleteWeek(kid, week) } }, it, enabled = !state.busy, shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.errorContainer, MaterialTheme.colorScheme.onErrorContainer),
-            ) { Text(stringResource(R.string.past_delete_yes), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
+            ) { Text(stringResource(R.string.spelling_past_delete_yes), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center) }
         },
     )
 }

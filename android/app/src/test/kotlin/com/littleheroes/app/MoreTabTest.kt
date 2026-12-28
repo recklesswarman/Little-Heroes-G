@@ -52,7 +52,7 @@ class MoreTabTest {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithText("Family and habits").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithText("Family and habits").assertIsDisplayed()
         }
         assertNull(shadowOf(compose.activity).nextStartedActivity)
     }

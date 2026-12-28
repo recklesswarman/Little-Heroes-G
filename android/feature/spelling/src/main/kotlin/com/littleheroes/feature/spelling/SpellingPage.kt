@@ -156,16 +156,16 @@ private fun WeekPage(
         if (word == null && asking == null) Problems(state)
         if (week == null) {
             Panel {
-                Text(stringResource(R.string.week_none), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                Text(stringResource(R.string.week_none_detail), style = MaterialTheme.typography.bodyLarge)
-                MainButton(stringResource(R.string.week_add), add, Modifier.fillMaxWidth())
+                Text(stringResource(R.string.spelling_week_none), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Text(stringResource(R.string.spelling_week_none_detail), style = MaterialTheme.typography.bodyLarge)
+                MainButton(stringResource(R.string.spelling_week_add), add, Modifier.fillMaxWidth())
             }
         } else {
             Panel {
-                Known(stringResource(R.string.week_title), stringResource(R.string.week_known, kid.name, week.known, week.words.size), week)
+                Known(stringResource(R.string.spelling_week_title), stringResource(R.string.spelling_week_known, kid.name, week.known, week.words.size), week)
                 SideBySide(
-                    { MainButton(stringResource(R.string.week_add), add, it) },
-                    { BlueButton(stringResource(R.string.week_new), R.drawable.spelling_week, { asking = Question.NewWeek }, it, enabled = !state.busy) },
+                    { MainButton(stringResource(R.string.spelling_week_add), add, it) },
+                    { BlueButton(stringResource(R.string.spelling_week_new), R.drawable.spelling_week, { asking = Question.NewWeek }, it, enabled = !state.busy) },
                 )
             }
             WordRows(week, state, model) { changing = it.id }
@@ -174,22 +174,22 @@ private fun WeekPage(
             if (week != null || spelling.tests.isNotEmpty()) {
                 val last = spelling.tests.firstOrNull()
                 val detail = if (last == null) {
-                    stringResource(R.string.week_test_none)
+                    stringResource(R.string.spelling_week_test_none)
                 } else {
-                    stringResource(R.string.week_test_last, dayWords(last.at, clock.instant()).capital(), last.right, last.answers.size)
+                    stringResource(R.string.spelling_week_test_last, dayWords(last.at, clock.instant()).capital(), last.right, last.answers.size)
                 }
-                OpenRow(R.drawable.spelling_list, stringResource(R.string.week_test), detail) { open(Page.Test) }
+                OpenRow(R.drawable.spelling_list, stringResource(R.string.spelling_week_test), detail) { open(Page.Test) }
                 Line()
             }
-            OpenRow(R.drawable.spelling_past, stringResource(R.string.week_past), pastSummary(spelling.past)) { open(Page.Past) }
+            OpenRow(R.drawable.spelling_past, stringResource(R.string.spelling_week_past), pastSummary(spelling.past)) { open(Page.Past) }
             Line()
             val others = kids.filter { it.id != kid.id }
             if (week != null && others.isNotEmpty()) {
-                val title = if (others.size == 1) stringResource(R.string.week_copy, others.single().name) else stringResource(R.string.week_copy_any)
+                val title = if (others.size == 1) stringResource(R.string.spelling_week_copy, others.single().name) else stringResource(R.string.spelling_week_copy_any)
                 OpenRow(R.drawable.spelling_copy, title) { asking = Question.Copy }
                 Line()
             }
-            OpenRow(R.drawable.spelling_gear, stringResource(R.string.week_settings)) { open(Page.Settings) }
+            OpenRow(R.drawable.spelling_gear, stringResource(R.string.spelling_week_settings)) { open(Page.Settings) }
         }
     }
     if (week == null) return
@@ -214,7 +214,7 @@ internal fun Known(title: String, words: String, week: SpellingWeek) {
 /** "3 weeks, 30 words". */
 @Composable
 private fun pastSummary(past: List<SpellingWeek>): String {
-    if (past.isEmpty()) return stringResource(R.string.week_past_none)
+    if (past.isEmpty()) return stringResource(R.string.spelling_week_past_none)
     val words = past.sumOf { it.words.size }
-    return stringResource(R.string.week_past_count, pluralStringResource(R.plurals.weeks, past.size, past.size), pluralStringResource(R.plurals.words, words, words))
+    return stringResource(R.string.spelling_week_past_count, pluralStringResource(R.plurals.spelling_weeks, past.size, past.size), pluralStringResource(R.plurals.spelling_words, words, words))
 }

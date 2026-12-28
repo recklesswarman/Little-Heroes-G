@@ -114,11 +114,11 @@ internal class SpellingViewModel(private val services: HeroServices, private val
     }
 }
 
-private fun HeroException.words(): Int = if (isSpellingListFull) R.string.problem_full else when (reason) {
-    Reason.Offline -> R.string.problem_offline
-    Reason.TooManyTries -> R.string.problem_many
-    Reason.Cancelled -> R.string.problem_locked
-    Reason.NotAllowed -> R.string.problem_not_allowed
-    Reason.NoLongerThere -> R.string.problem_gone
-    Reason.Refused, Reason.WrongSecret, Reason.Unknown -> R.string.problem_unknown
+private fun HeroException.words(): Int = if (isSpellingListFull) R.string.spelling_problem_full else when (reason) {
+    Reason.Offline -> R.string.spelling_problem_offline
+    Reason.TooManyTries -> R.string.spelling_problem_many
+    Reason.Cancelled -> R.string.spelling_problem_locked
+    Reason.NotAllowed -> R.string.spelling_problem_not_allowed
+    Reason.NoLongerThere -> R.string.spelling_problem_gone
+    Reason.Refused, Reason.WrongSecret, Reason.Unknown -> R.string.spelling_problem_unknown
 }

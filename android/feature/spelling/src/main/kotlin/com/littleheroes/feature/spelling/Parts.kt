@@ -253,7 +253,7 @@ private fun WordRow(word: SpellingWord, state: SpellingState, model: SpellingVie
             StateChip(word.state)
         }
         IconButton(onChange, Modifier.size(48.dp), enabled = !state.busy) {
-            Icon(painterResource(R.drawable.spelling_pencil), stringResource(R.string.word_change, word.text), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(painterResource(R.drawable.spelling_pencil), stringResource(R.string.spelling_word_change, word.text), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -262,7 +262,7 @@ private fun WordRow(word: SpellingWord, state: SpellingState, model: SpellingVie
 internal fun HearWord(word: String, isPlaying: Boolean, onClick: () -> Unit) = IconButton(onClick, Modifier.size(48.dp)) {
     Icon(
         painterResource(if (isPlaying) R.drawable.spelling_close else R.drawable.spelling_speaker),
-        stringResource(if (isPlaying) R.string.word_stop else R.string.word_hear, word), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.tertiary,
+        stringResource(if (isPlaying) R.string.spelling_word_stop else R.string.spelling_word_hear, word), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.tertiary,
     )
 }
 
@@ -270,10 +270,10 @@ internal fun HearWord(word: String, isPlaying: Boolean, onClick: () -> Unit) = I
 private fun StateChip(state: WordState) {
     val colors = MaterialTheme.colorScheme
     val (words, ink) = when (state) {
-        WordState.New -> R.string.word_new to colors.onSurfaceVariant
-        WordState.NeedsPractice -> R.string.word_needs to colors.secondary
-        WordState.GettingThere -> R.string.word_almost to colors.tertiary
-        WordState.Knows -> R.string.word_known to colors.primary
+        WordState.New -> R.string.spelling_word_new to colors.onSurfaceVariant
+        WordState.NeedsPractice -> R.string.spelling_word_needs to colors.secondary
+        WordState.GettingThere -> R.string.spelling_word_almost to colors.tertiary
+        WordState.Knows -> R.string.spelling_word_known to colors.primary
     }
     Surface(shape = RoundedCornerShape(8.dp), color = ink.copy(alpha = 0.16f), contentColor = ink) {
         Text(stringResource(words), Modifier.padding(horizontal = 8.dp, vertical = 3.dp), style = MaterialTheme.typography.labelLarge)
@@ -321,7 +321,7 @@ internal fun SheetBody(state: SpellingState, content: @Composable ColumnScope.()
 @Composable
 internal fun Problems(state: SpellingState) {
     state.problem?.let { Notice(stringResource(it), isError = true) }
-    if (state.noSound) Notice(stringResource(R.string.word_no_sound), isError = true)
+    if (state.noSound) Notice(stringResource(R.string.spelling_word_no_sound), isError = true)
 }
 
 @Composable
@@ -332,7 +332,7 @@ internal fun SheetTitle(text: String) = Text(text, Modifier.padding(horizontal =
 internal fun someOf(words: List<String>): String {
     val shown = 3
     if (words.size > shown + 1) {
-        return pluralStringResource(R.plurals.some_more, words.size - shown, words.take(shown).joinToString(", "), words.size - shown)
+        return pluralStringResource(R.plurals.spelling_some_more, words.size - shown, words.take(shown).joinToString(", "), words.size - shown)
     }
     return ListFormatter.getInstance(LocalLocale.current.platformLocale).format(words)
 }
@@ -346,8 +346,8 @@ internal fun dayName(at: Instant): String = formatted(at, "MMMMd")
 /** "today", "yesterday", "Wednesday" in the last week, and otherwise the date. */
 @Composable
 internal fun dayWords(at: Instant, now: Instant): String = when (at.day()) {
-    now.day() -> stringResource(R.string.day_today)
-    now.day().minusDays(1) -> stringResource(R.string.day_yesterday)
+    now.day() -> stringResource(R.string.spelling_day_today)
+    now.day().minusDays(1) -> stringResource(R.string.spelling_day_yesterday)
     in now.day().minusDays(6)..now.day() -> formatted(at, "EEEE")
     else -> dayName(at)
 }
