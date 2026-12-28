@@ -87,6 +87,7 @@ dependencies {
     implementation(project(":feature:settings"))
     implementation(project(":feature:shop"))
     implementation(project(":feature:signin"))
+    implementation(project(":feature:spelling"))
     implementation(project(":feature:stories"))
     implementation(project(":feature:studio"))
     implementation(libs.androidx.activity.compose)

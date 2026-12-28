@@ -578,6 +578,17 @@ const SCHOOL_CASES = {
 };
 
 const DAYS = Array.from({ length: 60 }, (_, i) => new Date(Date.UTC(2026, 11, 1 + i * 7)).toISOString().slice(0, 10));
+/** Made-up words, as a parent may type or paste them. */
+const SPELLING_CASES = {
+  cleanSpellingWord: ['garden', ' Tuesday ', 'don\u2019t', "don't", 'merry-go-round', 'ice cream', '', 'a1', "'tis", 'well-', 'cafe\u0301', 'x'.repeat(24), 'x'.repeat(25), 'y'.repeat(300), '🦖']
+    .map((word) => [word]),
+  cleanSpellingHint: ['', ' I  read\n a book ', 'a\u00a0b\u200bc', 'x'.repeat(80), 'x'.repeat(81), '<b>', 'z'.repeat(1200)].map((hint) => [hint]),
+  spellingKey: ['Garden', 'CAFE\u0301', 'don\'t'].map((word) => [word]),
+  parseSpellingWords: [
+    '', ' ,;\n ', 'garden, bridge,planet', '1. garden\n2) bridge\r\n- planet\n* Garden.\n\u2022 moon!', 'ice cream; b4\tstar', '12 eggs, 1234. word, end?!, ...'
+  ].map((text) => [text])
+};
+
 const GOLDEN_CASES = {
   isGoldenVillain: DAYS.flatMap((day) => [[day, 'morning_brush'], [day, 'bedtime_brush']])
 };
@@ -642,6 +653,7 @@ export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
   const { getRecommendedNextQuest } = await load('src/services/adaptiveMasteryEngine.js');
   const { ADVENTURE_GAMES } = await load('src/data/learningGamesData.js');
+  const spelling = await load('shared/spelling.js');
   const fixtures = {
     ids: runCases(ids, ID_CASES, 'shared/ledger/ids.js'),
     curves: runCases(curves, CURVE_CASES, 'shared/ledger/curves.js'),
@@ -669,6 +681,11 @@ export async function buildFixtures() {
     ],
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
     motion: await motionCases(),
+    spelling: runSome(spelling, SPELLING_CASES, 'shared/spelling.js'),
+    spelling_rules: {
+      wordLength: spelling.MAX_WORD_LENGTH, hintLength: spelling.MAX_HINT_LENGTH, weekWords: spelling.MAX_WEEK_WORDS,
+      pastWeeks: spelling.MAX_PAST_WEEKS, tests: spelling.MAX_TESTS, roundWords: { ...spelling.ROUND_WORDS }, games: { ...spelling.SPELLING_GAMES }
+    },
     golden: runSome(await load('shared/ledger/goldenVillain.js'), GOLDEN_CASES, 'shared/ledger/goldenVillain.js'),
     weeks: runSome(await load('src/data/weeklyChallengesData.js'), WEEK_CASES, 'src/data/weeklyChallengesData.js')
       .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),
