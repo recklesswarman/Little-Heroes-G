@@ -630,6 +630,54 @@ async function run() {
     assert.equal(recDrift.checkedCount, 1);
     console.log('  ✅ Incremental walletVersionAfter reconciliation catches out-of-order createdAt');
 
+    // Brushing waits for a parent once a day: yesterday's unanswered brush never stands in today's way.
+    {
+      const DAY = 24 * 3_600_000;
+      const MORNING = Date.parse('2026-12-07T13:00:00.000Z');
+      const brush = (day, cycle) => dispatchLedgerAction(adminDb, KID_AUTH, {
+        action: 'recordActivity',
+        code: CODE,
+        args: { heroId: 'hero_a', activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush', cycleId: cycle }
+      }, { nowMs: MORNING + day * DAY });
+      const answer = async (action, requestId, day) => {
+        const at = { nowMs: MORNING + day * DAY + 3_600_000 };
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at);
+        return dispatchLedgerAction(adminDb, PARENT_AUTH, { action, code: CODE, args: { requestId } }, at);
+      };
+      const wallet = async () => (await adminDb.doc(`households/${CODE}/wallets/hero_a`).get()).data();
+      await adminDb.doc(`households/${CODE}/reward_rules/toothbrush_battle`).set({
+        ruleId: 'toothbrush_battle', activityType: 'toothbrush_battle', tokens: 50, xp: 75, points: 15, dailyCap: 2, maxBuffPercent: 100, active: true
+      });
+      const requestOf = (result) => `req_${result.txnId}`;
+
+      const first = await brush(0, 'a');
+      assert.equal(first.alreadyDone, false);
+      const sameDay = await brush(0, 'b');
+      assert.equal(sameDay.alreadyDone, true, 'a second brush on the same day pays nothing while the first waits');
+
+      const second = await brush(1, 'c');
+      assert.equal(second.alreadyDone, false, "yesterday's unanswered brush does not block today's");
+      assert.notEqual(second.txnId, first.txnId);
+
+      const beforeGold = (await wallet()).balances.GOLD_POINTS;
+      await answer('approveTaskPoints', requestOf(first), 1);
+      await answer('approveTaskPoints', requestOf(second), 1);
+      await answer('approveTaskPoints', requestOf(second), 1);
+      const points = (await wallet()).balances.GOLD_POINTS - beforeGold;
+      assert.ok(points > 0 && points % 2 === 0, `both approvals pay once each, got ${points}`);
+      assert.equal((await brush(1, 'd')).alreadyDone, true, 'still once a day after the answers');
+
+      // Turned down the next day: that day's own brush is still paid once, not twice.
+      const third = await brush(2, 'e');
+      const fourth = await brush(3, 'f');
+      assert.equal(fourth.alreadyDone, false);
+      await answer('rejectTask', requestOf(third), 3);
+      assert.equal((await brush(3, 'g')).alreadyDone, true, "rejecting yesterday's brush does not reopen today's");
+      await answer('rejectTask', requestOf(fourth), 3);
+      assert.equal((await brush(3, 'h')).alreadyDone, false, "rejecting today's brush does reopen it");
+      console.log('  ✅ Brushing approvals are kept apart by day');
+    }
+
     // 12. revokeDevice removes read access immediately
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {
       action: 'revokeDevice',
