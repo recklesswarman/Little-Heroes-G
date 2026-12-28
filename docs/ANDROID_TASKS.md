@@ -40,9 +40,11 @@ Do them in this order. Don't merge: the lead checks each pull request first. Any
 
 **Lead's check, 28 December:** nothing is left to change. It waits until the owner has a backup of the signing key and its password: GitHub's secrets can't be read back, and without the key an installed app can never be updated.
 
-### A2. Remote Config (#954): on hold
+### A2. Remote Config (#954): finished by the lead
 
-Don't work on it further. The oldest supported version already comes from the server (`/api/android/config`), the kids' side is already on in the app, and nothing reads the other switches. The owner decides whether it is closed. Don't change the live Remote Config template meanwhile.
+The app reads two values from Remote Config (`core/data/Switches.kt`): `min_android_version_code`, below which the app only asks for an update, and `android_resting_areas`, kid areas that are closed while something in them is broken. They are changed in the Firebase console, reach open apps within moments, and keep working offline. `/api/android/config` is gone, so the oldest version has one home. Nothing deploys `remote_config.json` by itself, because a deploy overwrites what was changed in the console.
+
+- Left to do once, with the owner's yes: put the new template live (`npx firebase deploy --only remoteconfig`), which replaces the four unused values of version 1, and check that the Remote Config Realtime API is on.
 
 ### A3. Push alerts in the app
 

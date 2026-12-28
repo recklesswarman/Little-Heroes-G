@@ -235,7 +235,7 @@ Until a feature is built, Android hides it. Kids can keep using the web app besi
 **Milestone 0 progress**
 
 - Done: the `android/` project, an automatic Android check on every pull request that affects it, web data and colors read at build time, and Kotlin copies of the wallet ID and level rules checked against the web's own results.
-- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, `/api/android/config`).
+- Done on the server: chores keep the day they were done (S2, up to 72 hours late), the household bedtime is saved (`setBedtime`, first half of S8), parent messages with emoji answers (S9), the alert queue and sender (S3, not yet tried on a real device), app links and passkeys (S4 and S5, off until the signing key's fingerprint is added to `shared/ledger/androidApp.js`), and the oldest supported version (S7, Remote Config `min_android_version_code`).
 - Next: the web app reading the shared bedtime (rest of S8), then the trials on real devices.
 
 **Milestone 4 progress**

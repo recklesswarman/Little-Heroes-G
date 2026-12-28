@@ -43,6 +43,8 @@ import com.littleheroes.core.data.StoryControlsRepository
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryProfileChange
 import com.littleheroes.core.data.StoryReadingRepository
+import com.littleheroes.core.data.Switches
+import com.littleheroes.core.data.SwitchesRepository
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import java.time.Instant
@@ -66,6 +68,14 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     private fun record(call: String) {
         calls += call
         failWith?.let { throw HeroException(it, "The server said no") }
+    }
+
+    override val switches = object : SwitchesRepository {
+        override val switches = MutableStateFlow(Switches())
+        override suspend fun refresh(): Boolean {
+            calls += "refreshSwitches"
+            return failWith == null
+        }
     }
 
     override val account = object : AccountRepository {

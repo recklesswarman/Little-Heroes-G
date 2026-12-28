@@ -166,4 +166,5 @@ interface HeroServices {
     val storyControls: StoryControlsRepository
     val storyReading: StoryReadingRepository
     val kid: KidServices
+    val switches: SwitchesRepository
 }

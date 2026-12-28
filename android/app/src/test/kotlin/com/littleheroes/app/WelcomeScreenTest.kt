@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Account
+import com.littleheroes.core.data.Switches
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -55,6 +56,20 @@ class WelcomeScreenTest {
         assertEquals(DeviceRole.Parent, DeviceRoleStore(compose.activity).role)
         compose.activityRule.scenario.recreate()
         compose.onAllNodesWithText("Who uses this device?").assertCountEquals(0)
+    }
+
+    @Test
+    fun aTooOldAppOnlyAsksForAnUpdate() {
+        val family = compose.activity.family
+        compose.runOnUiThread { family.switchesAre(Switches(oldestVersion = 1_000_000)) }
+        compose.onNodeWithText("Little Heroes needs an update").assertIsDisplayed()
+        compose.onAllNodesWithText("A kid").assertCountEquals(0)
+        compose.onRoot().savePicture("too-old")
+        compose.onNodeWithText("Check again").performClick()
+        compose.waitForIdle()
+        assertEquals(1, family.calls.count { it == "refreshSwitches" })
+        compose.runOnUiThread { family.switchesAre(Switches()) }
+        compose.onNodeWithText("A kid").assertIsDisplayed()
     }
 
     @Test
