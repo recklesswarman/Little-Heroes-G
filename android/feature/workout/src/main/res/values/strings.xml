@@ -80,7 +80,7 @@
         <item quantity="other">%d days of moving in a row</item>
     </plurals>
     <string name="workout_pet_happy">Your pet is full of joy</string>
-    <string name="workout_waiting">Your coins are on their way. They come when the tablet is online again.</string>
+    <string name="workout_waiting">Your coins are on their way. They come when the phone is online again.</string>
     <string name="workout_failed">Your coins did not come through. Please tell a grown-up.</string>
     <string name="workout_adding">Adding your coins…</string>
     <string name="workout_another">Pick another move</string>
