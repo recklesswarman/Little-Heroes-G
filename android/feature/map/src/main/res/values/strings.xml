@@ -87,7 +87,7 @@
     </plurals>
     <string name="map_got">You found it!</string>
     <string name="map_got_open">You opened it!</string>
-    <string name="map_got_later">Found! Your coins come when the tablet is online.</string>
+    <string name="map_got_later">Found! Your coins come when the phone is online.</string>
     <plurals name="map_points_wait">
         <item quantity="one">%d gold point is waiting for a yes.</item>
         <item quantity="other">%d gold points are waiting for a yes.</item>

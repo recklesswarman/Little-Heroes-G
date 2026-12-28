@@ -234,8 +234,12 @@ class BrushingScreenTest {
 
     /** Not a tablet, but nothing may be out of reach. */
     @Test
-    @Config(qualifiers = "w760dp-h360dp-land-mdpi")
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
     fun everyPageOnAPhone() = everyPage("phone")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun everyPageOnAnUprightPhone() = everyPage("phone-upright")
 
     @Test
     fun stoppingWinsNothing() {

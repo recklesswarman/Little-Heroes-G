@@ -9,6 +9,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -24,6 +30,8 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
@@ -50,6 +58,10 @@ import java.time.Duration
 private const val WIDE = "w1172dp-h800dp-land-mdpi"
 private const val TALL = "w800dp-h1180dp-port-mdpi"
 
+/** A tablet of 1340 by 800 dots at 213 dpi, and the edges that the kids' frame and Android take from it. */
+private const val SMALL = "w1007dp-h601dp-land-mdpi"
+private val smallFrame = Modifier.padding(start = 108.dp, top = 24.dp, bottom = 20.dp)
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36, 37], qualifiers = WIDE)
@@ -62,11 +74,11 @@ class HqScreenTest {
     private val spoken = mutableListOf<String>()
     private val exits = mutableListOf<HqExit>()
 
-    private fun open(services: HeroServices = this.services) {
+    private fun open(services: HeroServices = this.services, frame: Modifier = Modifier) {
         compose.activityRule.scenario.onActivity {
             it.setContent {
                 LittleHeroesTheme {
-                    Surface(Modifier.fillMaxSize()) {
+                    Surface(Modifier.fillMaxSize().then(frame)) {
                         HqScreen(services, "hero_1", { text -> spoken += text }, { exit -> exits += exit }, Modifier.padding(horizontal = 24.dp, vertical = 20.dp))
                     }
                 }
@@ -291,12 +303,76 @@ class HqScreenTest {
         assertShown("Get it")
     }
 
-    @Test
-    @Config(qualifiers = "w500dp-h800dp-port-mdpi")
-    fun aSmallWindowStillWorks() {
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+    }
+
+    private fun assertNoWindow() {
+        compose.waitForIdle()
+        compose.onAllNodes(isDialog()).assertCountEquals(0)
+    }
+
+    private fun assertFits(shape: String) {
         open()
-        savePicture("hq-small-window")
-        assertShown("Trophy room")
-        assertTrue(compose.onAllNodesWithText("Rex, level 7").fetchSemanticsNodes().isNotEmpty())
+        assertShown("Welcome to your Hero HQ, Juniper!")
+        savePicture("hq-home-$shape")
+        assertOnePage()
+        compose.onNodeWithContentDescription("Armor, None yet").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Battle gear").performScrollTo().assertIsDisplayed()
+        savePicture("hq-home-$shape-end")
+        press("Decorate")
+        savePicture("hq-decorate-$shape")
+        assertOnePage()
+        pick("Cozy Bunk Bed")
+        compose.onAllNodes(hasText("Get it") and hasClickAction()).onLast().assertIsDisplayed()
+        savePicture("hq-buy-$shape", isWindow = true)
+        compose.onNodeWithText("Not now").performScrollTo().performClick()
+        assertNoWindow()
+        touch("Back to Hero HQ")
+        compose.onNodeWithText("Trophy room").performScrollTo().performClick()
+        savePicture("hq-trophies-$shape")
+        assertOnePage()
+        pick("Golden Candy Crown")
+        savePicture("hq-trophy-$shape", isWindow = true)
+        for (i in 1..4) compose.onNodeWithContentDescription("Shelf spot $i").performScrollTo().assertIsDisplayed()
+        // Low windows scroll, and the shelf spots stand below this button.
+        compose.onNodeWithContentDescription("Close").performScrollTo().performClick()
+        assertNoWindow()
+        touch("Back to Hero HQ")
+        compose.onNodeWithText("Battle gear").performScrollTo().performClick()
+        savePicture("hq-gear-$shape")
+        assertOnePage()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = assertFits("phone")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = assertFits("large-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = assertFits("phone-side")
+
+    private fun assertWholeWords(text: String) {
+        val layouts = mutableListOf<TextLayoutResult>()
+        val node = compose.onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+        node.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+        val layout = layouts.single()
+        for (line in 1 until layout.lineCount) assertEquals("$text, line $line", ' ', text[layout.getLineStart(line) - 1])
+    }
+
+    @Test
+    @Config(qualifiers = SMALL)
+    fun aSmallTabletKeepsWordsWholeAndTheBubbleOffThePet() {
+        open(frame = smallFrame)
+        savePicture("hq-small-tablet")
+        for (words in listOf("Trophy room", "Trophies and badges", "Battle gear", "Mask", "Cape", "Armor", "Boots")) assertWholeWords(words)
+        val bubble = compose.onNodeWithText("Welcome to your", substring = true).getUnclippedBoundsInRoot()
+        val pet = compose.onNodeWithContentDescription("Hug Rex").getUnclippedBoundsInRoot()
+        assertTrue("$bubble $pet", bubble.right <= pet.left || bubble.bottom <= pet.top)
     }
 }

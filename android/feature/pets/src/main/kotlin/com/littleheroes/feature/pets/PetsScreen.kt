@@ -46,9 +46,10 @@ import com.littleheroes.core.design.SideButton
 import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
-import com.littleheroes.core.pictures.R as Parts
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import java.time.Instant
+import com.littleheroes.core.pictures.R as Parts
 
 /**
  * The pets page: caring for a pet, dressing it, trips, moves with a dinosaur coach, and every pet.
@@ -132,7 +133,7 @@ private fun PhonePets(state: PetsUiState.Open, model: PetsViewModel, panel: @Com
             // The pet that eats or plays is at the top.
             if (choices.moodCount != moods) scroll.animateScrollTo(0)
         }
-        Column(Modifier.fillMaxSize().verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+        Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
             Tabs(state, model)
             Tab(state, model)
             panel(Modifier.fillMaxWidth().bringIntoViewRequester(card))

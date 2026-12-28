@@ -33,7 +33,7 @@
     <string name="join_wrong">That didn\'t work. Check the household code. Your household may also need a new pairing code.</string>
 
     <string name="kid_join_title">Join your family</string>
-    <string name="kid_join_detail">This part is for a parent. Enter the household code from the Parent Portal. This tablet remembers it.</string>
+    <string name="kid_join_detail">This part is for a parent. Enter the household code from the Parent Portal. This phone remembers it.</string>
 
     <string name="unlock_title">Enter your parent PIN</string>
     <string name="unlock_detail">It unlocks changes for 20 minutes.</string>
@@ -69,6 +69,7 @@
     <string name="unlock_for_songs">This changes the brushing songs.</string>
     <string name="unlock_for_stories">This changes the story controls.</string>
     <string name="unlock_for_rex">This changes Rex\'s settings.</string>
+    <string name="unlock_for_spelling">This changes the spelling words for %s.</string>
     <string name="unlock_for_story_voice">This changes who reads to %s.</string>
     <string name="unlock_for_kid_stories">This changes the stories for %s.</string>
     <string name="unlock_for_pin">This changes the parent PIN.</string>

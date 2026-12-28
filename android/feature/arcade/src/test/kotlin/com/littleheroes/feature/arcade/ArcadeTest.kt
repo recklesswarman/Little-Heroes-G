@@ -4,7 +4,9 @@ import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
 import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.design.KidSound
 import com.littleheroes.core.design.KidSounds
@@ -43,6 +46,14 @@ internal const val FRAME_WIDE = "w1180dp-h800dp-land-mdpi"
 internal const val FRAME_TALL = "w800dp-h1180dp-port-mdpi"
 internal const val WIDE = "w1280dp-h800dp-land-mdpi"
 internal const val TALL = "w800dp-h1280dp-port-mdpi"
+
+/** A phone upright and on its side. */
+internal const val PHONE = "w360dp-h792dp-port-mdpi"
+internal const val PHONE_ON_ITS_SIDE = "w792dp-h360dp-land-mdpi"
+
+/** A tablet of 1340 by 800 dots at 213 dpi, and the edges that the kids' frame and Android take from it. */
+internal const val SMALL = "w1007dp-h601dp-land-mdpi"
+internal val smallFrame = Modifier.padding(start = 108.dp, top = 24.dp, bottom = 20.dp)
 
 abstract class ArcadeTest {
     @get:Rule
@@ -92,7 +103,7 @@ abstract class ArcadeTest {
         override fun openParents() = Unit
     }
 
-    protected fun showEntry(detail: String? = null) = show { arcadeEntry.content(scope, detail) }
+    protected fun showEntry(detail: String? = null, frame: Modifier = Modifier) = show { Box(frame) { arcadeEntry.content(scope, detail) } }
 
     internal fun newModel(playing: Playing): RoundViewModel = RoundViewModel(playing, kid).also { idle() }
 

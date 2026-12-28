@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridItemSpanScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -48,10 +50,13 @@ import com.littleheroes.core.contract.PictureBook
 import com.littleheroes.core.contract.PictureBooks
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.softEnd
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -81,9 +86,11 @@ internal fun BooksScreen(scope: KidScope) {
 @Composable
 private fun Library(state: BooksState, model: BooksViewModel, onOpen: (PictureBook) -> Unit) {
     val whole: (LazyGridItemSpanScope.() -> GridItemSpan) = { GridItemSpan(maxLineSpan) }
+    val scroll = rememberLazyGridState()
     LazyVerticalGrid(
         GridCells.Adaptive(232.dp),
-        Modifier.fillMaxSize(),
+        Modifier.fillMaxSize().then(if (isPhoneWindow()) Modifier.softEnd(scroll) else Modifier),
+        scroll,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -133,19 +140,35 @@ internal fun Choice(text: String, isOn: Boolean, icon: ImageVector? = null, onCl
 
 @Composable
 private fun Shelf(shelf: List<ShelfBook>, onOpen: (PictureBook) -> Unit) {
+    if (isPhoneWindow()) {
+        // Nothing moves sideways on a phone.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.books_shelf), style = KidType.card)
+            BoxWithConstraints {
+                val card = @Composable { one: ShelfBook -> ShelfCard(one, 2, Modifier.fillMaxWidth()) { onOpen(one.book) } }
+                if (maxWidth >= 480.dp) KidCards(shelf, 220.dp, gap = 8.dp) { card(it) }
+                else Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { shelf.forEach { card(it) } }
+            }
+        }
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Text(stringResource(R.string.books_shelf), style = KidType.card)
         Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(10.dp)) {
-            shelf.forEach { (book, openedAt) ->
-                Surface(onClick = { onOpen(book) }, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
-                    Row(Modifier.padding(6.dp).padding(end = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        Cover(book, Modifier.size(width = 48.dp, height = 52.dp).clip(RoundedCornerShape(10.dp)))
-                        Column(Modifier.widthIn(max = 340.dp)) {
-                            Text(book.title, style = KidType.card.copy(fontSize = 16.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(if (openedAt == null) stringResource(R.string.books_saved) else openedWords(openedAt), style = KidType.body.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
+            shelf.forEach { ShelfCard(it, 1) { onOpen(it.book) } }
+        }
+    }
+}
+
+@Composable
+private fun ShelfCard(one: ShelfBook, titleLines: Int, modifier: Modifier = Modifier, onOpen: () -> Unit) {
+    val (book, openedAt) = one
+    Surface(onOpen, modifier, shape = MaterialTheme.shapes.medium, color = MaterialTheme.colorScheme.surfaceContainer) {
+        Row(Modifier.padding(6.dp).padding(end = 10.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+            Cover(book, Modifier.size(width = 48.dp, height = 52.dp).clip(RoundedCornerShape(10.dp)))
+            Column(Modifier.widthIn(max = 340.dp)) {
+                Text(book.title, style = KidType.card.copy(fontSize = 16.sp), maxLines = titleLines, overflow = TextOverflow.Ellipsis)
+                Text(if (openedAt == null) stringResource(R.string.books_saved) else openedWords(openedAt), style = KidType.body.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
     }

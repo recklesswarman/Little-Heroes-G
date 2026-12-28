@@ -9,6 +9,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -245,4 +248,31 @@ class BooksScreenTest {
         compose.onNodeWithText("This book is tucked away").assertIsDisplayed()
         assertEquals(null, webView())
     }
+
+    /** One page: it only moves up and down, and nothing scrolls inside it. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val pages = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().size
+        assertTrue("$pages parts scroll", pages <= 1)
+    }
+
+    private fun onAPhone(shape: String) {
+        show()
+        assertOnePage()
+        picture("books-$shape")
+        scrollTo("Too Big! Too Small!")
+        compose.onNodeWithText("Too Big! Too Small!").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = onAPhone("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = onAPhone("large-phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
 }

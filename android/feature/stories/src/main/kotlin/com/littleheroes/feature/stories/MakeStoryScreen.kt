@@ -37,6 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -53,6 +54,7 @@ import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StorySpark
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
@@ -60,6 +62,7 @@ import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.softEnd
 
 private val moon by lazy { kidIcon(filled = listOf("M14 4a8 8 0 1 0 6 12 7 7 0 0 1-6-12z")) }
 internal val cross by lazy { kidIcon("M6 6l12 12M18 6L6 18", stroke = 2.5f) }
@@ -107,7 +110,11 @@ internal fun MakeStoryScreen(scope: KidScope) {
         val choices = known ?: return@KidPage Loading()
         val pet = reader?.petName.orEmpty()
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            if (maxWidth > maxHeight) {
+            if (isPhoneWindow()) {
+                PhonePage(maxWidth > maxHeight, { Choices(model, choices) }, { Friends(model, choices.friends) }, { WhoReads(model, pet); GoesOnFrom(model) }) {
+                    KidButton(stringResource(R.string.make_start), { start(choices) }, icon = moon)
+                }
+            } else if (maxWidth > maxHeight) {
                 Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) { Choices(model, choices) }
                     Surface(Modifier.width(314.dp).fillMaxHeight(), shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
@@ -137,6 +144,31 @@ internal fun MakeStoryScreen(scope: KidScope) {
                 }
             }
         }
+    }
+}
+
+/** One page. The button stays in sight, but on a phone's side it would take too much of the page and stands at the end. */
+@Composable
+private fun PhonePage(
+    isOnItsSide: Boolean, choices: @Composable ColumnScope.() -> Unit, friends: @Composable ColumnScope.() -> Unit, reader: @Composable ColumnScope.() -> Unit,
+    start: @Composable () -> Unit,
+) {
+    val scroll = rememberScrollState()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.weight(1f).softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(8.dp)) {
+            choices()
+            if (isOnItsSide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp), content = friends)
+                    Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp), content = reader)
+                }
+                start()
+            } else {
+                friends()
+                reader()
+            }
+        }
+        if (!isOnItsSide) start()
     }
 }
 
@@ -172,9 +204,11 @@ private fun ColumnScope.Choices(model: StoryModel, choices: StoryChoices) {
         }
     }
     Text(stringResource(wordsOf(lesson).line), style = KidType.body, color = MaterialTheme.colorScheme.secondary)
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
+    val window = LocalWindowInfo.current.containerDpSize
+    val isNarrow = isPhoneWindow() && window.width < window.height
+    val parts = @Composable { part: Modifier ->
         if (choices.sparks.isNotEmpty()) {
-            Column(Modifier.weight(1f), Arrangement.spacedBy(8.dp)) {
+            Column(part, Arrangement.spacedBy(8.dp)) {
                 Heading(stringResource(R.string.make_day))
                 choices.sparks.chunked(2).forEach { pair ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -184,8 +218,9 @@ private fun ColumnScope.Choices(model: StoryModel, choices: StoryChoices) {
                 }
             }
         }
-        Wish(draft.wish, { model.draft = draft.copy(wish = it) }, Modifier.weight(1f))
+        Wish(draft.wish, { model.draft = draft.copy(wish = it) }, part)
     }
+    if (isNarrow) parts(Modifier.fillMaxWidth()) else Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) { parts(Modifier.weight(1f)) }
 }
 
 @Composable

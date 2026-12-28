@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -19,6 +20,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -55,6 +58,9 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
+import java.io.IOException
+import java.time.Instant
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -66,13 +72,14 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.io.IOException
-import java.time.Instant
 
 /** The room inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
 private const val WIDE = "w1172dp-h776dp-land-mdpi"
 private const val TALL = "w800dp-h1160dp-port-mdpi"
+
+/** A tablet of 1340 by 800 dots at 213 dpi, and the edges that the kids' frame and Android take from it. */
+private const val SMALL = "w1007dp-h601dp-land-mdpi"
+private val smallFrame = Modifier.padding(start = 108.dp, top = 24.dp, bottom = 20.dp)
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -265,11 +272,11 @@ class QuestsScreenTest {
         compose.onNodeWithText("Tidy the playroom").assertIsDisplayed()
     }
 
-    private fun show() {
+    private fun show(frame: Modifier = Modifier) {
         compose.setContent {
             LittleHeroesTheme {
                 CompositionLocalProvider(LocalReadAloud provides voice, LocalActivityResultRegistryOwner provides android) {
-                    Surface(Modifier.fillMaxSize()) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
+                    Surface(Modifier.fillMaxSize().then(frame)) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
                 }
             }
         }
@@ -412,5 +419,47 @@ class QuestsScreenTest {
         savePicture("quests-pictures-1")
         compose.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Other"))
         savePicture("quests-pictures-2")
+    }
+
+    /** One page: it only moves up and down, and nothing scrolls inside it. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val pages = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().size
+        assertTrue("$pages parts scroll", pages <= 1)
+    }
+
+    private fun onAPhone(shape: String) {
+        allowCamera()
+        show()
+        assertOnePage()
+        savePicture("quests-$shape")
+        find("Show a photo of Tidy the playroom").performClick()
+        compose.waitForIdle()
+        assertOnePage()
+        savePicture("photo-camera-$shape")
+        compose.onNodeWithText("Take the photo").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = onAPhone("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = onAPhone("large-phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
+
+    @Test
+    @Config(sdk = [36], qualifiers = SMALL)
+    fun aSmallTabletShowsAnEmptyDayWhole() {
+        quests.today.value = emptyList()
+        show(smallFrame)
+        savePicture("quests-empty-small-tablet")
+        val detail = compose.onNodeWithText("Enjoy your free time! New quests show up here.").assertIsDisplayed()
+        // Not cut: as much is on the screen as it needs.
+        assertEquals(detail.fetchSemanticsNode().size.height.toFloat(), detail.fetchSemanticsNode().boundsInRoot.height, 0.5f)
     }
 }

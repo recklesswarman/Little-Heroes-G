@@ -17,8 +17,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,11 +42,13 @@ import androidx.compose.ui.input.pointer.changedToDown
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.max
@@ -61,6 +66,7 @@ import com.littleheroes.core.contract.MotionRules
 import com.littleheroes.core.data.Brush
 import com.littleheroes.core.design.LocalKidSounds
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.rememberReducedMotion
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidScope
@@ -177,7 +183,16 @@ internal fun BrushingPages(
     val title = stringResource(R.string.brushing_title)
     BoxWithConstraints(Modifier.fillMaxSize().background(Color(0xFF09141E)).semantics { paneTitle = title }) {
         val stage = remember(maxWidth, maxHeight) { Stage.of(maxWidth.value.toDouble(), maxHeight.value.toDouble()) }
-        val units = Units((maxWidth.value / stage.W).toFloat(), stage.isWide)
+        val isPhone = isPhoneWindow()
+        val edges = WindowInsets.safeDrawing.asPaddingValues()
+        val unit = (maxWidth.value / stage.W).toFloat()
+        val units = if (isPhone) {
+            Units(unit, stage.isWide, true, edges.calculateTopPadding(), edges.calculateRightPadding(LocalLayoutDirection.current))
+        } else {
+            Units(unit, stage.isWide)
+        }
+        // Below Rex's words, the song and the star, and above the villain's face.
+        LaunchedEffect(model.engine, units) { model.engine.bubbleTop = if (isPhone) (units.top.value + if (stage.isWide) 214 else 230) / unit.toDouble() else null }
         CompositionLocalProvider(LocalUnits provides units) {
             BattlePicture(model, maxWidth.value.toDouble(), maxHeight.value.toDouble())
             SongPlace(model, stage, isCalm, song)
@@ -235,6 +250,7 @@ private fun BattlePicture(model: BrushingViewModel, width: Double, height: Doubl
         if (model.frame < 0) return@Canvas // Reading it is what draws the next frame.
         val scale = (size.width / engine.W).toFloat()
         drawIntoCanvas {
+            (engine.art as? AssetArt)?.hasChip = it.nativeCanvas.isHardwareAccelerated
             it.nativeCanvas.withScale(scale, scale) {
                 pen.start(this)
                 engine.draw(pen)
@@ -248,7 +264,8 @@ private fun BattlePicture(model: BrushingViewModel, width: Double, height: Doubl
 @Composable
 private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, song: @Composable (String, Boolean, Int, SongEvents) -> Unit) {
     val id = model.songId ?: return
-    val unit = LocalUnits.current.unit
+    val u = LocalUnits.current
+    val unit = u.unit
     val part by animateFloatAsState(if (model.screen == Screen.Song) 0f else 1f, if (isCalm) snap() else tween(700), label = "song")
     val big = stage.songBig
     val small = stage.songSmall
@@ -263,8 +280,9 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, s
             override fun ended() = model.songEnded()
         }
     }
-    val x = between(big.x, small.x)
-    val y = max(between(big.y, small.y), 64.dp)
+    val place = if (u.isPhone && u.isWide) songBeside(stage, u) else null
+    val x = if (place == null) between(big.x, small.x) - lerp(0.dp, u.right, part) else lerp(place.first, (small.x * unit).dp - u.right, part)
+    val y = max(between(big.y, small.y), 64.dp + u.top)
     val high = between(big.height, small.height)
     Box(
         Modifier.offset(x, y).size(between(big.width, small.width), high).alpha(if (isShown) 1f else 0f)
@@ -273,13 +291,28 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, s
         song(id, model.isSongWanted, model.songLoudness, events)
     }
     if (isShown) {
-        Row(Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width)), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+        val isBeside = place != null && model.screen == Screen.Song
+        val under = Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width))
+        Row(
+            if (place != null && isBeside) Modifier.offset(place.second, y).width(BESIDE) else under,
+            // On a phone the mute button keeps to the side, away from the villain's face.
+            if (u.isPhone && !isBeside) Arrangement.spacedBy(8.dp, Alignment.End) else Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+        ) {
             SongMute(model)
             // During the battle it is in the options.
             if (model.screen == Screen.Song) SongVolume(model, Modifier.weight(1f), Inks.glass)
         }
     }
 }
+
+/** On a phone's side the buttons stand beside the song, not on the warriors. Where the song starts, and where they do. */
+internal fun songBeside(stage: Stage, u: Units): Pair<Dp, Dp> {
+    val wide = (stage.songBig.width * u.unit).dp
+    val start = ((stage.W * u.unit).dp - wide - 12.dp - BESIDE) / 2
+    return start to start + wide + 12.dp
+}
+
+internal val BESIDE = 330.dp
 
 /** Bedtime in the web's battle: the next thing is a story. */
 internal val BrushingViewModel.isEvening get() = brush == Brush.Bedtime

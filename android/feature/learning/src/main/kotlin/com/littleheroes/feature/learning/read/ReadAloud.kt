@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.kidText
@@ -56,8 +57,9 @@ import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.feature.learning.Panel
 import com.littleheroes.feature.learning.R
 import com.littleheroes.feature.learning.answerBack
-import com.littleheroes.feature.learning.wrongBack
 import com.littleheroes.feature.learning.read.ReadingTry.Step
+import com.littleheroes.feature.learning.rest
+import com.littleheroes.feature.learning.wrongBack
 import kotlinx.coroutines.delay
 
 @Composable
@@ -118,10 +120,12 @@ internal fun ColumnScope.ReadOutLoud(reading: ReadingTry, level: LearningLevel, 
             KidQuietButton(stringResource(R.string.learning_try_again), askForMicrophone, icon = R.drawable.learning_ic_again)
         }
         else -> {
-            Panel(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(30.dp, Alignment.CenterVertically)) {
-                Text(stringResource(R.string.read_this, pet), Modifier.semantics { heading() }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidTitle(24.sp), textAlign = TextAlign.Center)
+            val isPhone = isPhoneWindow()
+            val gap = if (isPhone) 8.dp else 14.dp
+            Panel(Modifier.rest(this), Arrangement.spacedBy(if (isPhone) 16.dp else 30.dp, Alignment.CenterVertically)) {
+                Text(stringResource(R.string.read_this, pet), Modifier.semantics { heading() }, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidTitle(if (isPhone) 19.sp else 24.sp), textAlign = TextAlign.Center)
                 FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(14.dp),
+                    horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally), verticalArrangement = Arrangement.spacedBy(gap),
                 ) {
                     reading.words.forEachIndexed { i, word ->
                         Word(word, reading.marks[i]) {
@@ -152,16 +156,17 @@ private fun Word(word: String, mark: Mark, onClick: () -> Unit) {
             style = Stroke(edge, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))),
         )
     }
+    val isPhone = isPhoneWindow()
     Surface(
         onClick, Modifier.semantics { if (spoken != null) stateDescription = spoken }, shape = RoundedCornerShape(24.dp),
         color = when (mark) { Mark.None -> answerBack; Mark.Heard -> colors.primary; Mark.Missed -> wrongBack },
         contentColor = when (mark) { Mark.None -> Color.White; Mark.Heard -> colors.onPrimary; Mark.Missed -> colors.secondary },
     ) {
         Row(
-            Modifier.then(if (mark == Mark.Missed) dash else Modifier).heightIn(min = 84.dp).padding(horizontal = 24.dp),
+            Modifier.then(if (mark == Mark.Missed) dash else Modifier).heightIn(min = if (isPhone) 56.dp else 84.dp).padding(horizontal = if (isPhone) 14.dp else 24.dp),
             Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
         ) {
-            Text(word, style = kidTitle(40.sp))
+            Text(word, style = kidTitle(if (isPhone) 28.sp else 40.sp))
             if (mark == Mark.Heard) Icon(KidIcons.Check, null, Modifier.size(26.dp))
             if (mark == Mark.Missed) Icon(KidIcons.Speaker, null, Modifier.size(28.dp))
         }
@@ -186,9 +191,9 @@ private fun Buttons(reading: ReadingTry, pet: String, onRead: () -> Unit, onHear
             reading::done, Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp),
             color = MaterialTheme.colorScheme.secondary, contentColor = MaterialTheme.colorScheme.onSecondary,
         ) {
-            Row(Modifier.heightIn(min = 84.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            Row(Modifier.heightIn(min = if (isPhoneWindow()) 64.dp else 84.dp), Arrangement.spacedBy(9.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
                 Icon(KidIcons.Check, null, Modifier.size(30.dp))
-                Text(stringResource(R.string.read_done), style = kidTitle(27.sp))
+                Text(stringResource(R.string.read_done), style = kidTitle(if (isPhoneWindow()) 22.sp else 27.sp))
             }
         }
         Step.Good -> KidButton(stringResource(R.string.read_next), onNext)
@@ -202,12 +207,13 @@ private fun Buttons(reading: ReadingTry, pet: String, onRead: () -> Unit, onHear
 
 @Composable
 private fun ColumnScope.Question(icon: Int, color: Color, title: String, text: String, buttons: @Composable ColumnScope.() -> Unit) {
-    Panel(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(20.dp, Alignment.CenterVertically), 34.dp) {
-        Box(Modifier.size(116.dp).background(color, CircleShape), Alignment.Center) {
-            Icon(painterResource(icon), null, Modifier.size(60.dp), tint = Color(0xFF10202C))
+    val isPhone = isPhoneWindow()
+    Panel(Modifier.rest(this), Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp, Alignment.CenterVertically), 34.dp) {
+        Box(Modifier.size(if (isPhone) 72.dp else 116.dp).background(color, CircleShape), Alignment.Center) {
+            Icon(painterResource(icon), null, Modifier.size(if (isPhone) 38.dp else 60.dp), tint = Color(0xFF10202C))
         }
-        Text(title, Modifier.semantics { heading() }, style = kidTitle(34.sp), textAlign = TextAlign.Center)
-        Text(text, Modifier.widthIn(max = 540.dp), style = kidText(21.sp), textAlign = TextAlign.Center)
+        Text(title, Modifier.semantics { heading() }, style = kidTitle(if (isPhone) 24.sp else 34.sp), textAlign = TextAlign.Center)
+        Text(text, Modifier.widthIn(max = 540.dp), style = kidText(if (isPhone) 18.sp else 21.sp), textAlign = TextAlign.Center)
         Column(Modifier.widthIn(max = 460.dp), Arrangement.spacedBy(14.dp), content = buttons)
     }
 }

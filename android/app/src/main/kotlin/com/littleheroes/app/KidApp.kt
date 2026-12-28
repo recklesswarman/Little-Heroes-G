@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,6 +27,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroException
@@ -34,6 +37,7 @@ import com.littleheroes.core.data.Player
 import com.littleheroes.core.design.KidEmpty
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.SoundAndVoice
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidAvatar
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.push.PushDestination
@@ -101,9 +105,11 @@ private fun KidSide(
 
 @Composable
 private fun WhoIsPlaying(kids: List<KidProfile>, onPick: (kidId: String) -> Unit, openParents: () -> Unit) {
+    val isPhone = isPhoneWindow()
+    val gap = if (isPhone) 12.dp else 20.dp
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
+        Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(if (isPhone) 16.dp else 24.dp),
+        verticalArrangement = Arrangement.spacedBy(if (isPhone) 18.dp else 28.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (kids.isEmpty()) {
@@ -111,26 +117,31 @@ private fun WhoIsPlaying(kids: List<KidProfile>, onPick: (kidId: String) -> Unit
         } else {
             Text(stringResource(R.string.who_is_playing), Modifier.semantics { heading() }, style = KidType.title, textAlign = TextAlign.Center)
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(20.dp),
+                horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(gap),
             ) {
-                kids.forEach { kid -> KidChoice(kid) { onPick(kid.id) } }
+                kids.forEach { kid -> KidChoice(kid, isPhone) { onPick(kid.id) } }
             }
         }
         KidQuietButton(stringResource(R.string.who_parents), openParents, Modifier.widthIn(max = 280.dp))
     }
 }
 
+/** On a phone two of them fit beside each other, and a long name gets smaller letters. */
 @Composable
-private fun KidChoice(kid: KidProfile, onPick: () -> Unit) {
+private fun KidChoice(kid: KidProfile, isPhone: Boolean, onPick: () -> Unit) {
     Surface(onPick, shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.surfaceContainer) {
         Column(
-            Modifier.widthIn(min = 200.dp).padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            if (isPhone) Modifier.width(156.dp).padding(14.dp) else Modifier.widthIn(min = 200.dp).padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isPhone) 8.dp else 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            KidAvatar(kid, size = 120.dp)
-            Text(kid.name, style = KidType.title)
+            KidAvatar(kid, size = if (isPhone) 92.dp else 120.dp)
+            if (isPhone) {
+                Text(kid.name, autoSize = TextAutoSize.StepBased(12.sp, 22.sp, 1.sp), maxLines = 1, style = KidType.section)
+            } else {
+                Text(kid.name, style = KidType.title)
+            }
         }
     }
 }

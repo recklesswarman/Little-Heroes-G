@@ -107,4 +107,7 @@ internal interface Art {
     /** The villain all in gold, or as it is until the gold one is ready. */
     fun golden(picture: Picture): Picture
     fun layer(): Layer
+
+    /** A layer that is cleared and drawn anew in every frame. */
+    fun movingLayer(): Layer = layer()
 }

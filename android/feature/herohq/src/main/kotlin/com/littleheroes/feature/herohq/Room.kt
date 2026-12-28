@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,13 +20,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -52,13 +57,16 @@ import com.littleheroes.core.data.GearPart
 import com.littleheroes.core.data.HqSpot
 import com.littleheroes.core.data.Trophy
 import com.littleheroes.core.data.WEB_ORIGIN
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.readAloud
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.isCutOut
-import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.core.pictures.R as Parts
 
 private val glass = Color(0x6B060E16)
@@ -107,6 +115,7 @@ internal fun Room(state: HqUiState.Open, model: HqViewModel?, isWide: Boolean, m
         WebPicture(drawing("room_${hq.roomId}${plan.name}"), null, Modifier.matchParentSize(), ContentScale.Crop)
         if (hq.isNight) WebPicture(drawing("night${plan.name}"), null, Modifier.matchParentSize(), ContentScale.Crop)
         val scale = minOf(maxWidth / plan.width, maxHeight / plan.height)
+        val beside = (maxWidth - scale * plan.width) / 2
         Box(Modifier.size(scale * plan.width, scale * plan.height)) {
             if (hq.isNight) {
                 Box(Modifier.at(plan.glow, scale).background(Brush.radialGradient(listOf(Color(0x80FFE296), Color.Transparent))))
@@ -119,7 +128,7 @@ internal fun Room(state: HqUiState.Open, model: HqViewModel?, isWide: Boolean, m
                 if (model == null) Box(place) { picture() }
                 else Box(place.press(spokenFor(thing, hq.buddy.name)) { use(thing, state, model) }) { picture() }
             }
-            Buddy(state, model, plan, scale)
+            Buddy(state, model, plan, scale, beside)
         }
     }
 }
@@ -182,8 +191,10 @@ private fun Shelf(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
 
 private const val SHELF_PLACES = 4
 
+private fun isWide(plan: Plan) = plan === wide
+
 @Composable
-private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale: Dp) {
+private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale: Dp, beside: Dp) {
     val hq = state.hq
     val play = state.choices.play
     val place = when (play) {
@@ -203,26 +214,40 @@ private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
         PetPicture(hq.buddy.picture, Modifier.fillMaxSize().rotate(turn))
     }
     if (model == null) return
-    if (!state.choices.hasMissions) {
-        Column(Modifier.offset(scale * plan.bubble.x, scale * plan.bubble.y).width(scale * plan.bubble.width), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) {
-            val words = said(state)
-            Surface(shape = RoundedCornerShape(22.dp), color = Color.White, contentColor = Color(0xFF12202C)) {
-                Text(words, Modifier.padding(horizontal = 18.dp, vertical = 10.dp).readAloud(words), style = kidTitle(18.sp), textAlign = TextAlign.Center)
-            }
-            if (state.choices.xp > 0) {
-                val colors = MaterialTheme.colorScheme
-                Surface(shape = RoundedCornerShape(16.dp), color = colors.primary, contentColor = colors.onPrimary) {
-                    Text(stringResource(R.string.hq_plus_xp, state.choices.xp.toInt()), Modifier.padding(horizontal = 14.dp, vertical = 5.dp), style = kidTitle(17.sp))
-                }
-            }
+    val isPhone = isPhoneWindow()
+    // On a phone it stands outside the room, where it hides nothing.
+    if (!state.choices.hasMissions && !isPhone) {
+        if (isWide(plan) && scale < 0.7.dp * LocalDensity.current.fontScale) {
+            // In a low room the words don't fit over the pet's head, so they stand left of it, over the bed.
+            Row(
+                Modifier.offset(-beside, scale * (plan.shelf.y + 24)).width(beside + scale * plan.pet.x).padding(start = 16.dp),
+                Arrangement.spacedBy(6.dp, Alignment.End), Alignment.CenterVertically,
+            ) { Bubble(state, Modifier.weight(1f, fill = false)) }
+        } else {
+            Column(Modifier.offset(scale * plan.bubble.x, scale * plan.bubble.y).width(scale * plan.bubble.width), Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Bubble(state, Modifier) }
         }
     }
     val below = plan.pet
     Box(Modifier.offset(scale * (below.x - 60), scale * (below.y + below.height + 8)).width(scale * (below.width + 120)), Alignment.TopCenter) {
         Text(
             stringResource(R.string.hq_pet_level, hq.buddy.name, hq.buddy.level),
-            Modifier.background(Color(0xC7060E16), RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 6.dp), color = Color.White, style = kidTitle(17.sp),
+            Modifier.background(Color(0xC7060E16), RoundedCornerShape(18.dp)).padding(horizontal = if (isPhone) 10.dp else 16.dp, vertical = if (isPhone) 3.dp else 6.dp), color = Color.White, style = kidTitle(if (isPhone) 14.sp else 17.sp),
         )
+    }
+}
+
+/** What the pet says, and the XP that a rest just paid. */
+@Composable
+private fun Bubble(state: HqUiState.Open, modifier: Modifier) {
+    val words = said(state)
+    Surface(modifier, RoundedCornerShape(22.dp), Color.White, Color(0xFF12202C)) {
+        Text(words, Modifier.padding(horizontal = 18.dp, vertical = 10.dp).readAloud(words), style = kidTitle(18.sp), textAlign = TextAlign.Center)
+    }
+    if (state.choices.xp > 0) {
+        val colors = MaterialTheme.colorScheme
+        Surface(shape = RoundedCornerShape(16.dp), color = colors.primary, contentColor = colors.onPrimary) {
+            Text(stringResource(R.string.hq_plus_xp, state.choices.xp.toInt()), Modifier.padding(horizontal = 14.dp, vertical = 5.dp), style = kidTitle(17.sp))
+        }
     }
 }
 
@@ -238,64 +263,117 @@ private fun said(state: HqUiState.Open): String = when (state.choices.play) {
 
 @Composable
 internal fun HomePage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit, isWide: Boolean) {
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Box(Modifier.weight(1f)) {
-            Room(state, model, isWide, Modifier.fillMaxSize())
-            if (state.choices.hasMissions) Missions(state, model, Modifier.align(Alignment.TopEnd).padding(20.dp))
-        }
-        val gear = @Composable { at: Modifier -> PetGear(state, isWide, at) { go(HqExit.DressUp) } }
-        val doors = @Composable { at: Modifier ->
-            Row(at, Arrangement.spacedBy(14.dp)) {
-                Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.svg", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), Modifier.weight(1f)) { model.open(HqPage.Trophies) }
-                Door(state.weapon?.picture, stringResource(R.string.hq_battle_gear), state.weapon?.title ?: stringResource(R.string.hq_no_battle_gear), Modifier.weight(1f)) { model.open(HqPage.Gear) }
+    if (isPhoneWindow()) return PhoneHome(state, model, go)
+    BoxWithConstraints {
+        // A small tablet: the gear and the doors share less than what they need at full size.
+        val isSmall = isWide && maxWidth < 1000.dp
+        Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            Box(Modifier.weight(1f)) {
+                Room(state, model, isWide, Modifier.fillMaxSize())
+                if (state.choices.hasMissions) Missions(state, model, Modifier.align(Alignment.TopEnd).padding(20.dp))
             }
-        }
-        if (isWide) {
-            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                gear(Modifier.widthIn(max = 520.dp))
-                doors(Modifier.weight(1f))
+            val gear = @Composable { at: Modifier -> PetGear(state, isWide, at, isSmall) { go(HqExit.DressUp) } }
+            val doors = @Composable { at: Modifier ->
+                Row(at, Arrangement.spacedBy(14.dp)) { Doors(state, model, Modifier.weight(1f), isSmall) }
             }
-        } else {
-            gear(Modifier.fillMaxWidth())
-            doors(Modifier.fillMaxWidth())
+            if (isWide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    gear(Modifier.widthIn(max = 520.dp))
+                    doors(Modifier.weight(1f))
+                }
+            } else {
+                gear(Modifier.fillMaxWidth())
+                doors(Modifier.fillMaxWidth())
+            }
         }
     }
 }
 
 @Composable
-private fun PetGear(state: HqUiState.Open, isWide: Boolean, modifier: Modifier, onClick: () -> Unit) {
+private fun Doors(state: HqUiState.Open, model: HqViewModel, modifier: Modifier, isSmall: Boolean = false) {
+    Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.svg", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), modifier, isSmall) { model.open(HqPage.Trophies) }
+    Door(state.weapon?.picture, stringResource(R.string.hq_battle_gear), state.weapon?.title ?: stringResource(R.string.hq_no_battle_gear), modifier, isSmall) { model.open(HqPage.Gear) }
+}
+
+/** One page: what the pet says stands beside the room and never over a face, and the gear and the doors stand below. */
+@Composable
+private fun PhoneHome(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -> Unit) {
+    val scroll = rememberScrollState()
+    // The desk opens the missions above the room.
+    LaunchedEffect(state.choices.hasMissions) { if (state.choices.hasMissions) scroll.animateScrollTo(0) }
+    val words = @Composable { at: Modifier ->
+        if (state.choices.hasMissions) Missions(state, model, at)
+        else Column(at, Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally) { Bubble(state, Modifier.fillMaxWidth()) }
+    }
+    BoxWithConstraints {
+        val isOnItsSide = maxWidth > maxHeight
+        val roomHeight = maxHeight - 8.dp
+        Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+            if (isOnItsSide) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Room(state, model, isWide = true, Modifier.weight(1f).heightIn(max = roomHeight).aspectRatio(wide.width.toFloat() / wide.height))
+                    words(Modifier.width(220.dp))
+                }
+                PetGear(state, isWide = true, Modifier.fillMaxWidth()) { go(HqExit.DressUp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { Doors(state, model, Modifier.weight(1f)) }
+            } else {
+                words(Modifier.fillMaxWidth())
+                Room(state, model, isWide = false, Modifier.fillMaxWidth().aspectRatio(tall.width.toFloat() / tall.height))
+                PetGear(state, isWide = false, Modifier.fillMaxWidth()) { go(HqExit.DressUp) }
+                Doors(state, model, Modifier.fillMaxWidth())
+            }
+        }
+    }
+}
+
+@Composable
+private fun PetGear(state: HqUiState.Open, isWide: Boolean, modifier: Modifier, isSmall: Boolean = false, onClick: () -> Unit) {
+    if (isPhoneWindow()) {
+        Column(modifier.background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(12.dp), Arrangement.spacedBy(8.dp)) {
+            Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 4.dp), style = kidTitle(18.sp))
+            KidCards(gearParts, (if (isWide) 140.dp else 66.dp) * LocalDensity.current.fontScale, gap = 8.dp) { part -> GearButton(part, state, hasDetail = true, Modifier.fillMaxWidth(), onClick) }
+        }
+        return
+    }
     val colors = MaterialTheme.colorScheme
     Row(modifier.background(colors.surfaceContainer, RoundedCornerShape(28.dp)).padding(10.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-        Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 8.dp).widthIn(max = if (isWide) 84.dp else 130.dp), style = kidTitle(18.sp))
-        for ((part, words, icon) in listOf(
-            Triple(GearPart.Head, R.string.hq_mask, R.drawable.hq_mask), Triple(GearPart.Back, R.string.hq_cape, R.drawable.hq_cape),
-            Triple(GearPart.Chest, R.string.hq_armor, R.drawable.hq_armor), Triple(GearPart.Feet, R.string.hq_boots, R.drawable.hq_boots),
-        )) {
-            val level = state.hq.wearing[part]
-            val name = stringResource(words)
-            val detail = if (level == null) stringResource(R.string.hq_none_yet) else stringResource(R.string.hq_gear_level, level)
-            val spoken = stringResource(R.string.hq_gear_spoken, name, detail)
-            Surface(onClick, (if (isWide) Modifier.width(92.dp) else Modifier.weight(1f)).semantics { contentDescription = spoken }, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerHigh) {
-                Column(Modifier.heightIn(min = 68.dp).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-                    Icon(painterResource(icon), null, Modifier.size(24.dp), tint = if (level == null) colors.onSurfaceVariant else colors.primary)
-                    Text(name, color = if (level == null) colors.onSurfaceVariant else colors.onSurface, style = kidTitle(16.sp))
-                    if (!isWide) Text(detail, color = colors.onSurfaceVariant, style = kidText(15.sp))
-                }
-            }
+        Text(stringResource(R.string.hq_pet_gear, state.hq.buddy.name), Modifier.padding(start = 8.dp).widthIn(max = if (isSmall) 56.dp * LocalDensity.current.fontScale else if (isWide) 84.dp else 130.dp), style = kidTitle(18.sp))
+        for (part in gearParts) GearButton(part, state, hasDetail = !isWide, if (isWide) Modifier.width(if (isSmall) 72.dp else 92.dp) else Modifier.weight(1f), onClick)
+    }
+}
+
+private val gearParts = listOf(
+    Triple(GearPart.Head, R.string.hq_mask, R.drawable.hq_mask), Triple(GearPart.Back, R.string.hq_cape, R.drawable.hq_cape),
+    Triple(GearPart.Chest, R.string.hq_armor, R.drawable.hq_armor), Triple(GearPart.Feet, R.string.hq_boots, R.drawable.hq_boots),
+)
+
+@Composable
+private fun GearButton(gear: Triple<GearPart, Int, Int>, state: HqUiState.Open, hasDetail: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val (part, words, icon) = gear
+    val colors = MaterialTheme.colorScheme
+    val level = state.hq.wearing[part]
+    val name = stringResource(words)
+    val detail = if (level == null) stringResource(R.string.hq_none_yet) else stringResource(R.string.hq_gear_level, level)
+    val spoken = stringResource(R.string.hq_gear_spoken, name, detail)
+    Surface(onClick, modifier.semantics { contentDescription = spoken }, shape = RoundedCornerShape(20.dp), color = colors.surfaceContainerHigh) {
+        Column(Modifier.heightIn(min = 68.dp).padding(4.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Icon(painterResource(icon), null, Modifier.size(24.dp), tint = if (level == null) colors.onSurfaceVariant else colors.primary)
+            Text(name, color = if (level == null) colors.onSurfaceVariant else colors.onSurface, style = kidTitle(16.sp))
+            if (hasDetail) Text(detail, color = colors.onSurfaceVariant, style = kidText(15.sp))
         }
     }
 }
 
 @Composable
-private fun Door(picture: String?, title: String, detail: String, modifier: Modifier, onClick: () -> Unit) {
+private fun Door(picture: String?, title: String, detail: String, modifier: Modifier, isSmall: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(onClick, modifier, shape = RoundedCornerShape(28.dp), color = colors.surfaceContainer) {
-        Row(Modifier.heightIn(min = 88.dp).padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            Box(Modifier.size(56.dp)) {
+        Row(Modifier.heightIn(min = 88.dp).padding(horizontal = if (isSmall) 12.dp else 16.dp, vertical = 8.dp), Arrangement.spacedBy(if (isSmall) 10.dp else 14.dp), Alignment.CenterVertically) {
+            Box(Modifier.size(if (isSmall) 44.dp else 56.dp)) {
                 if (picture != null) WebPicture(picture, null, Modifier.fillMaxSize())
             }
             Column {
-                Text(title, style = kidTitle(20.sp))
+                Text(title, style = kidTitle(if (isSmall) 18.sp else 20.sp))
                 Text(detail, color = colors.onSurfaceVariant, style = kidText(16.sp))
             }
         }

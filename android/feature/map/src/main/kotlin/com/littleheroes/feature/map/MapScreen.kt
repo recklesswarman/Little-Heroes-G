@@ -74,6 +74,7 @@ import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.KidTone
 import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
+import com.littleheroes.core.pictures.softEnd
 
 /** Pages of the map. */
 private enum class MapTab(val words: Int, val icon: Int) {
@@ -196,7 +197,8 @@ private fun PhonePage(picked: Any?, panel: PanelParts?, modifier: Modifier, cont
         if (seen != null && picked != seen) card.bringIntoView()
         seen = picked
     }
-    Column(modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+    val scroll = rememberScrollState()
+    Column(modifier.softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
         content()
         if (panel != null) {
             Panel(Modifier.fillMaxWidth().bringIntoViewRequester(card)) {
