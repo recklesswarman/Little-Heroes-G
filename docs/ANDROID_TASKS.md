@@ -135,7 +135,8 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 **Approving from the Home screen**
 
 - Approve and Approve all ask for the parents' PIN each time, in a small window over the Home screen, also when the app itself is still unlocked. Without the right PIN nothing changes. Wrong tries count as they do in the app.
-- **Reject never asks for the PIN** (the owner's answer of 28 December), for chores and for rewards.
+- **Reject never asks for the PIN** (the owner's answers of 28 December), for chores and for rewards. It first asks "Reject this?" in the small window, which names the kid and the thing and has only Close and Reject.
+- **In the app** the same holds for the Inbox: Reject works without the PIN, also while the Parent Portal is locked. Once a parent has unlocked the Parent Portal, approving and rejecting there ask for nothing more, as now. Approving while it is locked asks for the PIN, as now.
 - The server asks for an open parent session for `rejectTask` and `rejectReward` today, so this needs a small change in `functions-ledger/`, in a pull request of its own that the lead reviews. For these two actions only, a real account (`isRealAccount`) whose membership is a parent's may go without the session. A kid's device, an anonymous sign-in and a removed parent are still refused. Approving and everything else that pays keep the session. Test each of these. No change to `firestore.rules`.
 - The window names what is approved: the kid, the thing, and the points. Approve all lists everything, takes one PIN, and covers only what was on that list, not a request that came in meanwhile.
 - It uses the app's own `approve` and `reject`, so pay, limits and alerts to the kid stay as they are, and a second tap never pays twice. Without internet it says so and changes nothing.
@@ -153,7 +154,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
 - Tests for the summary, a new day, signing out, each size, a wrong PIN, Reject without a PIN, Reject from a kid's device, two taps on Approve, and Approve all while a new request arrives.
 
-**Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build after the owner's yes and the battle's drawing (#1003). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
+**Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build now: **the owner said yes to all three on 28 December** (pictures in #1013). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
 
 ## To try on a real tablet
 
