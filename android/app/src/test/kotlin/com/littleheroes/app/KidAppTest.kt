@@ -96,6 +96,21 @@ class KidAppTest {
         assertEquals(listOf("choose hero_2"), family.calls)
     }
 
+    private fun everyoneFits(picture: String) {
+        val (first, second) = family.kid.juniper to family.kid.otis
+        family.kid.players.player.value = Player.Nobody(listOf(first, second, first.copy(id = "hero_3", name = "Bartholomew"), second.copy(id = "hero_4", name = "Mo")))
+        for (name in listOf("Juniper", "Otis", "Bartholomew", "Mo", "Parents")) compose.onNodeWithText(name).assertIsDisplayed()
+        compose.onRoot().savePicture(picture)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsEveryKid() = everyoneFits("kid-who-is-playing-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsEveryKid() = everyoneFits("kid-who-is-playing-phone-side")
+
     @Test
     fun aHouseholdWithoutKidsSaysWhatToDo() {
         family.kid.players.player.value = Player.Nobody(emptyList())

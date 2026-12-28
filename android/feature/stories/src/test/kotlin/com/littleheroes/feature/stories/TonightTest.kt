@@ -9,6 +9,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -25,6 +28,10 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
+import java.time.Duration
+import java.util.TimeZone
+import kotlin.math.abs
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
@@ -40,10 +47,6 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
-import java.util.TimeZone
-import kotlin.math.abs
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -212,4 +215,32 @@ class TonightTest {
         picture("tonight-large-text")
         compose.onNodeWithText("Pick a story").performScrollTo().assertIsDisplayed()
     }
+
+    /** One page: it only moves up and down, and nothing scrolls inside it. */
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        val pages = compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).fetchSemanticsNodes().size
+        assertTrue("$pages parts scroll", pages <= 1)
+    }
+
+    private fun onAPhone(shape: String) {
+        show()
+        compose.onNodeWithText("Good evening, Juniper!").assertIsDisplayed()
+        assertOnePage()
+        picture("tonight-$shape")
+        compose.onNodeWithText("All cozy").performScrollTo().performClick()
+        compose.onNodeWithText("Pick a story").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = onAPhone("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = onAPhone("large-phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = onAPhone("phone-side")
 }

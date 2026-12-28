@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -45,6 +47,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.littleheroes.core.design.KidIcons
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
@@ -84,7 +87,7 @@ internal fun SimScreen(scope: KidScope, sim: MathSim, onRace: () -> Unit) {
             if (state == SimState.Opening) {
                 Panel(Modifier.fillMaxSize(), Arrangement.spacedBy(18.dp, Alignment.CenterVertically)) {
                     CircularProgressIndicator(Modifier.size(72.dp))
-                    Text(stringResource(R.string.math_opening, title), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = kidTitle(32.sp), textAlign = TextAlign.Center)
+                    Text(stringResource(R.string.math_opening, title), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = kidTitle(if (isPhoneWindow()) 24.sp else 32.sp), textAlign = TextAlign.Center)
                     Text(stringResource(R.string.math_opening_text, scope.kid.name), style = kidText(21.sp), textAlign = TextAlign.Center)
                 }
             }
@@ -118,12 +121,14 @@ private fun Game(sim: MathSim, onOpen: () -> Unit, onLost: () -> Unit, modifier:
 
 @Composable
 private fun Lost(title: String, onAgain: () -> Unit, onRace: () -> Unit) {
-    Panel(Modifier.fillMaxSize(), Arrangement.spacedBy(20.dp, Alignment.CenterVertically), 34.dp) {
-        Box(Modifier.size(116.dp).background(MaterialTheme.colorScheme.secondary, CircleShape), Alignment.Center) {
-            Icon(painterResource(R.drawable.learning_ic_lost), null, Modifier.size(62.dp), tint = Color(0xFF3A2400))
+    val isPhone = isPhoneWindow()
+    val room = if (isPhone) Modifier.verticalScroll(rememberScrollState()) else Modifier
+    Panel(Modifier.fillMaxSize().then(room), Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp, Alignment.CenterVertically), 34.dp) {
+        Box(Modifier.size(if (isPhone) 72.dp else 116.dp).background(MaterialTheme.colorScheme.secondary, CircleShape), Alignment.Center) {
+            Icon(painterResource(R.drawable.learning_ic_lost), null, Modifier.size(if (isPhone) 38.dp else 62.dp), tint = Color(0xFF3A2400))
         }
-        Text(stringResource(R.string.math_lost, title), Modifier.semantics { heading() }, style = kidTitle(36.sp), textAlign = TextAlign.Center)
-        Text(stringResource(R.string.math_lost_text), Modifier.widthIn(max = 480.dp), style = kidText(21.sp), textAlign = TextAlign.Center)
+        Text(stringResource(R.string.math_lost, title), Modifier.semantics { heading() }, style = kidTitle(if (isPhone) 24.sp else 36.sp), textAlign = TextAlign.Center)
+        Text(stringResource(R.string.math_lost_text), Modifier.widthIn(max = 480.dp), style = kidText(if (isPhone) 18.sp else 21.sp), textAlign = TextAlign.Center)
         Column(Modifier.widthIn(max = 460.dp), Arrangement.spacedBy(14.dp)) {
             KidButton(stringResource(R.string.learning_try_again), onAgain)
             KidQuietButton(stringResource(R.string.math_race_button), onRace, icon = R.drawable.learning_ic_bolt)

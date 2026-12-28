@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -44,26 +45,30 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.LearningRepository
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
+import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.feature.learning.LearningPet
 import com.littleheroes.feature.learning.R
 import com.littleheroes.feature.learning.answerBack
 import com.littleheroes.feature.learning.quiz.Question
 import com.littleheroes.feature.learning.quiz.withPet
 import com.littleheroes.feature.learning.wrongBack
+import java.time.Instant
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.time.Instant
 
 /** The games to pick from, and one quick question at a time. */
 internal class MathLabViewModel(private val learning: LearningRepository, pet: String, now: Instant = Instant.now()) : ViewModel() {
@@ -120,6 +125,7 @@ internal fun MathLabScreen(scope: KidScope, onOpen: (MathSim) -> Unit, onRace: (
 @Composable
 internal fun MathLabPage(scope: KidScope, pet: String, model: MathLabViewModel, onOpen: (MathSim) -> Unit, onRace: () -> Unit) {
     KidPage(scope, stringResource(R.string.math_title), Modifier.safeDrawingPadding()) {
+        if (isPhoneWindow()) return@KidPage PhoneLab(model, pet, onOpen, onRace)
         Text(stringResource(R.string.math_intro, pet), style = kidText(20.sp))
         BoxWithConstraints(Modifier.weight(1f)) {
             val isWide = maxWidth > maxHeight && maxWidth >= 900.dp
@@ -130,8 +136,7 @@ internal fun MathLabPage(scope: KidScope, pet: String, model: MathLabViewModel, 
                     MathSim.entries.chunked(2).forEach { pair ->
                         Row(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
                             pair.forEach { sim ->
-                                val tag = if (sim in model.toPractice) R.string.math_practice else R.string.math_good_next.takeIf { sim == model.best }
-                                Game(sim, tag, { onOpen(sim) }, Modifier.weight(1f).fillMaxHeight())
+                                Game(sim, model.tag(sim), { onOpen(sim) }, Modifier.weight(1f).fillMaxHeight())
                             }
                         }
                     }
@@ -159,23 +164,48 @@ internal fun MathLabPage(scope: KidScope, pet: String, model: MathLabViewModel, 
     }
 }
 
+private fun MathLabViewModel.tag(sim: MathSim) = if (sim in toPractice) R.string.math_practice else R.string.math_good_next.takeIf { sim == best }
+
+/** One page on a phone: the games two by two, or all in a row on its side. */
+@Composable
+private fun ColumnScope.PhoneLab(model: MathLabViewModel, pet: String, onOpen: (MathSim) -> Unit, onRace: () -> Unit) = BoxWithConstraints(Modifier.weight(1f)) {
+    val scroll = rememberScrollState()
+    val isOnItsSide = maxWidth > maxHeight
+    val scale = LocalDensity.current.fontScale
+    Column(Modifier.fillMaxSize().softEnd(scroll).verticalScroll(scroll), Arrangement.spacedBy(12.dp)) {
+        Text(stringResource(R.string.math_intro, pet), style = kidText(17.sp))
+        KidCards(MathSim.entries, 165.dp * scale, gap = 12.dp) { sim -> Game(sim, model.tag(sim), { onOpen(sim) }, Modifier.fillMaxWidth()) }
+        if (isOnItsSide) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                QuickQuestion(model, Modifier.weight(1f))
+                Race(pet, onRace, Modifier.weight(1f))
+            }
+        } else {
+            QuickQuestion(model, Modifier.fillMaxWidth())
+            Race(pet, onRace, Modifier.fillMaxWidth())
+        }
+        Text(stringResource(R.string.math_credit), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(15.sp))
+    }
+}
+
 @Composable
 private fun Game(sim: MathSim, tag: Int?, onClick: () -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
+    val isPhone = isPhoneWindow()
     Surface(onClick, modifier, shape = RoundedCornerShape(26.dp), color = colors.surfaceContainer) {
         Box {
             Column {
-                Image(painterResource(sim.picture), null, Modifier.weight(1f).fillMaxWidth().background(sim.back), contentScale = ContentScale.Fit)
-                Column(Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp)) {
-                    Text(stringResource(sim.title), style = kidTitle(23.sp))
-                    Text(stringResource(sim.text), style = kidText(17.sp))
-                    Text(stringResource(sim.grade), color = colors.onSurfaceVariant, style = kidText(16.sp))
+                Image(painterResource(sim.picture), null, (if (isPhone) Modifier.height(92.dp) else Modifier.weight(1f)).fillMaxWidth().background(sim.back), contentScale = ContentScale.Fit)
+                Column(if (isPhone) Modifier.padding(12.dp) else Modifier.padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 16.dp)) {
+                    Text(stringResource(sim.title), style = kidTitle(if (isPhone) 18.sp else 23.sp))
+                    Text(stringResource(sim.text), style = kidText(if (isPhone) 15.sp else 17.sp))
+                    Text(stringResource(sim.grade), color = colors.onSurfaceVariant, style = kidText(if (isPhone) 14.sp else 16.sp))
                 }
             }
             if (tag != null) {
                 Text(
-                    stringResource(tag), Modifier.padding(12.dp).background(colors.secondary, CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
-                    color = colors.onSecondary, style = kidTitle(16.sp),
+                    stringResource(tag), Modifier.padding(if (isPhone) 8.dp else 12.dp).background(colors.secondary, CircleShape).padding(horizontal = if (isPhone) 10.dp else 14.dp, vertical = if (isPhone) 4.dp else 6.dp),
+                    color = colors.onSecondary, style = kidTitle(if (isPhone) 13.sp else 16.sp),
                 )
             }
         }
@@ -193,8 +223,8 @@ private fun QuickQuestion(model: MathLabViewModel, modifier: Modifier) {
             return@Column
         }
         val isShort = question.answers.all { it.length <= 4 }
-        // It scrolls for the longest questions and for large text.
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(if (isShort) 14.dp else 10.dp)) {
+        // It scrolls for the longest questions and for large text. On a phone the whole page does.
+        Column(if (isPhoneWindow()) Modifier else Modifier.weight(1f).verticalScroll(rememberScrollState()), Arrangement.spacedBy(if (isShort) 14.dp else 10.dp)) {
             Text(question.text, Modifier.semantics { heading() }, style = kidTitle(if (isShort) 22.sp else 20.sp))
             if (isShort) {
                 Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp)) {
@@ -225,7 +255,7 @@ private fun QuickAnswer(answer: String, isRight: Boolean, isWrong: Boolean, size
         color = if (isRight) colors.primary else if (isWrong) wrongBack else answerBack,
         contentColor = if (isRight) colors.onPrimary else if (isWrong) colors.secondary else Color.White,
         border = BorderStroke(3.dp, if (isWrong) colors.secondary else Color.Transparent),
-    ) { Box(Modifier.heightIn(min = if (size > 20) 66.dp else 48.dp), Alignment.Center) { Text(answer, style = kidTitle(size.sp), maxLines = 1) } }
+    ) { Box(Modifier.heightIn(min = if (size > 20) 66.dp else 48.dp), Alignment.Center) { Text(answer, style = kidTitle(size.sp), maxLines = if (isPhoneWindow()) Int.MAX_VALUE else 1, textAlign = TextAlign.Center) } }
 }
 
 @Composable

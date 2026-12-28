@@ -5,6 +5,8 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -17,10 +19,14 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.WorkoutDay
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
+import java.time.Duration
+import java.time.LocalDate
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -32,9 +38,6 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
-import java.time.Duration
-import java.time.LocalDate
 
 private const val WIDE = "w1280dp-h800dp-land-mdpi"
 private const val TALL = "w800dp-h1280dp-port-mdpi"
@@ -147,6 +150,39 @@ class WorkoutScreenTest {
     @Test
     @Config(qualifiers = TALL)
     fun everyPageUpright() = everyPage("tall")
+
+    /** Every button is whole and in sight while the kid moves. Before that it is one page. */
+    private fun fitsAPhone(shape: String) {
+        open()
+        savePicture("start-$shape")
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+        compose.onNodeWithContentDescription("Move 8, Spinosaurus Stretch", substring = true).performScrollTo().assertIsDisplayed()
+        savePicture("cards-$shape")
+        val start = compose.onNode(hasText("Start") and hasClickAction())
+        if (shape == "phone-side") start.performScrollTo()
+        start.assertIsDisplayed().performClick()
+        seconds(5)
+        savePicture("go-$shape")
+        for (words in listOf("Pause", "Start over", "Next move")) compose.onNode(hasText(words) and hasClickAction()).assertIsDisplayed()
+        press("Next move")
+        savePicture("water-$shape")
+        repeat(7) {
+            compose.onNode(hasText("I\u2019m ready") and hasClickAction()).performScrollTo().performClick()
+            seconds(5)
+            press("Next move")
+        }
+        shown("All 8 moves done!")
+        savePicture("trophy-$shape")
+        compose.onNodeWithText("All done").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsEveryButton() = fitsAPhone("phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsEveryButton() = fitsAPhone("phone-side")
 
     @Test
     fun oneMoveAndThenAnother() {

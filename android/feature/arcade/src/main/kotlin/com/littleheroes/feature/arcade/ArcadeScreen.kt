@@ -66,7 +66,6 @@ import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.gameCoinsADay
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.ReadAloudButton
-import com.littleheroes.core.design.SideButton
 import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
@@ -416,9 +415,9 @@ private fun Workouts(onWorkout: () -> Unit, words: @Composable RowScope.() -> Un
 }
 
 @Composable
-private fun WorkoutWords(about: Modifier) {
+private fun WorkoutWords(modifier: Modifier) {
     Text(stringResource(R.string.dance_workouts), style = kidTitle(18.sp))
-    Text(stringResource(R.string.dance_workouts_about), about, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
+    Text(stringResource(R.string.dance_workouts_about), modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(16.sp))
 }
 
 @Composable

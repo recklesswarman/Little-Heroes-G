@@ -342,6 +342,7 @@ internal fun BattleEngine.bubble(c: Pen) {
         x = if (pan) W - 24 - bw else 24.0
         y = if (pan) 24.0 else 250.0
     }
+    if (!pan) bubbleTop?.let { y = it }
     c.save()
     c.translate(x + bw / 2, y + bh / 2.0)
     c.scale(0.6 + k * 0.4 + sin(k * 3.14) * 0.12, 0.6 + k * 0.4 + sin(k * 3.14) * 0.12)

@@ -70,7 +70,15 @@ import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.core.pictures.loadWebPicture
 
 /** The buttons grow with the picture, and never get smaller than [of]'s and [title]'s least. */
-internal class Units(val unit: Float, val isWide: Boolean) {
+internal class Units(
+    val unit: Float, val isWide: Boolean,
+    val isPhone: Boolean = false,
+    /** What the phone keeps for its own clock and camera. On a tablet they have room of their own. */
+    val top: Dp = 0.dp, val right: Dp = 0.dp,
+) {
+    /** An upright phone, where only a few things fit beside each other. */
+    val isNarrow get() = isPhone && !isWide
+
     fun of(units: Int, least: Int) = max((units * unit).dp, least.dp)
     fun size(units: Int, least: Int) = maxOf(units * unit, least.toFloat()).sp
 }

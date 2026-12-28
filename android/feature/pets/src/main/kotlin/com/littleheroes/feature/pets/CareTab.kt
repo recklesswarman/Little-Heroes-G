@@ -143,9 +143,9 @@ private fun PhoneScene(state: PetsUiState.Open, model: PetsViewModel) {
             }
         }
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
-            Trick(stringResource(R.string.pets_pat), R.drawable.pets_heart, Modifier) { model.pat(pet) }
-            Trick(stringResource(R.string.pets_tickle), R.drawable.pets_smile, Modifier) { model.play(PetMood.Tickle) }
-            Trick(stringResource(R.string.pets_whistle), R.drawable.pets_whistle, Modifier) { model.play(PetMood.Whistle) }
+            Trick(stringResource(R.string.pets_pat), R.drawable.pets_heart) { model.pat(pet) }
+            Trick(stringResource(R.string.pets_tickle), R.drawable.pets_smile) { model.play(PetMood.Tickle) }
+            Trick(stringResource(R.string.pets_whistle), R.drawable.pets_whistle) { model.play(PetMood.Whistle) }
         }
         state.page.eggs.firstOrNull()?.let { egg -> EggButton(egg, state, model, Modifier.fillMaxWidth(), MaterialTheme.colorScheme.surfaceContainer) }
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(24.dp)).padding(14.dp), Arrangement.spacedBy(10.dp)) {
@@ -284,9 +284,9 @@ private fun said(state: PetsUiState.Open): String {
 @Composable
 private fun Tricks(pet: Pet, model: PetsViewModel) {
     Column(Modifier.width(IntrinsicSize.Max).widthIn(min = 116.dp), Arrangement.spacedBy(8.dp)) {
-        Trick(stringResource(R.string.pets_pat), R.drawable.pets_heart) { model.pat(pet) }
-        Trick(stringResource(R.string.pets_tickle), R.drawable.pets_smile) { model.play(PetMood.Tickle) }
-        Trick(stringResource(R.string.pets_whistle), R.drawable.pets_whistle) { model.play(PetMood.Whistle) }
+        Trick(stringResource(R.string.pets_pat), R.drawable.pets_heart, Modifier.fillMaxWidth()) { model.pat(pet) }
+        Trick(stringResource(R.string.pets_tickle), R.drawable.pets_smile, Modifier.fillMaxWidth()) { model.play(PetMood.Tickle) }
+        Trick(stringResource(R.string.pets_whistle), R.drawable.pets_whistle, Modifier.fillMaxWidth()) { model.play(PetMood.Whistle) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Turn(stringResource(R.string.pets_turn_left), R.drawable.pets_left, Modifier.weight(1f)) { model.turn(left = true) }
             Turn(stringResource(R.string.pets_turn_right), R.drawable.pets_right, Modifier.weight(1f)) { model.turn(left = false) }
@@ -295,7 +295,7 @@ private fun Tricks(pet: Pet, model: PetsViewModel) {
 }
 
 @Composable
-private fun Trick(words: String, icon: Int, modifier: Modifier = Modifier.fillMaxWidth(), onClick: () -> Unit) {
+private fun Trick(words: String, icon: Int, modifier: Modifier = Modifier, onClick: () -> Unit) {
     Surface(onClick, modifier, shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
         Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 13.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
             Icon(painterResource(icon), null, Modifier.size(20.dp))

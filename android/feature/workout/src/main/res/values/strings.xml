@@ -6,6 +6,7 @@
     <string name="workout_music_off">Music is off</string>
     <string name="workout_voice_on">Coach voice is on</string>
     <string name="workout_voice_off">Coach voice is off</string>
+    <string name="workout_step_short">%1$d of %2$d</string>
     <string name="workout_step">Move %1$d of %2$d</string>
 
     <string name="workout_all">All 8 moves</string>
