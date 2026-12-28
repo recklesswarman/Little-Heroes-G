@@ -13,6 +13,8 @@ android {
         minSdk = 31
         targetSdk = 37
         versionCode = 1
+        // A phone only installs a higher number over a lower one, so each release gets the next.
+        System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.let { versionCode = it }
         versionName = "0.1.0"
     }
 
