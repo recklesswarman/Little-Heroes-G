@@ -102,13 +102,24 @@ export async function buildData() {
     assertPlainJson(value, name);
     out[name] = value;
   }
+  out.school_skills = await buildSchoolSkills();
   out.story_voices = await buildStoryVoices();
   Object.assign(out, await buildStoryRules());
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  for (const name of ['school_skills', 'story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
   return out;
+}
+
+/** The school standards in the web's order, and which of them the games of each level practise. */
+async function buildSchoolSkills() {
+  const { STANDARD_DESCRIPTIONS, GRADE_LEVEL_GAMES, getStandardsForGame } = await load('src/data/gradeLevelSkillsData.js');
+  const level = (difficulty) => [...new Set(GRADE_LEVEL_GAMES.flatMap((game) => getStandardsForGame(game, difficulty)))];
+  return {
+    standards: Object.entries(STANDARD_DESCRIPTIONS).map(([code, description]) => ({ code, description })),
+    levels: { easy: level('easy'), medium: level('medium'), hard: level('hard') }
+  };
 }
 
 /** The choices behind a new bedtime story. Their words are in the app itself. */

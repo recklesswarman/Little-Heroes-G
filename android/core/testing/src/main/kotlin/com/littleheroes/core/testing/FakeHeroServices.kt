@@ -55,6 +55,7 @@ import com.littleheroes.core.data.SeenDevice
 import com.littleheroes.core.data.SettingsRepository
 import com.littleheroes.core.data.ShopItem
 import com.littleheroes.core.data.ShopItemKind
+import com.littleheroes.core.data.Skill
 import com.littleheroes.core.data.SongCheck
 import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.data.StoryControlsRepository
@@ -428,7 +429,19 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         ),
     )
 
+    val skills = MutableStateFlow(
+        mapOf(
+            "hero_1" to mapOf(
+                "RF.K.1.d" to Skill(mastery = 92, tries = 12),
+                "RF.K.2.a" to Skill(mastery = 85, tries = 9),
+                "RF.K.2.b" to Skill(mastery = 64, tries = 6, reviewAt = now.minusSeconds(60)),
+                "RF.K.3.a" to Skill(mastery = 58, tries = 4),
+            ),
+        ),
+    )
+
     override val insights = object : InsightsRepository {
+        override val skills: Flow<Map<String, Map<String, Skill>>> = this@FakeHeroServices.skills
         override val records: Flow<Records> = this@FakeHeroServices.records
     }
 

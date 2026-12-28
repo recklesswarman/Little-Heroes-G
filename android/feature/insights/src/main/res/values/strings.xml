@@ -68,4 +68,28 @@
     <string name="activity_sent_back">Sent back</string>
     <string name="activity_paid">Paid</string>
     <string name="activity_got">Added</string>
+    <string name="skills_title">Learning skills</string>
+    <plurals name="skills_learned">
+        <item quantity="one">%1$d of %2$d skill learned</item>
+        <item quantity="other">%1$d of %2$d skills learned</item>
+    </plurals>
+    <plurals name="skills_fit_easy">
+        <item quantity="one">%d fits the Easy level</item>
+        <item quantity="other">%d fit the Easy level</item>
+    </plurals>
+    <plurals name="skills_fit_medium">
+        <item quantity="one">%d fits the Medium level</item>
+        <item quantity="other">%d fit the Medium level</item>
+    </plurals>
+    <plurals name="skills_fit_hard">
+        <item quantity="one">%d fits the Hard level</item>
+        <item quantity="other">%d fit the Hard level</item>
+    </plurals>
+    <string name="skills_learned_means">A skill counts as learned at 80 percent.</string>
+    <string name="skills_subject">Subject</string>
+    <string name="skills_reading">Reading</string>
+    <string name="skills_math">Math</string>
+    <string name="skills_due">Practice due</string>
+    <string name="skills_not_yet">Not yet</string>
+    <string name="skills_about">These follow the Common Core school standards. The small codes are the school\'s own names for them.</string>
 </resources>

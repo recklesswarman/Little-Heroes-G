@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import java.time.DateTimeException
 import java.time.Instant
 import java.time.LocalDate
@@ -29,6 +31,17 @@ internal class HouseholdInsights(
             delay(60_000)
         }
     }.distinctUntilChanged()
+
+    override val skills = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        documents.watch("households/${home.householdCode}", PROGRESS)
+            // The household always exists on the server, so nothing there means it hasn't loaded.
+            .mapNotNull { seen -> seen.value }
+            .map { household ->
+                household[PROGRESS].asFields().orEmpty().mapValues { (_, progress) ->
+                    progress.asFields()?.get("skills").asFields().orEmpty().mapValues { (_, saved) -> saved.asFields().toSkill() }
+                }
+            }
+    }
 
     override val records = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
@@ -61,6 +74,8 @@ internal class HouseholdInsights(
         }
     }
 }
+
+private const val PROGRESS = "gameProgress"
 
 private val usDate = DateTimeFormatter.ofPattern("M/d/yyyy")
 

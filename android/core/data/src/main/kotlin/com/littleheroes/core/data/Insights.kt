@@ -59,4 +59,7 @@ data class Records(
 interface InsightsRepository {
     /** The newest records, as many as the web keeps. */
     val records: Flow<Records>
+
+    /** By kid ID, then by the standard's code, such as `RF.K.1.d`. */
+    val skills: Flow<Map<String, Map<String, Skill>>>
 }
