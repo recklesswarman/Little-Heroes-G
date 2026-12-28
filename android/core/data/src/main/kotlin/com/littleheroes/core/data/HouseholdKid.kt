@@ -220,8 +220,8 @@ internal class HouseholdPlayTime(private val home: KidHome, private val walletDo
     }
 }
 
-private const val DEFAULT_BANK = 45L
-private const val DEFAULT_DAY_LIMIT = 60L
+internal const val DEFAULT_BANK = 45L
+internal const val DEFAULT_DAY_LIMIT = 60L
 
 /** What gets a line in the parent's history besides chores. */
 private val LOGGED = setOf(TOOTHBRUSH_BATTLE, "pajamas_tidy", "bedtime_story", "ai_quest") + PlaceKind.entries.map { it.type }

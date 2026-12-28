@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="screen_title">Screen time</string>
+    <string name="screen_kids">Child</string>
+    <string name="screen_offline">Can\'t load yet. Check your internet.</string>
+    <string name="screen_retry">Try again</string>
+    <string name="screen_no_kids">No kids yet</string>
+    <string name="screen_no_kids_detail">Add a kid and their screen time shows here.</string>
+    <plurals name="screen_can_play">
+        <item quantity="one">%1$s can play %2$d more minute</item>
+        <item quantity="other">%1$s can play %2$d more minutes</item>
+    </plurals>
+    <plurals name="screen_used">
+        <item quantity="one">%1$d of %2$d minute used today</item>
+        <item quantity="other">%1$d of %2$d minutes used today</item>
+    </plurals>
+    <string name="screen_saved">Saved up: %1$d</string>
+    <string name="screen_used_saved">%1$s · %2$s</string>
+    <string name="screen_limit_reached">That is today\'s limit. More minutes can be played another day.</string>
+    <string name="screen_paused">%s\'s games are paused</string>
+    <plurals name="screen_paused_kept">
+        <item quantity="one">The %d minute left is kept</item>
+        <item quantity="other">The %d minutes left are kept</item>
+    </plurals>
+    <string name="screen_bar">Used today</string>
+    <string name="screen_more">15 more</string>
+    <string name="screen_less">15 less</string>
+    <string name="screen_more_spoken">15 more minutes for %s</string>
+    <string name="screen_less_spoken">15 minutes less for %s</string>
+    <string name="screen_pause">Pause games now</string>
+    <string name="screen_resume">Let %s play again</string>
+    <string name="screen_rules">Rules</string>
+    <string name="screen_rules_for">For %s</string>
+    <string name="screen_day_limit">Most minutes in a day</string>
+    <string name="screen_none">None</string>
+    <string name="screen_point">One point is worth</string>
+    <string name="screen_minutes_short">%d min</string>
+    <string name="screen_elsewhere">Bedtime and internet</string>
+    <string name="screen_bedtime">Bedtime</string>
+    <string name="screen_bedtime_times">%1$s to %2$s, all games lock</string>
+    <string name="screen_bedtime_off">Off</string>
+    <string name="screen_internet">Tablet internet</string>
+    <string name="screen_rex_bedtime">Rex\'s bedtime</string>
+    <string name="screen_message">What Rex says when games lock</string>
+    <string name="screen_message_default">Great job today! Time to play outside or get cozy for bed!</string>
+    <string name="screen_save">Save</string>
+    <string name="screen_saved_rules">Saved.</string>
+    <string name="screen_waiting">Saved on this device. It reaches the tablets when you\'re online.</string>
+    <string name="screen_problem_offline">No internet, so nothing changed. Try again.</string>
+    <string name="screen_problem_many">Too many tries. Wait a moment, then try again.</string>
+    <string name="screen_problem_locked">Nothing changed. Enter your PIN to make changes.</string>
+    <string name="screen_problem_not_allowed">Only a parent can change this.</string>
+    <string name="screen_problem_gone">That kid isn\'t here any more.</string>
+    <string name="screen_problem_unknown">That didn\'t work. Try again.</string>
+</resources>
