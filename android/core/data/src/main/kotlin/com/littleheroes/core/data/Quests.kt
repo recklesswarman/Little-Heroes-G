@@ -1,7 +1,9 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.DayPart
 import com.littleheroes.core.contract.FocusHabits
 import com.littleheroes.core.contract.LedgerIds
+import com.littleheroes.core.contract.MapStops
 import com.littleheroes.core.contract.PetHabits
 import com.littleheroes.core.contract.PictureBooks
 import com.littleheroes.core.contract.SchoolDays
@@ -66,6 +68,9 @@ data class Quest(
         }
 }
 
+/** One of today's quests as a stop on the map. */
+data class MapStop(val quest: Quest, val part: DayPart, /** Bedtime, which comes with a story. */ val isBedtimeStory: Boolean = false)
+
 /** A parent's answer that the kid hasn't seen on this tablet. */
 data class QuestNews(
     val id: String,
@@ -81,6 +86,9 @@ data class QuestNews(
 interface QuestRepository {
     /** Habits and chores for today in one list. What a parent wants the kid to work on comes first. */
     val today: Flow<List<Quest>>
+
+    /** Today's quests in the order of the day, for the map. They can be done in any order. */
+    val stops: Flow<List<MapStop>>
 
     /** Quests the kid asked for, besides the parent's own. */
     val extra: Flow<List<Quest>>
@@ -171,6 +179,20 @@ internal class HouseholdQuests(
 
     override val today: Flow<List<Quest>> = combine(home.hero, lists, progress, home.clock, day) { hero, lists, progress, clock, day ->
         questsOf(hero, lists.habits, lists.chores, lists.focusAreas, day) { id -> progress.stateOf(hero.text("id").orEmpty(), id, day, clock.zone) }
+    }.distinctUntilChanged()
+
+    override val stops: Flow<List<MapStop>> = combine(home.hero, lists, today) { hero, lists, today ->
+        val quests = today.associateBy { it.id }
+        val chores = (lists.chores + lists.habits).mapNotNull { chore ->
+            val quest = quests[chore.text("id")] ?: return@mapNotNull null
+            MapStops.Chore(
+                quest.id, quest.title, chore.text("timeWindow").orEmpty(),
+                isFromCalendar = chore["fromCalendar"] == true || chore.text("calendarShowOn") != null,
+                isAssigned = hero.text("id") in (chore["heroIds"] as? List<*>).orEmpty(),
+            )
+        }
+        val focus = FocusHabits.chosen(hero["focusHabits"] as? List<*>, lists.focusAreas)
+        MapStops.of(chores, isEasy = hero.text("gameDifficulty") == "easy", focus).map { MapStop(quests.getValue(it.id), it.part, it.isBedtimeStory) }
     }.distinctUntilChanged()
 
     private fun Progress.stateOf(kidId: String, id: String, day: LocalDate, zone: ZoneId): QuestState {

@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.DayPart
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
@@ -115,6 +116,13 @@ class HouseholdQuestsTest {
             listOf<Any?>("set_table", "Set the table", "Task Forest", 15L, "pending", "req_act_x"),
             listOf("taskId", "taskTitle", "zone", "pointsAwarded", "status", "approvalRequestId").map { log[it] },
         )
+    }
+
+    @Test
+    fun `the map has today's quests in the order of the day`() = runTest {
+        val stops = plays().services.kid.quests.stops.first()
+        assertEquals(listOf("drink_water", "clean_toys", "set_table", "bedtime_brush"), stops.map { it.quest.id })
+        assertEquals(listOf(DayPart.Afternoon, DayPart.Bedtime), listOf(stops.first().part, stops.last().part))
     }
 
     private val jpeg = byteArrayOf(1, 2, 3)

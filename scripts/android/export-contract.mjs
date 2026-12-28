@@ -315,6 +315,26 @@ const FOCUS_CASES = {
     [{ focusHabits: ['brushing_teeth', 'cleaning_toys', 'healthy_meals', 'drinking_water', 'bedtime_rest', 'reading_homework', 'one_more'] }, null]
   ]
 };
+const MAP_CASES = {
+  buildDynamicWaypoints: [
+    {}, { gameDifficulty: 'easy' }, { focusHabits: ['reading_homework', 'cleaning_toys'] }, { focusHabits: ['bedtime_rest', 'practice_piano'], gameDifficulty: 'hard' }
+  ].map((hero) => [{
+    hero: { id: 'hero_1', ...hero },
+    todayKey: '2026-12-25',
+    taskForest: [
+      { id: 'homework', title: 'Homework' }, { id: 'custom_1', title: 'Practice piano', timeWindow: 'After school' },
+      { id: 'cal_2', title: 'Pack for the zoo', fromCalendar: true, timeWindow: 'Morning' }, { id: 'set_table', title: 'Set the table', timeWindow: 'Dinner' },
+      { id: 'clean_room', title: 'Clean room' }, { id: 'clean_toys', title: 'Tidy the toys' }, { id: 'task_9', title: 'Read a book', timeWindow: '8:15 PM' },
+      { id: 'custom_3', title: 'Water plants', timeWindow: '7:00 am' }, { id: 'custom_4', title: 'Lunch box', timeWindow: '1:30 PM' },
+      { id: 'homework_reading', title: 'Reading', heroIds: ['hero_1'] }, { id: 'custom_1', title: 'Twice' }
+    ],
+    habitIslands: [
+      { id: 'sleep_on_time', title: 'Bedtime' }, { id: 'bedtime_brush', title: 'Brush teeth', timeWindow: 'Morning' }, { id: 'morning_brush', title: 'Brush' },
+      { id: 'make_bed', title: 'Make the bed', timeWindow: 'Bedtime' }, { id: 'drink_water', title: 'Drink water' }, { id: 'custom_5', title: 'Be kind' }
+    ]
+  }])
+};
+
 /** A pet a parent made, a chore's ID and title, and the IDs the web counts as the same chore. */
 const petHabitCases = (getTaskAliasGroup) => {
   const pets = [
@@ -357,6 +377,8 @@ export async function buildFixtures() {
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
     school: runSome(await load('shared/schoolCalendar.js'), SCHOOL_CASES, 'shared/schoolCalendar.js')
       .map(({ fn, args, result }) => ({ fn, args, result: result.school })),
+    map_order: runSome(await load('src/utils/dynamicWaypoints.js'), MAP_CASES, 'src/utils/dynamicWaypoints.js')
+      .map(({ fn, args, result }) => ({ fn, args, result: result.map((stop) => [stop.choreId, stop.category, stop.isBedtimeStory]) })),
     pet_habits: runSome(await load('src/state/petProfileResolver.js'), {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),

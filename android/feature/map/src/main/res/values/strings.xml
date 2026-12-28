@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="map_title">Map</string>
+    <string name="map_loading">Getting your map</string>
+    <plurals name="map_done">
+        <item quantity="one">%1$d of %2$d stop done today</item>
+        <item quantity="other">%1$d of %2$d stops done today</item>
+    </plurals>
+    <string name="map_all_done">Every stop done. Great job!</string>
+    <string name="map_no_stops">No stops today. Enjoy your free time!</string>
+    <string name="map_more">More stops</string>
+    <string name="map_stop">Stop %1$d: %2$s</string>
+    <string name="map_stop_done">Stop %1$d: %2$s, done</string>
+    <string name="map_stop_again">Stop %1$d: %2$s, one more try</string>
+    <string name="map_meadow">Morning Meadow</string>
+    <string name="map_lagoon">Splash Lagoon</string>
+    <string name="map_volcano">Volcano Forge</string>
+    <string name="map_peak">Crystal Peak</string>
+    <string name="map_hear">Hear about %s</string>
+    <string name="map_battle">Start the battle</string>
+    <string name="map_story">Open a story</string>
+    <string name="map_did_it">I did it</string>
+    <string name="map_again">Do it again</string>
+    <string name="map_photo">Show a photo</string>
+    <string name="map_waiting">Waiting for a yes</string>
+    <string name="map_sending">Waiting to send</string>
+    <string name="map_done_today">Done today</string>
+    <string name="map_try_again">Your parent asks for one more try.</string>
+    <string name="map_failed">That didn\'t work. Try again in a moment, or ask a parent.</string>
+</resources>
