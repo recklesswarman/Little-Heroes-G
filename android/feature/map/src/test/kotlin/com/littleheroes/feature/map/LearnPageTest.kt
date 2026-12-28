@@ -6,12 +6,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
-import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +29,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -35,7 +38,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -120,6 +122,21 @@ class LearnPageTest {
         }
         compose.onAllNodesWithContentDescription("Picture books, practice").assertCountEquals(0)
     }
+
+    private fun assertPhone(picture: String) {
+        show(picture)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+        compose.onNodeWithText("Play").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun phone() = assertPhone("learn-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun phoneOnItsSide() = assertPhone("learn-phone-side")
 
     @Test
     @Config(qualifiers = "w360dp-h640dp-port-mdpi", fontScale = 1.5f)

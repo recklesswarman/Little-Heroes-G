@@ -10,7 +10,9 @@ import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -147,7 +149,16 @@ fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifie
     val colors = MaterialTheme.colorScheme
     BoxWithConstraints(modifier.background(colors.surfaceContainerLowest, RoundedCornerShape(20.dp)).padding(4.dp)) {
         // In a small window, or with large text, the words need the room more than the signs do.
-        val hasIcons = maxWidth / tabs.size / LocalDensity.current.fontScale >= 120.dp
+        val room = maxWidth / tabs.size
+        val hasIcons = room / LocalDensity.current.fontScale >= 120.dp
+        // Many halves on a phone: the sign goes above a small word, so that every word gets the same size.
+        val isStacked = room < 80.dp && tabs.all { it.icon != null }
+        if (isStacked) {
+            Row(Modifier.selectableGroup(), Arrangement.spacedBy(2.dp)) {
+                for (tab in tabs) StackedTab(tab, tab.value == chosen, Modifier.weight(1f)) { onChoose(tab.value) }
+            }
+            return@BoxWithConstraints
+        }
         Row(Modifier.selectableGroup(), Arrangement.spacedBy(4.dp)) {
             for (tab in tabs) {
                 val isOn = tab.value == chosen
@@ -167,6 +178,43 @@ fun <T> KidTabs(tabs: List<KidTab<T>>, chosen: T, onChoose: (T) -> Unit, modifie
                         maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = 10.sp, maxFontSize = 18.sp, stepSize = 0.5.sp),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun <T> StackedTab(tab: KidTab<T>, isOn: Boolean, modifier: Modifier, onChoose: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val ink = if (isOn) colors.onPrimary else colors.onSurfaceVariant
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(if (isOn) colors.primary else Color.Transparent)
+            .selectable(isOn, role = Role.Tab, onClick = onChoose).heightIn(min = 52.dp).padding(vertical = 5.dp),
+        Arrangement.spacedBy(2.dp, Alignment.CenterVertically),
+        Alignment.CenterHorizontally,
+    ) {
+        if (tab.icon != null) Icon(painterResource(tab.icon), null, Modifier.size(20.dp), tint = ink)
+        // There is no room for large text here. All words stay as large as each other instead.
+        val size = 13.sp / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        Text(
+            tab.text, color = ink, style = kidTitle(size), textAlign = TextAlign.Center,
+            maxLines = 1, softWrap = false, autoSize = TextAutoSize.StepBased(minFontSize = size * 0.6f, maxFontSize = size, stepSize = 0.25.sp),
+        )
+    }
+}
+
+/**
+ * Cards in rows of as many as fit, for a page that scrolls as a whole. A list that scrolls by itself is a LazyVerticalGrid.
+ * [cell] is how wide a card is at least; two always fit beside each other.
+ */
+@Composable
+fun <T> KidCards(items: List<T>, cell: Dp, modifier: Modifier = Modifier, gap: Dp = 12.dp, content: @Composable (T) -> Unit) = BoxWithConstraints(modifier) {
+    val across = ((maxWidth + gap) / (cell + gap)).toInt().coerceAtLeast(2)
+    Column(Modifier.selectableGroup(), Arrangement.spacedBy(gap)) {
+        for (row in items.chunked(across)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
+                for (item in row) Box(Modifier.weight(1f)) { content(item) }
+                repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

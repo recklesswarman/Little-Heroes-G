@@ -60,5 +60,5 @@ private const val EAST = 690f
 private const val NORTH = 100f
 private const val SOUTH = 530f
 
-/** Between the middles of two places, so that they stay easy to tap on the smallest island too. */
+/** Between the middles of two places, so that no two lie on each other, and a tap finds the nearest on a phone too. */
 internal const val ROOM = 74f

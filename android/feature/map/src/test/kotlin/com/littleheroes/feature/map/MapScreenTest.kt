@@ -6,11 +6,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTouchWidthIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -27,6 +31,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import java.io.File
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -36,7 +41,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
-import java.io.File
 
 /** The room inside the kids' frame on a 1280 by 800 tablet, on its side and upright. */
 private const val WIDE = "w1172dp-h776dp-land-mdpi"
@@ -147,6 +151,59 @@ class MapScreenTest {
     fun smallScreenWithLargeText() {
         show("map-small-large-text")
         compose.onNodeWithText("Start the battle").performScrollTo().assertIsDisplayed()
+    }
+
+    /** The whole island is in sight, each stop can be tapped, and nothing scrolls sideways. */
+    private fun assertPhone(picture: String, isOnItsSide: Boolean = false) {
+        quests.today.value = (1..8).map { quests.quest("chore_$it", "Chore number $it", 5) }
+        show(picture)
+        val screen = compose.onRoot().getUnclippedBoundsInRoot()
+        for (i in 1..8) {
+            val stop = compose.onNodeWithContentDescription("Stop $i: Chore number $i").assertTouchWidthIsEqualTo(48.dp)
+            val bounds = stop.getUnclippedBoundsInRoot()
+            assertTrue("$i $bounds", bounds.left >= screen.left && bounds.right <= screen.right && bounds.top >= screen.top && bounds.bottom <= screen.bottom)
+        }
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
+        for (i in 1..8) {
+            val stop = compose.onNodeWithContentDescription("Stop $i: Chore number $i")
+            // Beside the island only the words scroll.
+            if (!isOnItsSide) stop.performScrollTo()
+            stop.performClick()
+            compose.waitForIdle()
+            stop.assertIsSelected()
+            compose.onNodeWithText("I did it").assertIsDisplayed()
+        }
+        savePicture("$picture-picked")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun phone() = assertPhone("map-phone")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-mdpi")
+    fun largerPhone() = assertPhone("map-large-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun phoneOnItsSide() = assertPhone("map-phone-side", isOnItsSide = true)
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aLongDayOnAPhone() {
+        quests.today.value = (1..11).map { quests.quest("chore_$it", "Chore number $it", 5) }
+        show("map-phone-long-day")
+        pick("More stops")
+        compose.onNodeWithContentDescription("Stop 9: Chore number 9").assertIsSelected()
+    }
+
+    @Test
+    @Config(qualifiers = "w899dp-h553dp-land-mdpi")
+    fun smallTablet() {
+        show("map-small-tablet")
+        compose.onNodeWithContentDescription("Stop 6: Read a story").assertIsDisplayed()
+        compose.onNodeWithText("Start the battle").assertIsDisplayed()
     }
 
     @Test
