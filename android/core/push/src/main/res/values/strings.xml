@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="push_channel_parent_name">Parent alerts</string>
+    <string name="push_channel_parent_description">Requests waiting for your answer and replies from your heroes</string>
+    <string name="push_channel_kid_name">Hero updates</string>
+    <string name="push_channel_kid_description">Approved quests, rewards, shop items, and messages from home</string>
+    <string name="push_lock_screen_title">Little Heroes</string>
+
+    <string name="push_request_one_body">A hero finished something and is waiting for you.</string>
+    <plurals name="push_request_title">
+        <item quantity="one">Hero check-in</item>
+        <item quantity="other">%d waiting in Inbox</item>
+    </plurals>
+    <string name="push_request_many_body">Tap to review your heroes\' check-ins.</string>
+
+    <string name="push_reply_title">New reply from your hero</string>
+    <string name="push_reply_body">Tap to see their reply.</string>
+
+    <plurals name="push_approved_title">
+        <item quantity="one">Quest approved!</item>
+        <item quantity="other">%d quests approved!</item>
+    </plurals>
+    <string name="push_approved_one_body">You earned your points!</string>
+    <string name="push_approved_many_body">Tap to see your rewards.</string>
+
+    <string name="push_redo_title">Try this quest again</string>
+    <string name="push_redo_body">Check your quests for a note.</string>
+
+    <string name="push_reward_approved_title">Reward ready!</string>
+    <string name="push_reward_approved_body">Your parent said yes to your reward.</string>
+
+    <string name="push_reward_rejected_title">Reward update</string>
+    <string name="push_reward_rejected_body">Tap to check your quests.</string>
+
+    <plurals name="push_shop_title">
+        <item quantity="one">New in the Hero Shop!</item>
+        <item quantity="other">%d new items in the Hero Shop!</item>
+    </plurals>
+    <string name="push_shop_body">Come see what\'s new in the shop.</string>
+
+    <string name="push_message_title">Message from home</string>
+    <string name="push_message_body">Tap to read your message.</string>
+</resources>

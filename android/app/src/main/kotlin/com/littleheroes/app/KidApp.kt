@@ -19,6 +19,7 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -35,6 +36,8 @@ import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.SoundAndVoice
 import com.littleheroes.core.kid.KidAvatar
 import com.littleheroes.core.pictures.KidQuietButton
+import com.littleheroes.core.push.PushDestination
+import com.littleheroes.core.push.PushRegistry
 import com.littleheroes.feature.signin.KidJoinFlow
 import kotlinx.coroutines.launch
 
@@ -43,10 +46,18 @@ import kotlinx.coroutines.launch
  * for good on their own device ([onParentIsHere]), and until it locks again on a kids' tablet.
  */
 @Composable
-internal fun KidApp(services: HeroServices, idleLock: IdleLock, onParentIsHere: () -> Unit, onChangeRole: () -> Unit) {
+internal fun KidApp(
+    services: HeroServices,
+    idleLock: IdleLock,
+    onParentIsHere: () -> Unit,
+    onChangeRole: () -> Unit,
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
+) {
     val account by services.account.account.collectAsStateWithLifecycle()
     val visiting by idleLock.visiting.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current.applicationContext
     when (val current = account) {
         Account.Loading -> Loading()
         is Account.CantLoad -> KidEmpty(stringResource(R.string.kid_cant_load), stringResource(R.string.kid_cant_load_detail), Modifier.fillMaxSize())
@@ -55,6 +66,7 @@ internal fun KidApp(services: HeroServices, idleLock: IdleLock, onParentIsHere: 
         is Account.NoHousehold -> KidJoinFlow(services, onBack = {
             scope.launch {
                 try {
+                    PushRegistry.unregisterBeforeSignOut(context, services)
                     services.account.signOut()
                 } catch (_: HeroException) {
                     // It can still sign in with another account from there.
@@ -64,7 +76,7 @@ internal fun KidApp(services: HeroServices, idleLock: IdleLock, onParentIsHere: 
         })
         is Account.Ready -> key(current.uid, current.householdCode) {
             when {
-                !visiting -> SoundAndVoice { KidSide(services, openParents = idleLock::startVisit) }
+                !visiting -> SoundAndVoice { KidSide(services, idleLock::startVisit, pushDestination, onConsumePush) }
                 current.isParent -> LaunchedEffect(Unit) { onParentIsHere() }
                 else -> ParentTabs(services, current, idleLock, onOpenKids = idleLock::endVisit)
             }
@@ -73,12 +85,17 @@ internal fun KidApp(services: HeroServices, idleLock: IdleLock, onParentIsHere: 
 }
 
 @Composable
-private fun KidSide(services: HeroServices, openParents: (kidId: String?) -> Unit) {
+private fun KidSide(
+    services: HeroServices,
+    openParents: (kidId: String?) -> Unit,
+    pushDestination: PushDestination?,
+    onConsumePush: () -> Unit,
+) {
     val player by services.kid.players.player.collectAsStateWithLifecycle()
     when (val now = player) {
         Player.Loading -> Loading()
         is Player.Nobody -> WhoIsPlaying(now.kids, services.kid.players::choose) { openParents(null) }
-        is Player.Playing -> key(now.kid.id) { KidFrame(services, now.kid, openParents) }
+        is Player.Playing -> key(now.kid.id) { KidFrame(services, now.kid, openParents, pushDestination = pushDestination, onConsumePush = onConsumePush) }
     }
 }
 
