@@ -149,8 +149,10 @@ class KidPetsTest {
         fun made(id: String, vararg more: Pair<String, Any?>) = mapOf("id" to id, "name" to id, "costCoins" to 5L, "hungerFill" to 9L, *more)
         setup.documents.put(
             HOME,
-            "parentCustomFood" to listOf(made("soup"), made("cake", "targetChildProfile" to "hero_2")),
-            "parentCustomToys" to listOf(made("ball", "statRefillType" to "energy", "statRefillAmount" to 30L), made("kite", "deliveryMethod" to "instant_gift")),
+            SNAPSHOT to mapOf(
+                "parentCustomFood" to listOf(made("soup"), made("cake", "targetChildProfile" to "hero_2")),
+                "parentCustomToys" to listOf(made("ball", "statRefillType" to "energy", "statRefillAmount" to 30L), made("kite", "deliveryMethod" to "instant_gift")),
+            ),
         )
         setup.sells("treat", "soup", "costCoins" to 5L)
         setup.sells("treat", "cake", "costCoins" to 5L)
@@ -197,7 +199,7 @@ class KidPetsTest {
         assertEquals(listOf("ai_pet_7", "egg_hatch", "egg_7"), listOf(args["itemId"], args["reason"], args["eggItemId"]))
         assertEquals("ai_pet_7", setup.profile["activePetId"])
         assertEquals(emptyList<Any>(), setup.sanctuary["unhatchedEggs"])
-        setup.documents.put(HOME, "customPets" to listOf(mapOf("id" to "ai_pet_7", "name" to "Pip the Otter", "backstory" to "Loves bubbles.")))
+        setup.documents.put(HOME, SNAPSHOT to mapOf("customPets" to listOf(mapOf("id" to "ai_pet_7", "name" to "Pip the Otter", "backstory" to "Loves bubbles.", "isCustom" to true))))
         setup.owns("ai_pet_7", "pet")
         val pip = setup.page().buddy
         assertEquals(listOf("Pip", PetKind.FromParents, "Loves bubbles."), listOf(pip.name, pip.kind, pip.description))

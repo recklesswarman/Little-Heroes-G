@@ -84,7 +84,7 @@ internal class HouseholdBrushing(
     private val random: Random = Random.Default,
 ) : BrushingRepository {
     private val household: Flow<Fields> = home.forPlayer { path, _ ->
-        home.documents.watch(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
+        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
             .filterNot { it.value == null && it.fromCache }.map { it.value.orEmpty() }
     }
 
@@ -127,7 +127,7 @@ internal class HouseholdBrushing(
     override fun rinsed() = did("mouthwash")
 
     private fun did(what: String) {
-        home.update("", mapOf("hygieneReminders.${home.playingKid().id}.${what}AckDate" to webDate(home.now())))
+        home.update("", mapOf("$SNAPSHOT.hygieneReminders.${home.playingKid().id}.${what}AckDate" to webDate(home.now())))
     }
 
     override fun brushFor(questId: String?, isBedtime: Boolean): Brush {

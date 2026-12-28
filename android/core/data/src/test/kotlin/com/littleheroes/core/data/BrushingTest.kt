@@ -61,10 +61,12 @@ class BrushingTest {
                     "arBattleDuration" to 60L, "battleVideoEnabled" to false, "motionSensitivity" to "high",
                     "hygieneReminderDates" to mapOf("hero_1" to mapOf("floss" to today, "mouthwash" to today)),
                 ),
-                "hygieneReminders" to mapOf("hero_1" to mapOf("mouthwashAckDate" to today)),
-                "parentCustomBosses" to listOf(
-                    mapOf("id" to "ai_boss_1", "name" to "The Crumb Goblin", "targetChildProfile" to "hero_1", "battleDurationSec" to 90L),
-                    mapOf("id" to "ai_boss_2", "name" to "Not for Juniper", "targetChildProfile" to "hero_2"),
+                SNAPSHOT to mapOf(
+                    "hygieneReminders" to mapOf("hero_1" to mapOf("mouthwashAckDate" to today)),
+                    "parentCustomBosses" to listOf(
+                        mapOf("id" to "ai_boss_1", "name" to "The Crumb Goblin", "targetChildProfile" to "hero_1", "battleDurationSec" to 90L),
+                        mapOf("id" to "ai_boss_2", "name" to "Not for Juniper", "targetChildProfile" to "hero_2"),
+                    ),
                 ),
             ),
         )

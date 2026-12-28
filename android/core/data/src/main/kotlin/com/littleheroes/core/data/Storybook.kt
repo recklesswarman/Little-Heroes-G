@@ -124,9 +124,9 @@ internal class HouseholdStorybook(
 
     override val reader: Flow<StoryReader> = combine(
         home.hero,
-        home.forPlayer { path, kid -> home.documents.watch(path, "parentSettings", "pets").mapNotNull { seen -> seen.value?.let { kid to it } } },
+        home.forPlayer { path, kid -> home.documents.watchHousehold(path, "parentSettings", *HOMEMADE_PETS).mapNotNull { seen -> seen.value?.let { kid to it } } },
     ) { hero, (kid, household) ->
-        val homemade = (household["pets"] as? List<*>).orEmpty().mapNotNull { it.asFields()?.toHomemadePet() }
+        val homemade = homemadePetsIn(household).mapNotNull { it.toHomemadePet() }
         fun find(id: String): StoryReader? = StoryVoices.pets.find { it.id == id }?.let { StoryReader(it.name, it.voice, petPictures[it.id]) }
             ?: homemade.find { it.id == id }?.let { StoryReader(it.name, StoryVoices.ofKind(it.kind)) }
         val pet = find(hero.text("activePetId") ?: FIRST_PET) ?: find(FIRST_PET)!!

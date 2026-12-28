@@ -1,0 +1,315 @@
+{
+ "top": [
+  "activeExpeditions",
+  "deletedCustomItemIds",
+  "devices",
+  "digitalGear",
+  "expeditionHistory",
+  "gameMasteryMap",
+  "gameProgress",
+  "habitIslands",
+  "heroAiQuestsMap",
+  "householdName",
+  "lastWriterDeviceId",
+  "lastWriterSessionId",
+  "liveRex",
+  "parentSettings",
+  "petSanctuary",
+  "petStatsMap",
+  "petStreakShield",
+  "profileThemes",
+  "realLifeRewards",
+  "recentlyUnlocked",
+  "syncCode",
+  "taskCompletionLogs",
+  "taskForest",
+  "taskLedgerLogs",
+  "unlockedArtifacts",
+  "updatedAt"
+ ],
+ "snapshot": [
+  "activeExpeditions",
+  "activeRunwayModal",
+  "bedtimeStoryLibrary",
+  "customPets",
+  "deletedCustomItemIds",
+  "deletedHeroIds",
+  "dentalBadges",
+  "dentalBattleHistory",
+  "expeditionModal",
+  "gameMasteryMap",
+  "habitIslands",
+  "household",
+  "hygieneReminders",
+  "isDeviceRevoked",
+  "isHouseholdConfigured",
+  "lastBrushedEvening",
+  "lastBrushedMorning",
+  "liveRex",
+  "mealPlan",
+  "movementSessionHistory",
+  "parentCustomBosses",
+  "parentCustomFood",
+  "parentCustomFurniture",
+  "parentCustomGear",
+  "parentCustomToys",
+  "parentCustomWeapons",
+  "parentSettings",
+  "pendingBounties",
+  "pendingGiftCrates",
+  "petLockerModal",
+  "petSanctuary",
+  "petStatsMap",
+  "petStreakShield",
+  "recentlyUnlocked",
+  "revokedDeviceIds",
+  "selectedBossId",
+  "taskForest",
+  "unlockedArtifacts",
+  "worldAdventureMap"
+ ],
+ "document": {
+  "parentSettings": {
+   "hygieneReminderDates": {
+    "hero_1": {
+     "floss": "Mon Dec 28 2026"
+    }
+   }
+  },
+  "deletedCustomItemIds": [],
+  "stateSnapshot": {
+   "parentSettings": {
+    "hygieneReminderDates": {
+     "hero_1": {
+      "floss": "Mon Dec 28 2026"
+     }
+    }
+   },
+   "hygieneReminders": {
+    "hero_1": {
+     "flossAckDate": "Mon Dec 28 2026",
+     "flossDate": "Mon Dec 28 2026",
+     "mouthwashAckDate": null,
+     "mouthwashDate": null
+    }
+   },
+   "customPets": [
+    {
+     "accentColor": "#f39c12",
+     "archetype": "dragon",
+     "assignedHabit": "brush_teeth",
+     "avatar": "data:image/svg+xml;utf8,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%20120%20120%22%20width%3D%22100%25%22%20height%3D%22100%25%22%3E%0A%20%20%20%20%3Cdefs%3E%0A%20%20%20%20%20%20%3CradialGradient%20id%3D%22bg-2ecc71%22%20cx%3D%2250%25%22%20cy%3D%2250%25%22%20r%3D%2250%25%22%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%220%25%22%20stop-color%3D%22%232ecc71%22%20stop-opacity%3D%220.4%22%2F%3E%0A%20%20%20%20%20%20%20%20%3Cstop%20offset%3D%22100%25%22%20stop-color%3D%22%2309141e%22%20stop-opacity%3D%220.95%22%2F%3E%0A%20%20%20%20%20%20%3C%2FradialGradient%3E%0A%20%20%20%20%20%20%3Cfilter%20id%3D%22glow-2ecc71%22%3E%0A%20%20%20%20%20%20%20%20%3CfeDropShadow%20dx%3D%220%22%20dy%3D%224%22%20stdDeviation%3D%226%22%20flood-color%3D%22%232ecc71%22%20flood-opacity%3D%220.6%22%2F%3E%0A%20%20%20%20%20%20%3C%2Ffilter%3E%0A%20%20%20%20%3C%2Fdefs%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2260%22%20cy%3D%2260%22%20r%3D%2254%22%20fill%3D%22url(%23bg-2ecc71)%22%20stroke%3D%22%232ecc71%22%20stroke-width%3D%223%22%2F%3E%0A%20%20%20%20%3Ccircle%20cx%3D%2260%22%20cy%3D%2260%22%20r%3D%2244%22%20fill%3D%22%2316212b%22%20stroke%3D%22%23202b35%22%20stroke-width%3D%222%22%2F%3E%0A%20%20%20%20%3Ctext%20x%3D%2260%22%20y%3D%2274%22%20font-size%3D%2248%22%20text-anchor%3D%22middle%22%20filter%3D%22url(%23glow-2ecc71)%22%3E%F0%9F%90%BE%3C%2Ftext%3E%0A%20%20%3C%2Fsvg%3E",
+     "backstory": "Born from creative stardust in the Parent Studio.",
+     "color": "#2ecc71",
+     "craftedBy": "",
+     "customVoiceLines": [],
+     "element": "Starlight",
+     "habitBonus": "+25% Coins on Daily Routine",
+     "id": "pet_comet",
+     "isCustom": true,
+     "modelUrl": null,
+     "name": "Comet",
+     "splineUrl": null,
+     "targetChildProfile": "all",
+     "title": "The AI Guardian"
+    }
+   ],
+   "parentCustomWeapons": [
+    {
+     "archetype": "laser_sword",
+     "category": "Weapons",
+     "costCoins": 60,
+     "craftedBy": "Mom & Dad",
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "deliveryMethod": "hero_shop",
+     "icon": "swords",
+     "id": "made_saber",
+     "image": "",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "name": "Moon Saber",
+     "statBonusLabel": "+30% Boss Attack Power",
+     "statBonusPercent": 30,
+     "statBonusType": "damage_boost",
+     "targetChildProfile": "all",
+     "title": "Moon Saber",
+     "unlocked": false,
+     "voiceLine": "Enamel power surge! Ready to vanquish sugar bandits!"
+    }
+   ],
+   "parentCustomGear": [
+    {
+     "category": "Pet Gear",
+     "costCoins": 150,
+     "craftedBy": "Mom & Dad",
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "deliveryMethod": "instant_gift",
+     "id": "made_visor",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "name": "Moon Visor",
+     "socket": "head",
+     "statBonusLabel": "+25% Hero Power",
+     "statBonusPercent": 25,
+     "statBonusType": "damage_boost",
+     "targetChildProfile": "hero_1",
+     "targetPetSocket": "head",
+     "title": "Moon Visor",
+     "unlocked": false
+    }
+   ],
+   "parentCustomFurniture": [
+    {
+     "comfortBuffLabel": "+25% HQ Room Comfort & Focus",
+     "comfortBuffPercent": 25,
+     "costCoins": 60,
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "deliveryMethod": "hero_shop",
+     "furnitureType": "bed",
+     "id": "made_bed",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "name": "Moon Bed",
+     "slot": "bed",
+     "targetChildProfile": "all",
+     "title": "Moon Bed"
+    }
+   ],
+   "parentCustomToys": [
+    {
+     "category": "Pet Toys",
+     "costCoins": 60,
+     "craftedBy": "Mom & Dad",
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "deliveryMethod": "hero_shop",
+     "id": "made_ball",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "name": "Moon Ball",
+     "statRefillAmount": 30,
+     "statRefillLabel": "+30% Pet Joy Refill",
+     "statRefillTarget": "energy",
+     "statRefillType": "joy",
+     "subCategory": "toy",
+     "targetChildProfile": "all",
+     "title": "Moon Ball",
+     "unlocked": false
+    }
+   ],
+   "parentCustomFood": [
+    {
+     "category": "Snacks",
+     "costCoins": 60,
+     "craftedBy": "Mom & Dad",
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "deliveryMethod": "hero_shop",
+     "energyFill": 20,
+     "hungerFill": 30,
+     "id": "made_soup",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "joyBoost": 20,
+     "maxServings": 3,
+     "name": "Star Soup",
+     "quantity": 3,
+     "quantityPerPurchase": 3,
+     "targetChildProfile": "all",
+     "title": "Star Soup",
+     "usageType": "multi_use",
+     "voiceLine": "Munch munch! Star Soup is delicious and full of pet power!",
+     "xpBoost": 20
+    }
+   ],
+   "parentCustomBosses": [
+    {
+     "attackName": "Sugar Wave Blast",
+     "battleDurationSec": 90,
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "hp": 200,
+     "id": "made_boss",
+     "isCustomAI": true,
+     "isParentCrafted": true,
+     "maxHp": 200,
+     "name": "The Crumb Goblin",
+     "rewardCoins": 60,
+     "rewardSparks": 20,
+     "rewardXP": 120,
+     "shieldHp": 8,
+     "shieldMilestones": [
+      70,
+      30
+     ],
+     "shieldName": "Sugar Shield",
+     "targetChildProfile": "all",
+     "title": "The Crumb Goblin"
+    }
+   ],
+   "pendingGiftCrates": [
+    {
+     "category": "gear",
+     "createdAt": "2026-12-28T10:00:00.000Z",
+     "id": "crate_1798452000000",
+     "isOpened": false,
+     "item": {
+      "category": "Pet Gear",
+      "costCoins": 150,
+      "craftedBy": "Mom & Dad",
+      "createdAt": "2026-12-28T10:00:00.000Z",
+      "deliveryMethod": "instant_gift",
+      "id": "made_visor",
+      "isCustomAI": true,
+      "isParentCrafted": true,
+      "name": "Moon Visor",
+      "socket": "head",
+      "statBonusLabel": "+25% Hero Power",
+      "statBonusPercent": 25,
+      "statBonusType": "damage_boost",
+      "targetChildProfile": "hero_1",
+      "targetPetSocket": "head",
+      "title": "Moon Visor",
+      "unlocked": false
+     },
+     "openedByHeroIds": [],
+     "targetChildProfile": "hero_1",
+     "unboxed": false
+    }
+   ],
+   "deletedCustomItemIds": [],
+   "worldAdventureMap": {
+    "activeTab": "path",
+    "bedtimeLullabyActive": false,
+    "claimedLandmarkIds": [],
+    "customLandmarks": [],
+    "discoveredSecrets": [],
+    "islandSeason": "auto",
+    "islandTimeOverride": null,
+    "landmarkInteractionCounts": {},
+    "parentHiddenChests": [
+     {
+      "biomeId": "whispering_meadows",
+      "coordinates": {
+       "x": -8,
+       "y": 1.8,
+       "z": -14
+      },
+      "createdAt": 1798452000000,
+      "description": "Keep your 3-day habit streak going to crack open this golden crate!",
+      "id": "chest_streak_starter",
+      "requiredStreak": 3,
+      "rewardCoins": 100,
+      "rewardSparks": 50,
+      "title": "Parent Secret Stash: 3-Day Streak Vault"
+     }
+    ],
+    "season": "winter",
+    "selectedWaypointId": null,
+    "toyBoxInteractions": {
+     "applesHarvested": 0,
+     "chimesPlayed": 0,
+     "waterfallSplashes": 0
+    },
+    "unlockedChestIds": []
+   }
+  }
+ }
+}

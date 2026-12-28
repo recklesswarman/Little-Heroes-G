@@ -121,7 +121,7 @@ internal class HouseholdIsland(
     wallet: Flow<Doc>,
 ) : IslandRepository {
     private val map: Flow<Fields> = home.forPlayer { path, _ ->
-        home.documents.watch(path, "worldAdventureMap").map { it.value?.get("worldAdventureMap").asFields().orEmpty() }
+        home.documents.watchHousehold(path, "worldAdventureMap").map { it.value?.get("worldAdventureMap").asFields().orEmpty() }
     }
 
     /** What the server pays, by the rule's ID: `world_chest` for all chests, `world_chest:ID` for one. Only the ID always says which. */
