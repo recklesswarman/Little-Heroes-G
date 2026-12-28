@@ -39,6 +39,24 @@ class HouseholdInsightsTest {
     }
 
     @Test
+    fun `the parents' history is read, also from the web's snapshot`() = runTest {
+        val setup = Setup(this)
+        setup.documents.put("$HOME/heroes/hero_1", "name" to "Juniper")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to emptyMap<String, Any?>())
+        setup.documents.put(
+            HOME, "stateSnapshot" to mapOf(
+                "taskLedgerLogs" to listOf(
+                    mapOf("id" to 1_800_000_000_000L, "kid" to "Juniper", "action" to "Parent RESUMED screen time for Juniper", "payout" to "x"),
+                    mapOf("id" to "no-time", "action" to "Undated"),
+                ),
+            ),
+        )
+        val note = setup.services.insights.records.first().notes.single()
+        assertEquals("Juniper", note.kidName)
+        assertEquals("Parent RESUMED screen time for Juniper", note.action)
+    }
+
+    @Test
     fun `wallet changes read the server's amounts, and holds are left out`() = runTest {
         val setup = Setup(this)
         setup.documents.put("$HOME/heroes/hero_1", "name" to "Juniper")

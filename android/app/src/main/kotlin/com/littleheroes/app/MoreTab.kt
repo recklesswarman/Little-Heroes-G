@@ -48,6 +48,12 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.feature.insights.ActivityPage
+import com.littleheroes.feature.insights.AskPage
+import com.littleheroes.feature.insights.CoachingPage
+import com.littleheroes.feature.insights.LearningSkillsPage
+import com.littleheroes.feature.insights.ProgressPage
+import com.littleheroes.feature.insights.SundayReportPage
 import com.littleheroes.feature.meals.MealPlannerPage
 import com.littleheroes.feature.screentime.ScreenTimePage
 import com.littleheroes.feature.screentime.TabletInternetPage
@@ -64,7 +70,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls }
+private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport }
 
 /** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
 private class MoreRow(
@@ -89,11 +95,11 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_story, R.drawable.ic_more_story, MorePage.StoryControls),
     ),
     R.string.more_insights to listOf(
-        MoreRow(R.string.more_progress, R.drawable.ic_more_progress),
-        MoreRow(R.string.more_standards, R.drawable.ic_more_standards),
-        MoreRow(R.string.more_activity, R.drawable.ic_more_activity),
-        MoreRow(R.string.more_reports, R.drawable.ic_more_reports),
-        MoreRow(R.string.more_week, R.drawable.ic_more_week, isHidden = true),
+        MoreRow(R.string.more_progress, R.drawable.ic_more_progress, MorePage.Progress),
+        MoreRow(R.string.more_standards, R.drawable.ic_more_standards, MorePage.Skills),
+        MoreRow(R.string.more_activity, R.drawable.ic_more_activity, MorePage.Activity),
+        MoreRow(R.string.more_reports, R.drawable.ic_more_reports, MorePage.Coaching),
+        MoreRow(R.string.more_week, R.drawable.ic_more_week, MorePage.SundayReport),
     ),
 )
 
@@ -104,12 +110,24 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
     // Outside the pages, so the list is where the parent left it.
     val scroll = rememberScrollState()
     val home = { page = null }
-    BackHandler(enabled = page != null) {
-        // Bedtime and Tablet internet are opened from Screen time.
-        page = if (page == MorePage.Bedtime || page == MorePage.TabletInternet) MorePage.ScreenTime else null
+    // Activity and Coaching open from the list and from Progress; Back goes where the parent came from.
+    var fromProgress by rememberSaveable { mutableStateOf(false) }
+    val open = { next: MorePage ->
+        fromProgress = page == MorePage.Progress
+        page = next
     }
+    val back = {
+        page = when {
+            // Bedtime and Tablet internet are opened from Screen time, Ask from Coaching.
+            page == MorePage.Bedtime || page == MorePage.TabletInternet -> MorePage.ScreenTime
+            page == MorePage.Ask -> MorePage.Coaching
+            fromProgress && (page == MorePage.Activity || page == MorePage.Coaching) -> MorePage.Progress
+            else -> null
+        }
+    }
+    BackHandler(enabled = page != null, onBack = back)
     when (page) {
-        null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
+        null -> MoreList(services, email, scroll, open, onOpenKids, modifier)
         MorePage.Kids -> KidsPage(services, home, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
@@ -124,6 +142,18 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         MorePage.Bedtime -> BedtimePage(services, { page = MorePage.ScreenTime }, modifier)
         MorePage.TabletInternet -> TabletInternetPage(services, { page = MorePage.ScreenTime }, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
+        MorePage.Progress -> ProgressPage(
+            services,
+            back,
+            modifier,
+            onActivity = { open(MorePage.Activity) },
+            onCoaching = { open(MorePage.Coaching) },
+        )
+        MorePage.Skills -> LearningSkillsPage(services, back, modifier)
+        MorePage.Activity -> ActivityPage(services, back, modifier)
+        MorePage.Coaching -> CoachingPage(services, back, modifier, onAsk = { page = MorePage.Ask }, onKidSettings = { page = MorePage.Kids })
+        MorePage.Ask -> AskPage(services, back, modifier)
+        MorePage.SundayReport -> SundayReportPage(services, back, modifier)
     }
 }
 

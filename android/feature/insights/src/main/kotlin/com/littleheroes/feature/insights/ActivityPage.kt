@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.ChangeKind
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.ParentNote
 import com.littleheroes.core.data.Records
 import com.littleheroes.core.data.TaskRecord
 import com.littleheroes.core.data.TaskStatus
@@ -56,6 +57,11 @@ internal sealed interface Happening {
         override val at get() = record.at
     }
 
+    data class Line(val note: ParentNote, override val kidId: String) : Happening {
+        override val day get() = note.day
+        override val at get() = note.at
+    }
+
     data class Money(val change: WalletChange) : Happening {
         override val kidId get() = change.kidId
         override val day get() = change.day
@@ -75,7 +81,11 @@ internal fun Records.happenings(kidId: String?, shown: Shown): List<Happening> {
             Shown.Coins -> it.coins != 0L || it.points != 0L
         }
     }.map(Happening::Money)
-    return (done + money)
+    // The history names the kid; "All" alone shows it.
+    val history = if (shown != Shown.All) emptyList() else notes.map { note ->
+        Happening.Line(note, kids.find { it.kid.name == note.kidName }?.kid?.id.orEmpty())
+    }
+    return (done + money + history)
         .filter { kidId == null || it.kidId.isEmpty() || it.kidId == kidId }
         .sortedWith(compareByDescending<Happening> { it.day }.thenByDescending { it.at ?: Instant.EPOCH })
 }
@@ -138,6 +148,12 @@ fun ActivityPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier 
                         when (line) {
                             is Happening.Task -> TaskLine(name, line.record)
                             is Happening.Money -> MoneyLine(name, line.change, titles, tasks)
+                            is Happening.Line -> Line(
+                                line.note.action,
+                                listOf(detail(line.note.at, coins = 0, points = 0), line.note.detail).filter { it.isNotEmpty() }.joinToString(),
+                                status = null,
+                                MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                     }
                 }
@@ -204,7 +220,7 @@ private fun amount(words: Int, value: Long): String {
 }
 
 @Composable
-private fun Line(title: String, detail: String, status: String, color: androidx.compose.ui.graphics.Color) {
+private fun Line(title: String, detail: String, status: String?, color: androidx.compose.ui.graphics.Color) {
     val content: @Composable (Modifier) -> Unit = { place ->
         Column(place) {
             Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
@@ -215,12 +231,12 @@ private fun Line(title: String, detail: String, status: String, color: androidx.
     if (isCramped()) {
         Column(row) {
             content(Modifier)
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = color)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = color)
         }
     } else {
         Row(row, Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             content(Modifier.weight(1f))
-            Text(status, style = MaterialTheme.typography.bodyMedium, color = color)
+            if (status != null) Text(status, style = MaterialTheme.typography.bodyMedium, color = color)
         }
     }
 }

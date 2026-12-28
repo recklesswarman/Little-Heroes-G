@@ -73,8 +73,7 @@ internal class HouseholdWeeklyReport(
 
     internal val inputs: Flow<Inputs> = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
-        // The web keeps this list at the top or inside its snapshot, and the top one wins.
-        val household = documents.watch(path, "movementSessionHistory", "stateSnapshot", "parentSettings").mapNotNull { it.value }
+        val household = documents.watchHousehold(path, "movementSessionHistory", "parentSettings").mapNotNull { it.value }
         val lists = combine(
             documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it },
             documents.watchAll("$path/approval_requests", "status" to "pending").map { it.value },
@@ -90,7 +89,7 @@ internal class HouseholdWeeklyReport(
             val (logs, requests, saved) = all
             val state = mapOf(
                 "taskCompletionLogs" to logs.map { it.fields },
-                "movementSessionHistory" to (saved["movementSessionHistory"] ?: saved["stateSnapshot"].asFields()?.get("movementSessionHistory")),
+                "movementSessionHistory" to saved["movementSessionHistory"],
                 "pendingApprovals" to requests.map {
                     mapOf(
                         "kidId" to it.fields.text("heroId"),

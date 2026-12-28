@@ -103,14 +103,6 @@ class ScreenTimePageTest {
     }
 
     @Test
-    fun aChangeWithoutAConnectionSaysItIsWaiting() {
-        family.waitingToSend = true
-        show()
-        compose.onNodeWithText("Pause games now").performClick()
-        compose.onNodeWithText("Saved on this device. It reaches the tablets when you're online.").performScrollTo().assertIsDisplayed()
-    }
-
-    @Test
     fun aChangeThatFailsSaysSo() {
         show()
         family.failWith = Reason.Cancelled

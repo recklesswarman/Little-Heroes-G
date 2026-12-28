@@ -49,11 +49,15 @@ data class WalletChange(
     val taskId: String? = null,
 )
 
+/** A line of the parents' history (`taskLedgerLogs`), such as a change to screen time. */
+data class ParentNote(val kidName: String, val action: String, val detail: String, val at: Instant, val day: LocalDate)
+
 data class Records(
     val kids: List<KidNumbers>,
     val tasks: List<TaskRecord>,
     val today: LocalDate,
     val changes: List<WalletChange> = emptyList(),
+    val notes: List<ParentNote> = emptyList(),
 )
 
 interface InsightsRepository {

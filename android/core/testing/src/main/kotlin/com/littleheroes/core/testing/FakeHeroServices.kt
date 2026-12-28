@@ -311,9 +311,6 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     override val kidPets = FakeKidPets({ now }, ::record)
     override val kidHq = FakeKidHq(kidPets.pets.value.buddy, ::record)
 
-    /** When true, a change behaves as one made without a connection. */
-    var waitingToSend = false
-
     override val screenTime = object : ScreenTimeRepository {
         override val kids = MutableStateFlow(
             listOf(
@@ -321,21 +318,20 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
                 KidScreenTime(Kid("hero_2", "Otis"), 30, 25, false, ScreenRules(45, 2, "")),
             ),
         )
-        private fun change(kid: Kid, to: (KidScreenTime) -> KidScreenTime): Boolean {
+        private fun change(kid: Kid, to: (KidScreenTime) -> KidScreenTime) {
             kids.update { all -> all.map { if (it.kid.id == kid.id) to(it) else it } }
-            return !waitingToSend
         }
-        override suspend fun addMinutes(kid: Kid, minutes: Int): Boolean {
+        override suspend fun addMinutes(kid: Kid, minutes: Int) {
             record("addMinutes ${kid.id} $minutes")
-            return change(kid) { it.copy(savedMinutes = (it.savedMinutes + minutes).coerceAtLeast(0)) }
+            change(kid) { it.copy(savedMinutes = (it.savedMinutes + minutes).coerceAtLeast(0)) }
         }
-        override suspend fun setPaused(kid: Kid, paused: Boolean): Boolean {
+        override suspend fun setPaused(kid: Kid, paused: Boolean) {
             record("setPaused ${kid.id} $paused")
-            return change(kid) { it.copy(paused = paused) }
+            change(kid) { it.copy(paused = paused) }
         }
-        override suspend fun setRules(kid: Kid, rules: ScreenRules): Boolean {
+        override suspend fun setRules(kid: Kid, rules: ScreenRules) {
             record("setRules ${kid.id} ${rules.dayLimit} ${rules.minutesPerPoint} ${rules.message}")
-            return change(kid) { it.copy(rules = rules) }
+            change(kid) { it.copy(rules = rules) }
         }
     }
 

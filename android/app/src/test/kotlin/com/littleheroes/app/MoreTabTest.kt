@@ -71,8 +71,31 @@ class MoreTabTest {
     }
 
     @Test
+    fun theInsightPagesOpenAndBackGoesWhereTheParentCameFrom() {
+        show()
+        fun back() = compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        for ((row, title) in mapOf(
+            "Progress overview" to "Progress", "Learning standards" to "Learning skills", "Activity and ledger" to "Activity",
+            "AI coaching and reports" to "Coaching", "Sunday report" to "Sunday report",
+        )) {
+            compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
+            compose.onNodeWithText(title).assertExists()
+            back()
+            compose.onNodeWithText("Family and habits").assertExists()
+        }
+        compose.onNodeWithText("Progress overview").performScrollTo().performClick()
+        compose.onNodeWithText("Coaching").performScrollTo().performClick()
+        compose.onNodeWithText("Ask a question").performScrollTo().performClick()
+        back()
+        compose.onNodeWithText("Write it").assertExists()
+        back()
+        compose.onNodeWithText("Tasks and habits done").assertExists()
+    }
+
+    @Test
     fun rowsOnTheWebSaySo() {
         show()
-        compose.onNodeWithText("Activity and ledger").assert(onWeb)
+        compose.onNodeWithText("Tasks and routines").assert(onWeb)
+        compose.onNodeWithText("Rex companion").assert(onWeb)
     }
 }

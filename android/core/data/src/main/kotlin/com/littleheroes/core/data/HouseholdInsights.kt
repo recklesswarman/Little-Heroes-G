@@ -33,7 +33,7 @@ internal class HouseholdInsights(
     }.distinctUntilChanged()
 
     override val skills = account.sharedLive(scope, stopTimeoutMillis) { home ->
-        documents.watch("households/${home.householdCode}", PROGRESS)
+        documents.watchHousehold("households/${home.householdCode}", PROGRESS)
             // The household always exists on the server, so nothing there means it hasn't loaded.
             .mapNotNull { seen -> seen.value }
             .map { household ->
@@ -49,13 +49,15 @@ internal class HouseholdInsights(
             .list { docs -> docs.mapNotNull { it.toWalletChange() } }
         val both = documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it }
             .combine(changes) { logs, wallet -> logs to wallet }
+        val history = documents.watchHousehold(path, HISTORY).map { seen -> seen.value?.get(HISTORY) as? List<*> }
         combine(
             documents.watchAll("$path/heroes").list { it },
             family.kids,
             family.wallets,
-            both,
+            combine(both, history, ::Pair),
             days,
-        ) { heroes, kids, wallets, (logs, changed), today ->
+        ) { heroes, kids, wallets, (lists, lines), today ->
+            val (logs, changed) = lists
             val profiles = heroes.associateBy { it.id }
             val numbers = kids.map { kid ->
                 val hero = profiles[kid.id]
@@ -70,12 +72,14 @@ internal class HouseholdInsights(
                     minutesPerPoint = screen.rules.minutesPerPoint,
                 )
             }
-            Records(numbers, logs.mapNotNull { it.toTaskRecord() }, today, changed)
+            val notes = lines.orEmpty().mapNotNull { it.asFields()?.toNote() }
+            Records(numbers, logs.mapNotNull { it.toTaskRecord() }, today, changed, notes)
         }
     }
 }
 
 private const val PROGRESS = "gameProgress"
+private const val HISTORY = "taskLedgerLogs"
 
 private val usDate = DateTimeFormatter.ofPattern("M/d/yyyy")
 
@@ -131,5 +135,18 @@ private fun Doc.toWalletChange(): WalletChange? {
         points = if (kind == ChangeKind.Traded && points == 0L) held else points,
         itemId = refs.text("itemId"),
         taskId = refs.text("activityId"),
+    )
+}
+
+/** The web's IDs for these lines are the moment they were written. A line without one can't be dated. */
+private fun Fields.toNote(): ParentNote? {
+    val written = number("id")?.takeIf { it > 1_000_000_000_000 } ?: return null
+    val at = Instant.ofEpochMilli(written)
+    return ParentNote(
+        kidName = text("kid").orEmpty(),
+        action = text("action") ?: return null,
+        detail = text("payout").orEmpty(),
+        at = at,
+        day = at.atZone(ZoneId.systemDefault()).toLocalDate(),
     )
 }

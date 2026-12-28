@@ -1,15 +1,16 @@
 package com.littleheroes.core.data
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * The screen time fields of each kid's profile. The web writes the profile itself (see
@@ -36,25 +37,38 @@ internal class HouseholdScreenTime(
         }
     }
 
-    override suspend fun addMinutes(kid: Kid, minutes: Int): Boolean = change(kid) { hero ->
-        val saved = hero.number("screenTimeMinutes") ?: DEFAULT_BANK
-        val delta = minutes.toLong().coerceAtLeast(-saved.coerceAtLeast(0))
-        // Added to whatever the server has, so that minutes a kid plays meanwhile still count.
-        mapOf("screenTimeMinutes" to if (hero["screenTimeMinutes"] is Number) Plus(delta) else saved + delta)
+    override suspend fun addMinutes(kid: Kid, minutes: Int) = change(kid) { hero ->
+        val saved = (hero.number("screenTimeMinutes") ?: DEFAULT_BANK).coerceAtLeast(0)
+        val delta = minutes.toLong().coerceAtLeast(-saved)
+        Logged(
+            // Added to whatever the server has, so that minutes a kid plays meanwhile still count.
+            mapOf("screenTimeMinutes" to if (hero["screenTimeMinutes"] is Number) Plus(delta) else saved + delta),
+            if (minutes >= 0) "Parent granted +${minutes}m screen time bonus for ${kid.name}"
+            else "Parent deducted ${-minutes}m screen time for ${kid.name}",
+            "New balance: ${saved + delta} minutes",
+        )
     }
 
-    override suspend fun setPaused(kid: Kid, paused: Boolean): Boolean = change(kid) {
-        stamped("isScreenTimePaused" to paused)
+    override suspend fun setPaused(kid: Kid, paused: Boolean) = change(kid) {
+        Logged(
+            stamped("isScreenTimePaused" to paused),
+            "Parent ${if (paused) "PAUSED / LOCKED" else "RESUMED"} screen time for ${kid.name}",
+            "Active lock status: $paused",
+        )
     }
 
-    override suspend fun setRules(kid: Kid, rules: ScreenRules): Boolean {
+    override suspend fun setRules(kid: Kid, rules: ScreenRules) {
         require(rules.dayLimit in 0..screenDayLimits.last() && rules.minutesPerPoint in screenMinuteRates)
         val message = rules.message.trim().take(ScreenRules.MESSAGE_LENGTH).ifEmpty { WEB_LOCK_MESSAGE }
-        return change(kid) {
-            stamped(
-                "dailyMaxScreenTime" to rules.dayLimit,
-                "screenTimeRate" to rules.minutesPerPoint,
-                "screenTimeLockMessage" to message,
+        change(kid) {
+            Logged(
+                stamped(
+                    "dailyMaxScreenTime" to rules.dayLimit,
+                    "screenTimeRate" to rules.minutesPerPoint,
+                    "screenTimeLockMessage" to message,
+                ),
+                "Parent updated Screen Time governance rules",
+                "Rate: ${rules.minutesPerPoint}m/pt, Cap: ${rules.dayLimit}m",
             )
         }
     }
@@ -62,28 +76,45 @@ internal class HouseholdScreenTime(
     private fun stamped(vararg fields: Pair<String, Any>): Fields =
         fields.toMap() + fields.associate { "profileFieldStamps.${it.first}" to now().toEpochMilli() }
 
-    private suspend fun change(kid: Kid, fields: (Fields) -> Fields): Boolean {
+    /** A change to the kid's profile, and the line it leaves in the parents' history. */
+    private class Logged(val fields: Fields, val action: String, val payout: String)
+
+    /** Both are written together, or neither: the history is what `logAction` in src/state/store.js keeps. */
+    private suspend fun change(kid: Kid, make: (Fields) -> Logged) {
         val code = account.ready().householdCode
-        return session.withParent(WaitingTask(ParentTask.ChangeScreenTime, kid.name)) {
-            val path = "households/$code/heroes/${kid.id}"
-            val hero = heroErrors { documents.get(path) } ?: throw HeroException(Reason.NoLongerThere)
-            // Sent from the app's own scope: without a connection it stays queued after the page closes.
-            val sending = scope.async {
-                try {
-                    heroErrors { documents.update(path, fields(hero)) }
-                    null
-                } catch (e: HeroException) {
-                    e
+        session.withParent(WaitingTask(ParentTask.ChangeScreenTime, kid.name)) {
+            val home = "households/$code"
+            heroErrors {
+                documents.change(listOf("$home/heroes/${kid.id}", home)) { (hero, household) ->
+                    val logged = make(hero)
+                    val at = now()
+                    val entry = mapOf(
+                        "id" to at.toEpochMilli(),
+                        "kid" to kid.name,
+                        "action" to logged.action,
+                        "payout" to logged.payout,
+                        "time" to clock.format(at.atZone(ZoneId.systemDefault())),
+                        "status" to "Recorded",
+                    )
+                    listOf(logged.fields, mapOf(LOG to (listOf(entry) + household.log()).take(LOG_LIMIT)))
                 }
             }
-            val answer = withTimeoutOrNull(SEND_WAIT_MS) { listOf(sending.await()) }
-            answer?.first()?.let { throw it }
-            answer != null
         }
     }
 
+    private fun Fields.log(): List<Any?> {
+        val top = this[LOG] as? List<*>
+        // The web also keeps it inside its snapshot, and an empty top list doesn't count.
+        return (top?.takeIf { it.isNotEmpty() } ?: this[SNAPSHOT].asFields()?.get(LOG) as? List<*>).orEmpty()
+    }
+
+    private val clock = DateTimeFormatter.ofPattern("hh:mm a", Locale.US)
+
     private companion object {
-        const val SEND_WAIT_MS = 5_000L
+        const val LOG = "taskLedgerLogs"
+
+        /** What the web's sync keeps (firestoreSyncService.js). */
+        const val LOG_LIMIT = 200
     }
 }
 
