@@ -57,6 +57,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -568,7 +569,10 @@ private fun Picked(
             if (pick.isScene) Image(painterResource(pick.picture), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             else Image(painterResource(pick.picture), null, Modifier.fillMaxSize(0.78f))
             if (lock == null && open.side == ArcadeSide.Games && open.game == ArcadeGame.Runner) {
-                PetPicture(pet, minOf(176.dp, maxHeight * 0.84f), Modifier.align(Alignment.BottomStart).offset((-14).dp, (-10).dp))
+                // A low picture shows the whole pet. In a high one the pet runs in from the edge.
+                val isLow = maxHeight < 150.dp
+                val at = if (isLow) DpOffset(20.dp, (-2).dp) else DpOffset((-14).dp, (-10).dp)
+                PetPicture(pet, if (isLow) maxHeight - 4.dp else minOf(176.dp, maxHeight * 0.84f), Modifier.align(Alignment.BottomStart).offset(at.x, at.y))
             }
         }
     }

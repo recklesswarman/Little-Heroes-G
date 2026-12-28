@@ -69,11 +69,11 @@
     <string name="read_word_heard">heard</string>
     <string name="read_word_missed">practice this word</string>
     <string name="read_may_i">Let %1$s hear you read!</string>
-    <string name="read_may_i_text">%1$s uses the tablet\'s microphone to hear you. What you say stays on this tablet.</string>
+    <string name="read_may_i_text">%1$s uses the phone\'s microphone to hear you. What you say stays on this phone.</string>
     <string name="read_turn_on">Turn on the microphone</string>
     <string name="read_tap_instead">Tap the words instead</string>
     <string name="read_off">The microphone is off</string>
-    <string name="read_off_text">Ask a grown-up to turn it on in the tablet\'s settings. You can still read by tapping the words.</string>
+    <string name="read_off_text">Ask a grown-up to turn it on in the phone\'s settings. You can still read by tapping the words.</string>
     <string name="read_say_ready">Tap a word if you want to hear it first.</string>
     <string name="read_say_listening">I am listening. Read it out loud!</string>
     <string name="read_say_good">Great reading! You read that all by yourself!</string>
@@ -83,7 +83,7 @@
     <string name="read_say_may_i">I want to hear you read!</string>
     <string name="read_say_off">I can\'t hear you right now.</string>
     <string name="read_say_tapping">Tap each word as you read it!</string>
-    <string name="read_say_cant">I can\'t listen on this tablet. Tap each word as you read it!</string>
+    <string name="read_say_cant">I can\'t listen on this phone. Tap each word as you read it!</string>
 
     <string name="math_title">Math Lab</string>
     <string name="math_intro">Play with numbers, then race with %1$s!</string>

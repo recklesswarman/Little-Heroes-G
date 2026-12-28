@@ -67,7 +67,7 @@
     <string name="photo_button">Show a photo of %s</string>
     <string name="photo_why">Show your parent what you did! A photo brings a few extra coins.</string>
     <string name="photo_ask">Can this app use the camera to take your photo?</string>
-    <string name="photo_camera_off">The camera is off for this app. A parent can turn it on in the tablet\'s settings.</string>
+    <string name="photo_camera_off">The camera is off for this app. A parent can turn it on in the phone\'s settings.</string>
     <string name="photo_no_camera">The camera doesn\'t work right now. You can pick a photo.</string>
     <string name="photo_viewfinder">What the camera sees</string>
     <string name="photo_yours">Your photo</string>

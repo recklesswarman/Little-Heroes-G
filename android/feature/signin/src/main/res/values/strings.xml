@@ -33,7 +33,7 @@
     <string name="join_wrong">That didn\'t work. Check the household code. Your household may also need a new pairing code.</string>
 
     <string name="kid_join_title">Join your family</string>
-    <string name="kid_join_detail">This part is for a parent. Enter the household code from the Parent Portal. This tablet remembers it.</string>
+    <string name="kid_join_detail">This part is for a parent. Enter the household code from the Parent Portal. This phone remembers it.</string>
 
     <string name="unlock_title">Enter your parent PIN</string>
     <string name="unlock_detail">It unlocks changes for 20 minutes.</string>

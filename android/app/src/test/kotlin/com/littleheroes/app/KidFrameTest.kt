@@ -2,21 +2,31 @@ package com.littleheroes.app
 
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.runtime.key
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
 import com.littleheroes.core.data.Switches
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.LocalReadAloud
@@ -26,7 +36,7 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidEntry
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.push.PushDestination
-import androidx.compose.runtime.CompositionLocalProvider
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -35,10 +45,16 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+private const val PHONE_SIZE = "w360dp-h792dp-port-xhdpi"
+
+private val words = listOf("Quests", "Map", "Pets", "Shop", "Arcade")
 
 /** The frame around stand-in areas: each says where it is, and Learning opens a full-screen battle. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36, 37], qualifiers = TABLET, application = TestHeroApplication::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class KidFrameTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -133,6 +149,39 @@ class KidFrameTest {
         compose.onNodeWithText("Taking a little rest").assertIsDisplayed()
         rest()
         compose.onNodeWithText("Juniper at start, 0 taps").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_SIZE)
+    fun thePhonesMenuIsSlim() {
+        for (word in words) tab(word).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(72.dp)
+        val height = tab("Shop").getBoundsInRoot().height
+        assertTrue("$height", height <= 66.dp)
+        tab("Shop").performClick().assertIsSelected()
+        compose.onRoot().savePicture("kid-menu-phone")
+    }
+
+    @Test
+    @Config(qualifiers = PHONE_SIZE, fontScale = 2f)
+    fun thePhonesMenuKeepsItsWordsWholeWithLargeText() = wordsAreWhole()
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-xhdpi")
+    fun allFiveFitAPhoneOnItsSide() {
+        wordsAreWhole()
+        // Room for the status bar and the gesture line stays free.
+        val height = tab("Arcade").getBoundsInRoot().bottom - tab("Quests").getBoundsInRoot().top
+        assertTrue("$height", height <= 312.dp)
+        compose.onRoot().savePicture("kid-menu-phone-side")
+    }
+
+    private fun wordsAreWhole() {
+        for (word in words) {
+            tab(word).assertIsDisplayed()
+            val laidOut = mutableListOf<TextLayoutResult>()
+            compose.onNodeWithText(word, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(laidOut) }
+            assertFalse(word, laidOut.single().hasVisualOverflow)
+        }
     }
 
     private fun rest(vararg areas: String) = compose.runOnUiThread {
