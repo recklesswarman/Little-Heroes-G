@@ -79,11 +79,40 @@ for (const id of ['task_b', 'task_c']) await call(PARENT, 'saveChore', chore({ i
 assert.deepEqual((await listOf('tasks')).map((t) => t._sortIndex).sort(), [0, 1, 2]);
 
 // --- The brushing habit also sets what the battle pays ---
-await hRef.collection('reward_rules').doc('toothbrush_battle').set({ activityType: 'toothbrush_battle', tokens: 50, points: 15, xp: 75 }, { merge: true });
-await call(PARENT, 'saveChore', chore({ kind: 'habit', id: 'toothbrush_adventure_battle', title: 'Brush your teeth', coins: 40, points: 5 }));
-const battle = await docOf('reward_rules', 'toothbrush_battle');
-assert.deepEqual([battle.tokens, battle.points, battle.xp], [40, 5, 75]);
-assert.equal((await hRef.get()).data().parentSettings.toothbrushBattleTokens, 40);
+const BATTLE_ID = 'toothbrush_adventure_battle';
+const battleRule = async (villain) => docOf('reward_rules', villain ? rewardRuleItemDocId('toothbrush_battle', villain) : 'toothbrush_battle');
+const putRule = (ruleId, fields) => hRef.collection('reward_rules').doc(ruleId).set({ activityType: 'toothbrush_battle', ...fields });
+const brush = (over) => call(PARENT, 'saveChore', chore({ kind: 'habit', id: BATTLE_ID, title: 'Brush your teeth', ...over }));
+const stamps = async () => (await hRef.get()).data().parentSettings.fieldStamps;
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'sugar_bandit'), { tokens: 50, points: 15, xp: 75, active: true });
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'fizz_serpent'), { tokens: 50, points: 15, active: false });
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'homemade_1'), { tokens: 120, points: 30, active: true });
+await hRef.collection('reward_rules').doc('toothbrush_battle').delete();
+const later = NOW + 5 * 60_000;
+await hRef.set({ parentSettings: { toothbrushBattleTokens: 50, toothbrushBattlePoints: 15, fieldStamps: { toothbrushBattleTokens: later } } }, { merge: true });
+
+await brush({ coins: 40, points: 5 });
+let all = await battleRule();
+assert.deepEqual([all.tokens, all.points, all.xp, all.dailyCap, all.approvalGated, all.active], [40, 5, 75, 2, true, true], 'the missing rule is made');
+assert.deepEqual([(await battleRule('sugar_bandit')).tokens, (await battleRule('sugar_bandit')).points, (await battleRule('sugar_bandit')).xp], [40, 5, 75]);
+assert.deepEqual([(await battleRule('fizz_serpent')).tokens, (await battleRule('fizz_serpent')).active], [40, false], 'a removed villain stays off');
+assert.deepEqual([(await battleRule('homemade_1')).tokens, (await battleRule('homemade_1')).points], [120, 30], 'a villain the parent made keeps its pay');
+assert.equal(await battleRule('cookie_colossus'), undefined, 'a villain without a rule gets what all battles get');
+assert.equal((await stamps()).toothbrushBattleTokens, later + 1);
+assert.equal((await stamps()).toothbrushBattlePoints, NOW);
+
+// A new name or picture touches no pay.
+await putRule(rewardRuleItemDocId('toothbrush_battle', 'sugar_bandit'), { tokens: 99, points: 9, active: true });
+const stamped = await stamps();
+await brush({ coins: 40, points: 5, title: 'Brush, brush', icon: 'music_note' });
+assert.equal((await battleRule('sugar_bandit')).tokens, 99);
+assert.deepEqual(await stamps(), stamped);
+
+// One amount changes: the other stays as each rule has it.
+await brush({ coins: 40, points: 8 });
+assert.deepEqual([(await battleRule('sugar_bandit')).tokens, (await battleRule('sugar_bandit')).points], [99, 8]);
+assert.equal((await stamps()).toothbrushBattleTokens, stamped.toothbrushBattleTokens);
+assert.ok((await stamps()).toothbrushBattlePoints > stamped.toothbrushBattlePoints);
 
 // --- A website tab that still has the chore ---
 const before = await listOf('tasks');
