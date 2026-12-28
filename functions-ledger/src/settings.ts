@@ -69,8 +69,23 @@ function nextStamp(nowMs: number, ...earlier: unknown[]): number {
   return Math.max(nowMs, ...earlier.map((stamp) => (Number(stamp) || 0) + 1));
 }
 
+/** The brushing battle's length and camera, and how long messages wait, with the website's values. */
+const CHOICES: Record<string, readonly (string | number)[]> = {
+  arBattleDuration: [60, 120, 180],
+  motionSensitivity: ["low", "medium", "high"],
+  timerMode: ["standard", "extended", "off"]
+};
+const REMINDERS = ["floss", "mouthwash"];
+/** A day as the website writes it, "Mon Dec 28 2026", from the parent's own calendar. */
+const WEB_DAY = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{2} \d{4}$/;
+
 function checkPatch(raw: unknown): Fields {
-  const patch = requireOnly(raw ?? {}, ["storyControls", "battleVideoEnabled", "battleVideoIntroDelaySec"], "patch");
+  const patch = requireOnly(
+    raw ?? {}, ["storyControls", "battleVideoEnabled", "battleVideoIntroDelaySec", ...Object.keys(CHOICES)], "patch"
+  );
+  for (const [key, allowed] of Object.entries(CHOICES)) {
+    if (key in patch && !allowed.includes(patch[key] as never)) throw invalid(`${key} must be one of ${allowed.join(", ")}`);
+  }
   if ("storyControls" in patch) {
     const controls = requireOnly(patch.storyControls, ["researchEnabled"], "storyControls");
     if (typeof controls.researchEnabled !== "boolean") throw invalid("researchEnabled must be true or false");
@@ -105,6 +120,9 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
   const current = (key: string) => (key in changed ? changed[key] : saved[key]);
   const controls = () => normalizeStoryControls(current("storyControls"));
 
+  for (const key of Object.keys(CHOICES)) {
+    if (key in patch) changed[key] = patch[key];
+  }
   if ("battleVideoEnabled" in patch) changed.battleVideoEnabled = patch.battleVideoEnabled;
   if ("battleVideoIntroDelaySec" in patch) changed.battleVideoIntroDelaySec = patch.battleVideoIntroDelaySec;
   if ("storyControls" in patch) {
@@ -112,7 +130,7 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
   }
 
   for (const raw of ops) {
-    const op = requireOnly(raw, ["list", "op", "value", "map", "heroId", "petId"], "ops");
+    const op = requireOnly(raw, ["list", "op", "value", "map", "heroId", "petId", "type", "date"], "ops");
     if (op.list === "blockedTopics") {
       const topic = cleanTopic(op.value);
       if (!topic) throw invalid("A topic needs at least 2 letters or digits");
@@ -142,6 +160,13 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
         ...mapOf(current("bedtimeNarratorPetIdByHero")),
         [heroId]: op.petId === null ? null : requireId(op.petId, "petId")
       };
+    } else if (op.map === "hygieneReminderDates") {
+      const heroId = requireId(op.heroId, "heroId");
+      if (!heroIds.has(heroId)) throw new HttpsError("not-found", "No such kid");
+      if (!REMINDERS.includes(op.type as string)) throw invalid(`type must be ${REMINDERS.join(" or ")}`);
+      if (op.date !== null && !(typeof op.date === "string" && WEB_DAY.test(op.date))) throw invalid("date must be a day or null");
+      const all = mapOf(current("hygieneReminderDates"));
+      changed.hygieneReminderDates = { ...all, [heroId]: { ...mapOf(all[heroId]), [op.type as string]: op.date } };
     } else if (op.op === "clearStorySafetyLog") {
       changed.storySafetyLog = [];
       changed.storySafetyLogClearedAt = nextStamp(nowMs, saved.storySafetyLogClearedAt);

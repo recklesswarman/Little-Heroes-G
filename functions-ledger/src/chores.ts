@@ -19,6 +19,8 @@ const KINDS = {
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 const ICON_PATTERN = /^[a-z0-9_]{1,40}$/;
 const MAX_AMOUNT = 10_000;
+/** The "brush your teeth" habit, whose pay the brushing battle pays by rules of its own. */
+const BATTLE_HABIT = "toothbrush_adventure_battle";
 
 const invalid = (message: string) => new HttpsError("invalid-argument", message);
 
@@ -83,6 +85,9 @@ export async function handleSaveChore(
   return db.runTransaction(async (tx) => {
     await requireSplitHousehold(tx, hRef);
     const [snap, ruleSnap] = await tx.getAll(itemRef, ruleRef);
+    const battle = id === BATTLE_HABIT
+      ? await tx.get(hRef.collection("reward_rules").where("activityType", "==", "toothbrush_battle"))
+      : null;
     const wallets = await tx.get(hRef.collection("wallets"));
     const kids = wallets.docs.filter((wallet) => wallet.data().archived !== true).map((wallet) => wallet.id);
     const heroIds = [...new Set(picked as string[])];
@@ -115,6 +120,12 @@ export async function handleSaveChore(
       });
     }
 
+    if (battle) {
+      battle.docs.forEach((doc) => tx.update(doc.ref, { tokens: coins, points, updatedAt: nowIso }));
+      tx.set(hRef, {
+        parentSettings: { toothbrushBattleTokens: coins, toothbrushBattlePoints: points }
+      }, { merge: true });
+    }
     const rule = ruleSnap.data();
     if (rule) {
       tx.update(ruleRef, { tokens: coins, points, active: true, source: "parent", updatedAt: nowIso });

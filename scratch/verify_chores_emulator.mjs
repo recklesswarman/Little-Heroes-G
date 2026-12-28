@@ -78,6 +78,13 @@ assert.equal((await ruleOf('habit', 'task_a')).approvalGated, false);
 for (const id of ['task_b', 'task_c']) await call(PARENT, 'saveChore', chore({ id, title: id }));
 assert.deepEqual((await listOf('tasks')).map((t) => t._sortIndex).sort(), [0, 1, 2]);
 
+// --- The brushing habit also sets what the battle pays ---
+await hRef.collection('reward_rules').doc('toothbrush_battle').set({ activityType: 'toothbrush_battle', tokens: 50, points: 15, xp: 75 }, { merge: true });
+await call(PARENT, 'saveChore', chore({ kind: 'habit', id: 'toothbrush_adventure_battle', title: 'Brush your teeth', coins: 40, points: 5 }));
+const battle = await docOf('reward_rules', 'toothbrush_battle');
+assert.deepEqual([battle.tokens, battle.points, battle.xp], [40, 5, 75]);
+assert.equal((await hRef.get()).data().parentSettings.toothbrushBattleTokens, 40);
+
 // --- A website tab that still has the chore ---
 const before = await listOf('tasks');
 const tab = mergeRemoteDomain('tasks', [], before, { firstSnapshot: true });
