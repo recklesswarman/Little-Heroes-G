@@ -10,6 +10,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -30,19 +31,34 @@ const rawGet = (port, p) => new Promise((resolve, reject) => {
   req.end();
 });
 
+/** A port that nothing holds. A random number can hit one that another test or connection is using. */
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
 async function startServer() {
-  const port = 39000 + Math.floor(Math.random() * 900);
+  const port = await getFreePort();
   const child = spawn(process.execPath, ['server.js'], {
     cwd: ROOT,
     env: { ...process.env, PORT: String(port), GEMINI_API_KEY: '', NTFY_ENABLED: 'false' },
     stdio: ['ignore', 'pipe', 'pipe']
   });
-  for (let i = 0; i < 60; i += 1) {
+  let errors = '';
+  child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-2000); });
+  child.stdout.resume();
+  for (let i = 0; i < 60 && child.exitCode === null; i += 1) {
     try { if ((await rawGet(port, '/healthz')).status === 200) return { child, port }; } catch { /* not up yet */ }
     await new Promise((r) => setTimeout(r, 250));
   }
   child.kill();
-  throw new Error('server.js did not start');
+  throw new Error(`server.js did not start (exit code ${child.exitCode}): ${errors}`);
 }
 
 await check('nested /assets/ requests cannot climb out of dist/assets', async () => {

@@ -250,6 +250,7 @@ private fun BattlePicture(model: BrushingViewModel, width: Double, height: Doubl
         if (model.frame < 0) return@Canvas // Reading it is what draws the next frame.
         val scale = (size.width / engine.W).toFloat()
         drawIntoCanvas {
+            (engine.art as? AssetArt)?.hasChip = it.nativeCanvas.isHardwareAccelerated
             it.nativeCanvas.withScale(scale, scale) {
                 pen.start(this)
                 engine.draw(pen)
