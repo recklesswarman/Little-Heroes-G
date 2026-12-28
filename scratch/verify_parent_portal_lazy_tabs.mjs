@@ -67,6 +67,7 @@ await test('ParentPortalView.js has no top-level static imports for lazy tab pan
     'ParentAnalyticsCharts.js',
     'aiDevelopmentalReportService.js',
     'TabletInternetCard.js',
+    'AndroidAppCard.js',
     'HeroPersonalizationPanel.js',
     'aiDataAssistantService.js',
     'MealPlannerPanel.js',
