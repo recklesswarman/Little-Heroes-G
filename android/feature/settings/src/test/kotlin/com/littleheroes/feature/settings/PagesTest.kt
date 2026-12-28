@@ -134,6 +134,41 @@ class PagesTest {
     }
 
     @Test
+    fun aTaskIsChangedAddedAndDeleted() {
+        show { TasksPage(family, {}, {}) }
+        picture("tasks-list")
+        compose.onNodeWithText("Clean up toys").performScrollTo().performClick()
+        compose.onNodeWithText("Save").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithContentDescription("More Coins").performScrollTo().performClick()
+        picture("tasks-one")
+        compose.onNodeWithText("Save").performScrollTo().performClick()
+        compose.onNodeWithText("Saved Clean up toys.").assertExists()
+        assertEquals("saveChore task Clean up toys Afternoon 40 15 [hero_1] true", family.calls.last())
+
+        compose.onNodeWithText("Add a task").performScrollTo().performClick()
+        compose.onNode(hasSetTextAction() and hasText("What to do")).performTextInput("Water the plants")
+        picture("tasks-add")
+        compose.onNodeWithText("Add task").performScrollTo().performClick()
+        assertEquals("saveChore task Water the plants  25 10 [] false", family.calls.last())
+
+        compose.onNodeWithText("Make your bed").performScrollTo().performClick()
+        compose.onNodeWithText("Delete this task").performScrollTo().performClick()
+        compose.onNodeWithText("Delete").performClick()
+        assertEquals("removeChore task bed", family.calls.last())
+    }
+
+    @Test
+    fun brushingSettingsAreSaved() {
+        show { TasksPage(family, {}, {}) }
+        compose.onNodeWithText("Brushing and timers").performScrollTo().performClick()
+        picture("tasks-routines")
+        compose.onNodeWithText("3 minutes").performScrollTo().performClick()
+        assertEquals("setBattleSeconds 180", family.calls.last())
+        compose.onAllNodesWithText("Floss first")[0].performScrollTo().performClick()
+        assertEquals("setReminder hero_1 floss false", family.calls.last())
+    }
+
+    @Test
     fun aKidIsAdded() {
         show { KidsPage(family, {}) }
         compose.onNodeWithText("Add a kid").performScrollTo().performClick()

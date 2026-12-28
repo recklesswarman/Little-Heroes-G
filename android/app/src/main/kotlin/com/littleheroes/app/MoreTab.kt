@@ -56,6 +56,7 @@ import com.littleheroes.feature.settings.BrushingSongsPage
 import com.littleheroes.feature.settings.KidsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
+import com.littleheroes.feature.settings.TasksPage
 import com.littleheroes.feature.signin.signOut
 import kotlinx.coroutines.launch
 
@@ -64,7 +65,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls }
+private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls }
 
 /** [isHidden] keeps the place of a section that isn't built yet and has no page on the web to open. */
 private class MoreRow(
@@ -78,7 +79,7 @@ private val SECTIONS = listOf(
     R.string.more_family to listOf(
         MoreRow(R.string.more_kids, R.drawable.ic_more_kids, MorePage.Kids),
         MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
-        MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
+        MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks, MorePage.Tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
         MoreRow(R.string.more_studio, R.drawable.ic_more_studio, isHidden = true),
@@ -111,6 +112,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
     when (page) {
         null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
         MorePage.Kids -> KidsPage(services, home, modifier)
+        MorePage.Tasks -> TasksPage(services, home, { page = MorePage.BrushingSongs }, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.Meals -> MealPlannerPage(services, home, modifier)
