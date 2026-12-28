@@ -193,4 +193,9 @@
     <string name="word_source">Meaning from %s (CC BY-SA)</string>
     <string name="word_hear">Hear %s</string>
     <string name="word_close">Close the word</string>
+    <string name="scene_journey">1, the journey</string>
+    <string name="scene_big">2, the big moment</string>
+    <string name="scene_missing">This picture did not come.</string>
+    <string name="scene_missing_big">Picture 2 did not come. This is still picture 1.</string>
+    <string name="scene_paint_again">Paint it again</string>
 </resources>

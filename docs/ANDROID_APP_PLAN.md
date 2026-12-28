@@ -270,7 +270,8 @@ Bedtime stories and picture books are built in `:feature:stories`. The area stay
 - Done: making a story, hearing it page by page and finishing it. The family's server writes and checks every chapter with the parent's own story settings, the story goes on the shelf after each page, and what the filters did goes to the parent's safety log. Pages turn by themselves unless the kid or the family's timer setting says no. Checked with automatic tests only.
 - Different from the web on purpose: without the internet no new story is made (the web writes a simpler one itself), and the lullaby is hummed, because the app has no bells or chimes.
 - Done: tapping a word shows a short meaning and how to sound it out. Unlike on the web, the names of the kid and the pet are never looked up.
-- Next: painted pictures for each chapter, and the offer to draw a kid again after new gear.
+- Done: two painted pictures for each chapter, through the family's own server. The words never wait for them, and the drawn place stays until they come. The app keeps them small enough to be saved with the story.
+- Next: the kid's own story look (the picture of the kid and the pet that every painting follows), the web's check of each painting, and the offer to draw it again.
 
 **Milestone 6 progress**
 

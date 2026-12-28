@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.performSemanticsAction
@@ -26,6 +27,7 @@ import androidx.compose.ui.test.performTextInput
 import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
@@ -47,8 +49,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.time.Duration
+import java.util.Base64
 import java.util.TimeZone
 
 @RunWith(RobolectricTestRunner::class)
@@ -324,5 +328,38 @@ class NewStoryTest {
         assertTrue(family.calls.none { it.startsWith("explain") })
         assertTrue(isName("Juniper’s", "Juniper") && !isName("jungle", "Juniper", "Rex"))
         assertEquals(null, wordAt("so, yes", 2))
+    }
+
+    private fun painting(color: Int): String {
+        val bytes = ByteArrayOutputStream()
+        Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.PNG, 100, bytes)
+        return "data:image/png;base64," + Base64.getEncoder().encodeToString(bytes.toByteArray())
+    }
+
+    @Test
+    fun aPageHasTwoPictures() {
+        maker.picture = painting(0xFF336699.toInt())
+        start()
+        assertEquals(StoryScene.entries.map { 1 to it }, maker.painted)
+        compose.onNodeWithText("1, the journey").assertIsSelected()
+        compose.onNodeWithText("2, the big moment").performClick()
+        compose.onNodeWithText("2, the big moment").assertIsSelected()
+        picture("painted-wide")
+        compose.onNodeWithText("Turn the page").performClick()
+        compose.onNodeWithText("1, the journey").assertIsSelected()
+        assertEquals(4, maker.painted.size)
+    }
+
+    @Test
+    fun aMissingPictureCanBePaintedAgain() {
+        start()
+        compose.onNodeWithText("This picture did not come.").assertIsDisplayed()
+        maker.picture = painting(0xFF336699.toInt())
+        picture("missing-picture-wide")
+        compose.onNodeWithText("Paint it again").performClick()
+        compose.onNodeWithText("This picture did not come.").assertDoesNotExist()
+        assertEquals(1 to StoryScene.Journey, maker.painted.last())
+        compose.onNodeWithText("2, the big moment").performClick()
+        compose.onNodeWithText("Picture 2 did not come. This is still picture 1.").assertIsDisplayed()
     }
 }

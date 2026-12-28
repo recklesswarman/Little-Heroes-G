@@ -58,6 +58,7 @@ import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.SavedStory
 import com.littleheroes.core.data.StoryBlock
 import com.littleheroes.core.data.StoryChapter
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.KidEmpty
 import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
@@ -126,6 +127,7 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
     val problem by model.problem.collectAsStateWithLifecycle()
     val voice = LocalReadAloud.current
     var at by rememberSaveable(id) { mutableIntStateOf(0) }
+    var scene by rememberSaveable(id) { mutableStateOf(StoryScene.Journey) }
     var tapped by remember { mutableStateOf<String?>(null) }
     // Reading stops when the kid leaves the story or the app.
     LifecycleResumeEffect(model) { onPauseOrDispose { model.stop() } }
@@ -142,6 +144,7 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
     fun turnTo(next: Int) {
         model.stop()
         tapped = null
+        scene = StoryScene.Journey
         at = next
     }
     StoryPage(
@@ -155,9 +158,10 @@ internal fun SavedStoryScreen(scope: KidScope, id: String) {
             StepButton(forward, R.string.reading_next, enabled = at < story.chapters.lastIndex) { turnTo(at + 1) }
         },
         scene = {
-            Scene(StoryPlace.of(story.placeId), Modifier.fillMaxSize(), chapter.pictureUrl)
+            Scene(StoryPlace.of(story.placeId), Modifier.fillMaxSize(), if (scene == StoryScene.BigMoment && chapter.bigPictureUrl != null) chapter.bigPictureUrl else chapter.pictureUrl)
             story.savedAt?.let { SceneLabel(stringResource(R.string.reading_saved, it.shortDate()), Modifier.padding(14.dp)) }
             TapStars()
+            if (chapter.pictureUrl != null && chapter.bigPictureUrl != null) ScenePicker(scene, { scene = it }, Modifier.align(Alignment.BottomCenter).padding(14.dp))
         },
         words = {
             key(at) { SavedChapter(

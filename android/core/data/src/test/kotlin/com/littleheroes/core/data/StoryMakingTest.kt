@@ -1,5 +1,7 @@
 package com.littleheroes.core.data
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -14,29 +16,40 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StoryMakingTest {
+    private val png = java.io.ByteArrayOutputStream().also { Bitmap.createBitmap(1000, 500, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
     private val asked = mutableListOf<Fields>()
     private var headers = emptyMap<String, String>()
     private var status = 200
     private var isOffline = false
     private var events = emptyList<Fields>()
+    private val painted = mutableListOf<Fields>()
+    private var painting = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png)
+    private var isStandIn = false
 
     /** Answers like createBedtimeStoryHandler in shared/storyEngine/httpHandlers.js. */
     private val writer = HomeServer { path, sent, json ->
-        assertEquals("/api/gemini/bedtime-story", path)
         if (isOffline) throw IOException("offline")
         val body = parseJsonObject(json!!)!!
+        if (path == "/api/story/illustration") {
+            painted += body
+            return@HomeServer ServerAnswer(200, toJson(mapOf("success" to true, "imageUrl" to painting, "isFallback" to isStandIn)).toString().encodeToByteArray())
+        }
+        assertEquals("/api/gemini/bedtime-story", path)
         asked += body
         headers = sent
         val number = body.number("actNumber")
         val chapter = mapOf(
             "title" to "Chapter $number", "chapterText" to "Words $number. More.", "summary" to "Sum $number", "archetypeId" to "finders",
             "blocks" to listOf(mapOf("type" to "paragraph", "text" to "Words $number. More."), mapOf("type" to "whisper", "text" to "Shh")),
+            "scenePlan" to mapOf("seed" to 7L, "scenes" to listOf(mapOf("id" to "scene_a", "prompt" to "A child <b>walks", "detailedPrompt" to "A child  walks at night."))),
             "storyBible" to mapOf(
                 "title" to "The Bell", "archetypeId" to "finders", "plotDNA" to mapOf("conflict" to "lost bell"),
                 "characters" to listOf(mapOf("name" to "Juniper", "role" to "hero"), mapOf("name" to "Pip", "role" to "moth", "traits" to listOf("brave"))),
@@ -155,5 +168,57 @@ class StoryMakingTest {
         assertTrue(choices.lessons.any { it.season == "winter" })
         assertEquals(listOf("Fed the dog", "Rex's Coral Reef Expedition", "Laser Toothbrush Saber"), choices.sparks.map { it.text })
         assertEquals(listOf("Moss"), choices.friends.map { it.name })
+    }
+
+    private fun act(setup: Setup, story: NewStory, chapter: Int) = (setup.told(story.id)!!["acts"] as List<*>)[chapter].asFields()!!
+
+    @Test
+    fun `pictures stay with their chapter while the story goes on`() = runTest {
+        val setup = home()
+        val first = setup.maker.begin(plan)
+        val picture = setup.maker.paint(first, StoryScene.Journey)!!
+        runCurrent()
+        assertEquals(picture, act(setup, first, 0)["imageUrl"])
+        val small = paintedBytes(picture)!!.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+        assertEquals(listOf(768, 384), listOf(small.width, small.height))
+        val second = setup.maker.next(first)
+        // The big moment of the first page comes late.
+        setup.maker.paint(first, StoryScene.BigMoment)
+        runCurrent()
+        assertEquals(picture, act(setup, second, 0)["imageUrl"])
+        assertNotNull(act(setup, second, 0)["imageUrlB"])
+        assertNull(act(setup, second, 1)["imageUrl"])
+        assertEquals(2, second.chapters.size)
+        assertNotNull(setup.services.kid.storybook.saved.first().single().chapters.first().bigPictureUrl)
+        // The planned words when there are some, the chapter's own when not, and never the kid's name.
+        assertEquals(listOf<Any?>("A child walks at night.", 7L, null), listOf("prompt", "seed", "chapterText").map { painted[0][it] })
+        assertEquals("Words 1. More.\n\nShh", painted[1]["chapterText"])
+        assertFalse(painted.any { "heroName" in it || "petName" in it })
+    }
+
+    @Test
+    fun `a picture that doesn't come is no problem`() = runTest {
+        val setup = home()
+        val story = setup.maker.begin(plan)
+        isStandIn = true
+        assertNull(setup.maker.paint(story, StoryScene.Journey))
+        isStandIn = false
+        painting = "data:image/svg+xml;base64,AAAA"
+        assertNull(setup.maker.paint(story, StoryScene.Journey))
+        painting = "data:image/png;base64,AAAA"
+        assertNull(setup.maker.paint(story, StoryScene.Journey))
+        isOffline = true
+        assertNull(setup.maker.paint(story, StoryScene.Journey))
+        assertEquals(2, setup.maker.run { isOffline = false; next(story) }.chapters.size)
+    }
+
+    @Test
+    fun `pictures that don't fit are left out, the words never`() {
+        val story = mapOf("acts" to listOf(mapOf("text" to "one"), mapOf("text" to "two")))
+        val big = "x".repeat(MAX_PICTURES_LENGTH - 10)
+        val fitted = withPictures(story, mapOf((1 to StoryScene.Journey) to "late picture", (0 to StoryScene.Journey) to big, (0 to StoryScene.BigMoment) to "tiny"))
+        val (one, two) = (fitted["acts"] as List<*>).map { it.asFields()!! }
+        assertEquals(listOf<Any?>("one", big, "tiny"), listOf(one["text"], one["imageUrl"], one["imageUrlB"]))
+        assertEquals(mapOf("text" to "two"), two)
     }
 }

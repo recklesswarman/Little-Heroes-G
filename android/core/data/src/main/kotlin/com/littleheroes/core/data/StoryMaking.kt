@@ -6,12 +6,16 @@ import com.littleheroes.core.contract.StoryLesson
 import com.littleheroes.core.contract.StoryLook
 import com.littleheroes.core.contract.StoryMemory
 import com.littleheroes.core.contract.WebData
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.LocalDate
 
@@ -77,6 +81,12 @@ interface StoryMakerRepository {
 
     /** The same story with one more chapter. The last one also gives the reward. */
     suspend fun next(story: NewStory): NewStory
+
+    /**
+     * Paints one picture of the last chapter and keeps it with the story. Null when it didn't work:
+     * the story goes on without it. Can take a minute.
+     */
+    suspend fun paint(story: NewStory, scene: StoryScene): String?
 }
 
 /** Follows src/services/bedtimeStoryService.js. The server writes the chapters and checks every word that is sent. */
@@ -89,6 +99,7 @@ internal class HouseholdStoryMaker(
     private val server: HomeServer,
     private val idToken: suspend () -> String?,
     private val dice: (Int) -> Int = { (0 until it).random() },
+    private val shrink: (ByteArray) -> String? = ::shrinkPicture,
 ) : StoryMakerRepository {
     private val family: Flow<Fields> = home.forPlayer { path, _ -> home.documents.watch(path, "parentSettings", "pets").mapNotNull { it.value } }
 
@@ -237,11 +248,11 @@ internal class HouseholdStoryMaker(
         )
     }
 
-    private suspend fun ask(body: Fields): Fields {
+    private suspend fun ask(body: Fields, path: String = STORY_PATH): Fields {
         val code = home.account.ready().householdCode
         val token = heroErrors { idToken() } ?: throw HeroException(Reason.NotAllowed)
         val answer = try {
-            server.send(STORY_PATH, mapOf("Authorization" to "Bearer $token", "X-Household-Code" to code), toJson(body).toString())
+            server.send(path, mapOf("Authorization" to "Bearer $token", "X-Household-Code" to code), toJson(body).toString())
         } catch (e: IOException) {
             throw HeroException(Reason.Offline, cause = e)
         }
@@ -249,8 +260,29 @@ internal class HouseholdStoryMaker(
         return parseJsonObject(answer.body.decodeToString())?.takeIf { answer.status in 200..299 } ?: throw HeroException(Reason.Unknown)
     }
 
+    /** The story that is being told, as it was last saved, and its pictures. */
+    private class Shelf(val story: Fields, val pictures: Map<Pair<Int, StoryScene>, String>)
+    private val shelf = MutableStateFlow(Shelf(emptyMap(), emptyMap()))
+
+    override suspend fun paint(story: NewStory, scene: StoryScene): String? {
+        val index = story.chapters.lastIndex
+        val act = (story.saved["acts"] as? List<*>)?.getOrNull(index).asFields() ?: return null
+        val answer = try {
+            ask(paintingOf(story.saved, act, scene, 1 + dice(Int.MAX_VALUE - 1)), PAINT_PATH)
+        } catch (_: HeroException) {
+            return null
+        }
+        val picture = paintedBytes(answer.text("imageUrl").takeIf { answer["isFallback"] != true })?.let { withContext(Dispatchers.Default) { shrink(it) } } ?: return null
+        val now = shelf.updateAndGet { if (it.story["id"] == story.id) Shelf(it.story, it.pictures + ((index to scene) to picture)) else it }
+        if (now.story["id"] == story.id) write(now)
+        return picture
+    }
+
+    private fun save(story: Fields) = write(shelf.updateAndGet { Shelf(story, if (it.story["id"] == story["id"]) it.pictures else emptyMap()) })
+
     /** Not tied to the screen: without a connection a write returns only once it is sent. */
-    private fun save(story: Fields) {
+    private fun write(shelf: Shelf) {
+        val story = withPictures(shelf.story, shelf.pictures)
         val path = "households/${home.account.ready().householdCode}/bedtime_stories/${story["id"]}"
         home.scope.launch {
             try {

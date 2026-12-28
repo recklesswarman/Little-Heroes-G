@@ -45,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.NewStory
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalReadAloud
@@ -141,9 +142,13 @@ private fun Page(scope: KidScope, model: StoryModel, story: NewStory, pet: Strin
             LullabyButton(isQuiet = model.isReading)
         },
         scene = {
-            Scene(place, Modifier.fillMaxSize(), chapter.pictureUrl)
+            val shown = model.pictures[model.scene]
+            val first = (model.pictures[StoryScene.Journey] as? Painted.Ready)?.url
+            Scene(place, Modifier.fillMaxSize(), (shown as? Painted.Ready)?.url ?: first)
             if (model.isReading) SceneLabel(stringResource(R.string.tell_reading, pet), Modifier.padding(14.dp))
             TapStars()
+            if (shown == Painted.Missing) MissingPicture(if (model.scene == StoryScene.Journey || first == null) R.string.scene_missing else R.string.scene_missing_big, model::paintAgain, Modifier.align(Alignment.TopCenter).padding(start = 14.dp, top = 62.dp, end = 14.dp))
+            ScenePicker(model.scene, { model.scene = it }, Modifier.align(Alignment.BottomCenter).padding(14.dp))
         },
         words = {
             key(at) {
