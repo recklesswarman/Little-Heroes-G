@@ -71,6 +71,7 @@ import com.littleheroes.core.data.level
 import com.littleheroes.core.design.KidDialog
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidAvatar
 import com.littleheroes.core.kid.KidPage
@@ -82,6 +83,7 @@ import com.littleheroes.core.pictures.KidBar
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 
 /** Boards 93 and 94: who the kid is, their pet, who is playing, and what their page looks like. */
 @Composable
@@ -130,10 +132,12 @@ internal fun ProfileScreen(scope: KidScope) {
                     }
                 }
             } else {
-                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), Arrangement.spacedBy(24.dp)) {
-                    Column(Modifier.fillMaxWidth().clip(big).background(look.back).padding(24.dp), Arrangement.spacedBy(18.dp)) {
+                val isPhone = isPhoneWindow()
+                val scroll = rememberScrollState()
+                Column(Modifier.fillMaxSize().then(if (isPhone) Modifier.softEnd(scroll) else Modifier).verticalScroll(scroll), Arrangement.spacedBy(if (isPhone) 18.dp else 24.dp)) {
+                    Column(Modifier.fillMaxWidth().clip(big).background(look.back).padding(if (isPhone) 16.dp else 24.dp), Arrangement.spacedBy(18.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                            Portrait(me, look, 180.dp, scope)
+                            Portrait(me, look, if (isPhone) 132.dp else 180.dp, scope)
                             Column(Modifier.widthIn(min = 240.dp).weight(1f), Arrangement.spacedBy(12.dp)) {
                                 Column { Name(me) }
                                 Chips(me, scope, Alignment.Start)
@@ -231,9 +235,9 @@ private fun PictureWays(scope: KidScope, modifier: Modifier) {
 @Composable
 private fun PetCard(pet: Pet, scope: KidScope, onSwitch: () -> Unit) = Row(
     Modifier.fillMaxWidth().clip(card).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-    Arrangement.spacedBy(20.dp), Alignment.CenterVertically,
+    Arrangement.spacedBy(if (isPhoneWindow()) 14.dp else 20.dp), Alignment.CenterVertically,
 ) {
-    Box(Modifier.size(150.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF12233A))) { PetPicture(pet.picture, Modifier.fillMaxSize().padding(10.dp)) }
+    Box(Modifier.size(if (isPhoneWindow()) 96.dp else 150.dp).clip(RoundedCornerShape(22.dp)).background(Color(0xFF12233A))) { PetPicture(pet.picture, Modifier.fillMaxSize().padding(if (isPhoneWindow()) 6.dp else 10.dp)) }
     Column(Modifier.weight(1f), Arrangement.spacedBy(10.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), itemVerticalAlignment = Alignment.CenterVertically) {
             Text(pet.name, Modifier.semantics { heading() }, style = kidTitle(26.sp))

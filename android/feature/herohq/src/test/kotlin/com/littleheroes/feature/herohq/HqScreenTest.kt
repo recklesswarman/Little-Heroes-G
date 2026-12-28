@@ -9,6 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
@@ -35,7 +39,6 @@ import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -291,12 +294,49 @@ class HqScreenTest {
         assertShown("Get it")
     }
 
-    @Test
-    @Config(qualifiers = "w500dp-h800dp-port-mdpi")
-    fun aSmallWindowStillWorks() {
-        open()
-        savePicture("hq-small-window")
-        assertShown("Trophy room")
-        assertTrue(compose.onAllNodesWithText("Rex, level 7").fetchSemanticsNodes().isNotEmpty())
+    private fun assertOnePage() {
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.HorizontalScrollAxisRange)).assertCountEquals(0)
+        compose.onAllNodes(SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)).assertCountEquals(1)
     }
+
+    private fun assertFits(shape: String) {
+        open()
+        assertShown("Welcome to your Hero HQ, Juniper!")
+        savePicture("hq-home-$shape")
+        assertOnePage()
+        compose.onNodeWithContentDescription("Armor, None yet").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Battle gear").performScrollTo().assertIsDisplayed()
+        savePicture("hq-home-$shape-end")
+        press("Decorate")
+        savePicture("hq-decorate-$shape")
+        assertOnePage()
+        pick("Cozy Bunk Bed")
+        compose.onAllNodes(hasText("Get it") and hasClickAction()).onLast().assertIsDisplayed()
+        savePicture("hq-buy-$shape", isWindow = true)
+        press("Not now")
+        touch("Back to Hero HQ")
+        compose.onNodeWithText("Trophy room").performScrollTo().performClick()
+        savePicture("hq-trophies-$shape")
+        assertOnePage()
+        pick("Golden Candy Crown")
+        savePicture("hq-trophy-$shape", isWindow = true)
+        for (i in 1..4) compose.onNodeWithContentDescription("Shelf spot $i").performScrollTo().assertIsDisplayed()
+        touch("Close")
+        touch("Back to Hero HQ")
+        compose.onNodeWithText("Battle gear").performScrollTo().performClick()
+        savePicture("hq-gear-$shape")
+        assertOnePage()
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneShowsOnePage() = assertFits("phone")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-mdpi")
+    fun aLargerPhoneShowsOnePage() = assertFits("large-phone")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun aPhoneOnItsSideShowsOnePage() = assertFits("phone-side")
 }

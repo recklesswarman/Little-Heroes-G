@@ -77,7 +77,7 @@ fun KidPage(
             )
         }
         Column {
-            Text(title, Modifier.semantics { heading() }, style = if (isPhone) KidType.title.copy(fontSize = 24.sp, lineHeight = 28.sp) else KidType.title)
+            Text(title, Modifier.semantics { heading() }, style = if (isPhone) phoneTitle else KidType.title)
             if (subtitle != null) Text(subtitle, style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
@@ -102,36 +102,44 @@ fun KidHomeHeader(scope: KidScope, modifier: Modifier = Modifier) {
     val wallet by remember(scope) { scope.services.kid.wallet }.collectAsStateWithLifecycle(null)
     val time by remember(scope) { scope.services.kid.playTime.playTime }.collectAsStateWithLifecycle(null)
     val colors = MaterialTheme.colorScheme
-    HeaderRow(
+    val isPhone = isPhoneWindow()
+    val start: @Composable RowScope.() -> Unit = {
+        Row(
+            Modifier.clip(MaterialTheme.shapes.large)
+                .clickable(role = Role.Button, onClickLabel = stringResource(R.string.kid_open_profile)) { scope.nav.open(KidArea.Profile) }
+                .padding(end = 12.dp),
+            Arrangement.spacedBy(14.dp),
+            Alignment.CenterVertically,
+        ) {
+            KidAvatar(scope.kid, size = if (isPhone) 48.dp else 60.dp)
+            Column {
+                Text(scope.kid.name, Modifier.semantics { heading() }, style = if (isPhone) phoneTitle else KidType.title)
+                val words = listOfNotNull(
+                    wallet?.let { stringResource(R.string.kid_level, it.level.level) },
+                    time?.words(),
+                ).joinToString()
+                Text(words, style = KidType.body, color = colors.onSurfaceVariant)
+            }
+        }
+    }
+    val hq = @Composable {
+        if (scope.nav.isReady(KidArea.HeroHq)) {
+            KidIconButton(KidIcons.HeroHq, stringResource(R.string.kid_hero_hq), { scope.nav.open(KidArea.HeroHq) }, color = colors.primary)
+        }
+    }
+    if (isPhone) PhoneHeader(scope, start, hq, hasParentsButton = true, modifier)
+    else HeaderRow(
         modifier,
-        start = {
-            Row(
-                Modifier.clip(MaterialTheme.shapes.large)
-                    .clickable(role = Role.Button, onClickLabel = stringResource(R.string.kid_open_profile)) { scope.nav.open(KidArea.Profile) }
-                    .padding(end = 12.dp),
-                Arrangement.spacedBy(14.dp),
-                Alignment.CenterVertically,
-            ) {
-                KidAvatar(scope.kid)
-                Column {
-                    Text(scope.kid.name, Modifier.semantics { heading() }, style = KidType.title)
-                    val words = listOfNotNull(
-                        wallet?.let { stringResource(R.string.kid_level, it.level.level) },
-                        time?.words(),
-                    ).joinToString()
-                    Text(words, style = KidType.body, color = colors.onSurfaceVariant)
-                }
-            }
-        },
+        start = start,
         end = {
-            if (scope.nav.isReady(KidArea.HeroHq)) {
-                KidIconButton(KidIcons.HeroHq, stringResource(R.string.kid_hero_hq), { scope.nav.open(KidArea.HeroHq) }, color = colors.primary)
-            }
+            hq()
             PointsAndCoins(wallet?.goldPoints, wallet?.coins)
             ParentsButton(scope)
         },
     )
 }
+
+private val phoneTitle @Composable get() = KidType.title.copy(fontSize = 24.sp, lineHeight = 28.sp)
 
 @Composable
 private fun ParentsButton(scope: KidScope) = KidIconButton(KidIcons.Lock, stringResource(R.string.kid_parents), scope.nav::openParents)
@@ -156,7 +164,7 @@ private fun HeaderRow(modifier: Modifier = Modifier, start: @Composable RowScope
 
 /** As low as it goes, to leave the room to the page: one row on a phone's side, and two upright. */
 @Composable
-private fun PhoneHeader(scope: KidScope, start: @Composable RowScope.() -> Unit, actions: @Composable () -> Unit, hasParentsButton: Boolean) {
+private fun PhoneHeader(scope: KidScope, start: @Composable RowScope.() -> Unit, actions: @Composable () -> Unit, hasParentsButton: Boolean, modifier: Modifier = Modifier) {
     val window = LocalWindowInfo.current.containerDpSize
     val isOneRow = window.width > window.height
     val balance = @Composable {
@@ -167,7 +175,7 @@ private fun PhoneHeader(scope: KidScope, start: @Composable RowScope.() -> Unit,
             actions()
         }
     }
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier, Arrangement.spacedBy(8.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically, start)
             if (isOneRow) balance()

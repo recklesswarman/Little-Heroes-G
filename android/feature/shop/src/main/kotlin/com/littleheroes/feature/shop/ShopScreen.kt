@@ -6,6 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridScope
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
@@ -31,10 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -53,6 +61,7 @@ import com.littleheroes.core.data.KidItem
 import com.littleheroes.core.data.Treat
 import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
@@ -60,6 +69,7 @@ import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.pictures.softEnd
 import com.littleheroes.core.pictures.R as Parts
 
 /**
@@ -85,6 +95,7 @@ fun ShopScreen(services: HeroServices, heroId: String, speak: (String) -> Unit, 
 
 @Composable
 private fun OpenShop(state: ShopUiState.Open, model: ShopViewModel, speak: (String) -> Unit, modifier: Modifier) {
+    if (isPhoneWindow()) return PhoneShop(state, model, speak, modifier)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val isWide = maxWidth > maxHeight && maxWidth >= 720.dp
         val picked = @Composable { at: Modifier -> Picked(state, model, speak, isWide, at) }
@@ -102,40 +113,78 @@ private fun OpenShop(state: ShopUiState.Open, model: ShopViewModel, speak: (Stri
     }
 }
 
+/** The things to choose from get the whole page, and what the kid picks comes up from below. */
 @Composable
-private fun Shelves(state: ShopUiState.Open, model: ShopViewModel, tall: Boolean, modifier: Modifier) {
-    val count = if (state.side == ShopSide.Treats) state.shop.treats.size else state.items.size
-    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-            KidTabs(
-                listOf(
-                    KidTab(ShopSide.Treats, stringResource(R.string.shop_family_treats), Parts.drawable.kid_star),
-                    KidTab(ShopSide.Items, stringResource(R.string.shop_digital_items), Parts.drawable.kid_coin),
-                ),
-                state.side, model::show, Modifier.widthIn(max = 392.dp).weight(1f, fill = false),
-            )
-            Text(
-                pluralStringResource(R.plurals.shop_count, count, count),
-                Modifier.padding(start = 16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(17.sp),
-            )
-        }
-        if (state.side == ShopSide.Items) {
-            Row(
-                Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(),
-                Arrangement.spacedBy(8.dp),
-            ) {
-                KidPill(stringResource(R.string.shop_filter_all), state.group == null, { model.filter(null) })
-                ItemGroup.entries.forEach { group ->
-                    KidPill(stringResource(group.words), state.group == group, { model.filter(group) })
+private fun PhoneShop(state: ShopUiState.Open, model: ShopViewModel, speak: (String) -> Unit, modifier: Modifier) {
+    var isPicked by rememberSaveable { mutableStateOf(false) }
+    val scroll = rememberLazyGridState()
+    LaunchedEffect(state.side, state.group) { scroll.scrollToItem(0) }
+    val window = LocalWindowInfo.current.containerDpSize
+    LazyVerticalGrid(
+        columns = if (window.width > window.height) GridCells.Adaptive(150.dp) else GridCells.Fixed(2),
+        modifier = modifier.fillMaxSize().softEnd(scroll),
+        state = scroll,
+        contentPadding = PaddingValues(bottom = 12.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Sides(state, model, Modifier.fillMaxWidth())
+                if (state.side == ShopSide.Items) {
+                    FlowRow(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+                        // Short words first: they fill one line, and the two long ones the next.
+                        Filters(state, model, ItemGroup.entries.sortedBy { it == ItemGroup.HeroAndPet || it == ItemGroup.Collectibles }, 11.dp)
+                    }
                 }
+                if (state.count == 0) NothingHere(state.side) else Count(state.count)
             }
         }
-        when {
-            state.side == ShopSide.Treats && count == 0 ->
-                EmptyState(stringResource(R.string.shop_no_treats), stringResource(R.string.shop_no_treats_detail))
-            count == 0 -> EmptyState(stringResource(R.string.shop_no_items), stringResource(R.string.shop_no_items_detail))
-            else -> Grid(state, model, tall)
+        cards(state, 104.dp, isPhone = true, isOn = { false }) { pick ->
+            pick(model)
+            isPicked = true
         }
+    }
+    if (isPicked) PickedSheet(state, model, speak, { isPicked = false })
+}
+
+private val ShopUiState.Open.count get() = if (side == ShopSide.Treats) shop.treats.size else items.size
+
+@Composable
+private fun Sides(state: ShopUiState.Open, model: ShopViewModel, modifier: Modifier) = KidTabs(
+    listOf(
+        KidTab(ShopSide.Treats, stringResource(R.string.shop_family_treats), Parts.drawable.kid_star),
+        KidTab(ShopSide.Items, stringResource(R.string.shop_digital_items), Parts.drawable.kid_coin),
+    ),
+    state.side, model::show, modifier,
+)
+
+@Composable
+private fun Count(count: Int, modifier: Modifier = Modifier) =
+    Text(pluralStringResource(R.plurals.shop_count, count, count), modifier, color = MaterialTheme.colorScheme.onSurfaceVariant, style = kidText(17.sp))
+
+@Composable
+private fun Filters(state: ShopUiState.Open, model: ShopViewModel, groups: List<ItemGroup> = ItemGroup.entries, sides: Dp = 18.dp) {
+    KidPill(stringResource(R.string.shop_filter_all), state.group == null, { model.filter(null) }, sides = sides)
+    groups.forEach { group -> KidPill(stringResource(group.words), state.group == group, { model.filter(group) }, sides = sides) }
+}
+
+@Composable
+private fun NothingHere(side: ShopSide) =
+    if (side == ShopSide.Treats) EmptyState(stringResource(R.string.shop_no_treats), stringResource(R.string.shop_no_treats_detail))
+    else EmptyState(stringResource(R.string.shop_no_items), stringResource(R.string.shop_no_items_detail))
+
+@Composable
+private fun Shelves(state: ShopUiState.Open, model: ShopViewModel, tall: Boolean, modifier: Modifier) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Sides(state, model, Modifier.widthIn(max = 392.dp).weight(1f, fill = false))
+            Count(state.count, Modifier.padding(start = 16.dp))
+        }
+        if (state.side == ShopSide.Items) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).selectableGroup(), Arrangement.spacedBy(8.dp)) { Filters(state, model) }
+        }
+        if (state.count == 0) NothingHere(state.side) else Grid(state, model, tall)
     }
 }
 
@@ -150,34 +199,35 @@ private fun Grid(state: ShopUiState.Open, model: ShopViewModel, tall: Boolean) {
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        if (state.side == ShopSide.Treats) {
-            items(state.shop.treats, key = { it.id }) { treat ->
-                TreatCard(treat, treat.id == state.treat?.id, if (tall) 166.dp else 205.dp, { model.pick(treat) })
-            }
-        } else {
-            items(state.items, key = { it.ledgerKind + it.id }) { item ->
-                ItemCard(item, item.id == state.item?.id, { model.pick(item) })
-            }
-        }
+        cards(state, if (tall) 166.dp else 205.dp, isPhone = false, isOn = { it == if (state.side == ShopSide.Treats) state.treat?.id else state.item?.id }) { pick -> pick(model) }
+    }
+}
+
+/** A card for each thing of the open half. [isOn] gets its id, and [onPick] what tells the model about a tap. */
+private fun LazyGridScope.cards(state: ShopUiState.Open, treatHeight: Dp, isPhone: Boolean, isOn: (String) -> Boolean, onPick: ((ShopViewModel) -> Unit) -> Unit) {
+    if (state.side == ShopSide.Treats) {
+        items(state.shop.treats, key = { it.id }) { treat -> TreatCard(treat, isOn(treat.id), treatHeight, isPhone) { onPick { it.pick(treat) } } }
+    } else {
+        items(state.items, key = { it.ledgerKind + it.id }) { item -> ItemCard(item, isOn(item.id), isPhone) { onPick { it.pick(item) } } }
     }
 }
 
 @Composable
-private fun TreatCard(treat: Treat, isOn: Boolean, pictureHeight: Dp, onClick: () -> Unit) {
+private fun TreatCard(treat: Treat, isOn: Boolean, pictureHeight: Dp, isPhone: Boolean, onClick: () -> Unit) {
     Card(isOn, treat.isNew, onClick, { TreatPicture(treat, Modifier.fillMaxWidth().height(pictureHeight)) }) {
-        Text(treat.title, style = kidTitle(18.sp), maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(treat.title, style = kidTitle(if (isPhone) 16.sp else 18.sp), minLines = if (isPhone) 2 else 1, maxLines = if (isPhone) 3 else 2, overflow = TextOverflow.Ellipsis)
         if (treat.isWaiting) Badge(R.string.shop_waiting, Parts.drawable.kid_clock, MaterialTheme.colorScheme.onSurface)
         else Price(treat.costPoints, Money.Points, 18.sp)
     }
 }
 
 @Composable
-private fun ItemCard(item: KidItem, isOn: Boolean, onClick: () -> Unit) {
-    Card(isOn, item.isNew, onClick, { ItemPicture(item, Modifier.fillMaxWidth().height(130.dp)) }) {
+private fun ItemCard(item: KidItem, isOn: Boolean, isPhone: Boolean, onClick: () -> Unit) {
+    Card(isOn, item.isNew, onClick, { ItemPicture(item, Modifier.fillMaxWidth().height(if (isPhone) 104.dp else 130.dp)) }) {
         // Room for two lines, so prices line up.
-        Text(item.title, style = kidTitle(18.sp), minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = kidTitle(if (isPhone) 16.sp else 18.sp), minLines = 2, maxLines = if (isPhone) 3 else 2, overflow = TextOverflow.Ellipsis)
         when {
-            item.use == ItemUse.Feed && item.left > 0 -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            item.use == ItemUse.Feed && item.left > 0 -> FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(pluralStringResource(R.plurals.shop_snacks_left, item.left, item.left), color = MaterialTheme.colorScheme.primary, style = kidTitle(18.sp))
                 Price(item.costCoins, Money.Coins, 18.sp)
             }

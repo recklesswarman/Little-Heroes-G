@@ -5,6 +5,7 @@ import androidx.annotation.PluralsRes
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.ScrollableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +37,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
@@ -220,9 +224,22 @@ fun <T> KidCards(items: List<T>, cell: Dp, modifier: Modifier = Modifier, gap: D
     }
 }
 
-/** A small filter. */
+/** The end of a page fades out while there is more below it, so that a card is not cut off hard above the navigation. */
 @Composable
-fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun Modifier.softEnd(scroll: ScrollableState): Modifier {
+    val page = MaterialTheme.colorScheme.background
+    return drawWithContent {
+        drawContent()
+        if (scroll.canScrollForward) {
+            val top = size.height - 28.dp.toPx()
+            drawRect(Brush.verticalGradient(listOf(page.copy(alpha = 0f), page), top, size.height), Offset(0f, top))
+        }
+    }
+}
+
+/** A small filter. [sides] is the room beside the word. */
+@Composable
+fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, sides: Dp = 18.dp) {
     val colors = MaterialTheme.colorScheme
     Surface(
         selected = isOn,
@@ -233,7 +250,7 @@ fun KidPill(text: String, isOn: Boolean, onClick: () -> Unit, modifier: Modifier
         contentColor = colors.onSurface,
         border = BorderStroke(2.dp, if (isOn) colors.primary else Color.Transparent),
     ) {
-        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 48.dp).padding(horizontal = sides), contentAlignment = Alignment.Center) {
             Text(text, style = MaterialTheme.typography.titleSmall.copy(fontSize = 16.sp))
         }
     }
