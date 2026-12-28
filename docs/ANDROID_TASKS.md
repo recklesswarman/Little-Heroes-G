@@ -1,6 +1,6 @@
 # Android app: who builds what
 
-Several agents build the Android app at the same time: a lead, four Claude teams and Antigravity. This page says who owns which part, so that nobody builds the same thing twice. The plan itself is in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
+Several agents build the Android app at the same time: a lead, a Claude team and Antigravity. This page says who owns which part, so that nobody builds the same thing twice. The plan itself is in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
 
 ## Rules for everyone
 
@@ -16,14 +16,13 @@ Several agents build the Android app at the same time: a lead, four Claude teams
 
 ## Who owns what
 
-| Owner | Area | Files | Now |
-|---|---|---|---|
-| Lead | The website, server and rules; workflows; the brushing battle; Dino Workout; this page | `src/`, `server*`, `functions*/`, `shared/`, `cloudflare-worker/`, `*.rules`, `.github/`, `android/feature/brushing`, `android/feature/workout`, `android/core/sound` | Joining finished work, Remote Config, the sketches |
-| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | The parent's Rex page (`android/feature/rex`), then small gaps in the profile |
-| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures`, the camera of the brushing battle, `android/feature/meals`, the parent pages Reward studio and Things you made, and `HouseholdFields.kt`: read fields of the household document only through its `watchHousehold` | The parent pages Reward studio and Things you made, then the kids' gift boxes |
-| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning`, `android/feature/screentime`, `android/feature/insights` | How they're doing: Progress, Learning skills, Activity, Sunday report, Coaching and Ask |
-| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | The parent pages Tasks and routines, and the links to every page from More |
-| Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A1 waits for the owner's key backup; then A4 and A3 are merged by the lead |
+| Owner | Area | Now |
+|---|---|---|
+| Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
+| The Claude team | Everything that is still to build, in the app, on the website and on the server | The kid pages on a phone (#1005) and its bottom menu, the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1003), Spelling Words (S1), widgets (W1) |
+| Antigravity | Trying the app on emulators (A5) | A5 again on the newest `main`, and every kid page at the phone's size |
+
+The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
 
 Shared files, such as `HouseholdKid.kt`, `KidRepositories.kt`, `FakeKidServices.kt`, `libs.versions.toml` and `ANDROID_APP_PLAN.md`: add your own lines, and don't move or reformat others'.
 
@@ -80,7 +79,7 @@ The app reads two values from Remote Config (`core/data/Switches.kt`): `min_andr
 
 No Claude team can do this. Use a test household, never the family's own.
 
-- Two emulators: a Galaxy Tab A9+ (1920 x 1200, 240 dpi, 4 GB, Android 16) as a kid and a OnePlus 13 sized phone as the parent.
+- Two emulators: a Galaxy Tab A9+ (1920 x 1200, 240 dpi, 4 GB, Android 16) as a kid and a OnePlus 13 (1440 x 3168, 640 dpi, so 360 x 792 dp) as the parent, and as a kid too.
 - Go through joining, choosing a kid, quests, the brushing battle (does the song play, is there sound, does it stutter?), Dino Workout, the shop, pets, Hero HQ, the arcade, and approving from the parent's phone.
 - Report each problem as one GitHub issue: what you did, what you saw, what you expected, a screenshot and the `logcat` lines. Give it the owner from the table above. Fix nothing in others' areas.
 - Measure the battle's frame times with `adb shell dumpsys gfxinfo com.littleheroes.app.debug`.
@@ -90,7 +89,7 @@ No Claude team can do this. Use a test household, never the family's own.
 
 ### S1. Spelling Words
 
-**Asked for by the owner on 28 December.** Status: sketched (boards 355 to 389, and Spelling Words on the map's Learn tab and under More), waiting for the owner's yes. Nobody builds it before that.
+**Asked for by the owner on 28 December.** Status: the sketch is approved (pictures in [docs/sketches/spelling-words](sketches/spelling-words/README.md)). Part 1, storage and pay, is merged (#998). Next: the parent's pages in the app, the kids' games, then the website.
 
 A tool that helps kids practise their spelling words of the week. The parent types the words, and the games use exactly those.
 
@@ -122,6 +121,28 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - A round pays as the other learning games do: 25 coins, up to 20 rounds a day, all learning games together.
 - It is on the website and in the Android app, with the same lists.
 - There is a practice test with all words and no hints. The parent sees which words were missed, and what the kid wrote.
+
+### W1. Home screen widgets
+
+**Asked for by the owner on 28 December; it was in the plan from the start.** Status: not started. First a sketch that the owner approves, then the build. Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
+
+**Two widgets**
+
+- *Kid:* the kid's hero, how many of today's quests are left, points, and brushing days in a row. A tap opens that kid's Quests.
+- *Parent:* how many requests wait for a yes. A tap opens the Inbox. At 0 it says that nothing waits.
+
+**How it should work**
+
+- Built with Jetpack Glance (see the versions in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md), and check for a newer stable one), in a new module `android/widget`. The numbers come from the repositories that the app already has. The widget works nothing out by itself, writes nothing, and never pays anything.
+- It reads a small summary kept on the device. The app refreshes it when it syncs, when an alert arrives, and now and then in between. Without internet it keeps showing the last numbers and says when they were updated, and a new day never shows yesterday's quests as today's.
+- When a widget is added, it asks which kid it is for. A device that has joined as a kid's offers only the kid widget. The parent widget needs a parent who is signed in.
+- After signing out or leaving the household it shows no family data, only "Open Little Heroes".
+- Home screen only, not the lock screen, because it shows a child's name.
+- A tapped widget opens a page and nothing more: it never gets past the parents' PIN, bedtime or the screen time.
+- It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
+- Tests for the summary, a new day, signing out and each size.
+
+**Order:** the sketch after the phone and tablet layout fixes; the build after the owner's yes and the battle's drawing (#1003). It must not hold up Spelling Words.
 
 ## To try on a real tablet
 
