@@ -25,6 +25,7 @@ export const DATASETS = Object.freeze({
   rewards: ['src/data/digitalRewardsCatalog.js', 'DIGITAL_REWARDS_CATALOG'],
   bosses: ['src/data/hygieneBossesData.js', 'HYGIENE_BOSSES'],
   brushing_zones: ['src/data/hygieneBossesData.js', 'DENTAL_QUADRANTS'],
+  motion_presets: ['src/services/brushVisionTracker.js', 'VISION_SENSITIVITY_PRESETS'],
   pets: ['src/data/petsData.js', 'PETS_DATABASE'],
   pet_gear: ['src/data/petGearStudioData.js', 'PET_GEAR_CATALOG'],
   hq_furniture: ['src/data/heroHQData.js', 'FURNITURE_ITEMS'],
@@ -452,6 +453,27 @@ const WEEK_CASES = {
   getCurrentWeeklyChallenge: ['2026-12-27', '2026-12-28', '2027-01-03', '2027-01-04', '2024-12-30', '2021-01-01', '2028-02-29', ...DAYS].map((day) => [`${day}T12:00:00Z`])
 };
 
+// What moved between two tiny pictures: boxes of [left, top, width, height, how much lighter].
+const MOTION_BOXES = [
+  [], [[0, 0, 64, 48, 200]], [[0, 0, 64, 48, 18]], [[0, 0, 64, 48, 19]], [[0, 0, 64, 48, 25]], [[0, 0, 64, 48, 26]], [[0, 0, 64, 48, 35]],
+  [[34, 14, 6, 6, 60]], [[34, 14, 7, 5, 60]], [[34, 14, 4, 6, 60]], [[34, 14, 4, 5, 60]], [[34, 14, 8, 7, 60]], [[22, 22, 7, 7, 60]],
+  [[0, 0, 7, 48, 90]], [[0, 0, 64, 4, 90]], [[0, 0, 3, 48, 90]], [[57, 0, 7, 48, 90]], [[0, 45, 64, 3, 90]], [[8, 12, 2, 2, 90], [50, 40, 3, 3, 90]]
+];
+
+/** Whether the web sees brushing in each. The app keeps three colors for a dot, and the web four numbers. */
+async function motionCases() {
+  const { analyzeFrameDelta, VISION_SENSITIVITY_PRESETS } = await load('src/services/brushVisionTracker.js');
+  const before = new Uint8ClampedArray(64 * 48 * 4).fill(100);
+  return MOTION_BOXES.flatMap((boxes) => {
+    const now = before.slice();
+    for (const [left, top, width, height, lighter] of boxes)
+      for (let y = top; y < top + height; y++) now.fill(100 + lighter, (y * 64 + left) * 4, (y * 64 + left + width) * 4);
+    return Object.keys(VISION_SENSITIVITY_PRESETS).map((level) => ({
+      fn: 'analyzeFrameDelta', args: [boxes, level], result: analyzeFrameDelta(before, now, 64, 48, 'q1', level).hasMotion
+    }));
+  });
+}
+
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
   const fixtures = {
@@ -480,6 +502,7 @@ export async function buildFixtures() {
       ...runSome(await load('shared/storyEngine/engine.js'), { petSpeciesFromName: [['Rex the T-Rex'], ['Luna'], ['Theo THE  Big Lion '], ['']] }, 'shared/storyEngine/engine.js')
     ],
     focus: runSome(await load('shared/heroPersonalization.js'), FOCUS_CASES, 'shared/heroPersonalization.js'),
+    motion: await motionCases(),
     golden: runSome(await load('shared/ledger/goldenVillain.js'), GOLDEN_CASES, 'shared/ledger/goldenVillain.js'),
     weeks: runSome(await load('src/data/weeklyChallengesData.js'), WEEK_CASES, 'src/data/weeklyChallengesData.js')
       .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),

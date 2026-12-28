@@ -99,6 +99,7 @@ internal class HouseholdBrushing(
             villains = villainsFor(household, kid),
             seconds = settings.number("arBattleDuration")?.takeIf { it in 30..600 }?.toInt() ?: 120,
             songs = settings.toSongSettings(),
+            sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),

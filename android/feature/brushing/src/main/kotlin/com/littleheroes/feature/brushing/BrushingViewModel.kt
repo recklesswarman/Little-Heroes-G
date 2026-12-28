@@ -1,5 +1,6 @@
 package com.littleheroes.feature.brushing
 
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -7,6 +8,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.littleheroes.core.camera.CameraState
+import com.littleheroes.core.contract.LearningLevel
 import com.littleheroes.core.data.Brush
 import com.littleheroes.core.data.BrushingReward
 import com.littleheroes.core.data.BrushingSetup
@@ -17,6 +20,7 @@ import com.littleheroes.feature.brushing.battle.BattleEngine
 import com.littleheroes.feature.brushing.battle.begin
 import com.littleheroes.feature.brushing.battle.caption
 import com.littleheroes.feature.brushing.battle.setBoss
+import com.littleheroes.feature.brushing.battle.setBrushing
 import com.littleheroes.feature.brushing.battle.setClock
 import com.littleheroes.feature.brushing.battle.startFloss
 import com.littleheroes.feature.brushing.battle.stopVoice
@@ -71,6 +75,10 @@ internal class BrushingViewModel(
     /** All sounds of the app are off, so this starts without its own too. */
     isQuiet: Boolean = false,
     private val random: Random = Random.Default,
+    /** Without one the kid just brushes along. */
+    val hasCamera: Boolean = false,
+    /** Milliseconds, for telling how long the kid stood still. */
+    now: () -> Long = SystemClock::elapsedRealtime,
     /** Holds every sound while the app is out of sight. */
     private val hush: (Boolean) -> Unit = {},
     private val onClose: () -> Unit = {},
@@ -124,6 +132,7 @@ internal class BrushingViewModel(
     var brush = Brush.Morning
         private set
     private var isStarting = false
+    private var level = LearningLevel.Medium
     private var shields = 0
     private var endingLeft = 0
 
@@ -223,6 +232,68 @@ internal class BrushingViewModel(
         engine.state.mate = mateName ?: if (mateId == GUEST) "A guest" else "Friend"
     }
 
+    // The camera
+
+    private val watch = BrushWatch(now)
+    var isCameraOn by mutableStateOf(false)
+        private set
+    var isFront by mutableStateOf(true)
+        private set
+
+    /** The kid wanted the camera, and the tablet said no. */
+    var isCameraRefused by mutableStateOf(false)
+        private set
+    private var isWatching = false
+    private var missingSides by mutableStateOf(emptySet<Boolean>())
+    val canFlip get() = isCameraOn && missingSides.isEmpty()
+
+    /** The answer when the kid asked for the camera, before the battle or in its options. */
+    fun cameraAllowed(yes: Boolean) {
+        isCameraRefused = !yes
+        if (!yes) return
+        missingSides = emptySet()
+        isCameraOn = true
+        if (screen == Screen.Ready) start()
+    }
+
+    fun startWithoutCamera() {
+        stopCamera()
+        start()
+    }
+
+    fun stopCamera() {
+        isCameraRefused = false
+        isCameraOn = false
+        isWatching = false
+        goOn()
+    }
+
+    fun flipCamera() {
+        isFront = !isFront
+        isWatching = false
+        watch.forget()
+        goOn()
+    }
+
+    /** With no camera on this side it tries the other one, and else the battle goes on without. */
+    fun cameraIs(state: CameraState) {
+        isWatching = state == CameraState.Ready
+        goOn()
+        if (state != CameraState.Missing) return
+        missingSides = missingSides + isFront
+        if (!isFront in missingSides) stopCamera() else flipCamera()
+    }
+
+    /** What the camera sees now. Only compared with the one before, and then forgotten. */
+    fun see(picture: ByteArray) {
+        if (screen == Screen.Play && isCameraOn && !isPaused && !isOptionsOpen && !isFlossing) watch.see(picture, setup?.sensitivity ?: "medium")
+    }
+
+    /** Nobody was watching for a while, so the kid gets time again. */
+    private fun goOn() {
+        if (watch.hold()) engine.setBrushing(true)
+    }
+
     // Starting
 
     /** The song first, then the battle. */
@@ -236,7 +307,7 @@ internal class BrushingViewModel(
             brush = if (target.id == SUGAR_BOSS.id) Brush.Bedtime else brushing.brushFor(detail?.takeIf { it != target.id })
             isGolden = withTimeoutOrNull(1_000) { brushing.isGolden(brush) } == true
             // The harder of two levels.
-            val level = maxOf(now.kid.level, now.others.find { it.id == mateId }?.level ?: now.kid.level)
+            level = maxOf(now.kid.level, now.others.find { it.id == mateId }?.level ?: now.kid.level)
             engine.prepare(level.key, isGolden, now.shieldBonus.toDouble())
             isStarting = false
             isSongPlaying = false
@@ -260,6 +331,8 @@ internal class BrushingViewModel(
         isOptionsOpen = false
         engine.state.opt = false
         screen = Screen.Play
+        isWatching = false
+        watch.start(level)
         if (isFlossing) engine.startFloss(total) else engine.begin(total)
         look()
     }
@@ -270,6 +343,7 @@ internal class BrushingViewModel(
         total = brushSeconds()
         seconds = total
         brushing.flossed()
+        watch.start(level)
         engine.begin(total)
         look()
     }
@@ -295,7 +369,10 @@ internal class BrushingViewModel(
     private fun playSecond() {
         seconds--
         when {
-            seconds > 0 -> engine.setClock(seconds)
+            seconds > 0 -> {
+                engine.setClock(seconds)
+                if (isWatching && !isFlossing) watch.check(seconds, total)?.let(engine::setBrushing)
+            }
             isFlossing -> doneFlossing()
             else -> win()
         }
@@ -346,13 +423,14 @@ internal class BrushingViewModel(
         if (screen != Screen.Play) return
         isPaused = on
         engine.state.run = !on
-        if (on) engine.stopVoice()
+        if (on) engine.stopVoice() else goOn()
     }
 
     fun openOptions(on: Boolean) {
         if (screen != Screen.Play) return
         isOptionsOpen = on
         engine.state.opt = on
+        if (!on) goOn()
     }
 
     fun nextVoice() {
@@ -442,7 +520,7 @@ internal class BrushingViewModel(
         val stats = engine.stats
         val win = BrushingWin(
             beaten, brush, total, isGolden, stars = stats.stars, brokeArmor = stats.armor, shields = shields, quickBlast = stats.burst,
-            mateId = mateId?.takeIf { it != GUEST },
+            cleanQuarters = watch.cleanQuarters, mateId = mateId?.takeIf { it != GUEST },
         )
         viewModelScope.launch { rewards = brushing.won(win) }
     }
