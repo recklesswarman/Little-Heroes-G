@@ -19,13 +19,13 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -42,6 +42,7 @@ import com.littleheroes.core.testing.FakeHeroServices
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -89,7 +90,7 @@ class SpellingPageTest {
     private fun picture(name: String) {
         compose.waitForIdle()
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
-        file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun words(text: String): SemanticsNodeInteraction = compose.onNodeWithText(text)
@@ -149,7 +150,7 @@ class SpellingPageTest {
     fun aWeekNeverGetsTooManyWords() {
         show()
         words("Add words").performClick()
-        words("Add words").assertExists()
+        compose.onNode(hasText("Add words") and hasClickAction()).assertIsNotEnabled()
         field("Type or paste the words").performTextInput("abcdefghi".map { "word$it" }.joinToString())
         words("A week has at most 20 words. Juniper would have more.").performScrollTo().assertIsDisplayed()
         words("Add 9 words").assertIsNotEnabled()
@@ -187,6 +188,7 @@ class SpellingPageTest {
         show()
         words("New week").performClick()
         words("Start a new week for Juniper?").assertIsDisplayed()
+        picture("spelling-new-week")
         words("because and school stay on the new list too.").assertExists()
         tap("Not yet")
         assertEquals(emptyList<String>(), family.calls)
@@ -259,6 +261,7 @@ class SpellingPageTest {
         words("December 14").performClick()
         tap("Delete this week")
         words("Delete the words of December 14?").assertIsDisplayed()
+        picture("spelling-delete")
         tap("Keep them")
         assertEquals(emptyList<String>(), family.calls)
         tap("Delete this week")
@@ -315,7 +318,7 @@ class SpellingPageTest {
 
     @Test
     fun oneKidHasNothingToChoose() {
-        family.family.kids.value = listOf(juniper)
+        (family.family.kids as MutableStateFlow).value = listOf(juniper)
         show()
         words("Juniper knows 7 of 12").assertIsDisplayed()
         words("Copy this list to Otis").assertDoesNotExist()
@@ -349,6 +352,27 @@ class SpellingPageTest {
         words("Words in a round").performScrollTo()
         picture("spelling-settings-small-large-text")
         words("A round pays 25 coins, up to 20 rounds a day, together with the other learning games.").performScrollTo().assertIsDisplayed()
+    }
+
+    /** The owner's phone. */
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-xhdpi")
+    fun narrowPhone() {
+        show()
+        picture("spelling-narrow")
+        tap("Copy this list to Otis")
+        picture("spelling-narrow-copy")
+        words("Cancel").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-xhdpi")
+    fun phoneOnItsSide() {
+        show()
+        picture("spelling-on-its-side")
+        words("Add words").performScrollTo().performClick()
+        compose.onNode(hasText("Add words") and hasClickAction()).assertIsDisplayed()
+        picture("spelling-add-on-its-side")
     }
 
     @Test

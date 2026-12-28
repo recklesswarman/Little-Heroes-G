@@ -9,7 +9,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
@@ -159,6 +161,7 @@ internal fun BlueButton(text: String, @DrawableRes icon: Int, onClick: () -> Uni
     enabled = enabled,
     shape = MaterialTheme.shapes.medium,
     colors = ButtonDefaults.buttonColors(MaterialTheme.colorScheme.tertiary, MaterialTheme.colorScheme.onTertiary),
+    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
 ) {
     Icon(painterResource(icon), null, Modifier.padding(end = 8.dp).size(22.dp))
     Text(text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
@@ -216,6 +219,12 @@ internal fun Initial(kid: Kid, kids: List<Kid>, size: Dp) {
     }
 }
 
+/** At both ends of a line, or below each other when a word would break. */
+@Composable
+internal fun WhereItFits(modifier: Modifier = Modifier, content: @Composable () -> Unit) = FlowRow(
+    modifier, Arrangement.SpaceBetween, Arrangement.spacedBy(4.dp), itemVerticalAlignment = Alignment.CenterVertically,
+) { content() }
+
 /** "7 of 12" as a bar. The words beside it say the same. */
 @Composable
 internal fun Share(part: Int, whole: Int) = LinearProgressIndicator(
@@ -239,17 +248,9 @@ internal fun WordRows(week: SpellingWeek, state: SpellingState, model: SpellingV
 private fun WordRow(word: SpellingWord, state: SpellingState, model: SpellingViewModel, onChange: () -> Unit) {
     Row(Modifier.heightIn(min = 52.dp).padding(vertical = 2.dp), Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         HearWord(word.text, state.hearing == word.id) { model.hear(word) }
-        // With large text the state goes below the word.
-        if (columnsFor(2) == 1) {
-            Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(4.dp)) {
-                Text(word.text, style = RowTitle)
-                StateChip(word.state)
-            }
-        } else {
-            Row(Modifier.weight(1f).semantics(mergeDescendants = true) {}, Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
-                Text(word.text, Modifier.weight(1f), style = RowTitle)
-                StateChip(word.state)
-            }
+        WhereItFits(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
+            Text(word.text, style = RowTitle)
+            StateChip(word.state)
         }
         IconButton(onChange, Modifier.size(48.dp), enabled = !state.busy) {
             Icon(painterResource(R.drawable.spelling_pencil), stringResource(R.string.word_change, word.text), Modifier.size(22.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)

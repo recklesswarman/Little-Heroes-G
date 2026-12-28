@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -205,8 +204,8 @@ private fun WeekPage(
 /** How many of a week's words the kid knows. */
 @Composable
 internal fun Known(title: String, words: String, week: SpellingWeek) {
-    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+    WhereItFits(Modifier.fillMaxWidth()) {
+        Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         Text(words, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
     }
     Share(week.known, week.words.size)
