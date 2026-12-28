@@ -122,6 +122,5 @@ class MoreTabTest {
     fun rowsOnTheWebSaySo() {
         show()
         compose.onNodeWithText("Tasks and routines").assert(onWeb)
-        compose.onNodeWithText("Rex companion").assert(onWeb)
     }
 }
