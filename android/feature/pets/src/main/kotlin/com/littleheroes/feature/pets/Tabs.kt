@@ -83,7 +83,7 @@ internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.fillMaxWidth().height(minOf(side, 262.dp)).clip(RoundedCornerShape(28.dp))) {
                     NightField()
-                    PetPicture(state.buddy.picture, Modifier.matchParentSize().petShade())
+                    PetPicture(state.buddy.picture, Modifier.matchParentSize().petGround(state.buddy.picture, 20.dp))
                 }
                 Column(Modifier.selectableGroup(), Arrangement.spacedBy(10.dp)) {
                     for (parts in GearPart.entries.chunked(if (side < 210.dp) 1 else 2)) {

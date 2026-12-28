@@ -277,7 +277,7 @@ The kids' shop, pets and Hero HQ are being built in their own modules.
 - Pets, on purpose different from the web: needs go down from what the kid last saw, so a bath doesn't also feed the pet. A kid whose pet places are full is told to make room first, because the server refuses the pet otherwise.
 - The Moves tab starts Dino Workout with the move and the length the kid picked, and the kid comes back to it.
 - Finishing a chore should call `kidPets.hurryTrips(heroId)`, which brings pets home 15 minutes sooner, as on the web.
-- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pet stands in a round frame, because its pictures have a dark back. Checked with automatic tests only.
+- Done: Hero HQ (`:feature:herohq`): the room, decorating, the trophy room and battle gear. Furniture won by a goal is taken with a tap. Resting on furniture gives XP until the server's daily limit. The pets are cut out of their pictures (`core/pictures/src/main/assets/cutouts`), so they stand in the room. A new pet on the web needs a cut-out with the same file name. A pet that parents made has none and keeps a round frame. Checked with automatic tests only.
 - Done: the shop, pets and Hero HQ are in the kids' frame. Hero HQ hides its battle buttons until the brushing battle is ready.
 
 **Stop points.** After milestone 0, if the battle or pets don't run well natively, revisit the approach before rebuilding more. After milestone 4, everything for running the household exists and you can decide how much of the games to rebuild.
