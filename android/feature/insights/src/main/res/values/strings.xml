@@ -92,4 +92,26 @@
     <string name="skills_due">Practice due</string>
     <string name="skills_not_yet">Not yet</string>
     <string name="skills_about">These follow the Common Core school standards. The small codes are the school\'s own names for them.</string>
+    <string name="week_title">Sunday report</string>
+    <string name="week_intro">The last 7 days. It comes to your phone every Sunday at 6 PM.</string>
+    <string name="week_chores">Chores</string>
+    <string name="week_active_days">Active days</string>
+    <string name="week_reading">Reading</string>
+    <string name="week_brushing">Brushing</string>
+    <string name="week_workouts">Workouts</string>
+    <string name="week_points">Points</string>
+    <plurals name="week_chores_waiting">
+        <item quantity="one">%d chore waits for you</item>
+        <item quantity="other">%d chores wait for you</item>
+    </plurals>
+    <string name="week_rewards_waiting">Reward asked for: %s</string>
+    <string name="week_nothing_waits">Nothing waits for you</string>
+    <string name="week_send">Send it to my phone now</string>
+    <string name="week_sent">Sent. Check your phone.</string>
+    <string name="week_offline">No internet, so it wasn\'t sent. Try again.</string>
+    <string name="week_many">Too many reports. Try again in a minute.</string>
+    <string name="week_locked">Not sent. Enter your PIN to send it.</string>
+    <string name="week_failed">The report couldn\'t be sent. Try again later.</string>
+    <string name="week_fridge">Fridge display</string>
+    <string name="week_fridge_detail">The big family board, on a screen in the kitchen</string>
 </resources>

@@ -591,6 +591,38 @@ async function motionCases() {
   });
 }
 
+// A made-up household week: a record of every kind, inside and outside the seven days, and some that don't count.
+const WEEK_NOW = Date.parse('2026-12-27T20:00:00Z');
+const at = (daysAgo, hour = 15) => new Date(WEEK_NOW - daysAgo * 86400000 - (20 - hour) * 3600000).toISOString();
+const log = (heroId, taskId, daysAgo, more = {}) => ({ heroId, taskId, completedAt: at(daysAgo), status: 'approved', pointsAwarded: 5, taskTitle: taskId, ...more });
+const FAMILY_STATE = {
+  taskCompletionLogs: [
+    log('a', 'make_bed', 0, { taskTitle: '  Make   the\nbed ' }), log('a', 'make_bed', 1, { taskTitle: 'Make the bed' }),
+    log('a', 'homework', 1), log('a', 'reading', 2, { taskTitle: 'Picture Book time' }), log('a', 'homework', 2, { source: 'storyweaver' }),
+    log('a', 'morning_brush', 3, { status: 'pending' }), log('a', 'bedtime_brush', 3, { status: 'rejected' }), log('a', 'feed_fish', 8),
+    log('a', 'custom_1', 4, { taskTitle: '', title: 'A title long enough that it has to be cut somewhere here' }),
+    log('b', 'water', 2, { completedAt: '', timestamp: WEEK_NOW - 3600000, pointsAwarded: '7' }), log('b', 'water', 0, { completedAt: 'not a time' })
+  ],
+  movementSessionHistory: [
+    { heroId: 'a', timestamp: WEEK_NOW - 1000, durationMinutes: 4 }, { heroId: 'a', completedAt: at(2), durationMinutes: '6' },
+    { heroId: 'a', completedAt: at(12), durationMinutes: 9 }, { heroId: 'b', date: at(1), durationMinutes: 3 }
+  ],
+  pendingApprovals: [
+    { kidId: 'a', type: 'task' }, { kidId: 'a', type: 'reward', title: ' Movie  night ' }, { kidId: 'a', type: 'task', status: 'approved' },
+    { kidId: 'b', type: 'reward', title: '' }
+  ]
+};
+const FAMILY_KIDS = [
+  {
+    id: 'a', name: ' Juniper ', points: 85, coins: '640', streak: 5,
+    dentalBattleHistory: [{ timestamp: WEEK_NOW - 5000 }, { completedAt: at(1) }, { dateIso: at(2) }, { completedAt: at(30) }],
+    bedtimeHistory: [{ date: at(1) }, { openedAt: WEEK_NOW - 9000 }],
+    pictureBookLibrary: { recentlyOpened: [{ openedAt: WEEK_NOW - 100 }, { openedAt: 5 }] },
+    arcadeSessionHistory: [{ timestamp: WEEK_NOW }, { timestamp: WEEK_NOW + 60000 }]
+  },
+  { id: 'b', name: 'Otis' }, { id: 'c' }
+];
+
 export async function buildFixtures() {
   const [ids, curves] = [await load('shared/ledger/ids.js'), await load('shared/ledger/curves.js')];
   const { getRecommendedNextQuest } = await load('src/services/adaptiveMasteryEngine.js');
@@ -639,6 +671,9 @@ export async function buildFixtures() {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
     ...(await mealFixtures()),
+    family_week: runSome(await load('shared/familyInsights.js'), {
+      summarizeHeroWeek: FAMILY_KIDS.map((hero) => [FAMILY_STATE, hero, { now: WEEK_NOW, timeZone: 'America/New_York' }])
+    }, 'shared/familyInsights.js'),
     constants: {
       heroLevelUpBonusTokens: curves.HERO_LEVEL_UP_BONUS_TOKENS,
       petMaxLevel: curves.PET_MAX_LEVEL,

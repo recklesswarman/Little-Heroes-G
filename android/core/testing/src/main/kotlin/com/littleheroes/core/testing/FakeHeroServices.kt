@@ -38,6 +38,7 @@ import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidNumbers
 import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.KidStories
+import com.littleheroes.core.data.KidWeek
 import com.littleheroes.core.data.ManagedTablet
 import com.littleheroes.core.data.NewReward
 import com.littleheroes.core.data.PairingCode
@@ -72,6 +73,7 @@ import com.littleheroes.core.data.TaskStatus
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import com.littleheroes.core.data.WalletChange
+import com.littleheroes.core.data.WeeklyReportRepository
 import java.time.Instant
 import java.time.ZoneId
 import java.time.LocalTime
@@ -443,6 +445,16 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     override val insights = object : InsightsRepository {
         override val skills: Flow<Map<String, Map<String, Skill>>> = this@FakeHeroServices.skills
         override val records: Flow<Records> = this@FakeHeroServices.records
+    }
+
+    override val weeklyReport = object : WeeklyReportRepository {
+        override val weeks: Flow<List<KidWeek>> = MutableStateFlow(
+            listOf(
+                KidWeek(Kid("hero_1", "Juniper"), 14, 6, 4, 11, 2, 85, 1, emptyList()),
+                KidWeek(Kid("hero_2", "Otis"), 9, 5, 2, 10, 3, 40, 0, emptyList()),
+            ),
+        )
+        override suspend fun send() = record("sendReport")
     }
 
     override val settings = object : SettingsRepository {
