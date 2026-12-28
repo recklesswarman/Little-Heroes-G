@@ -1,4 +1,4 @@
-import { Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -29,7 +29,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
-import { handleLogStorySafety, handleSaveKidLearning, handleSaveParentSettings } from "./settings";
+import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -439,7 +439,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveKidProfile", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -659,6 +659,9 @@ async function dispatchLedgerActionInner(
   }
   if (action === "saveKidLearning") {
     return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "saveKidProfile") {
+    return handleSaveKidProfile(db, code, auth, args, nowMs);
   }
   if (action === "logStorySafety") {
     return handleLogStorySafety(db, code, auth, args, nowMs);
@@ -926,6 +929,13 @@ async function dispatchLedgerActionInner(
         ctx.holds.forEach((d) => {
           tx.update(d.ref, { status: "voided", updatedAt: nowIso });
         });
+        // The website's own record of who was removed, so no device brings the kid back.
+        tx.update(
+          hRef,
+          "deletedHeroIds", FieldValue.arrayUnion(heroId),
+          new FieldPath("heroesMap", heroId), FieldValue.delete(),
+          "updatedAt", nowIso
+        );
       }
     });
   }
