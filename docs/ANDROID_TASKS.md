@@ -129,7 +129,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 **Three widgets, with the owner's answers of 28 December**
 
 - *Kid:* the kid's hero, how many of today's quests are left, points, and brushing days in a row. A tap opens that kid's Quests. A **Brush** button opens the tooth brushing battle straight away, for that kid.
-- *Fridge, for the kids' tablets, a separate one:* what the website's Fridge Display shows (`src/views/FridgeDisplayView.js`, `shared/fridgeSnapshot.js`): each kid's chores and which are done, the calendar's next events, meals, the weather, and this week's family challenge. Large sizes show more of it, small ones only the kids and today. A tap opens Quests.
+- *Fridge, for the kids' tablets, a separate one:* what the website's Fridge Display shows (`src/views/FridgeDisplayView.js`, `shared/fridgeSnapshot.js`): the chores and which are done, the calendar's next events, meals, the weather, and this week's family challenge. **Only for the kid whose tablet it is** (the owner's answer of 28 December): no brother's or sister's chores, name or points, and only calendar events that are for this kid or for everyone. Large sizes show more of it, small ones only the kid's chores and today. A tap opens Quests.
 - *Parent:* the requests that wait, each with **Approve** and **Reject**, and **Approve all**. A button to **send the kids a message**. A tap elsewhere opens the Inbox. At 0 it says that nothing waits.
 
 **Approving from the Home screen**
