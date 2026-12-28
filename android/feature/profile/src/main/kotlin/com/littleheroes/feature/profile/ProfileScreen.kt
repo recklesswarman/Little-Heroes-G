@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -139,8 +140,10 @@ internal fun ProfileScreen(scope: KidScope) {
                                 Level(scope, look)
                             }
                         }
+                        // Wider with large text, so the words keep to one line where there is room.
+                        val atLeast = 210.dp * LocalDensity.current.fontScale
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            PictureWays(scope, Modifier.widthIn(min = 210.dp).weight(1f))
+                            PictureWays(scope, Modifier.widthIn(min = atLeast).weight(1f))
                         }
                     }
                     rest()

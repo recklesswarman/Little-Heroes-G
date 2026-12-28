@@ -3,6 +3,12 @@ package com.littleheroes.feature.settings
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
 import coil3.ColorImage
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
@@ -91,6 +97,28 @@ class PagesTest {
         compose.onNodeWithText("Save").performScrollTo().performClick()
         compose.onNodeWithText("Saved for Juniper.").assertExists()
         assertEquals("setBalances hero_1 650 85", family.calls.last().substringBeforeLast(' '))
+    }
+
+    /** How many lines this text takes. A single word on two lines is broken. */
+    private fun lines(text: String): Int {
+        val results = mutableListOf<TextLayoutResult>()
+        compose.onAllNodesWithText(text, useUnmergedTree = true).onFirst().performScrollTo().performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(results) }
+        return results.single().lineCount
+    }
+
+    @Test
+    @Config(qualifiers = SMALL_PHONE, fontScale = 1.5f)
+    fun kidsWithLargeText() {
+        show { KidsPage(family, {}) }
+        picture("kids-small-large-text")
+        for (word in listOf("Level", "Streak", "Coins", "Points")) assertEquals(word, 1, lines(word))
+    }
+
+    @Test
+    fun onlyScreenReadersGetTheFamilyCode() {
+        show { KidsPage(family, {}) }
+        compose.onNodeWithText("Household").performScrollTo().performClick()
+        compose.onNode(SemanticsMatcher.expectValue(SemanticsProperties.IsSensitiveData, true)).assertIsDisplayed()
     }
 
     @Test
