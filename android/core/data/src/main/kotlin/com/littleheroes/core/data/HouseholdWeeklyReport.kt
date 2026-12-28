@@ -40,7 +40,29 @@ internal class HouseholdWeeklyReport(
     stopTimeoutMillis: Long,
 ) : WeeklyReportRepository {
     /** A kid's week in the web's own words, which is what the server takes. */
-    private class Counted(val kid: Kid, val summary: JsonObject)
+    internal class Counted(val kid: Kid, val profile: Fields, val summary: JsonObject)
+
+    /** What the counting reads. */
+    internal class Inputs(
+        val state: JsonObject,
+        val heroes: List<Doc>,
+        val kids: List<Kid>,
+        val wallets: Map<String, Wallet>,
+        val zone: ZoneId,
+        /** The parents' settings, with the topics they blocked. */
+        val settings: Fields?,
+    ) {
+        /** Each kid's seven days up to [at]. */
+        fun count(at: Instant) = kids.map { kid ->
+            val profile = heroes.find { it.id == kid.id }?.fields.orEmpty() + mapOf(
+                "id" to kid.id,
+                "name" to kid.name,
+                "points" to (wallets[kid.id]?.goldPoints ?: 0),
+                "coins" to (wallets[kid.id]?.coins ?: 0),
+            )
+            Counted(kid, profile, FamilyWeek.summarize(state, profile.asJson(), at, zone))
+        }
+    }
 
     private val minutes = flow {
         while (true) {
@@ -49,10 +71,10 @@ internal class HouseholdWeeklyReport(
         }
     }.distinctUntilChanged()
 
-    private val counted: Flow<List<Counted>> = account.sharedLive(scope, stopTimeoutMillis) { home ->
+    internal val inputs: Flow<Inputs> = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
         // The web keeps this list at the top or inside its snapshot, and the top one wins.
-        val household = documents.watch(path, "movementSessionHistory", "stateSnapshot").mapNotNull { it.value }
+        val household = documents.watch(path, "movementSessionHistory", "stateSnapshot", "parentSettings").mapNotNull { it.value }
         val lists = combine(
             documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it },
             documents.watchAll("$path/approval_requests", "status" to "pending").map { it.value },
@@ -64,8 +86,7 @@ internal class HouseholdWeeklyReport(
             family.kids,
             family.wallets,
             combine(lists, zone, ::Pair),
-            minutes,
-        ) { heroes, kids, wallets, (all, timeZone), _ ->
+        ) { heroes, kids, wallets, (all, timeZone) ->
             val (logs, requests, saved) = all
             val state = mapOf(
                 "taskCompletionLogs" to logs.map { it.fields },
@@ -78,18 +99,11 @@ internal class HouseholdWeeklyReport(
                     )
                 },
             ).asJson()
-            kids.map { kid ->
-                val profile = heroes.find { it.id == kid.id }?.fields.orEmpty()
-                val hero = profile + mapOf(
-                    "id" to kid.id,
-                    "name" to kid.name,
-                    "points" to (wallets[kid.id]?.goldPoints ?: 0),
-                    "coins" to (wallets[kid.id]?.coins ?: 0),
-                )
-                Counted(kid, FamilyWeek.summarize(state, hero.asJson(), now(), timeZone))
-            }
+            Inputs(state, heroes, kids, wallets, timeZone, saved["parentSettings"].asFields())
         }
     }
+
+    private val counted: Flow<List<Counted>> = combine(inputs, minutes) { saved, _ -> saved.count(now()) }
 
     override val weeks = counted.map { all -> all.map { it.toKidWeek() } }
 

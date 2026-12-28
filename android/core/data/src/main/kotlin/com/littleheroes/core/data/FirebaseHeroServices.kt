@@ -82,8 +82,9 @@ class FirebaseHeroServices internal constructor(
     override val screenTime: ScreenTimeRepository = HouseholdScreenTime(documents, household.account, session, now, scope, stopTimeoutMillis)
     override val tabletInternet: TabletInternetRepository = HomeTabletInternet(server, household.account, signIn::idToken, session)
     override val insights: InsightsRepository = HouseholdInsights(documents, household.account, householdFamily, now, scope, stopTimeoutMillis)
-    override val weeklyReport: WeeklyReportRepository =
-        HouseholdWeeklyReport(documents, server, household.account, signIn::idToken, session, householdFamily, now, scope, stopTimeoutMillis)
+    private val week = HouseholdWeeklyReport(documents, server, household.account, signIn::idToken, session, householdFamily, now, scope, stopTimeoutMillis)
+    override val weeklyReport: WeeklyReportRepository = week
+    override val coach: CoachRepository = HouseholdCoach(week, documents, server, household.account, signIn::idToken, session, ledger, now)
     override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
     override val meals: MealsRepository = HouseholdMeals(documents, household.account, menus, background, now, scope, stopTimeoutMillis)
 

@@ -162,6 +162,7 @@ interface HeroServices {
     val screenTime: ScreenTimeRepository
     val insights: InsightsRepository
     val weeklyReport: WeeklyReportRepository
+    val coach: CoachRepository
     val tabletInternet: TabletInternetRepository
     val kidShop: KidShopRepository
     val kidPets: KidPetsRepository

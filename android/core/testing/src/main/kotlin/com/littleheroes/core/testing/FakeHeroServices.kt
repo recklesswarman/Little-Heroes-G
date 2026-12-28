@@ -14,6 +14,8 @@ import com.littleheroes.core.data.AccountRepository
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.ChangeKind
+import com.littleheroes.core.data.CoachRepository
+import com.littleheroes.core.data.Coaching
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
 import com.littleheroes.core.data.PeopleRepository
@@ -45,6 +47,8 @@ import com.littleheroes.core.data.PairingCode
 import com.littleheroes.core.data.ParentUnlock
 import com.littleheroes.core.data.Passkey
 import com.littleheroes.core.data.PhotoProof
+import com.littleheroes.core.data.Pillar
+import com.littleheroes.core.data.PillarKind
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Records
 import com.littleheroes.core.data.RequestKind
@@ -455,6 +459,28 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             ),
         )
         override suspend fun send() = record("sendReport")
+    }
+
+    override val coach = object : CoachRepository {
+        override suspend fun write(kidId: String?, weeksAgo: Int): Coaching {
+            record("writeCoaching $kidId $weeksAgo")
+            return Coaching(
+                summary = "Juniper brushed 11 times and read 4 times. Mornings go well.",
+                milestone = "Five days in a row.",
+                nextWeek = "Start the bedtime routine 10 minutes earlier.",
+                pillars = listOf(
+                    Pillar(PillarKind.Routines, "14 chores on 6 days", "Keep the morning list short."),
+                    Pillar(PillarKind.Learning, "4 reading times", "Read one book together."),
+                ),
+                habits = listOf("bedtime_rest"),
+                reward = "Family story night",
+            )
+        }
+        override suspend fun ask(question: String): String {
+            record("ask $question")
+            return "Juniper has 5 days in a row and Otis has 3."
+        }
+        override suspend fun addFocusHabit(kid: Kid, habit: String) = record("addFocusHabit ${kid.id} $habit")
     }
 
     override val settings = object : SettingsRepository {
