@@ -1,23 +1,9 @@
 name: Android Release
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "android/**"
-      - "scripts/android/**"
-      - "shared/**"
-      - "src/data/**"
-      - "src/constants/**"
-      - "src/routing/**"
-      - "src/utils/**"
-      - "public/assets/**"
-      - "src/styles/theme.css"
-      - "src/state/storeCatalogs.js"
-      - "src/services/telemetryService.js"
-      - "src/services/serverApi.js"
-      - ".github/workflows/android-release.yml"
   workflow_dispatch:
+  schedule:
+    - cron: '23 7 * * 0'
 
 permissions:
   contents: read
@@ -28,7 +14,7 @@ concurrency:
 
 jobs:
   build-signed-release:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
     environment: android-release
     permissions:
       contents: read
@@ -72,8 +58,36 @@ jobs:
       - name: Verify APK signature
         run: |
           set -euo pipefail
-          apksigner="${ANDROID_HOME}/build-tools/$(ls "${ANDROID_HOME}/build-tools" | sort -V | tail -n 1)/apksigner"
-          "${apksigner}" verify --print-certs android/app/build/outputs/apk/release/app-release.apk
+          apksigner="$(find "${ANDROID_HOME}/build-tools" -mindepth 2 -maxdepth 2 -name apksigner | sort -V | tail -n 1)"
+          if [ -z "${apksigner}" ]; then
+            echo "apksigner not found under ${ANDROID_HOME}/build-tools" >&2
+            exit 1
+          fi
+          certs_output="$("${apksigner}" verify --print-certs android/app/build/outputs/apk/release/app-release.apk)"
+          printf '%s\n' "${certs_output}"
+          CERTS_OUTPUT="${certs_output}" node --input-type=module - <<'EOF'
+          import { ANDROID_CERT_SHA256 } from './shared/ledger/androidApp.js';
+
+          const expected = new Set(
+            ANDROID_CERT_SHA256.map((fp) => fp.replaceAll(':', '').toLowerCase())
+          );
+          if (expected.size === 0) {
+            console.error('ANDROID_CERT_SHA256 in shared/ledger/androidApp.js is empty; cannot verify APK certificate.');
+            process.exit(1);
+          }
+          const actual = [...process.env.CERTS_OUTPUT.matchAll(/certificate SHA-256 digest:\s*([0-9a-fA-F:]+)/g)]
+            .map((m) => m[1].replaceAll(':', '').toLowerCase());
+          if (actual.length === 0) {
+            console.error('No certificate SHA-256 digest found in apksigner output.');
+            process.exit(1);
+          }
+          const mismatch = actual.filter((fp) => !expected.has(fp));
+          if (mismatch.length > 0) {
+            console.error(`APK certificate SHA-256 (${actual.join(', ')}) does not match ANDROID_CERT_SHA256 (${ANDROID_CERT_SHA256.join(', ')}).`);
+            process.exit(1);
+          }
+          console.log(`Verified APK certificate matches ANDROID_CERT_SHA256 (${actual.join(', ')}).`);
+          EOF
       - name: Remove temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/release-keystore.p12"

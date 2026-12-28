@@ -16,22 +16,23 @@ android {
         versionName = "0.1.0"
     }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    if (keystorePath != null && keystorePassword != null) {
+        signingConfigs {
+            create("release") {
+                storeFile = keystorePath
+                storePassword = keystorePassword
+                keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "littleheroes"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // Installs beside the real app, so test builds never replace it.
             applicationIdSuffix = ".debug"
-        }
-        val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }?.let(::file)?.takeIf { it.isFile }
-        val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
-        if (keystorePath != null && keystorePassword != null) {
-            signingConfigs {
-                create("release") {
-                    storeFile = keystorePath
-                    storePassword = keystorePassword
-                    keyAlias = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() } ?: "littleheroes"
-                    keyPassword = keystorePassword
-                }
-            }
         }
         release {
             // Unsigned unless ANDROID_KEYSTORE_PATH and ANDROID_KEYSTORE_PASSWORD are provided.
