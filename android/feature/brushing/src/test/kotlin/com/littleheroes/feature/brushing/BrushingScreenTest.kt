@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
@@ -21,6 +22,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.littleheroes.core.data.Brush
@@ -65,6 +67,7 @@ class BrushingScreenTest {
         override var voice = 2
         override var loud = 2
         override var beat = true
+        override var songVolume = 100
         override var lastSong: String? = null
     }
 
@@ -351,6 +354,41 @@ class BrushingScreenTest {
         tap("Options")
         press("Song video on")
         assertFalse(isSongWanted)
+    }
+
+    private fun slideTo(value: Float) {
+        compose.onNodeWithContentDescription("Song volume").performSemanticsAction(SemanticsActions.SetProgress) { assertTrue(it(value)) }
+        compose.waitForIdle()
+    }
+
+    @Test
+    fun theSongIsAsLoudAsTheSliderSays() {
+        withSongs("aaaaaaaaaaa")
+        choices.songVolume = 60
+        open()
+        press("Start brushing")
+        compose.runOnUiThread { song.loads(); song.plays(true) }
+        assertEquals(60, volume)
+        slideTo(42f)
+        assertEquals(40, volume)
+        assertEquals(40, choices.songVolume)
+        press("Skip")
+        // All the way down is off, and the beat fills in.
+        tap("Options")
+        slideTo(0f)
+        assertEquals(0, volume)
+        compose.runOnUiThread { model.look() }
+        assertFalse(model.engine.state.song)
+        tap("Close options")
+        tap("Turn the song’s sound on")
+        assertEquals(50, choices.songVolume)
+        tap("Turn the song’s sound off")
+        assertEquals(0, volume)
+        tap("Options")
+        slideTo(80f)
+        assertEquals(80, volume)
+        press("Song video on")
+        compose.onNodeWithContentDescription("Song volume").assertDoesNotExist()
     }
 
     @Test

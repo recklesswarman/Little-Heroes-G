@@ -38,6 +38,9 @@ internal interface SoundChoices {
     var loud: Int
     var beat: Boolean
 
+    /** From 0 to 100. */
+    var songVolume: Int
+
     /** So the next battle plays another song. */
     var lastSong: String?
 }
@@ -136,7 +139,13 @@ internal class BrushingViewModel(
         private set
     var isSongOn by mutableStateOf(true)
         private set
-    var isSongMuted by mutableStateOf(isQuiet)
+    private var isMuted by mutableStateOf(isQuiet)
+    var songVolume by mutableIntStateOf(choices.songVolume)
+        private set
+    val isSongMuted get() = isMuted || songVolume == 0
+
+    /** For the player: quieter while somebody talks. */
+    val songLoudness get() = if (isSongMuted) 0 else if (hud.isTalking) minOf(songVolume, 25) else songVolume
     private var isSongPlaying = false
     private var songs = emptyList<String>()
     private var songWait = 0
@@ -314,6 +323,16 @@ internal class BrushingViewModel(
     }
 
     // Buttons
+
+    fun turnSong(to: Int) {
+        songVolume = to.coerceIn(0, 100)
+        choices.songVolume = songVolume
+        if (songVolume > 0) isMuted = false
+    }
+
+    fun muteSong() {
+        if (songVolume == 0) turnSong(50) else isMuted = !isMuted
+    }
 
     fun blast() {
         if (screen == Screen.Play && !isPaused && !isOptionsOpen) engine.useBlast()

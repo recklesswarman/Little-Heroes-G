@@ -566,6 +566,58 @@
     position: static;
   }
 }
+/* Its own row, wide enough for a small finger. */
+.bh-volume {
+  display: flex;
+  align-items: center;
+  gap: max(8px, calc(12 * var(--u)));
+  min-height: max(48px, calc(62 * var(--u)));
+  padding: 0 max(14px, calc(20 * var(--u)));
+  border-radius: max(16px, calc(22 * var(--u)));
+  background: #16212b;
+  color: #fff;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(13px, calc(17 * var(--u)));
+  white-space: nowrap;
+}
+#battle-hud .bh-volume input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  accent-color: #54e98a;
+  background: linear-gradient(90deg, #54e98a var(--part, 0%), #4a5865 var(--part, 0%)) center / 100% 12px no-repeat;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+#battle-hud .bh-volume input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.bh-volume output {
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bh-song-volume {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--song-end, 470) * var(--u) + 24px + max(56px, 84 * var(--u)));
+  transform: translateX(-50%);
+  width: min(calc(100% - 20px), max(330px, calc(620 * var(--u))));
+  pointer-events: auto;
+}
+/* No room under the countdown; the slider is in the options too. */
+@media (max-height: 480px) {
+  .bh-song-volume {
+    display: none;
+  }
+}
 #battle-hud .bh-toggle {
   flex: 1;
   min-width: 0;

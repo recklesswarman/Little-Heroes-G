@@ -22,6 +22,7 @@
     <string name="brushing_battle_in">Battle in %1$d</string>
     <string name="brushing_skip">Skip</string>
     <string name="brushing_song_mute">Turn the song’s sound off</string>
+    <string name="brushing_song_volume">Song volume</string>
     <string name="brushing_song_loud">Turn the song’s sound on</string>
     <string name="brushing_stop">Stop brushing</string>
     <string name="brushing_bugs">Sugar bugs</string>
