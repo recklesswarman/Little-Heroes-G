@@ -1,10 +1,14 @@
 package com.littleheroes.feature.quests
 
+import android.graphics.Bitmap
+import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.littleheroes.core.camera.fitted
+import com.littleheroes.core.camera.toJpeg
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidServices
@@ -12,9 +16,11 @@ import com.littleheroes.core.data.Quest
 import com.littleheroes.core.data.QuestNews
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.Recorded
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 
 /** What just happened, in one line at the top. */
 internal sealed interface Moment {
@@ -23,6 +29,12 @@ internal sealed interface Moment {
     data class AlreadyDone(val quest: Quest) : Moment
     data object DidNotWork : Moment
     data object AnswerNeedsInternet : Moment
+}
+
+/** Why the photo page can't go on. */
+internal enum class PhotoProblem(@param:StringRes val words: Int) {
+    NotTaken(R.string.photo_not_taken),
+    NotSent(R.string.photo_not_sent),
 }
 
 internal class QuestsViewModel(private val kid: KidServices) : ViewModel() {
@@ -46,20 +58,97 @@ internal class QuestsViewModel(private val kid: KidServices) : ViewModel() {
         finishing = finishing + quest.id
         viewModelScope.launch {
             try {
-                val done = kid.quests.finish(quest)
-                moment = when {
-                    done !is Recorded.Saved -> Moment.OnItsWay(quest)
-                    done.alreadyPaid -> Moment.AlreadyDone(quest)
-                    else -> Moment.Finished(quest, done.coins, done.newLevel)
-                }
-                // The button stays put until the list has caught up, or a kid would tap it again.
-                withTimeoutOrNull(CATCH_UP_MS) { quests.first { all -> all.none { it.id == quest.id && it.state == quest.state } } }
+                done(quest, kid.quests.finish(quest))
             } catch (_: HeroException) {
                 moment = Moment.DidNotWork
             } finally {
                 finishing = finishing - quest.id
             }
         }
+    }
+
+    private suspend fun done(quest: Quest, done: Recorded) {
+        moment = when {
+            done !is Recorded.Saved -> Moment.OnItsWay(quest)
+            done.alreadyPaid -> Moment.AlreadyDone(quest)
+            else -> Moment.Finished(quest, done.coins, done.newLevel)
+        }
+        // The button stays put until the list has caught up, or a kid would tap it again.
+        withTimeoutOrNull(CATCH_UP_MS) { quests.first { all -> all.none { it.id == quest.id && it.state == quest.state } } }
+    }
+
+    // The photo page
+
+    /** The quest whose photo page is open. */
+    var photoOf by mutableStateOf<String?>(null)
+        private set
+
+    /** Only in memory. It is never saved on the tablet. */
+    var photo by mutableStateOf<Bitmap?>(null)
+        private set
+    var photoProblem by mutableStateOf<PhotoProblem?>(null)
+        private set
+    var isTaking by mutableStateOf(false)
+        private set
+    var isSending by mutableStateOf(false)
+        private set
+    private var taking: Job? = null
+
+    fun openPhoto(quest: Quest) {
+        dropPhoto()
+        photoOf = quest.id
+    }
+
+    fun closePhoto() {
+        dropPhoto()
+        photoOf = null
+    }
+
+    fun dropPhoto() {
+        taking?.cancel()
+        photo = null
+        photoProblem = null
+    }
+
+    fun photoFrom(source: suspend () -> Bitmap) {
+        if (isTaking) return
+        isTaking = true
+        photoProblem = null
+        taking = viewModelScope.launch {
+            try {
+                photo = source().fitted()
+            } catch (_: IOException) {
+                photoProblem = PhotoProblem.NotTaken
+            } finally {
+                isTaking = false
+            }
+        }
+    }
+
+    fun sendPhoto(quest: Quest) {
+        val image = photo ?: return
+        if (isSending || quest.id in finishing) return
+        isSending = true
+        finishing = finishing + quest.id
+        photoProblem = null
+        viewModelScope.launch {
+            try {
+                val result = kid.quests.finishWithPhoto(quest, image.toJpeg())
+                isSending = false
+                closePhoto()
+                done(quest, result)
+            } catch (_: HeroException) {
+                photoProblem = PhotoProblem.NotSent
+            } finally {
+                isSending = false
+                finishing = finishing - quest.id
+            }
+        }
+    }
+
+    fun finishWithoutPhoto(quest: Quest) {
+        closePhoto()
+        finish(quest)
     }
 
     fun answer(message: KidMessage, reply: String) {

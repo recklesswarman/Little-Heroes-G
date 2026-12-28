@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,11 +33,13 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -48,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.littleheroes.core.camera.PhotoCamera
+import com.littleheroes.core.camera.TabletCamera
 import com.littleheroes.core.data.Quest
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.design.KidEmpty
@@ -70,11 +76,23 @@ import com.littleheroes.core.pictures.WebPicture
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
-internal fun QuestsScreen(scope: KidScope) {
+internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
     val model = viewModel { QuestsViewModel(scope.services.kid) }
+    val context = LocalContext.current
+    // Kept here, so the list is where it was after a photo.
+    val place = rememberLazyGridState()
     val quests by model.quests.collectAsStateWithLifecycle(null)
     val sounds = LocalKidSounds.current
     LaunchedEffect(model.moment) { if (model.moment is Moment.Finished) sounds.play(KidSound.Place) }
+
+    val photographed = quests?.find { it.id == model.photoOf }
+    // A parent took the quest off the list: its photo goes too.
+    val isGone = quests != null && model.photoOf != null && photographed == null
+    LaunchedEffect(isGone) { if (isGone) model.closePhoto() }
+    if (photographed != null) {
+        PhotoPage(scope, photographed, model, camera ?: remember { TabletCamera(context) })
+        return
+    }
 
     Column(Modifier.fillMaxSize().padding(start = 24.dp, top = 24.dp, end = 24.dp), Arrangement.spacedBy(16.dp)) {
         KidHomeHeader(scope)
@@ -83,7 +101,7 @@ internal fun QuestsScreen(scope: KidScope) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
                         NewsStrip(model)
-                        QuestGrid(quests, model, scope, GridCells.Adaptive(230.dp), pictureHeight = 158)
+                        QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
                     Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
                         PetPicture(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
@@ -93,7 +111,7 @@ internal fun QuestsScreen(scope: KidScope) {
                 }
             } else {
                 val columns = if (maxWidth >= 520.dp) 2 else 1
-                QuestGrid(quests, model, scope, GridCells.Fixed(columns), pictureHeight = 120) {
+                QuestGrid(quests, model, scope, place, GridCells.Fixed(columns), pictureHeight = 120) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
@@ -117,12 +135,14 @@ private fun QuestGrid(
     quests: List<Quest>?,
     model: QuestsViewModel,
     scope: KidScope,
+    place: LazyGridState,
     columns: GridCells,
     pictureHeight: Int,
     above: LazyGridScope.() -> Unit = {},
 ) {
     LazyVerticalGrid(
         columns,
+        state = place,
         contentPadding = PaddingValues(bottom = 20.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -138,13 +158,13 @@ private fun QuestGrid(
             quests.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                 KidEmpty(stringResource(R.string.quests_none), stringResource(R.string.quests_none_detail), icon = KidIcons.Points)
             }
-            else -> items(quests, key = { it.id }) { quest -> QuestCard(quest, quest.id in model.finishing, pictureHeight, model::finish, scope) }
+            else -> items(quests, key = { it.id }) { quest -> QuestCard(quest, quest.id in model.finishing, pictureHeight, model, scope) }
         }
     }
 }
 
 @Composable
-private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, onFinish: (Quest) -> Unit, scope: KidScope) {
+private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, model: QuestsViewModel, scope: KidScope) {
     val colors = MaterialTheme.colorScheme
     val voice = LocalReadAloud.current
     val words = listOf(quest.title, quest.description).filter { it.isNotEmpty() }.joinToString(". ")
@@ -165,7 +185,12 @@ private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, on
             Text(quest.title, Modifier.weight(1f).semantics { heading() }, style = KidType.card, maxLines = 2, minLines = 1, overflow = TextOverflow.Ellipsis)
             if (quest.goldPoints > 0) Price(quest.goldPoints, Money.Points, 19.sp)
         }
-        Box(Modifier.fillMaxWidth().padding(horizontal = 4.dp)) { QuestAction(quest, isFinishing, onFinish, scope) }
+        Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.weight(1f)) { QuestAction(quest, isFinishing, model::finish, scope) }
+            if (quest.canFinish && !quest.isBrushing) {
+                PhotoButton(stringResource(R.string.photo_button, quest.title), enabled = !isFinishing) { model.openPhoto(quest) }
+            }
+        }
     }
 }
 
@@ -193,6 +218,17 @@ private fun QuestAction(quest: Quest, isFinishing: Boolean, onFinish: (Quest) ->
             busy = isFinishing, icon = KidIcons.Check, spoken = stringResource(R.string.quests_finish_spoken, quest.title),
         )
     }
+}
+
+/** A photo is a kid's own choice, with every quest but brushing. */
+@Composable
+private fun PhotoButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(64.dp).clip(RoundedCornerShape(20.dp)).background(colors.secondary)
+            .clickable(enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) { Icon(KidIcons.Camera, null, Modifier.size(30.dp), tint = colors.onSecondary) }
 }
 
 @Composable

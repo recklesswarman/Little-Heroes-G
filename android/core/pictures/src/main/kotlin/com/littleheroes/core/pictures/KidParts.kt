@@ -71,8 +71,8 @@ fun kidTitle(size: TextUnit): TextStyle =
 fun kidText(size: TextUnit): TextStyle =
     MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.38f, letterSpacing = 0.sp)
 
-/** Green is the usual one. Blue starts a battle. */
-enum class KidTone(internal val edge: Color) { Green(KidColors.buttonEdge), Blue(Color(0xFF1F6FA8)) }
+/** Green is the usual one. Blue starts a battle, and gold sends a photo. */
+enum class KidTone(internal val edge: Color) { Green(KidColors.buttonEdge), Blue(Color(0xFF1F6FA8)), Gold(Color(0xFFA86A12)) }
 
 /** The one big button. While [busy] it can't be pressed again. [spoken] is for TalkBack, when many buttons say the same. */
 @Composable
@@ -92,8 +92,16 @@ fun KidButton(
             modifier = Modifier.fillMaxWidth().offset { IntOffset(0, down.dp.roundToPx()) },
             enabled = enabled && !busy,
             shape = shape,
-            color = if (tone == KidTone.Green) colors.primary else colors.tertiaryContainer,
-            contentColor = if (tone == KidTone.Green) colors.onPrimary else colors.onTertiary,
+            color = when (tone) {
+                KidTone.Green -> colors.primary
+                KidTone.Blue -> colors.tertiaryContainer
+                KidTone.Gold -> colors.secondary
+            },
+            contentColor = when (tone) {
+                KidTone.Green -> colors.onPrimary
+                KidTone.Blue -> colors.onTertiary
+                KidTone.Gold -> colors.onSecondary
+            },
             interactionSource = press,
         ) { ButtonFace(text, busy, icon, spoken) }
     }
