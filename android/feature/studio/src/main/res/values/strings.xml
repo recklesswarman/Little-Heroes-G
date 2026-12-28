@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="studio_things">Things you made</string>
+    <string name="studio_loading">Loading</string>
+    <string name="studio_try_again">Try again</string>
+    <string name="studio_offline">This hasn\'t loaded yet. Check your connection.</string>
+    <string name="studio_show">Show</string>
+    <string name="studio_all">All</string>
+    <string name="studio_pets">Pets</string>
+    <string name="studio_hq">HQ</string>
+    <string name="studio_quests">Quests</string>
+    <string name="studio_none">Nothing here yet</string>
+    <string name="studio_none_detail">What you make for your kids shows up here.</string>
+    <string name="studio_weapon">Weapon</string>
+    <string name="studio_pet_gear">Pet gear</string>
+    <string name="studio_furniture">Furniture</string>
+    <string name="studio_toy">Pet toy</string>
+    <string name="studio_snack">Pet snack</string>
+    <string name="studio_villain">Villain</string>
+    <string name="studio_line">%1$s, %2$s</string>
+    <string name="studio_all_kids">all kids</string>
+    <string name="studio_gift">a gift for %1$s</string>
+    <plurals name="studio_shop">
+        <item quantity="one">%1$d coin in the shop for %2$s</item>
+        <item quantity="other">%1$d coins in the shop for %2$s</item>
+    </plurals>
+    <string name="studio_goal">for a habit, for %1$s</string>
+    <plurals name="studio_pays">
+        <item quantity="one">pays %1$d coin</item>
+        <item quantity="other">pays %1$d coins</item>
+    </plurals>
+    <string name="studio_take_back">Take back %1$s</string>
+    <string name="studio_take_back_question">Take back %1$s?</string>
+    <string name="studio_take_back_detail">Nobody can get it any more. Kids keep what they already have, and a gift that is still wrapped goes back.</string>
+    <string name="studio_take_back_villain">It won\'t come to the brushing battle any more.</string>
+    <string name="studio_take_back_yes">Take back</string>
+    <string name="studio_keep">Keep it</string>
+    <string name="studio_taken_back">%1$s is taken back.</string>
+    <string name="studio_kids_keep">Taking something back removes it from the shop. Kids keep what they already have.</string>
+    <string name="studio_problem_offline">Couldn\'t reach the server. Check your connection and try again.</string>
+    <string name="studio_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
+    <string name="studio_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
+    <string name="studio_problem_unknown">Something went wrong. Try again.</string>
+</resources>
