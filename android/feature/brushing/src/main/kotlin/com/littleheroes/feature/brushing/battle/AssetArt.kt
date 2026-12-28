@@ -39,7 +39,11 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
         return picture
     }
 
+    /** Whether the graphics chip draws the stage. The page says so before each frame. */
+    var hasChip = false
+
     override fun layer(): Layer = BitmapLayer(typeface)
+    override fun movingLayer(): Layer = MovingLayer(typeface) { hasChip }
 
     private companion object {
         /** How sharp the candy and the helpers are, in points. */

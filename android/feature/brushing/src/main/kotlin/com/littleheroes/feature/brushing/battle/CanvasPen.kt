@@ -11,6 +11,7 @@ import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.RenderNode
 import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
@@ -302,7 +303,8 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     override fun drawImage(
         picture: Picture, fromX: Double, fromY: Double, fromWidth: Double, fromHeight: Double, x: Double, y: Double, width: Double, height: Double,
     ) {
-        val bitmap = (picture as BitmapPicture).bitmap ?: return
+        if (picture is MovingLayer && picture.isOnChip) return picture.drawOn(canvas, fromX, fromY, fromWidth, fromHeight, x, y, width, height, styles.alpha)
+        val bitmap = (if (picture is MovingLayer) picture.inMemory else picture as BitmapPicture).bitmap ?: return
         // Android cuts out whole points only. The rest is made up for by moving the edges.
         val scale = bitmap.width / picture.width
         val left = kotlin.math.floor(fromX * scale)
@@ -368,6 +370,64 @@ internal class BitmapLayer(typeface: Typeface?, private val sharpness: Float = 1
             it.scale(sharpness, sharpness)
             pen.start(it)
         }
+    }
+}
+
+/**
+ * A layer that is drawn anew in every frame. Where the graphics chip draws the stage it is only written
+ * down here, and the chip paints it: drawing it in memory took most of each frame, and then the whole
+ * picture still had to be sent to the chip. A picture of a page in a test has no chip, and gets it from memory.
+ */
+internal class MovingLayer(typeface: Typeface?, private val hasChip: () -> Boolean) : Layer {
+    val inMemory = BitmapLayer(typeface)
+    private val node = RenderNode("battle").apply { setUseCompositingLayer(true, null) }
+    private val chipPen = CanvasPen(typeface)
+    private var isWriting = false
+
+    /** Where it was drawn last. */
+    var isOnChip = false
+        private set
+
+    override val pen: Pen get() = if (isOnChip) chipPen else inMemory.pen
+    override val ok get() = isOnChip || inMemory.ok
+    override val solid: BooleanArray? = null
+    override var width = 0.0
+        private set
+    override var height = 0.0
+        private set
+
+    override fun clear(width: Double, height: Double) {
+        finish()
+        this.width = width
+        this.height = height
+        isOnChip = hasChip()
+        if (!isOnChip) return inMemory.clear(width, height)
+        node.setPosition(0, 0, width.toInt(), height.toInt())
+        chipPen.start(node.beginRecording())
+        isWriting = true
+    }
+
+    private fun finish() {
+        if (!isWriting) return
+        isWriting = false
+        chipPen.end()
+        node.endRecording()
+    }
+
+    /** One part of it, stretched, as [CanvasPen.drawImage]. */
+    fun drawOn(
+        canvas: Canvas, fromX: Double, fromY: Double, fromWidth: Double, fromHeight: Double, x: Double, y: Double, width: Double, height: Double, alpha: Double,
+    ) {
+        finish()
+        if (alpha <= 0 || fromWidth <= 0 || fromHeight <= 0) return
+        val count = canvas.save()
+        canvas.clipRect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
+        if (alpha < 1) canvas.saveLayerAlpha(null, (alpha * 255 + 0.5).toInt())
+        canvas.translate(x.toFloat(), y.toFloat())
+        canvas.scale((width / fromWidth).toFloat(), (height / fromHeight).toFloat())
+        canvas.translate(-fromX.toFloat(), -fromY.toFloat())
+        canvas.drawRenderNode(node)
+        canvas.restoreToCount(count)
     }
 }
 
