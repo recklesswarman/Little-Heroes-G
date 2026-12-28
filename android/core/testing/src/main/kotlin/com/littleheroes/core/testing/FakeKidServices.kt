@@ -1,5 +1,6 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.contract.DayPart
 import com.littleheroes.core.data.Activity
 import com.littleheroes.core.data.ActivityRepository
 import com.littleheroes.core.data.HeroException
@@ -8,6 +9,7 @@ import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
 import com.littleheroes.core.data.KidWallet
 import com.littleheroes.core.data.PetProgress
+import com.littleheroes.core.data.MapStop
 import com.littleheroes.core.data.PlayTime
 import com.littleheroes.core.data.PlayTimeRepository
 import com.littleheroes.core.data.Player
@@ -21,6 +23,7 @@ import com.littleheroes.core.data.UnsentActivity
 import com.littleheroes.core.data.WorkoutDay
 import com.littleheroes.core.data.WorkoutRepository
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.time.Instant
 
@@ -118,6 +121,12 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         override val messages = MutableStateFlow(listOf(KidMessage("m1", "hero_1", "Great job today!", false, Instant.parse("2026-12-25T17:00:00Z"))))
         override val brushingDays = MutableStateFlow(5)
 
+        /** Two stops in each part of the day but the evening and bedtime, in the list's order. */
+        private val parts = mapOf("make_bed" to DayPart.Morning, "bedtime_brush" to DayPart.Morning, "set_table" to DayPart.Evening, "read_story" to DayPart.Bedtime)
+        override val stops = today.map { all ->
+            all.map { MapStop(it, parts[it.id] ?: DayPart.Afternoon, isBedtimeStory = it.id == "read_story") }.sortedBy { it.part }
+        }
+
         override val extra = MutableStateFlow(emptyList<Quest>())
 
         override suspend fun askForExtra() {
@@ -158,6 +167,7 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
     }
     override val arcade = FakeArcade(this, record)
     override val learning = FakeLearning(this, record)
+    override val island = FakeIsland(this, record)
 
     override val online = MutableStateFlow(true)
     override val pictureBooks = FakePictureBooks(record)

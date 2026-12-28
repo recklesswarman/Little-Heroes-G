@@ -35,7 +35,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +74,8 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidHomeHeader
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.QuestPicture
+import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.KidTab
@@ -83,7 +88,7 @@ import com.littleheroes.core.pictures.groundShadow
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
-internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
+internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: PhotoCamera? = null) {
     val model = viewModel { QuestsViewModel(scope.services.kid) }
     val context = LocalContext.current
     // Kept here, so the list is where it was after a photo.
@@ -91,6 +96,15 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
     val today by model.quests.collectAsStateWithLifecycle(null)
     val extra by model.extra.collectAsStateWithLifecycle(null)
     val quests = if (model.isExtraOpen) extra else today
+    // Once: going back leads to the list.
+    var isAskedFor by rememberSaveable { mutableStateOf(photoOf != null) }
+    if (isAskedFor) {
+        LaunchedEffect(photoOf, today) {
+            val quest = today?.find { it.id == photoOf }
+            if (quest != null) model.openPhoto(quest)
+            if (today != null) isAskedFor = false
+        }
+    }
     val sounds = LocalKidSounds.current
     LaunchedEffect(model.moment) { if (model.moment is Moment.Finished) sounds.play(KidSound.Place) }
 
