@@ -131,8 +131,8 @@ internal fun PhotoPage(scope: KidScope, camera: PhotoCamera = LocalContext.curre
 
     KidPage(scope, stringResource(R.string.profile_photo), onBack = ::back) {
         val problem = when {
-            model.failed -> R.string.photo_failed
-            isRefused && !isAllowed() -> R.string.photo_camera_off
+            model.failed -> R.string.hero_photo_failed
+            isRefused && !isAllowed() -> R.string.hero_photo_camera_off
             else -> null
         }
         if (problem != null) {
@@ -146,44 +146,44 @@ internal fun PhotoPage(scope: KidScope, camera: PhotoCamera = LocalContext.curre
         when {
             photo != null -> PictureAndWords(
                 {
-                    val words = stringResource(R.string.photo_yours)
+                    val words = stringResource(R.string.hero_photo_yours)
                     Image(
                         photo.asImageBitmap(), words,
                         Modifier.fillMaxHeight().aspectRatio(1f, matchHeightConstraintsFirst = true).clip(panel).circled(), contentScale = ContentScale.Crop,
                     )
                 },
             ) {
-                Text(stringResource(R.string.photo_good), style = KidType.title)
-                Text(stringResource(R.string.photo_circle), style = KidType.body)
-                KidButton(stringResource(R.string.photo_use), { model.use(scope.nav::back) }, busy = model.isBusy)
-                KidQuietButton(stringResource(R.string.photo_again), model::drop, enabled = !model.isBusy)
+                Text(stringResource(R.string.hero_photo_good), style = KidType.title)
+                Text(stringResource(R.string.hero_photo_circle), style = KidType.body)
+                KidButton(stringResource(R.string.hero_photo_use), { model.use(scope.nav::back) }, busy = model.isBusy)
+                KidQuietButton(stringResource(R.string.hero_photo_again), model::drop, enabled = !model.isBusy)
             }
             isLooking -> PictureAndWords(
                 {
-                    val words = stringResource(R.string.photo_viewfinder)
+                    val words = stringResource(R.string.hero_photo_viewfinder)
                     if (camera.state == CameraState.Missing) {
-                        Text(stringResource(R.string.photo_no_camera), Modifier.padding(24.dp), style = KidType.section, textAlign = TextAlign.Center)
+                        Text(stringResource(R.string.hero_photo_no_camera), Modifier.padding(24.dp), style = KidType.section, textAlign = TextAlign.Center)
                     } else {
                         camera.Viewfinder(Modifier.fillMaxSize().semantics { contentDescription = words })
                         if (camera.state == CameraState.Starting) CircularProgressIndicator()
                     }
                 },
             ) {
-                Text(stringResource(R.string.photo_look), style = KidType.title)
+                Text(stringResource(R.string.hero_photo_look), style = KidType.title)
                 KidButton(
-                    stringResource(R.string.photo_snap), { model.photoFrom(camera::takePhoto) },
+                    stringResource(R.string.hero_photo_snap), { model.photoFrom(camera::takePhoto) },
                     enabled = camera.state == CameraState.Ready, busy = model.isBusy, icon = KidIcons.Camera,
                 )
-                KidQuietButton(stringResource(R.string.photo_again), { isLooking = false })
+                KidQuietButton(stringResource(R.string.hero_photo_again), { isLooking = false })
             }
             else -> BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val take: @Composable (Modifier) -> Unit = {
-                    BigChoice(KidIcons.Camera, stringResource(R.string.photo_take), stringResource(R.string.photo_take_text), it) {
+                    BigChoice(KidIcons.Camera, stringResource(R.string.hero_photo_take), stringResource(R.string.hero_photo_take_text), it) {
                         if (isAllowed()) isLooking = true else ask.launch(Manifest.permission.CAMERA)
                     }
                 }
                 val choose: @Composable (Modifier) -> Unit = {
-                    BigChoice(ProfileIcons.Picture, stringResource(R.string.photo_pick), stringResource(R.string.photo_pick_text), it) {
+                    BigChoice(ProfileIcons.Picture, stringResource(R.string.hero_photo_pick), stringResource(R.string.hero_photo_pick_text), it) {
                         pick.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                     }
                 }

@@ -65,7 +65,7 @@
     <string name="songs_blocked">That video isn\'t allowed to play inside other apps. Please pick another one.</string>
 
 
-    <string name="stories_title">Story controls</string>
+    <string name="story_controls_title">Story controls</string>
     <string name="stories_kid">Kid</string>
     <string name="stories_none">None yet</string>
     <string name="stories_no_kids">Add a kid to your household first.</string>
@@ -81,10 +81,10 @@
     <string name="stories_pet_of">%s’s pet</string>
     <string name="stories_voice">Who reads aloud</string>
     <string name="voice_matches">Matches the pet they have out</string>
-    <string name="voice_detail">This voice reads %1$s’s stories, whichever pet %1$s has out.</string>
+    <string name="kid_voice_detail">This voice reads %1$s’s stories, whichever pet %1$s has out.</string>
     <string name="voice_match">Match the pet they have out</string>
     <string name="voice_usual">The usual choice</string>
-    <string name="voice_line">Hi, I\'m %s! Once upon a time, a little hero looked up at the stars.</string>
+    <string name="kid_voice_line">Hi, I\'m %s! Once upon a time, a little hero looked up at the stars.</string>
     <string name="voice_hear">Hear %s</string>
     <string name="voice_stop">Stop %s</string>
     <string name="voice_none">No voice could be played. Check the text-to-speech setting in Android’s settings.</string>
@@ -269,7 +269,7 @@
     <string name="kids_balance_summary">Coins: %1$d, points: %2$d, level: %3$d</string>
     <string name="kids_starting_coins">Starting coins</string>
     <string name="kids_starting_points">Starting points</string>
-    <string name="join_title">Join another household</string>
+    <string name="join_another_title">Join another household</string>
     <string name="join_warning">This moves only this phone: you will see that family\'s kids here instead of yours. The kids\' tablets stay where they are.</string>
     <string name="join_invite">Invite code, if you have one</string>
     <string name="join_yes">Join</string>
