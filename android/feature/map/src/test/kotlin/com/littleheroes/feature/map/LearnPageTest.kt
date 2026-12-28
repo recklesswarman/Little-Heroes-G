@@ -87,7 +87,7 @@ class LearnPageTest {
         // What needs practice comes first, and says what to work on.
         compose.onNodeWithContentDescription("Rex's Number Dash, 1 of 3 stars, next for you").assertIsDisplayed().assertIsSelected()
         compose.onNodeWithText("Add and subtract within 5 (and within 10) from memory.").assertIsDisplayed()
-        compose.onNodeWithContentDescription("1 of 3 stars. You know 45 percent.").assertExists()
+        compose.onNodeWithContentDescription("1 of 3 stars. You know 45%.").assertExists()
         compose.onNodeWithText("Play").performClick()
         assertEquals(listOf(KidPlace(KidArea.Learning, "rex_number_dash")), opened)
     }

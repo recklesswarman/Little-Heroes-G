@@ -101,7 +101,7 @@
     <string name="learn_card_stars">%1$s, %2$d of 3 stars</string>
     <string name="learn_card_next">%s, next for you</string>
     <string name="learn_card_practice">%s, practice</string>
-    <string name="learn_stars">%1$d of 3 stars. You know %2$d percent.</string>
+    <string name="learn_stars">%1$d of 3 stars. You know %2$d%%.</string>
     <string name="learn_math_lab">Math Lab</string>
     <string name="learn_math_lab_text">Play with blocks and numbers.</string>
     <string name="learn_math_lab_open">Open the lab</string>
