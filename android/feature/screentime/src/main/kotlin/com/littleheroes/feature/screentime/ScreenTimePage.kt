@@ -49,6 +49,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.ScreenRules
 import com.littleheroes.core.data.screenDayLimits
@@ -87,7 +88,7 @@ fun ScreenTimePage(
                 if (kid == null || rules == null) {
                     NoKidYet(state, model::retry)
                 } else {
-                    KidPicker(state.kids.orEmpty(), kid.kid.id, model::pick)
+                    if (state.kids.orEmpty().size > 1) KidPicker(state.kids.orEmpty().map { it.kid }, kid.kid.id, model::pick)
                     TimeCard(kid, state.busy, model::add, model::setPaused)
                     state.note?.let { Notice(stringResource(it.text), isError = it.isError) }
                     Rules(kid.kid.name, rules, model::edit)
@@ -111,7 +112,7 @@ fun ScreenTimePage(
 
 /** A narrow window with large text, where buttons side by side would break words. */
 @Composable
-private fun isCramped(): Boolean =
+internal fun isCramped(): Boolean =
     LocalWindowInfo.current.containerDpSize.width / LocalDensity.current.fontScale < 280.dp
 
 @Composable
@@ -127,38 +128,37 @@ private fun NoKidYet(state: ScreenTimeState, onRetry: () -> Unit) {
 }
 
 @Composable
-private fun KidPicker(kids: List<KidScreenTime>, picked: String, onPick: (String) -> Unit) {
-    if (kids.size < 2) return
+internal fun KidPicker(kids: List<Kid>, picked: String?, onPick: (String) -> Unit) {
     val group = stringResource(R.string.screen_kids)
     val colors = MaterialTheme.colorScheme
     val columns = if (isCramped()) 1 else 2
     Column(Modifier.selectableGroup().semantics { contentDescription = group }, Arrangement.spacedBy(8.dp)) {
-        kids.withIndex().chunked(columns).forEach { pair ->
+        kids.withIndex().chunked(columns).forEach { row ->
             Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
-                pair.forEach { (index, shown) ->
-                    val isOn = shown.kid.id == picked
+                row.forEach { (index, kid) ->
+                    val isOn = kid.id == picked
                     Row(
                         Modifier.weight(1f).fillMaxHeight().heightIn(min = 52.dp)
                             .clip(MaterialTheme.shapes.medium)
                             .background(colors.surfaceContainer)
                             .border(BorderStroke(2.dp, if (isOn) colors.secondary else colors.surfaceContainerHighest), MaterialTheme.shapes.medium)
-                            .selectable(isOn, role = Role.RadioButton) { onPick(shown.kid.id) }
+                            .selectable(isOn, role = Role.RadioButton) { onPick(kid.id) }
                             .padding(8.dp),
                         Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                         Alignment.CenterVertically,
                     ) {
-                        KidLetter(shown.kid.name, index)
-                        Text(shown.kid.name, style = MaterialTheme.typography.titleSmall)
+                        KidLetter(kid.name, index)
+                        Text(kid.name, style = MaterialTheme.typography.titleSmall)
                     }
                 }
-                if (pair.size < columns) Spacer(Modifier.weight(1f))
+                if (row.size < columns) Spacer(Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
-private fun KidLetter(name: String, index: Int) {
+internal fun KidLetter(name: String, index: Int) {
     val colors = MaterialTheme.colorScheme
     val back = listOf(colors.tertiary, colors.secondary, colors.primary)[index % 3]
     val letter = name.trim().let { if (it.isEmpty()) "" else String(Character.toChars(it.codePointAt(0))).uppercase() }
@@ -242,7 +242,7 @@ private fun UsedBar(shown: KidScreenTime) {
 }
 
 @Composable
-private fun Heading(text: String, detail: String? = null) {
+internal fun Heading(text: String, detail: String? = null) {
     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.SpaceBetween, Alignment.Bottom) {
         Text(text, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp, lineHeight = 23.sp))
         if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -267,14 +267,14 @@ private fun Rules(name: String, rules: ScreenRules, onEdit: (ScreenRules.() -> S
     }
 }
 
-/** A titled group of radio buttons, four to a row, or two when large text needs the room. */
+/** A titled group of radio buttons, in fewer columns when large text needs the room. */
 @Composable
-private fun Choices(title: String, values: List<Int>, picked: Int, words: (Int) -> String, onPick: (Int) -> Unit) {
+internal fun <T> Choices(title: String, values: List<T>, picked: T, words: (T) -> String, columns: Int = 4, onPick: (T) -> Unit) {
     val colors = MaterialTheme.colorScheme
     Text(title, style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
-    val columns = if (isCramped()) 2 else 4
+    val perRow = if (isCramped()) minOf(columns, 2) else columns
     Column(Modifier.selectableGroup().semantics { contentDescription = title }, Arrangement.spacedBy(8.dp)) {
-        values.chunked(columns).forEach { row ->
+        values.chunked(perRow).forEach { row ->
             Row(Modifier.height(IntrinsicSize.Max), Arrangement.spacedBy(8.dp)) {
                 row.forEach { value ->
                     val isOn = value == picked
@@ -289,7 +289,7 @@ private fun Choices(title: String, values: List<Int>, picked: Int, words: (Int) 
                         Text(words(value), color = if (isOn) colors.onTertiary else colors.onSurface, style = MaterialTheme.typography.titleSmall)
                     }
                 }
-                repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }

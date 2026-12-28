@@ -106,16 +106,16 @@ internal class ScreenTimeViewModel(private val services: HeroServices) : ViewMod
         }
     }
 
-    private fun problem(reason: Reason): Int = when (reason) {
-        Reason.Offline -> R.string.screen_problem_offline
-        Reason.TooManyTries -> R.string.screen_problem_many
-        Reason.Cancelled -> R.string.screen_problem_locked
-        Reason.NotAllowed -> R.string.screen_problem_not_allowed
-        Reason.NoLongerThere -> R.string.screen_problem_gone
-        Reason.Refused, Reason.WrongSecret, Reason.Unknown -> R.string.screen_problem_unknown
-    }
-
     private companion object {
         const val SLOW_MS = 10_000L
     }
+}
+
+internal fun problem(reason: Reason): Int = when (reason) {
+    Reason.Offline -> R.string.screen_problem_offline
+    Reason.TooManyTries -> R.string.screen_problem_many
+    Reason.Cancelled -> R.string.screen_problem_locked
+    Reason.NotAllowed -> R.string.screen_problem_not_allowed
+    Reason.NoLongerThere -> R.string.screen_problem_gone
+    Reason.Refused, Reason.WrongSecret, Reason.Unknown -> R.string.screen_problem_unknown
 }
