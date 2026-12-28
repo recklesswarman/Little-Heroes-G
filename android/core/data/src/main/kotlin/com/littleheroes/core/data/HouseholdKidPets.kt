@@ -44,7 +44,7 @@ private val tripLengths by lazy {
     }
 }
 private val starterPets: Set<Any?> by lazy { (fromJson(WebData.load("starter_pets")) as List<*>).toSet() }
-private val petClothes: List<Pair<GearPart, Fields>> by lazy {
+internal val petClothes: List<Pair<GearPart, Fields>> by lazy {
     val byPart = fromJson(WebData.load("pet_gear")).asFields().orEmpty()
     GearPart.entries.flatMap { part -> (byPart[part.slot] as? List<*>).orEmpty().mapNotNull { it.asFields() }.map { part to it } }
 }

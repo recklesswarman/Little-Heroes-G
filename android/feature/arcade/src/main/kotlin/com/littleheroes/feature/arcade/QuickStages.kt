@@ -29,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +61,7 @@ import com.littleheroes.feature.arcade.game.DiscoGame
 import com.littleheroes.feature.arcade.game.EchoGame
 import com.littleheroes.feature.arcade.game.MemoryGame
 import com.littleheroes.feature.arcade.game.PlayColor
+import kotlinx.coroutines.delay
 
 /** Places for berries, in hundredths of the free room. */
 private val spots = listOf(8 to 12, 30 to 6, 54 to 14, 76 to 8, 18 to 36, 42 to 34, 66 to 38, 84 to 34, 6 to 56, 30 to 58, 78 to 60)
@@ -147,10 +150,16 @@ private val discoPads = listOf(
 internal fun DiscoStage(game: DiscoGame, stage: Stage) {
     val poser = remember(game) { Poser() }
     var music by remember { mutableStateOf(false) }
+    var blasts by remember { mutableIntStateOf(0) }
     var party by remember { mutableStateOf(false) }
     Music(stage, DISCO_BEAT, isOn = music)
     val call = stringResource(R.string.disco_hit, stringResource(discoPads[game.wanted].colorWord).lowercase())
     LaunchedEffect(game.wanted, game) { stage.say(call) }
+    LaunchedEffect(blasts) {
+        party = blasts > 0
+        delay(2_500)
+        party = false
+    }
     Scene(R.drawable.arcade_scene_disco)
     Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
         BoxWithConstraints(Modifier.weight(1f).padding(top = 60.dp), Alignment.Center) {
@@ -166,7 +175,11 @@ internal fun DiscoStage(game: DiscoGame, stage: Stage) {
     if (party && !rememberReducedMotion()) Confetti()
     Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 20.dp), Arrangement.SpaceBetween) {
         GlassButton(stringResource(if (music) R.string.disco_stop_music else R.string.disco_play_music)) { music = !music }
-        GlassButton(stringResource(R.string.disco_confetti)) { party = !party }
+        val coins = stage.model.confettiCoins
+        GlassButton(if (coins > 0) pluralStringResource(R.plurals.disco_confetti_pays, coins, coins) else stringResource(R.string.disco_confetti)) {
+            blasts++
+            stage.model.confetti()
+        }
     }
 }
 
@@ -218,9 +231,9 @@ internal fun ColorPad(
     }
 }
 
-private class Paint(val word: Int, val color: Color, val ink: Color, val shape: Int)
+internal class Paint(val word: Int, val color: Color, val ink: Color, val shape: Int)
 
-private val PlayColor.paint: Paint
+internal val PlayColor.paint: Paint
     get() = when (this) {
         PlayColor.Red -> Paint(R.string.color_red, ArcadeColors.red, Color.White, R.drawable.arcade_shape_red)
         PlayColor.Blue -> Paint(R.string.color_blue, ArcadeColors.blue, Color.White, R.drawable.arcade_shape_blue)

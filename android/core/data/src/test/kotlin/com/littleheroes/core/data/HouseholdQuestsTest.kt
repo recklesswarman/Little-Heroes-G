@@ -123,11 +123,11 @@ class HouseholdQuestsTest {
     @Test
     fun `a photo goes to the household's folder, and the check to the parent`() = runTest {
         val setup = plays()
-        setup.photos.answer = { mapOf("confidenceScore" to 94L, "parentRecommendation" to "Approve", "badgeEarned" to "Hero Star") }
+        setup.helpers.answer = { mapOf("confidenceScore" to 94L, "parentRecommendation" to "Approve", "badgeEarned" to "Hero Star") }
         val quests = setup.services.kid.quests
         quests.finishWithPhoto(quests.today.first().last(), jpeg)
-        assertEquals(listOf("households/TESTFAM/chores/set_table_hero_1_${setup.now().toEpochMilli()}.jpg"), setup.photos.uploaded)
-        assertEquals(listOf<Any?>("AQID", "Set the table", "hero_1"), listOf("evidenceImageBase64", "taskTitle", "heroId").map { setup.photos.checked!![it] })
+        assertEquals(listOf("households/TESTFAM/chores/set_table_hero_1_${setup.now().toEpochMilli()}.jpg"), setup.helpers.uploaded)
+        assertEquals(listOf<Any?>("AQID", "Set the table", "hero_1"), listOf("evidenceImageBase64", "taskTitle", "heroId").map { setup.helpers.checked!![it] })
         assertEquals(
             mapOf("hasPhotoProof" to true, "photoUrl" to PHOTOS + "o/1.jpg", "aiConfidence" to 94L, "aiFeedback" to "Approve", "badgeEarned" to "Hero Star"),
             setup.sentProof().mapValues { (_, value) -> if (value is Number) value.toLong() else value },
@@ -137,7 +137,7 @@ class HouseholdQuestsTest {
     @Test
     fun `a photo nobody checked says so`() = runTest {
         val setup = plays()
-        setup.photos.answer = { awaitCancellation() }
+        setup.helpers.answer = { awaitCancellation() }
         val quests = setup.services.kid.quests
         quests.finishWithPhoto(quests.today.first().last(), jpeg)
         val proof = setup.sentProof()
@@ -148,7 +148,7 @@ class HouseholdQuestsTest {
     @Test
     fun `a photo that can't be sent records nothing`() = runTest {
         val setup = plays()
-        setup.photos.error = IOException()
+        setup.helpers.error = IOException()
         val quests = setup.services.kid.quests
         val table = quests.today.first().last()
         assertEquals(Reason.Offline, reasonOf { quests.finishWithPhoto(table, jpeg) })
@@ -160,7 +160,7 @@ class HouseholdQuestsTest {
     fun `another kid, or nobody, gets no quest from a photo that was on its way`() = runTest {
         for (change in listOf<Setup.() -> Unit>({ services.kid.players.choose("hero_2") }, { signIn.signOut() })) {
             val setup = plays(family().apply { put("$HOME/heroes/hero_2", "id" to "hero_2", "name" to "Otis") })
-            setup.photos.answer = {
+            setup.helpers.answer = {
                 setup.change()
                 runCurrent()
                 null
@@ -169,6 +169,70 @@ class HouseholdQuestsTest {
             assertEquals(Reason.NotAllowed, reasonOf { quests.finishWithPhoto(quests.today.first().last(), jpeg) })
             assertTrue("recordActivity" !in setup.server.actions())
         }
+    }
+
+    private suspend fun Setup.extras() = services.kid.quests.extra.first()
+
+    @Test
+    fun `extra quests come from the server, by what the kid is like and what a parent blocked`() = runTest {
+        val documents = family("parentSettings" to mapOf("storyControls" to mapOf("avoidTopics" to listOf("ghosts")))).apply {
+            put("$HOME/heroes/hero_1", "id" to "hero_1", "name" to "Juniper", "gameDifficulty" to "easy", "activePetId" to "1")
+            put("$HOME/reward_rules/ai_quest", "activityType" to "ai_quest", "points" to 10L)
+        }
+        val setup = plays(documents)
+        setup.helpers.ideas = { mapOf("quests" to listOf(mapOf("id" to "jump", "title" to "Jump like a frog", "description" to "Five times!", "pointReward" to 99L))) }
+        setup.services.kid.quests.askForExtra()
+        runCurrent()
+        val quest = setup.extras().single()
+        assertEquals(listOf<Any>("jump", "Jump like a frog", 10L, true, QuestState.ToDo), listOf(quest.id, quest.title, quest.goldPoints, quest.isExtra, quest.state))
+        val about = setup.helpers.asked!!
+        assertEquals(
+            listOf<Any?>("pre_reader", 3, "afternoon", listOf("ghosts"), "Rex"),
+            listOf("readingLevel", "childAge", "timePhase", "avoidTopics", "petName").map { about[it] },
+        )
+
+        assertTrue(setup.services.kid.quests.finish(quest) is Recorded.Saved)
+        runCurrent()
+        val sent = setup.server.last("recordActivity").args
+        assertEquals(listOf("ai_quest", "jump", "2026-12-25"), listOf("activityType", "activityId", "cycleId").map { sent[it] })
+        // Counts once, also before the server's receipt is here.
+        assertEquals(QuestState.Done, setup.extras().single().state)
+        assertFalse(setup.extras().single().canFinish)
+        assertEquals("AI Spark Quests", documents.saved.value.filterKeys { "/task_logs/" in it }.values.single()["zone"])
+    }
+
+    @Test
+    fun `without the server the app has its own ideas, but never a blocked one`() = runTest {
+        val setup = plays(family("parentSettings" to mapOf("storyControls" to mapOf("avoidTopics" to listOf("water", "toy")))))
+        setup.services.kid.quests.askForExtra()
+        runCurrent()
+        val extras = setup.extras()
+        assertEquals(3, extras.size)
+        assertTrue(extras.none { "water" in "${it.title} ${it.description}".lowercase() || "toy" in "${it.title} ${it.description}".lowercase() })
+        assertEquals(3, extras.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun `another kid's extra quests stay theirs`() = runTest {
+        val idea = mapOf("id" to "a", "title" to "For Otis")
+        val setup = plays(family("heroAiQuestsMap" to mapOf("hero_2" to listOf(idea), "hero_1" to listOf(idea + ("heroId" to "hero_2")))))
+        assertEquals(emptyList<Quest>(), setup.extras())
+    }
+
+    @Test
+    fun `a pet's clothes and its habit raise the coins, and trips end sooner`() = runTest {
+        val documents = family("customPets" to listOf(mapOf("id" to "custom_1", "name" to "Pip", "isCustom" to true, "assignedHabit" to "clean_room", "habitBonus" to "+20% coins"))).apply {
+            put("$HOME/heroes/hero_1", "id" to "hero_1", "name" to "Juniper", "activePetId" to "custom_1")
+            put("$HOME/inventory/i1", "ownerId" to "hero_1", "kind" to "pet", "itemId" to "custom_1", "qty" to 1L)
+            put("$HOME/catalog/c1", "kind" to "pet", "itemId" to "custom_1", "costCoins" to 10L)
+        }
+        val setup = plays(documents)
+        val quests = setup.services.kid.quests
+        val today = quests.today.first().associateBy { it.id }
+        quests.finish(today.getValue("clean_toys"))
+        assertEquals(20, setup.server.last("recordActivity").args["buffPercentTokens"])
+        quests.finish(today.getValue("set_table"))
+        assertEquals(null, setup.server.last("recordActivity").args["buffPercentTokens"])
     }
 
     @Test

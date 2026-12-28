@@ -131,14 +131,14 @@ private fun Fields.entries(key: String): List<Fields> = (this[key] as? List<*>).
 private fun Fields.texts(key: String): List<String> = (this[key] as? List<*>).orEmpty().filterIsInstance<String>()
 
 /** Before each kid had their own choice, one voice read to everyone. */
-private fun Fields?.voicesFor(kids: List<String>): Map<String, String> {
+internal fun Fields?.voicesFor(kids: List<String>): Map<String, String> {
     val each = this?.get("bedtimeNarratorPetIdByHero").asFields().orEmpty()
     val everyone = this?.text("bedtimeNarratorPetId")
     return kids.mapNotNull { id -> (if (id in each) each.text(id) else everyone)?.let { id to it } }.toMap()
 }
 
 /** The household's pet list also holds the web's own pets, which this app knows already. */
-private fun Fields.toHomemadePet(): HomemadePet? {
+internal fun Fields.toHomemadePet(): HomemadePet? {
     if (this["isCustom"] != true) return null
     return HomemadePet(
         id = text("id") ?: return null,

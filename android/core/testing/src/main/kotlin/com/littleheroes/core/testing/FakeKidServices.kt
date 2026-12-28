@@ -94,6 +94,8 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
 
+    override val brushing = FakeBrushing(this, record)
+
     override val quests = Quests()
 
     inner class Quests : QuestRepository {
@@ -111,6 +113,15 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         override val messages = MutableStateFlow(listOf(KidMessage("m1", "hero_1", "Great job today!", false, Instant.parse("2026-12-25T17:00:00Z"))))
         override val brushingDays = MutableStateFlow(5)
 
+        override val extra = MutableStateFlow(emptyList<Quest>())
+
+        override suspend fun askForExtra() {
+            record("askForExtra")
+            extra.value = listOf(
+                quest("water", "Hydration checkpoint", 10), quest("move", "Big hero wiggle", 10), quest("kindness", "Kindness helper", 10),
+            ).map { it.copy(isExtra = true) }
+        }
+
         fun quest(id: String, title: String, points: Long, state: QuestState = QuestState.ToDo, isHabit: Boolean = false, isBrushing: Boolean = false) =
             Quest(id, title, "$title, please.", isHabit, points, 5, isBrushing, state)
 
@@ -127,7 +138,7 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         override suspend fun finish(quest: Quest): Recorded {
             val done = activities.record(if (quest.isHabit) Activity.habit(quest.id, quest.title) else Activity.chore(quest.id, quest.title))
             val state = if (done == Recorded.Waiting) QuestState.Sending else QuestState.Waiting
-            today.update { all -> all.map { if (it.id == quest.id) it.copy(state = state) else it } }
+            (if (quest.isExtra) extra else today).update { all -> all.map { if (it.id == quest.id) it.copy(state = state) else it } }
             return done
         }
 
@@ -141,7 +152,10 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
         }
     }
     override val arcade = FakeArcade(this, record)
+    override val learning = FakeLearning(this, record)
 
     override val online = MutableStateFlow(true)
     override val pictureBooks = FakePictureBooks(record)
+    override val storybook = FakeStorybook(activities, record)
+    override val storyMaker = FakeStoryMaker(online, record)
 }

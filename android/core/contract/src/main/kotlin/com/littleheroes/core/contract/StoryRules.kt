@@ -13,7 +13,7 @@ object StoryRules {
 
     private val spaces = Regex("\\s+")
 
-    private fun String.squash(max: Int) = replace(spaces, " ").trim().take(max).trim()
+    internal fun String.squash(max: Int) = replace(spaces, " ").trim().take(max).trim()
 
     /** A topic as it is saved and compared, or null when it is too short to mean anything. */
     fun cleanTopic(raw: String): String? =

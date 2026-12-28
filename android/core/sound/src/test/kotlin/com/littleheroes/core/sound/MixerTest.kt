@@ -43,6 +43,14 @@ class MixerTest {
     }
 
     @Test
+    fun `says how loud a recording is by itself`() {
+        val voice = mixer.play(flat(0.5), volume = 0.1f)
+        mixer.play(flat(0.2))
+        next(480)
+        assertEquals(0.5, voice.loudness, 0.01)
+    }
+
+    @Test
     fun `volume glides`() {
         val beat = mixer.play(flat(0.5), volume = 1f)
         next(10)
