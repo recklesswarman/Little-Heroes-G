@@ -7,21 +7,7 @@
 import { getAndroidReleaseBucket, getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { logger } from './logger.js';
-
-export const ANDROID_RELEASE_FOLDER = 'android-releases';
-const FILE_NAME = /^little-heroes-\d{1,9}\.apk$/;
-
-/** What a parent may see of latest.json, or null when it isn't a build this page can offer. */
-export function readRelease(raw) {
-  const { file, versionCode, versionName, sizeBytes, sha256, builtAt } = raw && typeof raw === 'object' ? raw : {};
-  const usable = FILE_NAME.test(String(file)) && file === `little-heroes-${versionCode}.apk`
-    && Number.isSafeInteger(versionCode) && versionCode > 0
-    && Number.isSafeInteger(sizeBytes) && sizeBytes > 0
-    && /^[0-9a-f]{64}$/.test(String(sha256))
-    && /^[\w.+-]{1,40}$/.test(String(versionName))
-    && Number.isFinite(Date.parse(builtAt));
-  return usable ? { file, versionCode, versionName, sizeBytes, sha256, builtAt } : null;
-}
+import { ANDROID_RELEASE_FOLDER, readRelease } from '../shared/androidRelease.js';
 
 const isMissing = (err) => Number(err?.code) === 404;
 

@@ -2,6 +2,11 @@ name: Android Release
 
 on:
   workflow_dispatch:
+    inputs:
+      publish:
+        description: "Offer this build on the parents' download page"
+        type: boolean
+        default: false
   schedule:
     - cron: '23 7 * * 0'
 
@@ -54,6 +59,7 @@ jobs:
         env:
           ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.p12
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
         run: ./gradlew assembleRelease
       - name: Verify APK signature
         run: |
@@ -91,3 +97,22 @@ jobs:
       - name: Remove temporary keystore
         if: always()
         run: rm -f "${RUNNER_TEMP}/release-keystore.p12"
+      # Private storage only: anyone can download what is attached to a run of a public repository.
+      - name: Prepare the download
+        if: inputs.publish
+        run: node scripts/android/prepare-release.mjs android/app/build/outputs/apk/release "${RUNNER_TEMP}/android-release"
+      - name: Authenticate to Google Cloud
+        if: inputs.publish
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          credentials_json: "${{ secrets.FIREBASE_SERVICE_ACCOUNT }}"
+      - name: Put it on the parents' download page
+        if: inputs.publish
+        env:
+          TARGET: gs://little-heroes-quest-8842.firebasestorage.app/android-releases
+        run: |
+          set -euo pipefail
+          cd "${RUNNER_TEMP}/android-release"
+          # The build first, so the page never offers one that isn't there. Never over an older one.
+          gcloud storage cp --if-generation-match=0 --content-type=application/vnd.android.package-archive ./*.apk "${TARGET}/"
+          gcloud storage cp --content-type=application/json --cache-control=no-store latest.json "${TARGET}/latest.json"
