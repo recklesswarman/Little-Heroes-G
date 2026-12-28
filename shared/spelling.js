@@ -21,8 +21,8 @@ export const MAX_HINT_LENGTH = 80;
 export const MAX_WEEK_WORDS = 20;
 export const MAX_PAST_WEEKS = 40;
 export const MAX_TESTS = 20;
-/** The Sunday reminder is for lists that got no words in this time. */
-const FRESH_MS = 6 * 86_400_000;
+/** Words from this long before the Sunday reminder are for the new week, older ones were for the week that ends. */
+const FRESH_MS = 3 * 86_400_000;
 export const ROUND_WORDS = Object.freeze({ min: 3, max: 10, default: 5 });
 
 /** What a parent can switch on and off, and how each starts. */
@@ -151,7 +151,7 @@ export function readSpelling(raw) {
 /** When words last came into a week. A week from before this was saved counts from its start. */
 const wordsAddedAt = (week) => week.addedAt ?? (week.words.length > 0 ? week.startedAt : 0);
 
-/** True when a parent asked for the Sunday reminder and added no words in the last six days. */
+/** True when a parent asked for the Sunday reminder and added no words in the last three days. */
 export function needsNewWords(raw, nowMs) {
   const { settings, week } = readSpelling(raw);
   return settings.on && settings.sundayReminder && (!week || nowMs - wordsAddedAt(week) >= FRESH_MS);

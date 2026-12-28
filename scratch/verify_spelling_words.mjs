@@ -168,7 +168,7 @@ try {
   walletService.getHeroProfile = realProfile;
 }
 
-// --- The Sunday reminder: only when it is on, and no words came in for six days ---
+// --- The Sunday reminder: only when it is on, and no words came in for three days ---
 {
   const DAY = 86_400_000;
   const start = 1_800_000_000_000;
@@ -180,12 +180,14 @@ try {
   let kid = edit({}, 0, 'addWords', { words: ['garden'] });
   assert.equal(due(kid, 30), false, 'it starts off');
   kid = edit(kid, 0, 'settings', { settings: { sundayReminder: true } });
-  assert.deepEqual([5.9, 6].map((day) => due(kid, day)), [false, true]);
+  assert.deepEqual([2.9, 3].map((day) => due(kid, day)), [false, true]);
+  // On Sunday at 5 PM, words from Monday at 8 PM were for the old week, words from Friday at 8 PM are for the new one.
+  assert.deepEqual([5 + 21 / 24, 1 + 21 / 24].map((day) => due(kid, day)), [true, false]);
   const older = structuredClone(kid);
   delete older.spelling.week.addedAt;
-  assert.deepEqual([5.9, 6].map((day) => due(older, day)), [false, true], 'a week from before counts from its start');
+  assert.deepEqual([2.9, 3].map((day) => due(older, day)), [false, true], 'a week from before counts from its start');
   // A second helping of words counts, a word that was there already does not.
-  assert.deepEqual([5.9, 6, 9].map((day) => due(edit(kid, 3, 'addWords', { words: ['bridge'] }), day)), [false, false, true]);
+  assert.deepEqual([4, 5.9, 6].map((day) => due(edit(kid, 3, 'addWords', { words: ['bridge'] }), day)), [false, false, true]);
   assert.equal(due(edit(kid, 3, 'addWords', { words: ['garden'] }), 6), true);
   // Words kept for a new week are not new.
   const tricky = { ...kid, spellingKnown: { [kid.spelling.week.words[0].id]: { a: 1, c: 0, w: 1, s: 0, m: 25 } } };
