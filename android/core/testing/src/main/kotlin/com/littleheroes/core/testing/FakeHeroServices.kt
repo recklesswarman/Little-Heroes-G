@@ -28,11 +28,13 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
+import com.littleheroes.core.data.InsightsRepository
 import com.littleheroes.core.data.InternetAnswer
 import com.littleheroes.core.data.InternetReason
 import com.littleheroes.core.data.InternetSettings
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
+import com.littleheroes.core.data.KidNumbers
 import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.KidStories
 import com.littleheroes.core.data.ManagedTablet
@@ -42,6 +44,7 @@ import com.littleheroes.core.data.ParentUnlock
 import com.littleheroes.core.data.Passkey
 import com.littleheroes.core.data.PhotoProof
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.Records
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.data.RewardsRepository
 import com.littleheroes.core.data.ScreenRules
@@ -62,11 +65,15 @@ import com.littleheroes.core.data.SwitchesRepository
 import com.littleheroes.core.data.TabletAction
 import com.littleheroes.core.data.TabletInternet
 import com.littleheroes.core.data.TabletInternetRepository
+import com.littleheroes.core.data.TaskRecord
+import com.littleheroes.core.data.TaskStatus
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import java.time.Instant
+import java.time.ZoneId
 import java.time.LocalTime
 import kotlin.time.Duration
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
@@ -385,6 +392,32 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("removeAllTablets")
             return change { it.copy(tablets = emptyList()) }
         }
+    }
+
+    private val today = now.atZone(ZoneId.systemDefault()).toLocalDate()
+
+    private fun done(daysAgo: Long, kidId: String, title: String, points: Long, status: TaskStatus = TaskStatus.Done) =
+        TaskRecord("log_${daysAgo}_${kidId}_$title", kidId, title, now.minusSeconds(daysAgo * 86_400), today.minusDays(daysAgo), status, points)
+
+    /** Five days of made-up records. Two days ago has none. */
+    val records = MutableStateFlow(
+        Records(
+            kids = listOf(
+                KidNumbers(Kid("hero_1", "Juniper"), 85, 640, streak = 5, usedToday = 15, dayLimit = 60, minutesPerPoint = 2),
+                KidNumbers(Kid("hero_2", "Otis"), 40, 310, streak = 3, usedToday = 25, dayLimit = 45, minutesPerPoint = 2),
+            ),
+            tasks = listOf(
+                done(0, "hero_1", "Brush teeth", 10), done(0, "hero_1", "Make the bed", 5), done(0, "hero_2", "Feed the fish", 5),
+                done(0, "hero_2", "Read a book", 10, TaskStatus.Waiting), done(1, "hero_1", "Brush teeth", 10),
+                done(1, "hero_1", "Tidy toys", 5), done(1, "hero_2", "Brush teeth", 10), done(3, "hero_1", "Homework", 20),
+                done(4, "hero_2", "Make the bed", 5, TaskStatus.Refused),
+            ),
+            today = today,
+        ),
+    )
+
+    override val insights = object : InsightsRepository {
+        override val records: Flow<Records> = this@FakeHeroServices.records
     }
 
     override val settings = object : SettingsRepository {

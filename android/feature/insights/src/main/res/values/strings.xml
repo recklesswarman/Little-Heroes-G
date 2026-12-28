@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="progress_title">Progress</string>
+    <string name="insight_kids">Child</string>
+    <string name="insight_all_kids">All kids</string>
+    <string name="insight_days">Days</string>
+    <string name="insight_week">Last 7 days</string>
+    <string name="insight_month">Last 30 days</string>
+    <string name="insight_points">Points</string>
+    <string name="insight_coins">Coins</string>
+    <string name="insight_streak">Day streak</string>
+    <string name="insight_tasks">Tasks and habits done</string>
+    <string name="insight_tasks_detail">Percent of the day\'s list. Aim for 80 or more.</string>
+    <string name="insight_screen">Screen time</string>
+    <plurals name="insight_used">
+        <item quantity="one">Used today: %1$d minute of %2$d allowed.</item>
+        <item quantity="other">Used today: %1$d minutes of %2$d allowed.</item>
+    </plurals>
+    <plurals name="insight_earned">
+        <item quantity="one">Earned %d minute in these days.</item>
+        <item quantity="other">Earned %d minutes in these days.</item>
+    </plurals>
+    <string name="insight_used_only_today">Minutes used on earlier days aren\'t saved.</string>
+    <string name="insight_dash">A dash means there is no record for that day.</string>
+    <string name="insight_bar_value">%1$s %2$d%%</string>
+    <string name="insight_bar_none">%s no record</string>
+    <string name="insight_offline">Can\'t load yet. Check your internet.</string>
+    <string name="insight_retry">Try again</string>
+    <string name="insight_no_kids">No kids yet</string>
+    <string name="insight_no_kids_detail">Add a kid and their progress shows here.</string>
+    <string name="insight_activity">Activity</string>
+    <string name="insight_activity_detail">Everything that happened</string>
+    <string name="insight_coaching">Coaching</string>
+    <string name="insight_coaching_detail">Tips for this week</string>
+</resources>
