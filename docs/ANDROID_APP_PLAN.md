@@ -390,7 +390,8 @@ Versions come from Google's Maven and Maven Central. Not yet confirmed by a test
 
 ## Spelling Words (S1): where things are kept
 
-- **The lists** are on each kid's profile, `households/{code}/heroes/{heroId}`, in `spelling`: the tool's switches, this week's words and the past weeks. Only a parent changes them, through one new action of the `ledger` Function, `saveSpelling`, on the website and in the app.
-- **What a kid knows** (`spellingKnown`, by the word's ID) and **the practice tests** (`spellingTests`) are on the same profile and are written by the kid's device, like the other learning results.
-- **A round pays** through `recordActivity` as `world_map`, like every other learning game: 25 coins and 20 XP, at most 20 rounds a day for all of them together.
-- No new wallet rule, and no change to `firestore.rules`.
+- **The rules** for the lists are in `shared/spelling.js`, for the website and the server. `node scripts/sync-ledger-core.mjs` copies them to `functions-ledger`.
+- **The lists** are on each kid's profile, `households/{code}/heroes/{heroId}`, in `spelling`: the settings, this week's words with an optional hint each, and the past weeks. Only a parent changes them, through one action of the `ledger` Function, `saveSpelling`, on the website and in the app.
+- **What a kid knows** (`spellingKnown`, by the word's ID) and **the practice tests** (`spellingTests`) are on the same profile and are written by the kid's device, like the other learning results. A word kept for a new week keeps its ID, so its results stay. Results go when no week uses the word any more.
+- **A round pays** through `recordActivity` as `world_map`, like every other learning game: 25 coins and 20 XP, at most 20 rounds a day for all of them together. A practice test and a round with past words are rounds too.
+- No new wallet rule, and no change to `firestore.rules`. The website's ordinary profile sync never sends the three fields.

@@ -35,7 +35,9 @@ import {
 export const LEDGER_HERO_KEYS = SHARED_LEDGER_HERO_KEYS;
 const LEDGER_KEY_SET = new Set(LEDGER_HERO_KEYS);
 // Never written to a hero profile: its id is fixed, and these are local-only.
-const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ']);
+// The spelling words (SPELLING_FIELDS in shared/spelling.js) have writers of their own, so an
+// ordinary sync never sends an old copy.
+const PROFILE_SKIP_KEYS = new Set(['id', 'hq', 'heroHQ', 'spelling', 'spellingKnown', 'spellingTests']);
 // Counters more than one device changes at once (a parent's bonus minutes, a kid's
 // play time). They are sent as increments (store.js, addScreenTimeMinutesOnServer),
 // so the profile sync only writes them when the profile doesn't have them yet.
