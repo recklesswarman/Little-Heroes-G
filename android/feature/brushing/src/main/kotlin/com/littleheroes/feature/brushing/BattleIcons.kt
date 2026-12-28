@@ -17,6 +17,7 @@ internal object BattleIcons {
     val Next by lazy { kidIcon("M5 12h13M13 6l6 6-6 6", stroke = 3f) }
     val Pair by lazy { kidIcon(circle(8.0, 8.0, 3.5), circle(17.0, 9.0, 2.8), "M2 20c0-4 2.500-6 6-6s6 2 6 6M16 14.500c3.500 0 5.500 1.700 5.500 5") }
     val Again by lazy { kidIcon("M19 12a7 7 0 1 1-2-5M19 4v4h-4") }
+    val Flip by lazy { kidIcon("M5 9a7.500 7.500 0 0 1 13-2l2 2M20 4v5h-5M19 15a7.500 7.500 0 0 1-13 2l-2-2M4 20v-5h5") }
     val Sound by lazy { kidIcon("M4 10v4h4l5 4V6L8 10zM16.500 9a4 4 0 0 1 0 6") }
     val SoundOff by lazy { kidIcon("M4 10v4h4l5 4V6L8 10zM16 9l5 6M21 9l-5 6") }
     val Drum by lazy { kidIcon("M4 8a8 3.500 0 1 0 16 0a8 3.500 0 1 0-16 0", "M4 8v8c0 2 3.500 3.500 8 3.500s8-1.500 8-3.500V8M5 3l5 4M19 3l-5 4") }

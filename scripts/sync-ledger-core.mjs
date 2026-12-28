@@ -10,6 +10,9 @@ import { fileURLToPath } from 'node:url';
 /** The website's rules that saveParentSettings and saveKidLearning also follow. */
 export const WEB_RULES = [
   'src/data/battleVideos.js',
+  'src/data/kidAvatars.js',
+  'shared/heroPersonalization.js',
+  'shared/heroPersonalizationPresets.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];

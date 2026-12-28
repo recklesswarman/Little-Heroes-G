@@ -48,6 +48,7 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.feature.meals.MealPlannerPage
 import com.littleheroes.feature.settings.BrushingSongsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
@@ -59,7 +60,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { LearningLevel, BrushingSongs, StoryControls }
+private enum class MorePage { LearningLevel, BrushingSongs, Meals, StoryControls }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
 
@@ -69,7 +70,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_level, R.drawable.ic_more_kids, MorePage.LearningLevel),
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
-        MoreRow(R.string.more_meals, R.drawable.ic_more_meals),
+        MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
@@ -96,6 +97,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         null -> MoreList(services, email, scroll, { page = it }, onOpenKids, modifier)
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
+        MorePage.Meals -> MealPlannerPage(services, home, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
     }
 }

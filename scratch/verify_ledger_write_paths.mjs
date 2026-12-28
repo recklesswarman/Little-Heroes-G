@@ -104,6 +104,7 @@ walletService._injectSnapshotForTest({
     { id: 'appr_reward_1', heroId: 'hero_a', status: 'pending', type: 'reward_redemption', holdId: 'hold_1' }
   ],
   inventory: [
+    { heroId: 'hero_a', ownerId: 'hero_a', itemId: 'gift_del_1', kind: 'studio_item', qty: 1 },
     { heroId: 'hero_a', itemId: 'galaxy_bed', kind: 'hq_furniture', quantity: 1 }
   ],
   fromCache: false
@@ -189,7 +190,10 @@ await store.choosePet('1', 'starter');
 await store.adoptPetIntoSlot('2');
 // A parent's custom pet arrives as an egg, and the kid hatches that egg.
 await store.addCustomAIPet({ id: 'cp_1', name: 'Comet Pup', targetChildProfile: 'hero_a' }, 'egg');
-await store.hatchMagicEgg('cp_1');
+await store.hatchMagicEgg(store.getPetSanctuaryState().unhatchedEggs.find((e) => e.petId === 'cp_1').id);
+// Taking back a gift that nobody unwrapped yet.
+store.state.pendingGiftCrates = [{ id: 'crate_del', item: { id: 'gift_del_1' }, category: 'toy', targetChildProfile: 'hero_a', openedByHeroIds: [] }];
+await store.deleteCustomAIToy('gift_del_1');
 await store.deleteCustomAIFurniture('furn_del_1');
 await store.deleteCustomAIFood('food_del_1');
 await store.feedPetConsumableSnack('snack_1');

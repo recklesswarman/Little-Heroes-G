@@ -16,7 +16,7 @@ internal fun interface PublicWeb {
     suspend fun get(address: String): WebAnswer
 }
 
-internal class PlainWeb(private val io: CoroutineDispatcher = Dispatchers.IO) : PublicWeb {
+internal class PlainWeb(private val maxChars: Int = 64 * 1024, private val io: CoroutineDispatcher = Dispatchers.IO) : PublicWeb {
     override suspend fun get(address: String): WebAnswer = withContext(io) {
         val connection = URI(address).toURL().openConnection() as HttpURLConnection
         try {
@@ -24,7 +24,7 @@ internal class PlainWeb(private val io: CoroutineDispatcher = Dispatchers.IO) : 
             connection.readTimeout = TIMEOUT_MS
             val status = connection.responseCode
             val text = if (status == HttpURLConnection.HTTP_OK) {
-                connection.inputStream.use { it.readUpTo(MAX_CHARS) }
+                connection.inputStream.use { it.readUpTo(maxChars) }
             } else {
                 ""
             }
@@ -49,7 +49,6 @@ internal class PlainWeb(private val io: CoroutineDispatcher = Dispatchers.IO) : 
 
     private companion object {
         const val TIMEOUT_MS = 8_000
-        const val MAX_CHARS = 64 * 1024
     }
 }
 

@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
@@ -123,12 +124,10 @@ internal class HouseholdIsland(
         home.documents.watch(path, "worldAdventureMap").map { it.value?.get("worldAdventureMap").asFields().orEmpty() }
     }
 
-    /** What the server pays, by activity and then by item. A null item is the rule for all the others. */
-    private val rules: Flow<Map<String, Map<String?, Fields>>> = home.forPlayer { path, _ ->
+    /** What the server pays, by the rule's ID: `world_chest` for all chests, `world_chest:ID` for one. Only the ID always says which. */
+    private val rules: Flow<Map<String, Fields>> = home.forPlayer { path, _ ->
         combine(PlaceKind.entries.map { kind -> home.documents.watchAll("$path/reward_rules", "activityType" to kind.type) }) { all ->
-            PlaceKind.entries.zip(all).associate { (kind, seen) ->
-                kind.type to seen.value.map { it.fields }.filter { it["active"] != false }.associateBy { it.text("activityId") }
-            }
+            all.flatMap { it.value }.filter { it.fields["active"] != false }.associate { it.id to it.fields }
         }
     }
 
@@ -190,7 +189,7 @@ internal class HouseholdIsland(
     }
 }
 
-private fun islandOf(kidId: String, profile: Fields, map: Fields, rules: Map<String, Map<String?, Fields>>, now: Instant): Island {
+private fun islandOf(kidId: String, profile: Fields, map: Fields, rules: Map<String, Fields>, now: Instant): Island {
     val season = seasonOf(profile, map, now.atZone(ZoneId.systemDefault()).toLocalDate())
     val found = foundBy(profile, map)
 
@@ -198,7 +197,7 @@ private fun islandOf(kidId: String, profile: Fields, map: Fields, rules: Map<Str
         val id = item.text("id") ?: return null
         val spot = item["coordinates"].asFields().orEmpty()
         // The item's own rule, or else the one for its kind, just as the server picks it.
-        val rule = rules[kind.type]?.let { it[id] ?: it[null] }
+        val rule = rules[LedgerIds.rewardRuleItemDocId(kind.type, id)] ?: rules[kind.type]
         val pays = rule?.number("tokens") ?: coins
         return IslandPlace(
             id = id, kind = kind, name = item.text("name") ?: item.text("title") ?: id,

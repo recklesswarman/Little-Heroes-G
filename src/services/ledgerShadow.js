@@ -86,14 +86,16 @@ function heroObjects(store) {
   return out;
 }
 
-function ownedFurnitureIds(heroId) {
+function ownedFurnitureIds(heroId, store) {
+  const wrapped = new Set((store?.getGiftCratesForHero?.(heroId) || []).map((c) => String(c.item?.id)));
   return walletService.getInventoryForHero(heroId)
     .filter((it) => it && it.kind === 'hq_furniture' && (Number(it.qty ?? it.quantity) || 0) > 0)
-    .map((it) => String(it.itemId));
+    .map((it) => String(it.itemId))
+    .filter((id) => !wrapped.has(id));
 }
 
 /** Set a kid object's balances and owned items from the server (in place). */
-export function projectHeroFromServer(hero) {
+export function projectHeroFromServer(hero, store = null) {
   if (!hero?.id) return hero;
   const wallet = walletService.getWallet(hero.id);
   if (!wallet) return hero;
@@ -109,10 +111,12 @@ export function projectHeroFromServer(hero) {
     if (projected[key] !== undefined) hero[key] = projected[key];
   }
   // Items the server says the kid owns (bought on another device, say) show as owned;
-  // the app's own list keeps its titles and starter items.
+  // the app's own list keeps its titles and starter items. A gift stays out until it is unwrapped.
+  const wrapped = new Set((store?.getGiftCratesForHero?.(hero.id) || []).map((c) => String(c.item?.id)));
   const owned = walletService.getInventoryForHero(hero.id)
     .filter((it) => it && (Number(it.qty ?? it.quantity) || 0) > 0 && it.kind !== 'pet' && it.kind !== 'treat' && it.kind !== 'habitat_slot')
-    .map((it) => String(it.itemId));
+    .map((it) => String(it.itemId))
+    .filter((id) => !wrapped.has(id));
   if (owned.length) {
     const list = Array.isArray(hero.inventory) ? hero.inventory : [];
     const missing = owned.filter((id) => !list.includes(id));
@@ -271,11 +275,11 @@ export function runInShadow(store, original, args) {
   const heroes = heroObjects(store);
   const selectedHeroId = state.selectedHero?.id || state.heroes?.[0]?.id || null;
 
-  for (const hero of heroes) projectHeroFromServer(hero);
+  for (const hero of heroes) projectHeroFromServer(hero, store);
 
   // Legacy keeps one HQ for the household; the ledger keeps one per kid.
   const profile = selectedHeroId ? walletService.getHeroProfile(selectedHeroId) : null;
-  const ownedBefore = selectedHeroId ? ownedFurnitureIds(selectedHeroId) : [];
+  const ownedBefore = selectedHeroId ? ownedFurnitureIds(selectedHeroId, store) : [];
   if (selectedHeroId) {
     const isFree = (id) => typeof store.isHQFurnitureOwnedByHero === 'function'
       && store.isHQFurnitureOwnedByHero(selectedHeroId, id);
@@ -346,7 +350,7 @@ export function runInShadow(store, original, args) {
   // syncSelectedHeroWithHeroes) get the server's balances too.
   const known = new Set(before.map((e) => e.hero));
   for (const hero of heroObjects(store)) {
-    if (!known.has(hero)) projectHeroFromServer(hero);
+    if (!known.has(hero)) projectHeroFromServer(hero, store);
   }
   const heroIdsAfter = new Set((state.heroes || []).map((h) => h?.id).filter(Boolean));
   const addedHeroIds = [...heroIdsAfter].filter((id) => !heroIdsBefore.has(id));
