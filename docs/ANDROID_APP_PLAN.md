@@ -387,3 +387,10 @@ Repo files are named inline. Outside facts, checked 2026-12-25:
 [lock task mode](https://developer.android.com/work/dpc/dedicated-devices/lock-task-mode),
 [SceneView](https://sceneview.dev/docs/faq/).
 Versions come from Google's Maven and Maven Central. Not yet confirmed by a test or a source: Filament reading these WebP models, installing and updating on a supervised tablet, and the Android passkey origin format. Milestone 0 covers each.
+
+## Spelling Words (S1): where things are kept
+
+- **The lists** are on each kid's profile, `households/{code}/heroes/{heroId}`, in `spelling`: the tool's switches, this week's words and the past weeks. Only a parent changes them, through one new action of the `ledger` Function, `saveSpelling`, on the website and in the app.
+- **What a kid knows** (`spellingKnown`, by the word's ID) and **the practice tests** (`spellingTests`) are on the same profile and are written by the kid's device, like the other learning results.
+- **A round pays** through `recordActivity` as `world_map`, like every other learning game: 25 coins and 20 XP, at most 20 rounds a day for all of them together.
+- No new wallet rule, and no change to `firestore.rules`.
