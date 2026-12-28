@@ -12,6 +12,7 @@ import com.littleheroes.core.data.StoryChoices
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryMakerRepository
 import com.littleheroes.core.data.StoryPlan
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.data.StorySpark
 import com.littleheroes.core.data.storyStickers
 import kotlinx.coroutines.CompletableDeferred
@@ -57,6 +58,31 @@ class FakeStoryMaker(private val online: StateFlow<Boolean>, private val record:
         record("begin ${plan.placeId} ${plan.lessonId} wish=${plan.wish} sparks=${plan.sparks.map { it.text }} friends=${plan.friends.map { it.name }} from=${plan.goesOnFrom?.id}")
         return told(1, plan.placeId, plan.lessonId)
     }
+
+    /** Null: a picture doesn't come. */
+    var picture: String? = null
+
+    override suspend fun paint(story: NewStory, scene: StoryScene): String? {
+        painted += story.chapters.size to scene
+        return picture
+    }
+
+    override val lookNeedsAnother = MutableStateFlow(false)
+    var looksWork = true
+
+    override suspend fun paintLookAgain(): Boolean {
+        record("paintLookAgain")
+        wait?.await()
+        if (looksWork) lookNeedsAnother.value = false
+        return looksWork
+    }
+
+    override suspend fun keepLook() {
+        record("keepLook")
+        lookNeedsAnother.value = false
+    }
+
+    val painted = mutableListOf<Pair<Int, StoryScene>>()
 
     override suspend fun next(story: NewStory): NewStory {
         record("chapter ${story.chapters.size + 1}")

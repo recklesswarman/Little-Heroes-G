@@ -18,6 +18,7 @@ import com.littleheroes.core.data.SavedStory
 import com.littleheroes.core.data.StoryChoices
 import com.littleheroes.core.data.StoryFriend
 import com.littleheroes.core.data.StoryPlan
+import com.littleheroes.core.data.StoryScene
 import com.littleheroes.core.data.StorySpark
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.voice.AndroidStorySpeaker
@@ -47,6 +48,11 @@ internal data class Draft(
     fun toPlan(choices: StoryChoices) = StoryPlan(place.id, lessonOf(choices).id, wish.trim(), choices.sparks - without, friends, goesOnFrom)
 }
 
+internal sealed interface Painted {
+    data class Ready(val url: String) : Painted
+    data object Missing : Painted
+}
+
 /** Tonight's story from the first choice to the last page. It lives as long as the app is open, across its pages. */
 internal class StoryModel(private val kid: KidServices, private val speaker: StorySpeaker) : ViewModel() {
     var tab by mutableStateOf(StoriesTab.Tonight)
@@ -67,6 +73,15 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
     var hasNoVoice by mutableStateOf(false)
         private set
     var turnsByItself by mutableStateOf(true)
+
+    /** The word whose meaning is shown. The page waits for it. */
+    var tapped by mutableStateOf<String?>(null)
+
+    /** The pictures of this chapter. A scene that isn't in here is still being painted. */
+    var pictures by mutableStateOf(emptyMap<StoryScene, Painted>())
+        private set
+    var scene by mutableStateOf(StoryScene.Journey)
+    private var painting: Job? = null
 
     private var writing: Job? = null
     private var reading: Job? = null
@@ -90,10 +105,12 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
         stopReading()
         isWriting = true
         problem = null
+        tapped = null
         writing = viewModelScope.launch {
             try {
                 story = story?.let { kid.storyMaker.next(it) } ?: kid.storyMaker.begin(plan)
                 isWriting = false
+                paint(StoryScene.entries)
                 if (!draft.grownUpReads) read()
             } catch (e: HeroException) {
                 problem = e.reason
@@ -101,6 +118,24 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
             }
         }
     }
+
+    /** The words don't wait for the pictures. */
+    private fun paint(scenes: List<StoryScene>) {
+        val story = story ?: return
+        painting?.cancel()
+        pictures = pictures.takeIf { scenes.size == 1 }.orEmpty() - scenes.toSet()
+        if (scenes.size > 1) scene = StoryScene.Journey
+        painting = viewModelScope.launch {
+            scenes.forEach { scene ->
+                launch {
+                    val picture = kid.storyMaker.paint(story, scene)
+                    pictures = pictures + (scene to if (picture == null) Painted.Missing else Painted.Ready(picture))
+                }
+            }
+        }
+    }
+
+    fun paintAgain() = paint(listOf(scene))
 
     fun read() {
         val chapter = story?.chapters?.last() ?: return
@@ -118,7 +153,7 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
             isReading = false
             val pause = reader.pagePause.takeIf { !hasNoVoice } ?: return@launch
             delay(pause)
-            if (turnsByItself) write()
+            if (turnsByItself && tapped == null) write()
         }
     }
 
@@ -131,10 +166,13 @@ internal class StoryModel(private val kid: KidServices, private val speaker: Sto
     /** Back to bed. What was written stays on the shelf. */
     fun close() {
         writing?.cancel()
+        painting?.cancel()
+        pictures = emptyMap()
         stopReading()
         isWriting = false
         problem = null
         story = null
+        tapped = null
         plan = null
         draft = Draft(grownUpReads = draft.grownUpReads)
     }

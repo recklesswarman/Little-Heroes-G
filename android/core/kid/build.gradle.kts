@@ -26,5 +26,6 @@ dependencies {
     api(project(":core:design"))
     api(project(":core:pictures"))
     api(libs.androidx.navigation3.runtime)
+    implementation(project(":core:contract"))
     implementation(libs.androidx.lifecycle.runtime.compose)
 }

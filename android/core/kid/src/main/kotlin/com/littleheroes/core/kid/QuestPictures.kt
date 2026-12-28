@@ -1,4 +1,4 @@
-package com.littleheroes.feature.quests
+package com.littleheroes.core.kid
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -11,7 +11,7 @@ import androidx.compose.ui.unit.dp
 private class Shape(val data: String, val color: Long, val line: Float = 0f, val turn: Float = 0f, val aroundX: Float = 0f, val aroundY: Float = 0f)
 
 /** Pictures for kids who can't read yet, 240 by 120, from the approved sketches. Edges may be cut off. */
-internal enum class QuestPicture(private vararg val shapes: Shape) {
+enum class QuestPicture(private vararg val shapes: Shape) {
     Brush(
         back(0x5FBAFF),
         Shape(dot(196f, 30f, 10f) + dot(214f, 52f, 6f) + dot(36f, 88f, 8f), 0xCCE5FF),

@@ -124,6 +124,7 @@ import { safeSplineEmbedUrl } from '../utils/safeSplineUrl.js';
 import { DEFAULT_COMPANION_PHRASES } from '../data/companionPhrasesData.js';
 import { getRexVoicePersona } from '../data/rexVoicePersonas.js';
 import { resolveSettingValue, validateSettingsPatch } from '../data/parentSettingsSchema.js';
+import { KID_AVATARS, LEGACY_HERO_AVATAR_URL_MAP } from '../data/kidAvatars.js';
 import { getCatalog, ensureCatalog, onCatalogRegistered } from './storeCatalogs.js';
 import { createDefaultHero } from './heroDefaults.js';
 import {
@@ -352,12 +353,7 @@ const cleanTopic = (raw) => {
   return t.length >= 2 ? t : '';
 };
 
-export const LEGACY_HERO_AVATAR_URL_MAP = Object.freeze({
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA': 'assets/avatars/dragon-explorer.svg',
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA': 'assets/avatars/cyber-scout.svg',
-  'https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg': 'assets/avatars/super-pup.svg',
-  'assets/avatars/dragon-explorer.webp': 'assets/avatars/dragon-explorer.svg'
-});
+export { LEGACY_HERO_AVATAR_URL_MAP };
 
 export function migrateLegacyHeroAvatarUrl(url) {
   if (typeof url !== 'string') return url;
@@ -365,19 +361,7 @@ export function migrateLegacyHeroAvatarUrl(url) {
   return LEGACY_HERO_AVATAR_URL_MAP[trimmed] || url;
 }
 
-export const KID_AVATARS = [
-  // legacyUrls: where this picture used to load from. Kids who picked it before keep that
-  // URL saved on their hero, and still have to count as this avatar (story pictures use it).
-  { id: 'avatar_dragon', label: 'Dragon Explorer', url: 'assets/avatars/dragon-explorer.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuAZfP7_Cwlp4sz41asI8ymuapAKvjmqHtvI4zcMAF_XwUmibj8IheGrS5cA5QD5gmXgVxEkZM9FlWJPRZnct3x6-9SQB7zJKqkEDjJ3m95tAy3zRqS-PbmcQ4kv_9pmIfm2Py4mh3Fw083hkDookz1w4_r50SBA1jc9igDaAPFLYBFgSP2aQBz7Q4jVE-DwhMOyUEHlxDkQk6Gwc2EAFCSKs1c0QuhUOi3tkrk5MXRARKqZcYVzyJe6gA', 'assets/avatars/dragon-explorer.webp'] },
-  { id: 'avatar_cyber', label: 'Cyber Scout', url: 'assets/avatars/cyber-scout.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuARR2klW8usL-qhZiz0_G-YpTDfniXDjgHoCQ_TULj1qzslQkdWxX4Wq2evyu74EP6D3_HZhuWK7Ur01vaB-ih5z8SIKSqawthIwUeiiFFVbRjUfS_ESM6_-NzIkcPl9lgdpDNEqBDaoiMnhRiHE2oY84NKDgpdDwGB-ns1Pl0rX6OlqQa93LVIUhJuD5us2LFiF8zPaPCw3LYoZuCs5m2Eie-8vAsBx3XfthE2qlYBO4kcHUFrN_gtiA'] },
-  { id: 'avatar_superpup', label: 'Super Pup', url: 'assets/avatars/super-pup.svg', legacyUrls: ['https://lh3.googleusercontent.com/aida-public/AB6AXuBt3DBwfpcbbvoWYvwpXt_crRM01oD2FlSmnTjRotHTDi6sCpEpo0HGRngqdUbBC_cgHu1T3JOXkMdw4-qLzPcPEslBONYLu1qXkoOJ6btgq7pAJfCm1FvcueHfEMAmidhqBIchTbwNZKOjkPMEDo6oKzVt1PgftBS6r7sVVYel_-bHhlmi-n4oZI1RzBckf3DMsFIgVmoLzSNj29eK9AS8dChk10e_WQuIwzYNt21e4MKdKn02dg4RWg'] },
-  { id: 'avatar_space', label: 'Knight Adventurer', url: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAUTWERGwaJXM82ZeJ0adcNsuOm_cR4z5CXAleJ2oKcekqKsuaZZD315RkB188DDt6fevx8guS2V20knvs93SzLKjox7deSVry-v8kiyTM-H0Kg5vmB8inoBoKz2SqYnVzUKVk9uulAHGfsUmnIs4VI7GkWcmmfE2gvPnoehqZqjhxHZuHz9Tqs_Omja5bwoX9aPmW8Xf63V9KIQsux3ucTJHZBdI2U8eRyOy7bO0XQMqe2BNGXc3SoWg' },
-  { id: 'avatar_ninja', label: 'Shadow Ninja Scout', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f977.png' },
-  { id: 'avatar_wizard', label: 'Mystic Spell Sage', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f9d9.png' },
-  { id: 'avatar_robot', label: 'Turbo Robot Guardian', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f916.png' },
-  { id: 'avatar_lion', label: 'Brave Lion Champion', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f981.png' },
-  { id: 'avatar_falcon', label: 'Soaring Falcon Ranger', url: 'https://cdn.jsdelivr.net/gh/twitter/twemoji@14.0.2/assets/72x72/1f985.png' }
-];
+export { KID_AVATARS };
 
 /** The built-in avatar a saved avatar URL stands for (also matching its old URLs), or null. */
 export function findKidAvatarByUrl(url) {
@@ -8366,9 +8350,12 @@ class Store {
       return { ...this._settledArcadeRounds.get(roundId) };
     }
 
-    if (this.isScreenTimeLocked(h)) {
+    // A round that began before the lock still pays; a new one doesn't.
+    if (options?.begun !== true && this.isScreenTimeLocked(h)) {
       return { success: false, locked: true, lockMessage: this.getScreenTimeLockMessage(h) };
     }
+    // The lock ended it, not the kid, so it says nothing about how hard the game was.
+    const cut = options?.cut === true;
 
     if (!h.arcadeHighScores || typeof h.arcadeHighScores !== 'object') {
       h.arcadeHighScores = {};
@@ -8381,11 +8368,6 @@ class Store {
       currentScores.push(score);
       currentScores.sort((a, b) => b - a);
       h.arcadeHighScores[gameId] = currentScores.slice(0, 3);
-      // Sync deep-cloned high scores into this.state.heroes as well
-      const matchedHero = (this.state.heroes || []).find(hero => hero.id === h.id);
-      if (matchedHero && matchedHero !== h) {
-        matchedHero.arcadeHighScores = deepCloneHeroFieldValue(h.arcadeHighScores);
-      }
     }
 
     // Base coins: 5–15 coins based on performance/options
@@ -8414,14 +8396,15 @@ class Store {
       cleared: isCleared,
       strongRound: isStrongRound,
       timestamp: nowMs,
-      dateIso: new Date(nowMs).toISOString()
+      dateIso: new Date(nowMs).toISOString(),
+      ...(cut ? { cut } : {})
     };
     const prevArcadeHistory = Array.isArray(h.arcadeSessionHistory) ? h.arcadeSessionHistory : [];
     h.arcadeSessionHistory = [sessionEntry, ...prevArcadeHistory].slice(0, 50);
 
     // Record verified skill attempt, per-hero game completion, and optional adaptive tier shift
     let tierShift = null;
-    if (numericScore > 0 || isCleared) {
+    if (!cut && (numericScore > 0 || isCleared)) {
       if (!this.state.gameProgress || typeof this.state.gameProgress !== 'object') {
         this.state.gameProgress = {};
       }
@@ -8443,7 +8426,7 @@ class Store {
       });
 
       if (numericScore > 0 && this.isHeroAutoAdaptive(h.id)) {
-        const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0);
+        const recentNonZero = h.arcadeSessionHistory.filter((entry) => Number(entry?.score) > 0 && !entry.cut);
         const tierIdx = VALID_ADAPTIVE_TIERS.indexOf(roundDifficulty);
         const hasThreeStrong = recentNonZero.length >= 3 && recentNonZero.slice(0, 3).every(
           (entry) => entry.strongRound === true && (normalizeAdaptiveTier(entry.difficulty) || roundDifficulty) === roundDifficulty
@@ -8476,12 +8459,11 @@ class Store {
     // Trigger dynamic companion voice cheers
     try {
       const petId = activePet ? activePet.id : 'rex';
-      if (isNewHighScore) {
-        speakCompanion("New High Score! You're an arcade superstar!", petId).catch((err) => {
-          reportError(err, { service: 'store', op: 'speakArcadeScore' });
-        });
-      } else if (options.cleared || score > 0) {
-        speakCompanion("Awesome job, Little Hero! That was so much fun!", petId).catch((err) => {
+      if (isNewHighScore || options.cleared || score > 0) {
+        speakCompanion(
+          isNewHighScore ? "New High Score! You're an arcade superstar!" : "Awesome job, Little Hero! That was so much fun!",
+          petId
+        ).catch((err) => {
           reportError(err, { service: 'store', op: 'speakArcadeScore' });
         });
       }
@@ -11079,72 +11061,6 @@ class Store {
     if (!skipNotify) {
       this.notify(['battle']);
     }
-  }
-
-  fireColosseumBlaster(customDamage = null, chargeGain = 4, skipNotify = false) {
-    const col = this.getBossColosseumState();
-    // Do not hit if battle is already concluded at 0s
-    if (col.secondsRemaining !== undefined && col.secondsRemaining <= 0) return { hit: false, defeated: true };
-
-    const hero = this.state.selectedHero;
-    const activePet = this.getActivePet();
-    const equipped = (hero && activePet && hero.equippedPetGearMap) ? (hero.equippedPetGearMap[activePet.id] || {}) : {};
-    const buffs = calculateActiveGearBuffs(equipped);
-
-    // Duration-normalized damage with capped gear multiplier (<= 1.5x)
-    const dur = Math.max(30, col.totalDuration || 120);
-    const defaultShotBase = (col.maxHp || 100) / (dur * 0.95);
-    const cappedGearMult = Math.min(1.5, Math.max(1.0, buffs.damageMultiplier || 1.0));
-    const bonusDamage = (typeof customDamage === 'number' && Number.isFinite(customDamage))
-      ? Math.max(0.25, customDamage)
-      : Number((defaultShotBase * cappedGearMult).toFixed(2));
-
-    col.comboCount = (col.comboCount || 0) + 1;
-
-    let shieldBroken = false;
-    // Damage shield or boss HP
-    if (col.isShieldActive && col.shieldHp > 0) {
-      col.shieldHp = Math.max(0, col.shieldHp - 1);
-      if (col.shieldHp === 0) {
-        col.isShieldActive = false;
-        shieldBroken = true;
-        if (typeof Sound?.shieldShatter === 'function') Sound.shieldShatter();
-        else if (typeof Sound?.sparkle === 'function') Sound.sparkle();
-      }
-    } else {
-      // Phase-gated HP floor keeps boss alive until 0 seconds remain
-      const secs = col.secondsRemaining !== undefined ? col.secondsRemaining : dur;
-      const minHp = this.getColosseumPhaseHpFloor(col.maxHp || 100, secs, dur);
-      col.currentHp = Math.max(minHp, Number((col.currentHp - bonusDamage).toFixed(2)));
-    }
-
-    // Charge Foam Power / Chore Supernova from active brushing
-    if (chargeGain > 0) {
-      col.choreSupernovaCharge = Math.min(100, (col.choreSupernovaCharge || 0) + chargeGain);
-    }
-
-    // Update clean enamel percentage
-    col.enamelCleanPercent = Math.min(100, Math.round(((col.maxHp - col.currentHp) / (col.maxHp || 100)) * 100));
-
-    // Check shield milestones (at 90% and 30% HP)
-    const hpPercent = Math.round((col.currentHp / (col.maxHp || 100)) * 100);
-    if (hpPercent <= 90 && !col.shieldMilestonesTriggered[90]) {
-      col.shieldMilestonesTriggered[90] = true;
-      col.isShieldActive = true;
-      col.shieldHp = col.maxShieldHp;
-    } else if (hpPercent <= 30 && !col.shieldMilestonesTriggered[30]) {
-      col.shieldMilestonesTriggered[30] = true;
-      col.isShieldActive = true;
-      col.shieldHp = col.maxShieldHp;
-    }
-
-    // Ammo drain and refill
-    col.ammoTank = Math.max(20, (col.ammoTank || 100) - 1);
-
-    if (!skipNotify) {
-      this.notify(['battle']);
-    }
-    return { hit: true, damage: bonusDamage, shieldBroken, currentHp: col.currentHp, defeated: false };
   }
 
   triggerColosseumDeflect(skipNotify = false) {

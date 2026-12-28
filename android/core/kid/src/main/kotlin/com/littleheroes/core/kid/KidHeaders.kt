@@ -27,6 +27,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -44,7 +45,10 @@ import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.PointsAndCoins
 import com.littleheroes.core.pictures.WebPicture
 
-/** A page with a Back button, its title and the kid's points and coins. It keeps the same edges everywhere. */
+/**
+ * A page with its title and the kid's points and coins. It keeps the same edges everywhere. The first page of a tab
+ * has no Back button: give null for [onBack], and it shows who plays and the way to the parent's side instead.
+ */
 @Composable
 fun KidPage(
     scope: KidScope,
@@ -63,6 +67,12 @@ fun KidPage(
                         KidIcons.Back, stringResource(R.string.kid_back), onBack, Modifier.size(56.dp),
                         color = MaterialTheme.colorScheme.onSurface, background = MaterialTheme.colorScheme.surfaceContainerHighest,
                     )
+                } else {
+                    val profile = stringResource(R.string.kid_open_profile)
+                    KidAvatar(
+                        scope.kid,
+                        Modifier.clip(CircleShape).clickable(role = Role.Button) { scope.nav.open(KidArea.Profile) }.semantics { contentDescription = profile },
+                    )
                 }
                 Column {
                     Text(title, Modifier.semantics { heading() }, style = KidType.title)
@@ -72,6 +82,7 @@ fun KidPage(
             end = {
                 actions()
                 KidBalance(scope)
+                if (onBack == null) ParentsButton(scope)
             },
         )
         content()
@@ -110,10 +121,13 @@ fun KidHomeHeader(scope: KidScope, modifier: Modifier = Modifier) {
                 KidIconButton(KidIcons.HeroHq, stringResource(R.string.kid_hero_hq), { scope.nav.open(KidArea.HeroHq) }, color = colors.primary)
             }
             PointsAndCoins(wallet?.goldPoints, wallet?.coins)
-            KidIconButton(KidIcons.Lock, stringResource(R.string.kid_parents), scope.nav::openParents)
+            ParentsButton(scope)
         },
     )
 }
+
+@Composable
+private fun ParentsButton(scope: KidScope) = KidIconButton(KidIcons.Lock, stringResource(R.string.kid_parents), scope.nav::openParents)
 
 /** Side by side, or below each other when the window is narrow or the text large. */
 @Composable

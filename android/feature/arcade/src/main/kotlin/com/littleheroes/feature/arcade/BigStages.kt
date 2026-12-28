@@ -146,7 +146,7 @@ internal fun RunnerStage(game: RunnerGame, stage: Stage) {
                 val blinks = game.safe > 0f && (game.safe * 8).toInt() % 2 == 0
                 if (!blinks) {
                     rotate(game.turn + if (game.stumble > 0f) -14f else 0f, Offset(centerX, centerY)) {
-                        picture(runner, centerX - size / 2, centerY - size * 0.6f, size)
+                        picture(runner, centerX - size / 2, centerY + RunnerGame.SIZE / 2 * scale - size, size)
                     }
                 }
             }
@@ -160,8 +160,8 @@ internal fun RunnerStage(game: RunnerGame, stage: Stage) {
     }
 }
 
-// In the web's pixels. The pet's photo has a wide empty edge.
-private const val PET_SIZE = 104f
+// In the web's pixels.
+private const val PET_SIZE = 80f
 private const val BLOCK_SIZE = 52f
 private const val FRUIT_SIZE = 38f
 
@@ -440,7 +440,7 @@ private fun Maze(game: MazeGame, stage: Stage) {
         val pixels = with(LocalDensity.current) { cell.toPx() }
         val star = rememberSprite(R.drawable.arcade_star, cell * 0.6f)
         val cup = rememberSprite(R.drawable.arcade_cup, cell * 0.84f)
-        val hero = rememberPet(stage.pet, cell)
+        val hero = rememberPet(stage.pet, cell * 0.7f)
         Canvas(
             Modifier.fillMaxSize().clip(RoundedCornerShape(22.dp)).semantics { contentDescription = spoken }.pointerInput(game, pixels) {
                 awaitEachGesture {
@@ -484,7 +484,7 @@ private fun Maze(game: MazeGame, stage: Stage) {
             picture(cup, (game.goal % game.columns + 0.08f) * pixels, (game.goal / game.columns + 0.08f) * pixels, pixels * 0.84f)
             val center = Offset((game.heroColumn + 0.5f) * pixels, (game.heroRow + 0.5f) * pixels)
             drawCircle(HERO_BACK, pixels * 0.48f, center)
-            if (hero != null) picture(hero, game.heroColumn * pixels, game.heroRow * pixels, pixels)
+            if (hero != null) picture(hero, (game.heroColumn + 0.15f) * pixels, (game.heroRow + 0.13f) * pixels, pixels * 0.7f)
             drawCircle(GREEN_DOT, pixels * 0.48f, center, style = Stroke(pixels * 0.045f, cap = StrokeCap.Round))
             drawRoundRect(WALL, size = size, cornerRadius = CornerRadius(22.dp.toPx()), style = Stroke(12.dp.toPx()))
             sparksInCells(game.sparks, pixels)

@@ -85,21 +85,8 @@ internal class HouseholdKidShop(
             sparks = wallet.fields["pets"].asFields()?.get(petId).asFields()?.number("PET_SPARKS") ?: 0,
             petName = petName(petId, household["customPets"]),
             treats = treatsIn(household["realLifeRewards"], catalog, requests, hero.id),
-            items = itemsIn(household, catalog, stuff, season(hero.fields, household)),
+            items = itemsIn(household, catalog, stuff, seasonOf(hero.fields, household["worldAdventureMap"].asFields(), now().atZone(zone()).toLocalDate()).key),
         )
-    }
-
-    /** The web's rule: the season a kid or parent picked for the map, or the one outside. */
-    private fun season(profile: Fields, household: Fields): String {
-        val picked = profile["worldMapProgress"].asFields()?.text("season")
-            ?: household["worldAdventureMap"].asFields()?.text("season")
-        if (picked != null && picked != "auto") return picked
-        return when (now().atZone(zone()).monthValue) {
-            in 3..5 -> "spring"
-            in 6..8 -> "summer"
-            in 9..11 -> "autumn"
-            else -> "winter"
-        }
     }
 
     override suspend fun ask(heroId: String, treat: Treat, tryId: String) {

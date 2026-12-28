@@ -1,11 +1,11 @@
-package com.littleheroes.feature.quests
+package com.littleheroes.core.kid
 
 import com.littleheroes.core.contract.WebData
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
-internal class PetFace(val name: String, val picture: String)
+class PetFace internal constructor(val name: String, val picture: String)
 
 private val pets: Map<String, PetFace> by lazy {
     WebData.load("pets").jsonArray.map { it.jsonObject }.associate { pet ->
@@ -15,4 +15,4 @@ private val pets: Map<String, PetFace> by lazy {
 }
 
 /** Rex, for a kid without a pet and for a pet the family made itself. */
-internal fun petOf(id: String?): PetFace = pets[id] ?: pets.getValue("1")
+fun petOf(id: String?): PetFace = pets[id] ?: pets.getValue("1")

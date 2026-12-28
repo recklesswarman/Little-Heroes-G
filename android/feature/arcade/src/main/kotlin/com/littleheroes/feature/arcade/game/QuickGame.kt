@@ -44,6 +44,9 @@ abstract class QuickGame(val level: LearningLevel, protected val random: Random)
 
     /** What this round is worth if it ended now. */
     abstract val prize: QuickPrize
+
+    /** Coins that are already earned when a lock ends the round. Games that pay only for a win have none. */
+    open val coinsSoFar: Int get() = 0
 }
 
 /** Counts down, and shows only whole seconds, so the screen changes once a second. */
@@ -84,6 +87,7 @@ class BerryGame(level: LearningLevel, random: Random = Random.Default) : QuickGa
         private set
 
     override val prize get() = QuickPrize(coins = maxOf(10, score / 2), petXp = 25)
+    override val coinsSoFar get() = score / 2
 
     fun pop(berry: Int) {
         if (over || berry !in berries.indices) return
@@ -226,6 +230,7 @@ class ColorGame(level: LearningLevel, random: Random = Random.Default) : QuickGa
         private set
 
     override val prize get() = QuickPrize(coins = 15 + right * 5, petXp = 20 + right * 2)
+    override val coinsSoFar get() = right * 5
 
     fun tap(color: PlayColor) {
         if (over) return
