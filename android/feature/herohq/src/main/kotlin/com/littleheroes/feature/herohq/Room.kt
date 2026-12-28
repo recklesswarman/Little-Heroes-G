@@ -54,6 +54,8 @@ import com.littleheroes.core.data.Trophy
 import com.littleheroes.core.data.WEB_ORIGIN
 import com.littleheroes.core.design.readAloud
 import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.groundShadow
+import com.littleheroes.core.pictures.isCutOut
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
@@ -191,8 +193,13 @@ private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
     }
     val turn by animateFloatAsState(if (play == HqPlay.Nap) -78f else 0f, label = "nap")
     val press = if (model == null) Modifier else Modifier.press(stringResource(R.string.hq_hug, hq.buddy.name), model::hug)
-    // The pets' pictures have a dark back, so the pet looks out of a round frame.
-    Box(Modifier.at(place, scale).then(press).background(Color(0xFF0D1826), CircleShape).border(scale * 6, Color(0xFFC98A4B), CircleShape).clip(CircleShape), Alignment.Center) {
+    // A pet that parents made has a picture with a back of its own, so it looks out of a round frame.
+    val look = if (isCutOut(hq.buddy.picture)) {
+        if (play == HqPlay.Nap) Modifier else Modifier.groundShadow()
+    } else {
+        Modifier.background(Color(0xFF0D1826), CircleShape).border(scale * 6, Color(0xFFC98A4B), CircleShape).clip(CircleShape)
+    }
+    Box(Modifier.at(place, scale).then(press).then(look), Alignment.Center) {
         PetPicture(hq.buddy.picture, Modifier.fillMaxSize().rotate(turn))
     }
     if (model == null) return

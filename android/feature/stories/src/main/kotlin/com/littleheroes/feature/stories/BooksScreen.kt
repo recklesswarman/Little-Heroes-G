@@ -118,7 +118,7 @@ private fun Filters(state: BooksState, model: BooksViewModel) {
 }
 
 @Composable
-private fun Choice(text: String, isOn: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
+internal fun Choice(text: String, isOn: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         selected = isOn, onClick = onClick, shape = CircleShape,
@@ -249,10 +249,17 @@ private fun Credits(found: FoundBooks, onMore: () -> Unit) {
 }
 
 @Composable
-internal fun SmallButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, isMain: Boolean = false) {
+internal fun SmallButton(
+    text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, isMain: Boolean = false, icon: ImageVector? = null,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick, modifier, enabled, CircleShape,
         color = if (isMain) colors.primary else colors.surfaceContainerHighest, contentColor = if (isMain) colors.onPrimary else colors.onSurface,
-    ) { Box(Modifier.heightIn(min = 52.dp).padding(horizontal = 22.dp), Alignment.Center) { Text(text, style = KidType.card) } }
+    ) {
+        Row(Modifier.heightIn(min = 52.dp).padding(horizontal = 22.dp), Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            if (icon != null) Icon(icon, null, Modifier.size(22.dp))
+            Text(text, style = KidType.card)
+        }
+    }
 }

@@ -1,6 +1,6 @@
-Some of the arcade's drawings (feature/arcade/src/main/res/drawable: the star, the cup, the
+Some drawings in feature/arcade/src/main/res/drawable (the star, the cup, the
 berry, the fruit and the pictures in the bubbles) are emojis from OpenMoji, turned into Android
-drawings.
+drawings. So are the letter cards in feature/learning/src/main/res/drawable (learning_letter_*).
 
 All emojis designed by OpenMoji, the open-source emoji and icon project.
 License: CC BY-SA 4.0

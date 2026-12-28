@@ -1021,6 +1021,17 @@ async function dispatchLedgerActionInner(
           genericSnap = wave1Snaps[5];
           specificSnap = includeSpecific ? wave1Snaps[6] : null;
           day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(householdConfigSnap));
+
+          // Pajamas and stories also wait for a parent. After "one more try" the same
+          // cycle opens once more, as it does for chores. The lock is shared with other
+          // activities, so only a request that came from this very one counts.
+          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          if (existing.exists && redo?.rejectedAt && String(redo.requestId || "").startsWith(`req_${txnId}`)) {
+            cycleId = `${cycleId}_redo_${ids.sanitizeIdSegment(String(redo.rejectedAt), "rejectedAt")}`;
+            txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+            txnRef = hRef.collection("ledger_transactions").doc(txnId);
+            existing = await tx.get(txnRef);
+          }
         } else {
           // Wave 1: fetch all upfront documents in a single batch.
           const wave1Refs: FirebaseFirestore.DocumentReference[] = [

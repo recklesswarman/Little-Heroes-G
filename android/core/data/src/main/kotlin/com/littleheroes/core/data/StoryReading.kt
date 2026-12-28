@@ -36,7 +36,7 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
         val connection = URI(WEB_ORIGIN + path).toURL().openConnection() as HttpURLConnection
         try {
             connection.connectTimeout = TIMEOUT_MS
-            connection.readTimeout = TIMEOUT_MS
+            connection.readTimeout = if (path == STORY_PATH) STORY_TIMEOUT_MS else TIMEOUT_MS
             // The sign-in token must not follow a redirect to another address.
             connection.instanceFollowRedirects = false
             headers.forEach(connection::setRequestProperty)
@@ -54,6 +54,9 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
 
     private companion object {
         const val TIMEOUT_MS = 15_000
+
+        /** The first chapter is planned, written and checked before anything comes back. */
+        const val STORY_TIMEOUT_MS = 90_000
     }
 }
 

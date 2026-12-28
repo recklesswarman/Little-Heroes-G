@@ -19,10 +19,10 @@ Several agents build the Android app at the same time: a lead, four Claude teams
 | Owner | Area | Files | Now |
 |---|---|---|---|
 | Lead | The website, server and rules; workflows; the brushing battle; Dino Workout; this page | `src/`, `server*`, `functions*/`, `shared/`, `cloudflare-worker/`, `*.rules`, `.github/`, `android/feature/brushing`, `android/feature/workout`, `android/core/sound` | Brushing battle, then the camera for it |
-| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | Extra quests, the pet's bonus on chores, then the map |
-| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures` | Cut-out pet pictures, then the outbox's background sending |
-| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning` | Quizzes, Letter Sounds, Read-Along and Math Lab (#958) |
-| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | Tonight and saved stories (#957), making and reading a story, then the parent sections that are still missing |
+| Team 1 | The kids' frame and daily screens | `android/app`, `android/core/kid`, `android/feature/quests`, `android/feature/map`, `android/feature/profile`, `android/core/camera` | The map, then the profile |
+| Team 2 | Shop, pets, Hero HQ, and sending while the app is closed | `android/feature/shop`, `android/feature/pets`, `android/feature/herohq`, `android/core/pictures` | Sending the outbox while the app is closed |
+| Team 3 | Arcade and learning games | `android/feature/arcade`, `android/feature/learning` | Learning games are done; the lead gives the next task |
+| Team 4 | Bedtime stories and the parent's side | `android/feature/stories`, `android/feature/settings`, `android/feature/inbox`, `android/feature/rewards`, `android/feature/security`, `android/feature/signin` | Painted story pictures and tapping a word, then the parent sections that are still missing |
 | Antigravity | Registration, signing, push alerts, and trying the app on an emulator | Only the files that its tasks below name | A1 |
 
 Shared files, such as `HouseholdKid.kt`, `KidRepositories.kt`, `FakeKidServices.kt`, `libs.versions.toml` and `ANDROID_APP_PLAN.md`: add your own lines, and don't move or reformat others'.
@@ -38,6 +38,8 @@ Do them in this order. Don't merge: the lead checks each pull request first. Any
 - Say in the pull request how the fingerprint was read (from which signing key, by which command), and that it isn't a debug key. Never show the key or its password.
 - Done when `npm test` and the Android checks pass.
 
+**Lead's check, 28 December:** the web client ID is the one the website uses, and both copies of the fingerprint match. The failing `android` check is an arcade test that sometimes fails; #958 repairs it. Bring in `main` after #958 is merged.
+
 ### A2. Remote Config (#954): on hold
 
 Don't work on it further. The oldest supported version already comes from the server (`/api/android/config`), the kids' side is already on in the app, and nothing reads the other switches. The owner decides whether it is closed. Don't change the live Remote Config template meanwhile.
@@ -50,10 +52,27 @@ Don't work on it further. The oldest supported version already comes from the se
 - Hook it into `android/app` with as few lines as possible; Team 1 owns that module and is told of it.
 - Done when automatic tests cover it, and an alert arrives on an emulator with Google Play.
 
+**Lead's check of #961, 28 December.** To change before it can be merged:
+
+1. Alerts can't arrive yet. The device is never registered with Cloud Messaging by its installation ID. Add `<meta-data android:name="firebase_messaging_installation_id_enabled" android:value="true" />` to the application in the module's manifest, call `FirebaseMessaging.getInstance().register()` before `registerPush`, and implement `onRegistered(installationId)` in the service in place of `onNewToken`, so that a changed ID reaches the server. See "Migrate from tokens to FIDs" in Firebase's documentation.
+2. A tapped alert opens its page again each time the activity is made again, for example when a tablet is turned: `onCreate` reads the same intent. Read it only when `savedInstanceState` is null, not when it was launched from the recent apps, and take the extras out once used. Test turning the tablet.
+3. A parent's phone stops getting requests while it shows the kids' side, because it registers again as a kid's device. When the account is a parent's, keep it registered as a parent.
+4. `MainActivity` can be started by other apps, so an alert's extras can be made up. They may open a page, but never change `device.role`. Open the page only when it belongs to the side that the device already shows.
+5. `FirebasePushTransport` makes its own calls to `ledger`. Put `registerPush` and `unregisterPush` behind `Ledger` in `:core:data`, as every other action is, and drop the second transport.
+6. Bring in `main`, and #955 first: Cloud Messaging needs the Android app ID.
+
 ### A4. Signed release builds
 
 - Write a proposal first, in the pull request's description: a workflow that runs only from `main`, in a protected GitHub environment named `android-release`, and signs with the key from that environment's secrets. The owner adds the secrets; no agent sees them.
 - Then the workflow and the signing lines in `android/app/build.gradle.kts`. Without the secrets, a build must still work unsigned, as now.
+
+**Lead's check of #962, 28 December.** The approach is right: only from `main`, in the protected environment, and the secrets reach only the steps that need them. To change:
+
+1. `workflow-lint` fails: shellcheck SC2012, `ls` in the "Verify APK signature" step. Use `find`.
+2. Compare the certificate that `apksigner` prints with `ANDROID_CERT_SHA256` in `shared/ledger/androidApp.js`, and fail when they differ. Now any key passes.
+3. The description says that the signed APK is uploaded, but no step does that. Leave it out, since artifacts of a public repository can be downloaded by anyone with an account, and correct the description. The download page comes later.
+4. Run it by hand (`workflow_dispatch`) and once a week only, not at every push to `main`: a release is a decision.
+5. Say in the description how `android-release` is protected: which branches may use it, and who must approve.
 
 ### A5. Try the app on an emulator
 

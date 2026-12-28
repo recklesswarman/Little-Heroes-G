@@ -14,6 +14,7 @@ import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.Reason
 import com.littleheroes.feature.arcade.game.BerryGame
 import com.littleheroes.feature.arcade.game.GameCue
+import com.littleheroes.feature.arcade.game.ColorGame
 import com.littleheroes.feature.arcade.game.GermGame
 import com.littleheroes.feature.arcade.game.MazeGame
 import com.littleheroes.feature.arcade.game.MemoryGame
@@ -139,6 +140,25 @@ class RoundTest : ArcadeTest() {
     }
 
     @Test
+    fun eachConfettiPaysFiveUntilTodaysCoinsAreGone() {
+        kid.playTime.playTime.update { it.copy(gameCoinsLeft = 8) }
+        open(ArcadeGame.Disco)
+        press("Confetti +5 coins")
+        press("Confetti +3 coins")
+        press("Confetti")
+        assertEquals(listOf("finishQuickGame disco_confetti 5 0", "finishQuickGame disco_confetti 3 0"), services.calls.filter { "confetti" in it })
+        assertEquals(0L, kid.playTime.playTime.value.gameCoinsLeft)
+    }
+
+    @Test
+    fun confettiThatCouldNotBePaidLeavesTheRoundAlone() {
+        val model = open(ArcadeGame.Disco)
+        services.failWith = Reason.Refused
+        press("Confetti +5 coins")
+        assertTrue(model.phase is Phase.On)
+    }
+
+    @Test
     fun everyGameClosesWhenPlayIsLocked() {
         ArcadeGame.entries.forEach { game ->
             lock(null)
@@ -211,11 +231,12 @@ class RoundTest : ArcadeTest() {
 
     @Test
     fun soundOffAlsoStopsTheVoice() {
-        open(ArcadeGame.Color)
+        val game = open(ArcadeGame.Color).quick as ColorGame
         assertEquals(1, spoken.size)
         press("Turn sound off")
         compose.onNodeWithContentDescription("Turn sound on").assertIsDisplayed()
-        press("Red".takeIf { compose.onAllNodesWithText(it).fetchSemanticsNodes().isNotEmpty() } ?: "Blue")
+        press(compose.activity.getString(game.wanted.paint.word))
+        assertEquals(2, game.round)
         assertEquals(1, spoken.size)
     }
 

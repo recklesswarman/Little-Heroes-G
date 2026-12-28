@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridScope
@@ -44,8 +45,10 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -69,6 +72,8 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
+import com.littleheroes.core.pictures.KidTab
+import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.KidTone
 import com.littleheroes.core.pictures.Money
 import com.littleheroes.core.pictures.Price
@@ -81,13 +86,15 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
     val context = LocalContext.current
     // Kept here, so the list is where it was after a photo.
     val place = rememberLazyGridState()
-    val quests by model.quests.collectAsStateWithLifecycle(null)
+    val today by model.quests.collectAsStateWithLifecycle(null)
+    val extra by model.extra.collectAsStateWithLifecycle(null)
+    val quests = if (model.isExtraOpen) extra else today
     val sounds = LocalKidSounds.current
     LaunchedEffect(model.moment) { if (model.moment is Moment.Finished) sounds.play(KidSound.Place) }
 
-    val photographed = quests?.find { it.id == model.photoOf }
+    val photographed = today?.find { it.id == model.photoOf }
     // A parent took the quest off the list: its photo goes too.
-    val isGone = quests != null && model.photoOf != null && photographed == null
+    val isGone = today != null && model.photoOf != null && photographed == null
     LaunchedEffect(isGone) { if (isGone) model.closePhoto() }
     if (photographed != null) {
         PhotoPage(scope, photographed, model, camera ?: remember { TabletCamera(context) })
@@ -101,6 +108,7 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
                         NewsStrip(model)
+                        Tabs(model, Modifier.width(372.dp))
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
                     Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
@@ -122,6 +130,7 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
                                 }
                             }
                             NewsStrip(model)
+                            Tabs(model, Modifier.fillMaxWidth())
                         }
                     }
                 }
@@ -155,6 +164,10 @@ private fun QuestGrid(
                     CircularProgressIndicator(Modifier.semantics { contentDescription = loading })
                 }
             }
+            model.isExtraOpen -> {
+                item(key = "ask", span = { GridItemSpan(maxLineSpan) }) { AskForExtra(model, quests) }
+                items(quests, key = { it.id }) { quest -> QuestCard(quest, quest.id in model.finishing, pictureHeight, model, scope) }
+            }
             quests.isEmpty() -> item(span = { GridItemSpan(maxLineSpan) }) {
                 KidEmpty(stringResource(R.string.quests_none), stringResource(R.string.quests_none_detail), icon = KidIcons.Points)
             }
@@ -187,7 +200,7 @@ private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, mo
         }
         Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), Arrangement.spacedBy(10.dp)) {
             Box(Modifier.weight(1f)) { QuestAction(quest, isFinishing, model::finish, scope) }
-            if (quest.canFinish && !quest.isBrushing) {
+            if (quest.canFinish && !quest.isBrushing && !quest.isExtra) {
                 PhotoButton(stringResource(R.string.photo_button, quest.title), enabled = !isFinishing) { model.openPhoto(quest) }
             }
         }
@@ -217,6 +230,41 @@ private fun QuestAction(quest: Quest, isFinishing: Boolean, onFinish: (Quest) ->
             stringResource(R.string.quests_finish), { onFinish(quest) }, wide,
             busy = isFinishing, icon = KidIcons.Check, spoken = stringResource(R.string.quests_finish_spoken, quest.title),
         )
+    }
+}
+
+@Composable
+private fun Tabs(model: QuestsViewModel, modifier: Modifier) = KidTabs(
+    listOf(KidTab(false, stringResource(R.string.quests_tab_today)), KidTab(true, stringResource(R.string.quests_tab_extra))),
+    model.isExtraOpen, model::openTab, modifier,
+)
+
+/** New ideas for today: when there are none yet, and again later. */
+@Composable
+private fun AskForExtra(model: QuestsViewModel, quests: List<Quest>) {
+    val words = stringResource(
+        when {
+            model.isAsking -> R.string.extra_asking
+            quests.isEmpty() -> R.string.extra_none
+            quests.all { !it.canFinish } -> R.string.extra_all_done
+            else -> R.string.extra_some
+        },
+    )
+    Column(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer).padding(20.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Text(words, Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.section)
+            ReadAloudButton(words)
+        }
+        val ask = Modifier.widthIn(max = 420.dp)
+        if (quests.any { it.canFinish }) {
+            KidQuietButton(stringResource(R.string.extra_ask_other), model::askForExtra, ask, busy = model.isAsking)
+        } else {
+            KidButton(stringResource(R.string.extra_ask), model::askForExtra, ask, busy = model.isAsking, icon = KidIcons.Points)
+        }
     }
 }
 
