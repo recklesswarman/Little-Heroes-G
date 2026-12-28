@@ -25,6 +25,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -44,6 +45,7 @@ import kotlinx.coroutines.launch
 fun SundayReportPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier, onFridgeDisplay: (() -> Unit)? = null) {
     val weeks by remember(services) { services.weeklyReport.weeks.catch { } }.collectAsStateWithLifecycle(null)
     var sending by remember { mutableStateOf(false) }
+    var noBrowser by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<Pair<Int, Boolean>?>(null) }
     val scope = rememberCoroutineScope()
     InsightPage(stringResource(R.string.week_title), onBack, modifier) {
@@ -84,12 +86,26 @@ fun SundayReportPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
             busy = sending,
         )
         if (onFridgeDisplay != null) {
+            val onWeb = stringResource(R.string.week_on_web)
             Panel {
-                Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClick = onFridgeDisplay), Arrangement.Center) {
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                        .clickable(role = Role.Button) {
+                            noBrowser = try {
+                                onFridgeDisplay()
+                                false
+                            } catch (_: IllegalArgumentException) {
+                                true
+                            }
+                        }
+                        .semantics { stateDescription = onWeb },
+                    Arrangement.Center,
+                ) {
                     Text(stringResource(R.string.week_fridge), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
                     Quiet(stringResource(R.string.week_fridge_detail))
                 }
             }
+            if (noBrowser) Notice(stringResource(R.string.week_no_browser), isError = true)
         }
     }
 }

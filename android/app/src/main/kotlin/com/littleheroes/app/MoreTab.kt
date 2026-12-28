@@ -66,8 +66,11 @@ import com.littleheroes.feature.signin.signOut
 import kotlinx.coroutines.launch
 
 /** The web app's one address, from CLAUDE.md. */
-private const val PARENT_PORTAL_URL =
-    "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
+private const val WEB_APP_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app"
+private const val PARENT_PORTAL_URL = "$WEB_APP_URL/parent-portal"
+
+/** The family board stays on the website (the `fridge` route in src/routing/routeManifest.js). */
+private const val FRIDGE_URL = "$WEB_APP_URL/fridge"
 
 /** Pages this app has itself. The others open on the web. */
 private enum class MorePage { Kids, LearningLevel, BrushingSongs, Meals, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport }
@@ -153,7 +156,10 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         MorePage.Activity -> ActivityPage(services, back, modifier)
         MorePage.Coaching -> CoachingPage(services, back, modifier, onAsk = { page = MorePage.Ask }, onKidSettings = { page = MorePage.Kids })
         MorePage.Ask -> AskPage(services, back, modifier)
-        MorePage.SundayReport -> SundayReportPage(services, back, modifier)
+        MorePage.SundayReport -> {
+            val browser = LocalUriHandler.current
+            SundayReportPage(services, back, modifier, onFridgeDisplay = { browser.openUri(FRIDGE_URL) })
+        }
     }
 }
 

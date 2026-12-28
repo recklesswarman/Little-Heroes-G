@@ -161,4 +161,6 @@
     <string name="ask_thinking">Looking at your records.</string>
     <string name="ask_you">You: %s</string>
     <string name="ask_ai">AI: %s</string>
+    <string name="week_on_web">Opens on the web</string>
+    <string name="week_no_browser">No browser found on this device.</string>
 </resources>

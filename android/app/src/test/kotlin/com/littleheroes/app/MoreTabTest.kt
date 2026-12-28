@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -90,6 +91,17 @@ class MoreTabTest {
         compose.onNodeWithText("Write it").assertExists()
         back()
         compose.onNodeWithText("Tasks and habits done").assertExists()
+    }
+
+    @Test
+    fun theFridgeDisplayOpensOnTheWebsite() {
+        show()
+        compose.onNodeWithText("Sunday report").performScrollTo().performClick()
+        compose.onNodeWithText("Fridge display").assert(onWeb).performScrollTo().performClick()
+        assertEquals(
+            "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge",
+            shadowOf(compose.activity).nextStartedActivity.dataString,
+        )
     }
 
     @Test
