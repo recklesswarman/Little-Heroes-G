@@ -197,19 +197,34 @@ internal class HouseholdInbox(
     }
 
     override suspend fun approve(request: ApprovalRequest, more: Int) = when (request.kind) {
-        RequestKind.Chore -> answer(request, approving(request, more), "approveTaskPoints", "approved")
-        RequestKind.Reward -> answer(request, approving(request, more), "approveReward", "captured", "approved")
+        RequestKind.Chore -> answer("approved") { pay(request, more, "approveTaskPoints") }
+        RequestKind.Reward -> answer("captured", "approved") { pay(request, more, "approveReward") }
     }
 
     override suspend fun reject(request: ApprovalRequest, more: Int) = when (request.kind) {
-        RequestKind.Chore -> answer(request, rejecting(request, more), "rejectTask", "rejected")
-        RequestKind.Reward -> answer(request, rejecting(request, more), "rejectReward", "voided", "rejected")
+        RequestKind.Chore -> answer("rejected") { refuse(request, more, "rejectTask") }
+        RequestKind.Reward -> answer("voided", "rejected") { refuse(request, more, "rejectReward") }
     }
 
-    private suspend fun answer(request: ApprovalRequest, task: WaitingTask, action: String, vararg sameAnswer: String) {
-        val code = account.ready().householdCode
+    private suspend fun pay(request: ApprovalRequest, more: Int, action: String) {
+        session.withParent(WaitingTask(ParentTask.Approve, request.title, more)) { send(request, action) }
+    }
+
+    /** Saying no never pays, so a parent's own account needs no PIN for it. A shared tablet still does. */
+    private suspend fun refuse(request: ApprovalRequest, more: Int, action: String) {
         try {
-            session.withParent(task) { ledger.run(code, action, "requestId" to request.id) }
+            send(request, action)
+        } catch (e: HeroException) {
+            if (!e.isSessionEnded) throw e
+            session.withParent(WaitingTask(ParentTask.Reject, request.title, more)) { send(request, action) }
+        }
+    }
+
+    private suspend fun send(request: ApprovalRequest, action: String) = ledger.run(account.ready().householdCode, action, "requestId" to request.id)
+
+    private suspend fun answer(vararg sameAnswer: String, send: suspend () -> Unit) {
+        try {
+            send()
         } catch (e: HeroException) {
             // Someone else gave the same answer a moment earlier, which is what was asked for.
             if (e.earlierAnswer !in sameAnswer) throw e
@@ -375,9 +390,6 @@ internal class HouseholdRewards(
         session.withParent(task) { ledger.run(code, "upsertCatalog", "kind" to kind, "itemId" to itemId, *fields) }
     }
 }
-
-private fun approving(request: ApprovalRequest, more: Int) = WaitingTask(ParentTask.Approve, request.title, more)
-private fun rejecting(request: ApprovalRequest, more: Int) = WaitingTask(ParentTask.Reject, request.title, more)
 
 internal class HouseholdSecurity(
     documents: Documents,

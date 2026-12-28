@@ -224,24 +224,47 @@ export async function requireRealParentSession(
   assertRealParentSessionSnapshots(auth, memSnap, sessSnap, nowMs);
 }
 
+/**
+ * A parent's own account: a real sign-in whose membership is a parent's and whom the household still
+ * lists as one. The list is checked too, because removing a parent who was only known by their email
+ * leaves their membership behind.
+ */
+function isParentsOwnAccount(
+  auth: AuthContext,
+  hSnap: FirebaseFirestore.DocumentSnapshot,
+  member: FirebaseFirestore.DocumentData
+): boolean {
+  const revokedUids: unknown = hSnap.data()?.revokedUids;
+  if (Array.isArray(revokedUids) && revokedUids.includes(auth.uid)) return false;
+  return member.role === "parent" && isGoogleParentFromSnapshot(hSnap, auth);
+}
+
+/**
+ * [ownAccountIsEnough] lets a parent's own account go without an open parent session. Only for
+ * answers that never pay: everything else keeps asking for the PIN.
+ */
 export async function requireLedgerAccess(
   db: Firestore,
   code: string,
   auth: AuthContext,
-  options: { requireParent?: boolean; nowMs?: number } = {}
+  options: { requireParent?: boolean; ownAccountIsEnough?: boolean; nowMs?: number } = {}
 ): Promise<FirebaseFirestore.DocumentData> {
-  const { requireParent = false, nowMs = Date.now() } = options;
+  const { requireParent = false, ownAccountIsEnough = false, nowMs = Date.now() } = options;
   const hRef = householdRef(db, code);
   const memRef = hRef.collection("members").doc(auth.uid);
   if (requireParent) {
     const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
     const [[hSnap], [memSnap, sessSnap]] = await Promise.all([
-      db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+      db.getAll(hRef, {
+        fieldMask: ownAccountIsEnough ? ["ledgerMode", "revokedUids", ...GOOGLE_PARENT_FIELD_MASK] : ["ledgerMode"]
+      }),
       db.getAll(memRef, sessRef)
     ]);
     assertAuthoritativeLedgerMode(hSnap);
     const memData = assertMemberSnapshot(memSnap);
-    assertParentSessionSnapshot(sessSnap, nowMs);
+    if (!(ownAccountIsEnough && isParentsOwnAccount(auth, hSnap, memData))) {
+      assertParentSessionSnapshot(sessSnap, nowMs);
+    }
     return memData;
   }
   const [[hSnap], memSnap] = await Promise.all([
