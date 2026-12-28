@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -76,8 +77,9 @@ import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.KidTone
 import com.littleheroes.core.pictures.Money
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
-import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.groundShadow
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
@@ -112,7 +114,7 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
                     Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
-                        PetPicture(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
+                        PetCard(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
                         MessageCard(model, isWide = false)
                         BrushingDays(model)
                     }
@@ -123,7 +125,7 @@ internal fun QuestsScreen(scope: KidScope, camera: PhotoCamera? = null) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
-                                if (columns > 1) PetPicture(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
+                                if (columns > 1) PetCard(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
                                 Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
                                     MessageCard(model, isWide = columns > 1)
                                     BrushingDays(model)
@@ -294,15 +296,14 @@ private fun QuestNote(text: String, icon: ImageVector) {
 
 /** The pet that comes along today. */
 @Composable
-private fun PetPicture(scope: KidScope, modifier: Modifier) {
+private fun PetCard(scope: KidScope, modifier: Modifier) {
     val pet = petOf(scope.kid.activePetId)
     val words = stringResource(R.string.quests_visit_pet, pet.name)
-    WebPicture(
-        "/${pet.picture}", words,
-        modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerLowest)
-            .clickable(role = Role.Button) { scope.nav.open(KidArea.Pets) },
-        ContentScale.Crop,
-    )
+    Box(
+        modifier.clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .clickable(role = Role.Button) { scope.nav.open(KidArea.Pets) }.semantics { contentDescription = words },
+        Alignment.Center,
+    ) { PetPicture("/${pet.picture}", Modifier.padding(16.dp).aspectRatio(1f).groundShadow()) }
 }
 
 @Composable

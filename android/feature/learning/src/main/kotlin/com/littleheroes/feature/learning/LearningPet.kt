@@ -1,17 +1,12 @@
 package com.littleheroes.feature.learning
 
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import com.littleheroes.core.contract.WebData
-import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.PetPicture as CutOutPet
 import com.littleheroes.feature.learning.quiz.LearningGame
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonArray
@@ -33,18 +28,10 @@ internal data class LearningPet(val id: String, val name: String, val picture: S
     }
 }
 
-/** The pet, fading out at the edges of its photo. */
+/** The pet, with some air around it. */
 @Composable
-internal fun PetPicture(pet: LearningPet, size: Dp, modifier: Modifier = Modifier) = WebPicture(
-    "/${pet.picture}", null,
-    modifier.size(size).graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }.drawWithContent {
-        drawContent()
-        drawRect(
-            Brush.radialGradient(0.66f to Color.Black, 0.98f to Color.Transparent, center = center, radius = this.size.minDimension / 2),
-            blendMode = BlendMode.DstIn,
-        )
-    },
-)
+internal fun PetPicture(pet: LearningPet, size: Dp, modifier: Modifier = Modifier) =
+    CutOutPet("/${pet.picture}", modifier.size(size).padding(size / 10))
 
 internal val LearningGame.scene: Int
     get() = when (id) {
