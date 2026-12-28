@@ -1,25 +1,31 @@
 package com.littleheroes.core.data
 
+import android.graphics.Bitmap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+import java.io.ByteArrayOutputStream
+import java.io.IOException
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StudioTest {
     private val saber = mapOf("id" to "saber", "name" to "Star Saber", "deliveryMethod" to "hero_shop", "costCoins" to 90L, "targetChildProfile" to "all", "createdAt" to "2026-12-20T10:00:00Z")
     private val visor = mapOf("id" to "visor", "name" to "Visor", "deliveryMethod" to "instant_gift", "targetChildProfile" to "hero_1", "createdAt" to "2026-12-21T10:00:00Z")
     private val king = mapOf("id" to "king", "name" to "Plaque King", "rewardCoins" to 65L)
     private fun crate(item: Fields, vararg opened: String) = mapOf("id" to "crate_1", "item" to item, "targetChildProfile" to "all", "openedByHeroIds" to opened.toList())
 
-    private suspend fun TestScope.home(vararg crates: Fields) = Setup(this).apply {
+    private suspend fun TestScope.home(vararg crates: Fields, homeServer: HomeServer = HomeServer { _, _, _ -> throw IOException() }) = Setup(this, homeServer = homeServer).apply {
         documents.put(
             HOME,
             "digitalGear" to listOf(saber, visor, mapOf("id" to "built_in")),
@@ -131,6 +137,59 @@ class StudioTest {
         assertEquals("petLounge", setup.list("parentCustomFurniture").single()["slot"])
     }
 
+    private val png = ByteArrayOutputStream().also { Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+
+    @Test
+    fun `the family's server paints the idea`() = runTest {
+        var asked: Fields = emptyMap()
+        var answer: Fields = mapOf("success" to true, "imageUrl" to "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png))
+        var status = 200
+        val setup = home(homeServer = { path, headers, json ->
+            assertEquals("/api/story/illustration", path)
+            assertEquals(setOf("Authorization", "X-Household-Code"), headers.keys)
+            asked = parseJsonObject(json!!)!!
+            ServerAnswer(status, toJson(answer).toString().encodeToByteArray())
+        })
+        val picture = setup.services.studio.paint(StudioKind.PetGear, "a visor  for fast heroes")!!
+        assertTrue(asked.text("prompt")!!.startsWith("Single pet gear prop for a kids' game: a visor for fast heroes. Centered"))
+        assertEquals("only the words go along", setOf("sessionId", "prompt", "seed", "format"), asked.keys)
+
+        setup.services.studio.give(blade.copy(kind = StudioKind.PetGear, picture = picture, heroId = "hero_1"))
+        assertEquals("the household has no room for pictures", listOf("$HOME/studio/parent_weapon_1.jpg"), setup.helpers.uploaded.toList())
+        assertTrue(setup.gear().first().text("image")!!.startsWith("https://"))
+
+        answer = answer + ("isFallback" to true)
+        assertNull("a stand-in isn't their idea", setup.services.studio.paint(StudioKind.PetGear, "a visor"))
+        status = 503
+        assertNull(setup.services.studio.paint(StudioKind.PetGear, "a visor"))
+        asked = emptyMap()
+        assertNull(setup.services.studio.paint(StudioKind.PetGear, "a monster"))
+        assertTrue("a bad word isn't sent", asked.isEmpty())
+        assertNull("offline", home().services.studio.paint(StudioKind.PetGear, "a visor"))
+    }
+
+    @Test
+    fun `a photo stays with the family`() = runTest {
+        val setup = home(homeServer = { _, _, _ -> error("A photo never goes to the server") })
+        val picture = setup.services.studio.pictureOf(png)!!
+        setup.services.studio.give(blade.copy(picture = picture, heroId = "hero_1"))
+        assertEquals(1, setup.helpers.uploaded.size)
+        assertNull(setup.services.studio.pictureOf(byteArrayOf(1, 2)))
+    }
+
+    @Test
+    fun `a ready-made look brings its 3D model along`() = runTest {
+        val setup = home()
+        val look = StudioLook.all.first { it.kind == StudioKind.Weapon }
+        setup.services.studio.give(blade.copy(picture = look.picture, lookId = look.id, heroId = "hero_1"))
+        val saved = setup.list("parentCustomWeapons").first()
+        assertEquals(look.picture, saved["image"])
+        assertTrue(saved.text("modelUrl")!!.isNotEmpty())
+        assertTrue(setup.helpers.uploaded.isEmpty())
+        assertEquals(setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture), StudioLook.all.map { it.kind }.toSet())
+        assertTrue(StudioLook.all.all { (it.picture.isNotEmpty() || it.kind == StudioKind.PetGear) && it.name.isNotEmpty() && it.percent in 5..50 })
+    }
+
     @Test
     fun `words that kids shouldn't see stay out`() = runTest {
         val setup = home()
@@ -138,7 +197,7 @@ class StudioTest {
         runCurrent()
         assertEquals(listOf("spiders"), setup.services.studio.blockedTopics.first())
         val bad = listOf(
-            blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(coins = 0),
+            blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(madeBy = "A monster"), blade.copy(coins = 0),
             blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Toy),
         )
         assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })

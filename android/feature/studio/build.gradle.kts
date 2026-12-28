@@ -24,6 +24,8 @@ android {
 }
 
 dependencies {
+    implementation(project(":core:camera"))
+    implementation(project(":core:contract"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
     implementation(project(":core:pictures"))

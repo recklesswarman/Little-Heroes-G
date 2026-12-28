@@ -6,7 +6,6 @@ import androidx.lifecycle.viewModelScope
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
-import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioThing
 import kotlinx.coroutines.Job
@@ -74,13 +73,7 @@ internal class ThingsViewModel(private val services: HeroServices) : ViewModel()
                 services.studio.takeBack(thing)
                 Note(R.string.studio_taken_back, thing.name)
             } catch (e: HeroException) {
-                val words = when (e.reason) {
-                    Reason.Offline -> R.string.studio_problem_offline
-                    Reason.Cancelled -> R.string.studio_problem_locked
-                    Reason.NotAllowed -> R.string.studio_problem_not_allowed
-                    else -> R.string.studio_problem_unknown
-                }
-                Note(words, isError = true)
+                e.toNote()
             }
             _state.update { it.copy(isBusy = false, note = note) }
         }

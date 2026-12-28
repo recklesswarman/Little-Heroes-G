@@ -63,9 +63,30 @@ data class NewThing(
     val hqPlace: HqPlace = HqPlace.Bed,
     /** The web's name for its shape. */
     val shape: String = "",
+    /** The [StudioLook] it started from, unless it has a picture of its own. */
+    val lookId: String? = null,
 )
 
+/** A ready-made thing to start from. */
+data class StudioLook(
+    val id: String, val kind: StudioKind, val name: String, val story: String, val voice: String, val picture: String, val coins: Long, val percent: Int,
+    val place: GearPlace, val help: GearHelp, val hqPlace: HqPlace, val shape: String,
+) {
+    companion object {
+        val all: List<StudioLook> by lazy { studioLooks() }
+    }
+}
+
 interface StudioRepository {
+    /**
+     * Asks the family's own server to paint [idea], and only then. It gets the words and what kind of
+     * thing it is, never a photo or a name. Null when it can't, so the ready-made picture stays.
+     */
+    suspend fun paint(kind: StudioKind, idea: String): String?
+
+    /** A photo of a drawing, made small. It goes only to the family's own folder, when the thing is given. */
+    suspend fun pictureOf(photo: ByteArray): String?
+
     /** Topics the family doesn't want to talk about. */
     val blockedTopics: Flow<List<String>>
 

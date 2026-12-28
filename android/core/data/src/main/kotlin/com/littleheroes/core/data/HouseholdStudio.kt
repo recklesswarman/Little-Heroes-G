@@ -2,13 +2,22 @@ package com.littleheroes.core.data
 
 import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.StoryRules
+import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
+import java.io.IOException
 import java.time.Instant
+import java.util.UUID
+import kotlin.coroutines.CoroutineContext
+import kotlin.math.roundToInt
+import kotlin.random.Random
 
 /** What parents make for the kids. Port of the Studio's part of src/state/store.js and ledgerStoreBridge.js. */
 internal class HouseholdStudio(
@@ -18,6 +27,11 @@ internal class HouseholdStudio(
     private val session: ParentSession,
     private val kids: Flow<List<Kid>>,
     private val now: () -> Instant,
+    private val server: HomeServer,
+    private val idToken: suspend () -> String?,
+    private val helpers: QuestHelpers,
+    private val background: CoroutineContext,
+    private val shrink: Shrink = ::shrinkPicture,
     scope: CoroutineScope,
     stopTimeoutMillis: Long,
 ) : StudioRepository {
@@ -38,7 +52,7 @@ internal class HouseholdStudio(
         if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
         val kids = thing.heroId?.let(::listOf) ?: currentKids()
         if (kids.isEmpty()) throw HeroException(Reason.NoLongerThere)
-        val saved = thing.toSaved(now())
+        val saved = thing.copy(picture = kept(code, thing)).toSaved(now())
 
         // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
         session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) {
@@ -59,6 +73,39 @@ internal class HouseholdStudio(
             if (thing.kind != StudioKind.Furniture) documents.edit(home, GEAR) { it.withFirst(saved) }
         }
     }
+
+    /** The household document has no room for pictures, so a new one goes to the family's folder. */
+    private suspend fun kept(code: String, thing: NewThing): String {
+        val picture = paintedBytes(thing.picture) ?: return thing.picture
+        return heroErrors { helpers.upload("households/$code/studio/${thing.id}.jpg", picture, mapOf("kind" to "studio-prop")) }
+    }
+
+    override suspend fun paint(kind: StudioKind, idea: String): String? {
+        val words = KidWords.tidy(idea).take(300)
+        if (KidWords.problem(words) != null) return null
+        // buildIconPrompt in src/services/firebaseAILogicService.js.
+        val prompt = "Single ${THINGS[kind] ?: return null} prop for a kids' game: $words. Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, " +
+            "soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple)."
+        val answer = try {
+            val token = heroErrors { idToken() } ?: return null
+            val body = mapOf("sessionId" to "studio-${UUID.randomUUID()}", "prompt" to prompt, "seed" to Random.nextInt(Int.MAX_VALUE), "format" to "base64")
+            val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
+            server.send(PAINT_PATH, headers, toJson(body).toString())
+        } catch (_: IOException) {
+            return null
+        } catch (_: HeroException) {
+            return null
+        }
+        if (answer.status != 200) return null
+        val found = try {
+            fromJson(Json.parseToJsonElement(answer.body.decodeToString())).asFields().orEmpty()
+        } catch (_: SerializationException) {
+            return null
+        }
+        return paintedBytes(found.text("imageUrl").takeIf { found["isFallback"] != true })?.let { pictureOf(it) }
+    }
+
+    override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
 
     private suspend fun currentKids(): List<String> =
         withTimeoutOrNull(10_000) { kids.first() }?.map { it.id } ?: throw HeroException(Reason.Offline)
@@ -105,6 +152,8 @@ internal class HouseholdStudio(
         const val BOUNTIES = "stateSnapshot.pendingBounties"
         const val TAKEN_BACK = "taken_back"
         val CAN_MAKE = setOf(StudioKind.Weapon, StudioKind.PetGear, StudioKind.Furniture)
+        const val PICTURE_SIDE = 384
+        val THINGS = mapOf(StudioKind.Weapon to "AR battle weapon", StudioKind.PetGear to "pet gear", StudioKind.Furniture to "furniture")
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
 
         fun thingsIn(household: Fields): List<StudioThing> {
@@ -133,14 +182,14 @@ internal class HouseholdStudio(
         }
 
         fun NewThing.isKind(topics: List<String>) = KidWords.problem(name, topics) == null &&
-            (story.isBlank() || KidWords.problem(story, topics) == null) && (voice.isBlank() || KidWords.problem(voice, topics, isSpoken = true) == null)
+            listOf(story, madeBy).all { it.isBlank() || KidWords.problem(it, topics) == null } && (voice.isBlank() || KidWords.problem(voice, topics, isSpoken = true) == null)
 
         /** The same fields as publishStudioItem in src/views/ParentStudioView.js. */
         fun NewThing.toSaved(now: Instant): Fields = mapOf(
             "id" to id, "name" to KidWords.tidy(name), "title" to KidWords.tidy(name), "desc" to KidWords.tidy(story), "craftedBy" to KidWords.tidy(madeBy).ifEmpty { "Mom & Dad" },
             "deliveryMethod" to way.key, "targetChildProfile" to (heroId ?: "all"), "costCoins" to coins, "isParentCrafted" to true, "isCustomAI" to true, "unlocked" to false,
             "createdAt" to now.toString(),
-        ) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
+        ) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
             StudioKind.Weapon -> mapOf(
                 "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(),
                 "statBonusLabel" to "+$percent% Boss Attack Power", "voiceLine" to KidWords.tidy(voice), "icon" to "swords",
@@ -154,6 +203,12 @@ internal class HouseholdStudio(
                 "secondaryColor" to "#fbbf24", "aura" to glow, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% ${help.label}",
                 "petVoiceLine" to KidWords.tidy(voice), "icon" to place.icon,
             )
+        }
+
+        /** What the web needs to show a ready-made thing in 3D. */
+        fun modelOf(lookId: String?): Fields {
+            val look = savedLooks.find { it.text("id") == lookId } ?: return emptyMap()
+            return mapOf("modelUrl" to look["modelUrl"], "credit" to look["credit"], "modelSource" to "library", "lighting" to "studio").filterValues { it != null }
         }
 
         /** In place of the one with its ID, or before the others. */
@@ -176,4 +231,18 @@ internal class HouseholdStudio(
             return (text("targetChildProfile") ?: "all") in setOf("all", kid) && if (opened != null) kid !in opened else this["unboxed"] != true
         }
     }
+}
+
+private val savedLooks: List<Fields> by lazy { (fromJson(WebData.load("studio_looks")) as List<*>).mapNotNull { it.asFields() } }
+
+internal fun studioLooks(): List<StudioLook> = savedLooks.map { look ->
+    val kind = when (look.text("category")) { "weapon" -> StudioKind.Weapon; "furniture" -> StudioKind.Furniture; else -> StudioKind.PetGear }
+    val part = if (kind == StudioKind.Furniture) look.number("comfort")?.toDouble() else (look["defaultMultiplier"] as? Number)?.let { (it.toDouble() - 1) * 100 }
+    StudioLook(
+        id = look.text("id").orEmpty(), kind = kind, name = look.text("name").orEmpty(), story = look.text("description").orEmpty(), voice = look.text("defaultVoiceLine").orEmpty(),
+        picture = look.text("thumbnail").orEmpty(), coins = look.number("defaultPrice") ?: 150, percent = (part ?: 25.0).div(5).roundToInt().times(5).coerceIn(5, 50),
+        place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, help = GearHelp.entries.find { it.key == look.text("defaultStat") } ?: GearHelp.Hits,
+        hqPlace = when (val at = look.text("furnType")) { "lounge" -> HqPlace.PetLounge; else -> HqPlace.entries.find { it.key == at } ?: HqPlace.Decor },
+        shape = look.text("archetype").orEmpty(),
+    )
 }

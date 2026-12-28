@@ -55,7 +55,7 @@ import com.littleheroes.core.pictures.WebPicture
 
 /** Everything the parents made in the Reward studio, and taking it back. */
 @Composable
-fun ThingsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun ThingsPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val model = viewModel { ThingsViewModel(services) }
     val state by model.state.collectAsStateWithLifecycle()
     var leaving by remember { mutableStateOf<StudioThing?>(null) }
@@ -159,7 +159,7 @@ private fun StudioThing.about(kids: List<Kid>): String {
     }
 }
 
-private val StudioKind.words
+internal val StudioKind.words
     @StringRes get() = when (this) {
         StudioKind.Weapon -> R.string.studio_weapon
         StudioKind.PetGear -> R.string.studio_pet_gear

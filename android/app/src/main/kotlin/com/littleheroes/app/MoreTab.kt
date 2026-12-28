@@ -53,6 +53,7 @@ import com.littleheroes.feature.settings.BrushingSongsPage
 import com.littleheroes.feature.settings.LearningLevelPage
 import com.littleheroes.feature.settings.StoryControlsPage
 import com.littleheroes.feature.signin.signOut
+import com.littleheroes.feature.studio.RewardStudioPage
 import kotlinx.coroutines.launch
 
 /** The web app's one address, from CLAUDE.md. */
@@ -60,7 +61,7 @@ private const val PARENT_PORTAL_URL =
     "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/parent-portal"
 
 /** Pages this app has itself. The others open on the web. */
-private enum class MorePage { LearningLevel, BrushingSongs, Meals, StoryControls }
+private enum class MorePage { LearningLevel, BrushingSongs, Meals, RewardStudio, StoryControls }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage? = null)
 
@@ -71,6 +72,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_tasks, R.drawable.ic_more_tasks),
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
+        MoreRow(R.string.more_studio, R.drawable.ic_more_studio, MorePage.RewardStudio),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time),
@@ -98,6 +100,7 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
         MorePage.LearningLevel -> LearningLevelPage(services, home, modifier)
         MorePage.BrushingSongs -> BrushingSongsPage(services, home, modifier)
         MorePage.Meals -> MealPlannerPage(services, home, modifier)
+        MorePage.RewardStudio -> RewardStudioPage(services, home, modifier)
         MorePage.StoryControls -> StoryControlsPage(services, home, modifier)
     }
 }

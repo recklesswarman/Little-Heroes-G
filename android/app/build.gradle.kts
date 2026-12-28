@@ -64,6 +64,7 @@ dependencies {
     implementation(project(":feature:shop"))
     implementation(project(":feature:signin"))
     implementation(project(":feature:stories"))
+    implementation(project(":feature:studio"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)
