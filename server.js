@@ -215,8 +215,16 @@ app.get('/api/health/live', sendLivenessOk);
 // Static serving skips dot-folders, so the first one needs its own route.
 app.get('/.well-known/assetlinks.json', handleAssetLinks);
 // The signed Android app, for an unlocked parent only.
-app.post('/api/android/release', androidRelease.handleInfo);
-app.post('/api/android/release/file', androidRelease.handleFile);
+const androidReleaseLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('androidReleaseLimiter', { getIp: getRequestIp })
+});
+app.post('/api/android/release', androidReleaseLimiter, androidRelease.handleInfo);
+app.post('/api/android/release/file', androidReleaseLimiter, androidRelease.handleFile);
 
 // Readiness probe verifying critical dependencies and non-critical integrations
 app.get('/readyz', createReadinessHandler({ netGuardService }));

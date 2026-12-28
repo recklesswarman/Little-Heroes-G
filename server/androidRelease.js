@@ -7,7 +7,6 @@
 import { getAndroidReleaseBucket, getMemberCheckAdminAuth, getMemberCheckAdminDb } from './adminFirestore.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { logger } from './logger.js';
-import { getVerifiedRateLimitKey, isRateLimited } from './requestRateLimit.js';
 
 export const ANDROID_RELEASE_FOLDER = 'android-releases';
 const FILE_NAME = /^little-heroes-\d{1,9}\.apk$/;
@@ -32,8 +31,7 @@ export function createAndroidReleaseHandlers({
   getBucketImpl = getAndroidReleaseBucket,
   getAdminAuthImpl = getMemberCheckAdminAuth,
   getAdminDbImpl = getMemberCheckAdminDb,
-  verifyIdTokenImpl = null,
-  rateLimitImpl = isRateLimited
+  verifyIdTokenImpl = null
 } = {}) {
   /** Answers the request itself and returns null, unless the parent may go on. */
   async function openRelease(req, res) {
@@ -42,9 +40,6 @@ export function createAndroidReleaseHandlers({
       res.status(status).json({ ok: false, error });
       return null;
     };
-    if (rateLimitImpl(getVerifiedRateLimitKey('android-release', { req }), 20, 60_000)) {
-      return refuse(429, 'Too many tries. Wait a minute.');
-    }
     const auth = await verifyHouseholdMemberRequest(req, extractHouseholdCode(req), {
       env, now, requireParentSession: true, getAdminAuthImpl, getAdminDbImpl, verifyIdTokenImpl,
       eventPrefix: 'android_release_auth', serviceName: 'Android download'

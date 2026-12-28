@@ -5,6 +5,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import express from 'express';
+import { rateLimit } from 'express-rate-limit';
 import { ANDROID_RELEASE_FOLDER, createAndroidReleaseHandlers, readRelease } from '../server/androidRelease.js';
 import { fetchAndroidApp, findAndroidApp, renderAndroidAppCard, resetAndroidAppCard } from '../src/views/AndroidAppCard.js';
 
@@ -66,7 +67,7 @@ const db = {
 
 const serve = async (over = {}) => {
   const handlers = createAndroidReleaseHandlers({
-    env: {}, now: () => NOW, getBucketImpl: async () => bucket, getAdminDbImpl: async () => db, rateLimitImpl: () => false,
+    env: {}, now: () => NOW, getBucketImpl: async () => bucket, getAdminDbImpl: async () => db,
     verifyIdTokenImpl: async (token) => {
       if (!token.startsWith('token-')) throw new Error('bad token');
       return { uid: token.slice(6) };
@@ -74,8 +75,9 @@ const serve = async (over = {}) => {
     ...over
   });
   const app = express();
-  app.post('/api/android/release', handlers.handleInfo);
-  app.post('/api/android/release/file', handlers.handleFile);
+  const limiter = rateLimit({ windowMs: 60_000, limit: 200, standardHeaders: true, legacyHeaders: false });
+  app.post('/api/android/release', limiter, handlers.handleInfo);
+  app.post('/api/android/release/file', limiter, handlers.handleFile);
   const server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   const base = `http://127.0.0.1:${server.address().port}`;
   const as = (uid, code = 'FAM1') => ({
@@ -147,14 +149,15 @@ try {
   site.close();
 }
 
-// --- A server without Google's credentials, and too many tries ---
+// --- A server without Google's credentials ---
 put(good);
 const home = await serve({ getBucketImpl: async () => null });
 await failsWith(findAndroidApp(home.as('parent')), /home device/);
 home.close();
-const busy = await serve({ rateLimitImpl: () => true });
-assert.equal((await busy.post('/api/android/release', parentHeaders)).status, 429);
-busy.close();
+const server = readFileSync(new URL('../server.js', import.meta.url), 'utf8');
+for (const path of ['release', 'release/file']) {
+  assert.ok(server.includes(`app.post('/api/android/${path}', androidReleaseLimiter, `), `${path} is limited`);
+}
 
 // --- The card, and the private folder ---
 resetAndroidAppCard();
