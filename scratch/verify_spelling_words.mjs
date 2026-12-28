@@ -4,7 +4,7 @@ import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import {
   MAX_PAST_WEEKS, MAX_TESTS, MAX_WEEK_WORDS, SPELLING_FIELDS, SPELLING_GAMES, SpellingError,
-  changeSpelling, cleanSpellingHint, cleanSpellingWord, copySpelling, needsPractice, parseSpellingWords,
+  changeSpelling, cleanSpellingHint, cleanSpellingWord, copySpelling, needsNewWords, needsPractice, parseSpellingWords,
   readSpelling, staleSpellingResults
 } from '../shared/spelling.js';
 import { playRewardFor, playRewardRule } from '../shared/ledger/playRewards.js';
@@ -166,6 +166,35 @@ try {
   assert.deepEqual(shadow.heroes.k1.patch, { name: 'Newer' });
 } finally {
   walletService.getHeroProfile = realProfile;
+}
+
+// --- The Sunday reminder: only when it is on, and no words came in for six days ---
+{
+  const DAY = 86_400_000;
+  const start = 1_800_000_000_000;
+  let n = 0;
+  const edit = (profile, day, op, args = {}) => ({
+    ...profile, spelling: changeSpelling(profile, { op, ...args }, { nowMs: start + day * DAY, newId: () => `r${(n += 1)}` })
+  });
+  const due = (profile, day) => needsNewWords(profile.spelling, start + day * DAY);
+  let kid = edit({}, 0, 'addWords', { words: ['garden'] });
+  assert.equal(due(kid, 30), false, 'it starts off');
+  kid = edit(kid, 0, 'settings', { settings: { sundayReminder: true } });
+  assert.deepEqual([5.9, 6].map((day) => due(kid, day)), [false, true]);
+  const older = structuredClone(kid);
+  delete older.spelling.week.addedAt;
+  assert.deepEqual([5.9, 6].map((day) => due(older, day)), [false, true], 'a week from before counts from its start');
+  // A second helping of words counts, a word that was there already does not.
+  assert.deepEqual([5.9, 6, 9].map((day) => due(edit(kid, 3, 'addWords', { words: ['bridge'] }), day)), [false, false, true]);
+  assert.equal(due(edit(kid, 3, 'addWords', { words: ['garden'] }), 6), true);
+  // Words kept for a new week are not new.
+  const tricky = { ...kid, spellingKnown: { [kid.spelling.week.words[0].id]: { a: 1, c: 0, w: 1, s: 0, m: 25 } } };
+  const kept = edit(tricky, 6, 'startNewWeek', { weekId: kid.spelling.week.id, keepTricky: true });
+  assert.deepEqual([kept.spelling.week.words.length, due(kept, 6)], [1, true]);
+  assert.equal(due(edit(kept, 6, 'restoreWeek', { weekId: kid.spelling.week.id }), 7), false, 'a week brought back counts');
+  assert.equal(due(edit(kid, 6, 'settings', { settings: { on: false } }), 6), false, 'not while Spelling Words is off');
+  assert.equal(needsNewWords({ settings: { sundayReminder: true } }, start), true, 'no list yet');
+  for (const odd of [undefined, null, 5, [], { settings: 'x' }]) assert.equal(needsNewWords(odd, start), false);
 }
 
 console.log('Spelling Words: all checks passed.');

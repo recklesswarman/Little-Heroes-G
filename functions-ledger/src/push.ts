@@ -21,7 +21,7 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const RETRY_MS = 5 * MINUTE_MS;
 /** New shop items wait this long, so several added together become one alert. */
 const SHOP_WAIT_MS = 5 * MINUTE_MS;
-const DEFAULT_TIME_ZONE = "America/New_York";
+export const DEFAULT_TIME_ZONE = "America/New_York";
 const MAX_ALERTS_PER_RUN = 200;
 const MAX_DEVICES = 100;
 export const DEFAULT_SWEEP_HOUSEHOLD_CONCURRENCY = 8;
@@ -30,7 +30,7 @@ export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
-  | "request" | "reply" // to parents
+  | "request" | "reply" | "spelling" // to parents
   | "approved" | "redo" | "reward_approved" | "reward_rejected" | "shop" | "message"; // to kids
 
 export interface Alert {
@@ -38,7 +38,7 @@ export interface Alert {
   /** The kid it is for or about. Null on a kid alert means every kid. */
   heroId: string | null;
   kind: AlertKind;
-  /** The quest, reward, message or emoji it is about. */
+  /** The quest, reward, message or emoji it is about, or "" when the kind says it all. */
   text: string;
   /** The approval request, shop item or message to open. */
   refId: string;

@@ -17,6 +17,7 @@ const { initializeApp, getApps } = ledgerRequire('firebase-admin/app');
 const { getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
 const { deliverAlerts, sweepAlerts } = ledgerRequire('./lib/push.js');
+const { queueSpellingReminders } = ledgerRequire('./lib/spellingReminder.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
 const [host, port] = process.env.FIRESTORE_EMULATOR_HOST.split(':');
@@ -148,6 +149,48 @@ try {
   ]);
   assert.equal(await queued(), 0);
 
+  // --- The Sunday reminder to add spelling words ---
+  const SUNDAY = Date.parse('2026-12-27T22:00:00.000Z'); // 5 PM in New York
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const heroes = hRef.collection('heroes');
+  const spelling = (addedAt, settings = {}) => ({
+    settings: { sundayReminder: true, ...settings },
+    week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
+  });
+  const remind = (nowMs) => queueSpellingReminders(db, nowMs);
+  await heroes.doc('kid_a').update({ spelling: spelling(SUNDAY - 6 * DAY) });
+  await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY - 20 * DAY) });
+  for (const other of [SUNDAY - HOUR, SUNDAY + HOUR, SUNDAY - DAY, SUNDAY + DAY]) assert.equal(await remind(other), 0, 'only at 5 PM on Sunday');
+  assert.deepEqual((await Promise.all([remind(SUNDAY), remind(SUNDAY)])).sort(), [0, 1], 'two runs at once queue one');
+  assert.deepEqual(await deliver(SUNDAY), ['fid_parent_phone:spelling:1:'], 'one alert for two kids, only for the parent');
+  assert.deepEqual([outbox[0].heroId, JSON.stringify(outbox).includes('garden')], ['', false], 'it names no kid and no word');
+  assert.equal(await remind(SUNDAY + 5 * MINUTE), 0, 'once a Sunday');
+  await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY) });
+  assert.equal(await remind(SUNDAY + 7 * DAY), 1, 'the next Sunday is a new one');
+  await deliver(SUNDAY + 7 * DAY);
+  // Fresh words, the switch off, Spelling Words off: nothing.
+  const later = SUNDAY + 14 * DAY;
+  await heroes.doc('kid_b').update({ spelling: spelling(0, { sundayReminder: false }) });
+  for (const quiet of [spelling(later - 5 * DAY), spelling(0, { on: false })]) {
+    await heroes.doc('kid_a').update({ spelling: quiet });
+    assert.equal(await remind(later), 0);
+  }
+  // A removed kid needs no words.
+  await heroes.doc('kid_a').update({ spelling: spelling(0) });
+  await hRef.collection('wallets').doc('kid_a').update({ archived: true });
+  assert.equal(await remind(later), 0);
+  await hRef.collection('wallets').doc('kid_a').update({ archived: false });
+  // The family's own clock and bedtime: 5 PM in Los Angeles is 8 PM in New York.
+  const config = hRef.collection('ledger_config').doc('household');
+  const bedtimeBefore = (await config.get()).data().bedtime ?? null;
+  await config.update({ timeZone: 'America/Los_Angeles', bedtime: { enabled: true, start: '16:30', end: '18:00' } });
+  assert.deepEqual([await remind(later), await remind(later + 3 * HOUR)], [0, 1]);
+  assert.deepEqual(await deliver(later + 3 * HOUR), [], 'it waits for the end of bedtime');
+  assert.deepEqual(await deliver(later + 4 * HOUR), ['fid_parent_phone:spelling:1:']);
+  await config.update({ timeZone: 'America/New_York', bedtime: bedtimeBefore });
+  assert.equal(await queued(), 0);
+
   // --- Two runs at once deliver an alert once ---
   await call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'Lunch', heroId: 'kid_a' });
   outbox = [];
@@ -192,7 +235,7 @@ try {
 
   // --- Nobody reads devices or the queue directly ---
   const parentDb = env.authenticatedContext(PARENT.uid).firestore();
-  for (const name of ['push_devices', 'push_queue']) {
+  for (const name of ['push_devices', 'push_queue', 'push_state']) {
     await assertFails(getDocs(collection(parentDb, `households/${CODE}/${name}`)));
     await assertFails(setDoc(doc(parentDb, `households/${CODE}/${name}/x`), { a: 1 }));
   }

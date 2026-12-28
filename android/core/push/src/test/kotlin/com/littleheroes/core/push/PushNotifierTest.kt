@@ -61,6 +61,12 @@ class PushNotifierTest {
     }
 
     @Test
+    fun `the spelling reminder names no kid and no word`() {
+        val message = PushNotifier.formatMessage(context, PushAlert(PushKind.Spelling, count = 2, text = "garden", refId = "2026-12-27", heroId = null))
+        assertEquals("New spelling words?" to "Tap to add the words for the new week.", message)
+    }
+
+    @Test
     fun `formatMessage handles grouped counts and blank fallback text`() {
         val manyRequests = PushNotifier.formatMessage(
             context,
