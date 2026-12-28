@@ -12,6 +12,7 @@ import com.littleheroes.core.data.Household
 import com.littleheroes.core.data.NewKid
 import com.littleheroes.core.data.Parent
 import com.littleheroes.core.data.ProfileChange
+import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ReadingLevel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -126,6 +127,11 @@ internal class KidsViewModel(private val services: HeroServices) : ViewModel() {
 
     fun removeParent(parent: Parent) = change(Note(R.string.household_removed, parent.name)) { services.people.removeParent(parent) }
 
+    /** Moves this phone only. The kids' tablets stay where they are. */
+    fun joinHousehold(code: String, invite: String) = change(Note(R.string.join_done)) {
+        services.account.joinHousehold(code.trim(), invite.trim().ifEmpty { null })
+    }
+
     private fun change(done: Note, action: suspend () -> Unit) {
         if (_state.value.busy) return
         _state.update { it.copy(busy = true, note = null) }
@@ -135,7 +141,8 @@ internal class KidsViewModel(private val services: HeroServices) : ViewModel() {
                 clientId = UUID.randomUUID().toString()
                 _state.update { it.copy(busy = false, note = done, done = it.done + 1) }
             } catch (e: HeroException) {
-                _state.update { it.copy(busy = false, note = e.toNote()) }
+                val note = if (e.reason == Reason.WrongSecret) problem(R.string.join_wrong_code) else e.toNote()
+                _state.update { it.copy(busy = false, note = note) }
             }
         }
     }

@@ -3706,6 +3706,7 @@ export function attachParentStudioListeners() {
           isCustom: true
         };
         store.publishCustomAIBoss(bossToPublish);
+        addMissingRewardRules();
         publishedName = bossToPublish.name;
       } else if (studioActiveCategory === 'world_stash') {
         const delivery = studioDeliveryFields();

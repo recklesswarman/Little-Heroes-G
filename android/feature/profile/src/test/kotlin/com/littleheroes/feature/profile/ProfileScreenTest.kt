@@ -61,6 +61,7 @@ class ProfileScreenTest {
     private val opened = mutableListOf<KidPlace>()
     private var backs = 0
     private var parents = 0
+    private var details = 0
     private val nav = object : KidNavigator {
         override fun open(place: KidPlace) {
             opened += place
@@ -71,6 +72,9 @@ class ProfileScreenTest {
         override fun isReady(area: KidArea) = true
         override fun openParents() {
             parents++
+        }
+        override fun openMyDetails() {
+            details++
         }
     }
     private val scope = KidScope(services, services.kid.juniper, nav)
@@ -116,6 +120,8 @@ class ProfileScreenTest {
         compose.onNodeWithText("Medium, ages 5 to 6").assertIsDisplayed()
         compose.onNodeWithText("T-Rex, level 7").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Medium, level 6").assertExists()
+        compose.onNodeWithText("He loves running with high knees and cheering for heroes.").assertExists()
+        compose.onNodeWithText("more coins for active play", substring = true).assertExists()
         for ((button, place) in listOf("Use a photo" to "photo", "Design your hero" to "design", "Ready-made pictures" to "ready")) {
             compose.onNodeWithText(button).performScrollTo().performClick()
             assertEquals(KidPlace(KidArea.Profile, place), opened.last())
@@ -124,7 +130,7 @@ class ProfileScreenTest {
         assertEquals(KidPlace(KidArea.Shop), opened.last())
         compose.onNodeWithText("Change my details").performScrollTo().performClick()
         compose.onNodeWithText("Parents and settings").performScrollTo().performClick()
-        assertEquals(2, parents)
+        assertEquals(1 to 1, details to parents)
     }
 
     @Test

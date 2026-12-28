@@ -67,6 +67,14 @@ await saveRewardAmount('toothbrush_adventure_battle', 'coins', 65);
 assert.ok(villains.every(({ ruleId }) => rules.get(ruleId).tokens === 65) && villains.length === HYGIENE_BOSSES.length + 1);
 assert.deepEqual(HYGIENE_BOSSES.map((b) => rules.get(`toothbrush_battle:${b.id}`).xp), xpBefore);
 assert.equal(rules.get('toothbrush_battle:boss_parent_1').tokens, 77);
+// Also while the battle's own list holds it. Its gold points follow the others.
+store.getState().parentCustomBosses = [{ id: 'boss_parent_1', rewardCoins: 77 }];
+HYGIENE_BOSSES.unshift(store.getState().parentCustomBosses[0]);
+await saveRewardAmount('toothbrush_adventure_battle', 'coins', 65);
+await saveRewardAmount('toothbrush_adventure_battle', 'points', 9);
+assert.deepEqual([rules.get('toothbrush_battle:boss_parent_1').tokens, rules.get('toothbrush_battle:boss_parent_1').points], [77, 9]);
+HYGIENE_BOSSES.shift();
+store.getState().parentCustomBosses = [];
 console.log('  ✅ the battle amount goes to every built-in villain');
 
 // 4. When the server stops halfway, the rules it already took are put back.
@@ -127,6 +135,43 @@ for (const [button, call] of [
   ['store.removeCustomWorldLandmark(landmarkId);', "dropRewardRule('custom_landmark', landmarkId);"], ['filter(c => c.id !== chestId);', "dropRewardRule('world_chest', chestId);"]
 ]) assert.ok(studio.split(button)[1]?.slice(0, 160).includes(call), `${button} is followed by ${call}`);
 console.log('  ✅ every chest and landmark has the amount its parent chose');
+
+// A villain a parent made pays their amount, and everything else as all battles do.
+{
+  const all = { ...rules.get('toothbrush_battle'), tokens: 55, xp: 80, sparks: 14, points: 11, dailyCap: 2, maxBuffPercent: 40, active: true, source: 'parent' };
+  rules.set('toothbrush_battle', all);
+  calls = [];
+  state.parentCustomBosses = [{ id: 'v_90', rewardCoins: 90 }, { id: 'v_low', rewardCoins: 5 }, { id: 'v_high', rewardCoins: 900 }, { id: 'v_none' }, { id: 'v_bad', rewardCoins: 'many' }];
+  await addMissingRewardRules();
+  const coins = (id) => rules.get(`toothbrush_battle:${id}`)?.tokens;
+  assert.deepEqual(['v_90', 'v_low', 'v_high', 'v_none', 'v_bad'].map(coins), [90, 20, 120, undefined, undefined], 'no guess for a villain without an amount');
+  const { source, ruleId, ...rest } = all;
+  const { activityType: type, ...mine } = rules.get('toothbrush_battle:v_90');
+  assert.equal(type, 'toothbrush_battle');
+  for (const field of ['xp', 'sparks', 'points', 'dailyCap', 'maxBuffPercent', 'approvalGated', 'active']) assert.equal(mine[field], rest[field], field);
+  assert.equal(calls.length, 3);
+  setRewardRuleReaderForTest(reader); // As after a restart.
+  await addMissingRewardRules();
+  assert.equal(calls.length, 3, 'a villain that has its rule is left alone');
+  // Without a rule for all battles yet.
+  rules.delete('toothbrush_battle');
+  state.parentCustomBosses = [{ id: 'v_first', rewardCoins: 100 }];
+  await addMissingRewardRules();
+  assert.deepEqual(['tokens', 'xp', 'sparks', 'points', 'dailyCap', 'approvalGated'].map((f) => rules.get('toothbrush_battle:v_first')[f]), [100, 75, 15, 15, 2, true]);
+  rules.set('toothbrush_battle', all);
+  assert.ok(studio.split('store.publishCustomAIBoss(bossToPublish);')[1].slice(0, 80).includes('addMissingRewardRules();'));
+
+  // It comes up in the random pick of the kid it is for, and of no other kid.
+  state.heroes = [{ id: 'hero_x' }, { id: 'hero_y' }];
+  const mineOnly = { id: 'v_for_x', name: 'Crumb Goblin', targetChildProfile: 'hero_x' };
+  HYGIENE_BOSSES.unshift(mineOnly);
+  const drawn = (id) => new Set(Array.from({ length: HYGIENE_BOSSES.length }, () => store.drawNextHygieneBossId(id)));
+  assert.ok(drawn('hero_x').has('v_for_x'));
+  assert.ok(!drawn('hero_y').has('v_for_x'));
+  HYGIENE_BOSSES.shift();
+  state.parentCustomBosses = [];
+}
+console.log('  ✅ a homemade villain pays its own coins, and visits only its own kid');
 
 // 6. Without a parent, or before the server ledger, nothing is sent.
 calls = [];

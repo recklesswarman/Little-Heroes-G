@@ -18,6 +18,11 @@ import com.littleheroes.core.data.CoachRepository
 import com.littleheroes.core.data.Coaching
 import com.littleheroes.core.data.FamilyDevice
 import com.littleheroes.core.data.FamilyRepository
+import com.littleheroes.core.data.ChoreKind
+import com.littleheroes.core.data.ChoresRepository
+import com.littleheroes.core.data.ParentChore
+import com.littleheroes.core.data.Reminder
+import com.littleheroes.core.data.Routines
 import com.littleheroes.core.data.PeopleRepository
 import com.littleheroes.core.data.Parent
 import com.littleheroes.core.data.NewKid
@@ -308,6 +313,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val kidShop = FakeKidShop(::record)
+    override val gifts = FakeGifts(::record)
     override val kidPets = FakeKidPets({ now }, ::record)
     override val kidHq = FakeKidHq(kidPets.pets.value.buddy, ::record)
 
@@ -513,6 +519,8 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val meals = FakeMeals(now, ::record)
+    override val studio = FakeStudio(::record)
+    override val rex = FakeRex(::record)
 
     override val storyControls = object : StoryControlsRepository {
         override val kids = MutableStateFlow(
@@ -638,6 +646,32 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
 
         override suspend fun setBalances(kid: Kid, seen: Wallet, coins: Long, points: Long, level: Int, clientId: String) =
             record("setBalances ${kid.id} $coins $points $level")
+    }
+
+    override val chores = object : ChoresRepository {
+        override val chores = MutableStateFlow(
+            listOf(
+                ParentChore(ChoreKind.Chore, "bed", "Make your bed", "bed", "Morning", "", false, emptySet(), 20, 10),
+                ParentChore(ChoreKind.Chore, "toys", "Clean up toys", "toys", "Afternoon", "Blocks in the box.", true, setOf("hero_1"), 35, 15),
+                ParentChore(ChoreKind.Habit, "water", "Drink 4 cups of water", "water_drop", "Daily", "", false, emptySet(), 15, 5),
+            ),
+        )
+        override val routines = MutableStateFlow(Routines(120, "medium", "standard", mapOf("hero_1" to setOf(Reminder.Floss))))
+
+        override suspend fun save(chore: ParentChore) {
+            record("saveChore ${chore.kind.key} ${chore.title} ${chore.timeWindow} ${chore.coins} ${chore.points} ${chore.heroIds.sorted()} ${chore.schoolDaysOnly}")
+            chores.update { all -> all.filterNot { it.id == chore.id && it.kind == chore.kind } + chore }
+        }
+
+        override suspend fun remove(chore: ParentChore) {
+            record("removeChore ${chore.kind.key} ${chore.id}")
+            chores.update { all -> all - chore }
+        }
+
+        override suspend fun setBattleSeconds(seconds: Int) = record("setBattleSeconds $seconds")
+        override suspend fun setCameraSensitivity(level: String) = record("setCameraSensitivity $level")
+        override suspend fun setTimers(mode: String) = record("setTimers $mode")
+        override suspend fun setReminder(kid: Kid, reminder: Reminder, on: Boolean) = record("setReminder ${kid.id} ${reminder.key} $on")
     }
 
     override val kid = FakeKidServices(::record)

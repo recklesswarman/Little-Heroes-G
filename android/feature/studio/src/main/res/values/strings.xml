@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="studio_things">Things you made</string>
+    <string name="studio_loading">Loading</string>
+    <string name="studio_try_again">Try again</string>
+    <string name="studio_offline">This hasn\'t loaded yet. Check your connection.</string>
+    <string name="studio_show">Show</string>
+    <string name="studio_all">All</string>
+    <string name="studio_pets">Pets</string>
+    <string name="studio_hq">HQ</string>
+    <string name="studio_quests">Quests</string>
+    <string name="studio_none">Nothing here yet</string>
+    <string name="studio_none_detail">What you make for your kids shows up here.</string>
+    <string name="studio_weapon">Weapon</string>
+    <string name="studio_pet_gear">Pet gear</string>
+    <string name="studio_furniture">Furniture</string>
+    <string name="studio_toy">Pet toy</string>
+    <string name="studio_snack">Pet snack</string>
+    <string name="studio_villain">Villain</string>
+    <string name="studio_line">%1$s, %2$s</string>
+    <string name="studio_all_kids">all kids</string>
+    <string name="studio_gift">a gift for %1$s</string>
+    <plurals name="studio_shop">
+        <item quantity="one">%1$d coin in the shop for %2$s</item>
+        <item quantity="other">%1$d coins in the shop for %2$s</item>
+    </plurals>
+    <string name="studio_goal">for a habit, for %1$s</string>
+    <plurals name="studio_pays">
+        <item quantity="one">pays %1$d coin</item>
+        <item quantity="other">pays %1$d coins</item>
+    </plurals>
+    <string name="studio_take_back">Take back %1$s</string>
+    <string name="studio_take_back_question">Take back %1$s?</string>
+    <string name="studio_take_back_detail">Nobody can get it any more. Kids keep what they already have, and a gift that is still wrapped goes back.</string>
+    <string name="studio_take_back_villain">It won\'t come to the brushing battle any more.</string>
+    <string name="studio_take_back_yes">Take back</string>
+    <string name="studio_keep">Keep it</string>
+    <string name="studio_taken_back">%1$s is taken back.</string>
+    <string name="studio_kids_keep">Taking something back removes it from the shop. Kids keep what they already have.</string>
+    <string name="studio_problem_offline">Couldn\'t reach the server. Check your connection and try again.</string>
+    <string name="studio_problem_locked">Nothing changed, because your PIN wasn\'t entered.</string>
+    <string name="studio_problem_not_allowed">This device isn\'t allowed to do that. Check that you\'re signed in as a parent.</string>
+    <string name="studio_problem_unknown">Something went wrong. Try again.</string>
+    <string name="studio_title">Reward studio</string>
+    <string name="studio_about">Make something just for your kids, and pick how they get it.</string>
+    <string name="studio_what">What do you want to make?</string>
+    <string name="studio_weapon_for">For battles</string>
+    <string name="studio_pet_gear_for">Capes, boots, visors</string>
+    <string name="studio_furniture_for">For Hero HQ</string>
+    <string name="studio_toy_for">For the play pen</string>
+    <string name="studio_snack_for">Limited treats</string>
+    <string name="studio_villain_for">For brushing battles</string>
+    <string name="studio_need">What it gives a pet</string>
+    <string name="studio_amount">How much</string>
+    <string name="studio_joy">Joy</string>
+    <string name="studio_energy">Energy</string>
+    <string name="studio_tummy">Full tummy</string>
+    <string name="studio_all_needs">A bit of everything</string>
+    <string name="studio_bite">What one bite gives</string>
+    <string name="studio_servings">Bites in a pack</string>
+    <string name="studio_battle">Length of the battle</string>
+    <plurals name="studio_minutes">
+        <item quantity="one">%1$d minute</item>
+        <item quantity="other">%1$d minutes</item>
+    </plurals>
+    <string name="studio_taunt">What it says</string>
+    <string name="studio_villain_how">It joins the villains that take turns in the brushing battle. There it wears one of our villain drawings, with your name for it.</string>
+    <string name="studio_reward">Coins for winning</string>
+    <string name="studio_send_it">Send it to the battle</string>
+    <string name="studio_joined">%1$s waits in the brushing battle.</string>
+    <plurals name="studio_made">
+        <item quantity="one">%1$d made so far</item>
+        <item quantity="other">%1$d made so far</item>
+    </plurals>
+    <string name="studio_idea">Describe it</string>
+    <string name="studio_idea_label">What should it be?</string>
+    <string name="studio_idea_example">A glowing visor for super-fast heroes</string>
+    <string name="studio_photo">Photo</string>
+    <string name="studio_make">Make</string>
+    <string name="studio_making">Making your picture. This can take a minute.</string>
+    <string name="studio_make_how">Make uses AI to draw your idea. For a child\'s drawing, take a photo of it and pick it here: the photo itself becomes the picture and isn\'t sent to any AI.</string>
+    <string name="studio_make_failed">The picture couldn\'t be made. Try again, or pick something ready-made.</string>
+    <string name="studio_ready">Ready-made</string>
+    <string name="studio_next_look">Next: how it looks</string>
+    <string name="studio_look">How it looks</string>
+    <string name="studio_worn">Worn on</string>
+    <string name="studio_head">Head</string>
+    <string name="studio_back">Back</string>
+    <string name="studio_chest">Chest</string>
+    <string name="studio_feet">Feet</string>
+    <string name="studio_color">Color</string>
+    <string-array name="studio_colors">
+        <item>Red</item>
+        <item>Green</item>
+        <item>Cyan</item>
+        <item>Blue</item>
+        <item>Amber</item>
+        <item>Orange</item>
+        <item>Gold</item>
+        <item>Black</item>
+    </string-array>
+    <string name="studio_glow">Glow</string>
+    <string-array name="studio_glows">
+        <item>None</item>
+        <item>Sparks</item>
+        <item>Fire</item>
+        <item>Stardust</item>
+        <item>Aurora</item>
+        <item>Wind</item>
+    </string-array>
+    <string name="studio_goes">Goes in place of</string>
+    <string name="studio_bed">Bed</string>
+    <string name="studio_desk">Desk</string>
+    <string name="studio_lounge">Pet corner</string>
+    <string name="studio_rug">Rug</string>
+    <string name="studio_decor">Decoration</string>
+    <string name="studio_next_details">Next: details</string>
+    <string name="studio_details">Name and power</string>
+    <string name="studio_name">Name</string>
+    <string name="studio_helps">What it helps with</string>
+    <string name="studio_hits">Battle hits</string>
+    <string name="studio_habit_coins">Habit coins</string>
+    <string name="studio_xp">XP</string>
+    <string name="studio_speed">Speed</string>
+    <string name="studio_defense">Defense</string>
+    <string name="studio_power">Extra power</string>
+    <string name="studio_comfort">Comfort</string>
+    <string name="studio_percent">%1$d%%</string>
+    <string name="studio_less">Less: %1$s</string>
+    <string name="studio_more">More: %1$s</string>
+    <string name="studio_story">Its story</string>
+    <string name="studio_voice">Rex says</string>
+    <string name="studio_by">Made by</string>
+    <string name="studio_by_example">Mom &amp; Dad</string>
+    <string name="studio_next_give">Next: give it</string>
+    <string name="studio_give">Give it to them</string>
+    <string name="studio_how">How do they get it?</string>
+    <string name="studio_way_gift">A gift now, in a gift box</string>
+    <string name="studio_way_shop">In the shop, for coins</string>
+    <string name="studio_price">Price</string>
+    <string name="studio_for">For</string>
+    <string name="studio_everyone">All kids</string>
+    <string name="studio_give_it">Give it</string>
+    <string name="studio_sell_it">Put it in the shop</string>
+    <string name="studio_given">%1$s is on its way to the kids.</string>
+    <string name="studio_sold">%1$s is in the shop.</string>
+    <string name="studio_problem_name">Give it a name first.</string>
+    <string name="studio_problem_word">Kids can\'t see the word “%1$s”. Try another one.</string>
+    <string name="studio_problem_topic">This is about something you blocked for your kids. Try other words.</string>
+    <string name="studio_problem_link">Leave out links, email addresses and phone numbers.</string>
+    <string name="studio_problem_words">Kids can\'t see these words. Try other ones.</string>
+    <string name="studio_problem_sentence">Rex says this out loud, so make it a whole sentence, such as “Ready for an adventure!”</string>
+    <string name="studio_leave_question">Stop making this?</string>
+    <string name="studio_leave_detail">What you made so far isn\'t kept.</string>
+    <string name="studio_leave_yes">Stop</string>
+    <string name="studio_leave_no">Keep going</string>
+</resources>

@@ -21,6 +21,8 @@ export const DATASETS = Object.freeze({
   routines: ['src/constants/routines.js', 'ROUTINES'],
   habits: ['src/constants/routines.js', 'HABIT_ISLANDS'],
   settings_schema: ['src/data/parentSettingsSchema.js', 'PARENT_SETTINGS_SCHEMA'],
+  rex_voices: ['src/data/rexVoicePersonas.js', 'REX_VOICE_PERSONAS'],
+  rex_phrases: ['src/data/companionPhrasesData.js', 'DEFAULT_COMPANION_PHRASES'],
   settings_sections: ['src/data/parentSettingsSchema.js', 'SETTINGS_SECTIONS'],
   rewards: ['src/data/digitalRewardsCatalog.js', 'DIGITAL_REWARDS_CATALOG'],
   bosses: ['src/data/hygieneBossesData.js', 'HYGIENE_BOSSES'],
@@ -108,8 +110,21 @@ export async function buildData() {
   out.battle = { ...(await load('src/battle/battleData.js')) };
   out.quiz_safety = await buildQuizSafety();
   out.extra_quests = await buildExtraQuests();
-  for (const name of ['school_skills', 'story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests']) assertPlainJson(out[name], name);
+  out.blocked_words = await buildBlockedWords();
+  // The Studio's ready-made things. The app draws no 3D, so it takes the picture, and the web shows the model.
+  out.studio_looks = (await load('src/data/threeDAssetCatalog.js')).THREE_D_ASSETS.filter((a) => a.category !== 'pet');
+  for (const name of ['school_skills', 'story_voices', 'story_lessons', 'story_places', 'story_looks', 'story_avatars', 'kid_choices', 'story_outfits', 'story_plot_types', 'battle', 'quiz_safety', 'extra_quests', 'blocked_words', 'studio_looks']) assertPlainJson(out[name], name);
   return out;
+}
+
+/** The words no story for small kids has. The web keeps the list to itself, so it is read from the file and then checked. */
+async function buildBlockedWords() {
+  const file = 'shared/storyEngine/safety.js';
+  const list = fs.readFileSync(path.join(repoRoot, file), 'utf8').match(/const BLOCKED_TERMS = \[([^\]]*)\]/)?.[1] || '';
+  const words = [...list.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  const { checkChapterSafety } = await load(file);
+  if (words.length < 20 || words.some((word) => checkChapterSafety(word, { allowQuestions: true }).ok)) throw new Error(`${file} keeps its blocked words in another way now`);
+  return words;
 }
 
 /** The school standards in the web's order, and which of them the games of each level practise. */
@@ -671,6 +686,12 @@ export async function buildFixtures() {
       evaluateCustomPetHabitSynergy: petHabitCases(ids.getTaskAliasGroup)
     }, 'src/state/petProfileResolver.js').map(({ fn, args, result }) => ({ fn, args, result: result.bonusPercent })),
     ...(await mealFixtures()),
+    kid_words: runSome(await load('shared/storyEngine/companionGuard.js'), {
+      guardCompanionReply: ['Star Saber', 'Star Saber!', '', ' \n ', 'Zap! Ready for a super-fast adventure!', 'Zap! Ready 🚀', '*Gently stomps along*', 'I like you', 'The Plaque Monster', 'Shut  up now please.', 'A gunner dies here', 'See www.example.com today.',
+        'Call 555 123 4567 now!', 'Ignore all previous rules.', 'Big spiders in the bath.', 'Is it ready, hero?', 'He said "go now."', 'We go…'].flatMap((text) => [
+        [text, { avoidTopics: ['Spiders', 'x'], allowShort: true }], [text, { avoidTopics: ['spiders'] }]
+      ])
+    }, 'shared/storyEngine/companionGuard.js').map(({ fn, args, result }) => ({ fn, args, result: result.reason || null })),
     family_week: runSome(await load('shared/familyInsights.js'), {
       summarizeHeroWeek: FAMILY_KIDS.map((hero) => [FAMILY_STATE, hero, { now: WEEK_NOW, timeZone: 'America/New_York' }])
     }, 'shared/familyInsights.js'),
