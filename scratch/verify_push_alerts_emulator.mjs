@@ -159,7 +159,7 @@ try {
     week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
   });
   const remind = (nowMs) => queueSpellingReminders(db, nowMs);
-  await heroes.doc('kid_a').update({ spelling: spelling(SUNDAY - 6 * DAY) });
+  await heroes.doc('kid_a').update({ spelling: spelling(SUNDAY - 6 * DAY + 3 * HOUR) }); // Monday, 8 PM
   await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY - 20 * DAY) });
   for (const other of [SUNDAY - HOUR, SUNDAY + HOUR, SUNDAY - DAY, SUNDAY + DAY]) assert.equal(await remind(other), 0, 'only at 5 PM on Sunday');
   assert.deepEqual((await Promise.all([remind(SUNDAY), remind(SUNDAY)])).sort(), [0, 1], 'two runs at once queue one');
@@ -169,10 +169,10 @@ try {
   await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY) });
   assert.equal(await remind(SUNDAY + 7 * DAY), 1, 'the next Sunday is a new one');
   await deliver(SUNDAY + 7 * DAY);
-  // Fresh words, the switch off, Spelling Words off: nothing.
+  // Words from Friday at 8 PM, the switch off, Spelling Words off: nothing.
   const later = SUNDAY + 14 * DAY;
   await heroes.doc('kid_b').update({ spelling: spelling(0, { sundayReminder: false }) });
-  for (const quiet of [spelling(later - 5 * DAY), spelling(0, { on: false })]) {
+  for (const quiet of [spelling(later - 2 * DAY + 3 * HOUR), spelling(0, { on: false })]) {
     await heroes.doc('kid_a').update({ spelling: quiet });
     assert.equal(await remind(later), 0);
   }
