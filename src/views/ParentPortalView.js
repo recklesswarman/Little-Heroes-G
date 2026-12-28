@@ -56,7 +56,7 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
-import { addMapRewardRules, saveRewardAmount } from '../services/rewardRules.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
@@ -6076,6 +6076,7 @@ export function attachParentPortalListeners() {
         schoolDaysOnly,
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -6126,6 +6127,7 @@ export function attachParentPortalListeners() {
     };
     attachTwoTapConfirm(btn, () => {
       store.deleteTask(id, zone);
+      dropRewardRule(zone === 'Habit Islands' ? 'habit' : 'task', id);
     }, {
       armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
       armedTitle: () => {
@@ -6339,6 +6341,7 @@ export function attachParentPortalListeners() {
         icon: icon || 'card_giftcard',
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -8635,7 +8638,7 @@ export function mount(root, { setMainContent } = {}) {
     root.innerHTML = renderParentPortalView();
   }
   attachParentPortalListeners();
-  addMapRewardRules();
+  addMissingRewardRules();
 }
 
 export function update(_state, changedSlices, root, ctx) {

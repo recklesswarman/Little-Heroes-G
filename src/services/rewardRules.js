@@ -38,10 +38,17 @@ const upsert = (ruleId, activityType, rule) => ledgerClient.run('upsertRewardRul
 
 const amount = (value) => Math.max(0, Math.trunc(Number(value) || 0));
 
-/** What a chore or habit pays when the server has no rule for it yet, as in the ledger seed. */
+/** What a chore or habit pays when the server has no rule for it yet: the amounts the parent page shows, the rest as in the ledger seed. */
 const firstRule = (item, approvalGated) => ({
-  tokens: amount(item.coins), xp: amount(item.xp), sparks: amount(item.sparks), points: amount(item.points), dailyCap: 0, approvalGated
+  tokens: amount(item.coins), xp: amount(item.xp ?? 15), sparks: amount(item.sparks ?? 15), points: amount(item.points), dailyCap: 0, approvalGated
 });
+const choreRules = (activityType, items) => (Array.isArray(items) ? items : []).filter((item) => item?.id)
+  .map((item) => ({ activityType, activityId: String(item.id), ...firstRule(item, activityType === 'task') }));
+
+/** Everything a parent can add that has a rule of its own. */
+const ownRules = ({ habitIslands, taskForest, worldAdventureMap }) => [
+  ...choreRules('habit', habitIslands), ...choreRules('task', taskForest), ...mapRewardRules(worldAdventureMap)
+].map((rule) => ({ rule, ruleId: rewardRuleItemDocId(rule.activityType, rule.activityId) }));
 
 /**
  * Saves one amount a parent changed: `coins` or `points` of a habit, a chore, or both when they share an ID.
@@ -77,7 +84,7 @@ export async function saveRewardAmount(id, field, value, { habit = null, chore =
   }
 }
 
-// Map items that the server is known to have a rule for, by household.
+// Items that the server is known to have a rule for, by household.
 const known = new Set();
 let queue = Promise.resolve();
 
@@ -85,27 +92,31 @@ let queue = Promise.resolve();
 function next(step) {
   if (!walletService.isLegacyLedger() && store.isParentUnlocked()) {
     // Such as no connection. It is tried again the next time a parent opens their pages.
-    queue = queue.then(step).catch((err) => ignoreExpectedError('The rewards on the map were not saved', err));
+    queue = queue.then(step).catch((err) => ignoreExpectedError('The new rewards were not saved', err));
   }
   return queue;
 }
 
 /**
- * Gives chests and landmarks without a rule the amount their parent chose: new ones, and those from
- * before this existed. A rule that is already there is left alone, so opening a page writes nothing.
+ * Gives chores, habits, chests and landmarks without a rule the amount their parent chose: new ones, and
+ * those from before this existed. The server refuses a chore without a rule. A rule that is already there is left alone, so opening a page writes nothing.
  */
-export const addMapRewardRules = () => next(async () => {
+export const addMissingRewardRules = () => next(async () => {
   const household = ledgerClient.getActiveHouseholdCode();
-  const items = mapRewardRules(store.getState().worldAdventureMap)
-    .map((rule) => ({ rule, ruleId: rewardRuleItemDocId(rule.activityType, rule.activityId) }))
-    .filter(({ ruleId }) => !known.has(`${household} ${ruleId}`));
+  const items = ownRules(store.getState()).filter(({ ruleId }) => !known.has(`${household} ${ruleId}`));
   if (items.length === 0) return;
   const there = await readRules(items.map(({ ruleId }) => ruleId));
   for (const { rule, ruleId } of items) {
-    if (!there.has(ruleId)) await upsert(ruleId, rule.activityType, rule);
+    // Of two items that share a rule, the first one counts, as in the ledger seed.
+    if (!there.has(ruleId) && !known.has(`${household} ${ruleId}`)) await upsert(ruleId, rule.activityType, rule);
     known.add(`${household} ${ruleId}`);
   }
 });
 
-/** A removed chest or landmark pays nothing any more, also on a tablet that still shows it. */
-export const dropMapRewardRule = (activityType, id) => next(() => upsert(rewardRuleItemDocId(activityType, id), activityType, { active: false }));
+/** A removed item pays nothing any more, also on a tablet that still shows it. */
+export function dropRewardRule(activityType, id) {
+  const ruleId = rewardRuleItemDocId(activityType, id);
+  // Some habits and chores share a rule, which stays while one of them does.
+  if (ownRules(store.getState()).some((item) => item.ruleId === ruleId)) return queue;
+  return next(() => upsert(ruleId, activityType, { active: false }));
+}

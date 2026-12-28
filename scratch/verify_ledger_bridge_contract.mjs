@@ -20,7 +20,7 @@ import { initializeTestEnvironment } from '@firebase/rules-unit-testing';
 import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { store } from '../src/state/store.js';
-import { addMapRewardRules, dropMapRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
 import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
 import { buildRewardRules } from '../scripts/ledger/seed_ledger.mjs';
 import { recordWorkoutCompletion } from '../src/state/workflows/workoutWorkflow.js';
@@ -459,14 +459,39 @@ async function run() {
       const map = store.getWorldAdventureMapState();
       map.parentHiddenChests = [{ id: 'chest_amount', rewardCoins: 120, rewardSparks: 40 }];
       map.customLandmarks = [{ id: 'landmark_amount', rewardCoins: 85, rewardSparks: 20 }];
-      await addMapRewardRules();
+      await addMissingRewardRules();
       assert.deepEqual(await paid('world_chest', 'chest_amount', 'chest_amount'), [120, 60], 'a chest pays what the parent set');
       assert.deepEqual(await paid('custom_landmark', 'landmark_amount', 'landmark_amount'), [85, 43], 'a landmark pays what the parent set');
-      await dropMapRewardRule('world_chest', 'chest_amount');
+      store.getWorldAdventureMapState().parentHiddenChests = [];
+      await dropRewardRule('world_chest', 'chest_amount');
       await assert.rejects(
         ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'world_chest', activityId: 'chest_amount', cycleId: 'after_removal' }),
         /inactive reward rule/, 'a removed chest pays nothing'
       );
+
+      // A chore made on the parent page: refused without a rule, paid with it, refused again once it is removed.
+      store.addNewTask({ title: 'Rake leaves', zone: 'Task Forest', coins: '27', points: '11' });
+      const chore = store.getState().taskForest.at(-1).id;
+      const rake = (cycleId) => ledgerClient.run('recordActivity', { heroId: 'hero_a', activityType: 'task', activityId: chore, taskId: chore, cycleId });
+      await assert.rejects(rake('before_rule'), /Missing reward rule/);
+      // What the kid saw: the chore opened again, with an error in place of the coins.
+      const notices = [];
+      const showNotice = store.showNotice;
+      store.showNotice = (notice) => { notices.push(notice); };
+      await op(() => store.toggleTaskForest(chore));
+      store.showNotice = showNotice;
+      assert.deepEqual(notices.map((n) => n.title), ['Hmm, that didn\'t work']);
+      assert.equal(store.getState().taskForest.find((t) => t.id === chore).completed, false);
+      assert.equal(await pendingFor(chore), undefined);
+      await addMissingRewardRules();
+      assert.deepEqual(await paid('task', chore, chore), [27, 11], 'a new chore pays what the parent chose');
+      const once = (await wallet()).balances;
+      await rake(`amounts_task_${chore}`);
+      assert.deepEqual((await wallet()).balances, once, 'the same completion pays once');
+      assert.equal(await pendingFor(chore), undefined, 'and does not ask the parent again');
+      store.deleteTask(chore, 'Task Forest');
+      await dropRewardRule('task', chore);
+      await assert.rejects(rake('after_removal'), /inactive reward rule/, 'a removed chore pays nothing');
       setRewardRuleReaderForTest();
       console.log('  ✅ habits, chores, battles, chests and landmarks pay the amounts a parent chose');
     }

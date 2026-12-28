@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import { store } from '../src/state/store.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { walletService } from '../src/services/walletService.js';
-import { addMapRewardRules, dropMapRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount, setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
 import { renderParentPortalView, mount as mountPortal } from '../src/views/ParentPortalView.js';
 import { mount as mountStudio } from '../src/views/ParentStudioView.js';
 import { mapRewardRules } from '../src/utils/mapRewardRules.js';
@@ -77,10 +77,13 @@ assert.ok(villains.every(({ ruleId }) => rules.get(ruleId).tokens === 65), 'no v
 refuse = () => false;
 console.log('  ✅ a refused amount changes nothing');
 
-// 5. Chests and landmarks: old ones get their rule once, and after that opening a page writes nothing.
+// 5. Chests, landmarks and chores: old ones get their rule once, and after that opening a page writes nothing.
 const map = store.getWorldAdventureMapState();
 map.parentHiddenChests = [{ id: 'chest_old', rewardCoins: 120, rewardSparks: 40 }];
 map.customLandmarks = [{ id: 'landmark_old' }];
+const state = store.getState();
+state.habitIslands = [{ id: 'make_bed', coins: 99 }];
+state.taskForest = [{ id: 'chore_old', coins: 12, xp: 30, points: 4 }];
 document.body.innerHTML = renderParentPortalView();
 calls = [];
 mountPortal(document.body);
@@ -88,25 +91,40 @@ await settle();
 const own = (id) => { const { tokens, sparks, points, dailyCap, active } = rules.get(id); return [tokens, sparks, points, dailyCap, active]; };
 assert.deepEqual(own('world_chest:chest_old'), [120, 40, 60, 10, true]);
 assert.deepEqual(own('custom_landmark:landmark_old'), [25, 10, 13, 20, true]);
-assert.equal(calls.length, 2);
+assert.deepEqual([rules.get('task:chore_old').tokens, rules.get('task:chore_old').xp, rules.get('task:chore_old').sparks, rules.get('task:chore_old').points], [12, 30, 15, 4], 'a chore made before gets its rule');
+assert.equal(rules.get('habit:make_bed').tokens, 25, 'a rule that is there stays');
+assert.equal(calls.length, 3);
 setRewardRuleReaderForTest(reader); // As after a restart.
 rules.get('world_chest:chest_old').tokens = 5; // A rule that is there is never overwritten by opening a page.
 mountPortal(document.body);
 mountStudio(document.body);
 await settle();
-assert.equal(calls.length, 2, 'opening the parent pages again wrote nothing');
+assert.equal(calls.length, 3, 'opening the parent pages again wrote nothing');
 
 store.placeParentWorldChest({ id: 'chest_new', rewardCoins: 300 });
-addMapRewardRules();
-dropMapRewardRule('world_chest', 'chest_old');
+addMissingRewardRules();
+map.parentHiddenChests = map.parentHiddenChests.filter((c) => c.id !== 'chest_old');
+dropRewardRule('world_chest', 'chest_old');
 await settle();
 assert.deepEqual(own('world_chest:chest_new'), [300, 50, 150, 10, true]);
 assert.equal(rules.get('world_chest:chest_old').active, false, 'a removed chest pays nothing');
+// A new chore or habit, and a removed one.
+store.addNewTask({ title: 'Feed the fish', zone: 'Habit Islands', coins: '35', points: '6' });
+store.addNewTask({ title: 'Rake leaves', zone: 'Task Forest', coins: '45', points: '8' });
+await addMissingRewardRules();
+const [fish, leaves] = [state.habitIslands.at(-1).id, state.taskForest.at(-1).id];
+assert.deepEqual([rules.get(`habit:${fish}`)?.tokens, rules.get(`task:${leaves}`)?.tokens], [35, 45], 'a new chore pays what the parent chose');
+store.deleteTask(fish, 'Habit Islands');
+await dropRewardRule('habit', fish);
+assert.deepEqual([rules.get(`habit:${fish}`).active, rules.has(`task:${fish}`), rules.get(`task:${leaves}`).active], [false, false, true]);
+const portal = read('src/views/ParentPortalView.js');
+assert.ok(portal.split('store.addNewTask({')[1].slice(0, 500).includes('addMissingRewardRules();'));
+assert.ok(portal.split('store.deleteTask(id, zone);')[1].slice(0, 100).includes("dropRewardRule(zone === 'Habit Islands' ? 'habit' : 'task', id);"));
 // The parent's buttons do the same as the calls above.
 const studio = read('src/views/ParentStudioView.js');
 for (const [button, call] of [
-  ['store.addCustomWorldLandmark(landmarkToPublish);', 'addMapRewardRules();'], ['store.placeParentWorldChest(stashToPublish);', 'addMapRewardRules();'],
-  ['store.removeCustomWorldLandmark(landmarkId);', "dropMapRewardRule('custom_landmark', landmarkId);"], ['filter(c => c.id !== chestId);', "dropMapRewardRule('world_chest', chestId);"]
+  ['store.addCustomWorldLandmark(landmarkToPublish);', 'addMissingRewardRules();'], ['store.placeParentWorldChest(stashToPublish);', 'addMissingRewardRules();'],
+  ['store.removeCustomWorldLandmark(landmarkId);', "dropRewardRule('custom_landmark', landmarkId);"], ['filter(c => c.id !== chestId);', "dropRewardRule('world_chest', chestId);"]
 ]) assert.ok(studio.split(button)[1]?.slice(0, 160).includes(call), `${button} is followed by ${call}`);
 console.log('  ✅ every chest and landmark has the amount its parent chose');
 
@@ -114,15 +132,17 @@ console.log('  ✅ every chest and landmark has the amount its parent chose');
 calls = [];
 store.placeParentWorldChest({ id: 'chest_kid', rewardCoins: 999 });
 store.isParentUnlocked = () => false;
-await addMapRewardRules();
+await addMissingRewardRules();
 store.isParentUnlocked = () => true;
 walletService.isLegacyLedger = () => true;
-await addMapRewardRules();
+await addMissingRewardRules();
 assert.equal(calls.length, 0);
 walletService.isLegacyLedger = legacy;
 
 // 7. The ledger seed gives the same amounts.
 const seeded = buildRewardRules({ worldAdventureMap: map }).filter((r) => ['world_chest', 'custom_landmark'].includes(r.activityType) && r.activityId);
+const choreAmounts = (r) => [r.tokens, r.xp, r.sparks, r.points, r.dailyCap, r.approvalGated];
+assert.deepEqual(choreAmounts(rules.get('task:chore_old')), choreAmounts(buildRewardRules({ taskForest: state.taskForest }).find((r) => r.ruleId === 'task:chore_old')));
 assert.deepEqual(seeded.map((r) => [r.activityId, r.tokens, r.sparks, r.points, r.dailyCap]), mapRewardRules(map).map((r) => [r.activityId, r.tokens, r.sparks, r.points, r.dailyCap]));
 console.log('🎉 Reward rules keep to what the parent chose.');
 process.exit(0);

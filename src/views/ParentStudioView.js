@@ -14,7 +14,7 @@ import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicServic
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
-import { addMapRewardRules, dropMapRewardRule } from '../services/rewardRules.js';
+import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
@@ -3726,7 +3726,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.addCustomWorldLandmark(landmarkToPublish);
-          addMapRewardRules();
+          addMissingRewardRules();
           publishedName = landmarkToPublish.name;
           store.showNotice({
             title: '3D Landmark Placed on Island!',
@@ -3750,7 +3750,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.placeParentWorldChest(stashToPublish);
-          addMapRewardRules();
+          addMissingRewardRules();
           publishedName = stashToPublish.title;
           store.showNotice({
             title: 'Secret Stash Placed on 3D Map!',
@@ -3893,7 +3893,7 @@ export function attachParentStudioListeners() {
         Sound.bloop();
         store.saveState();
         store.notify();
-        dropMapRewardRule('world_chest', chestId);
+        dropRewardRule('world_chest', chestId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3904,7 +3904,7 @@ export function attachParentStudioListeners() {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
-        dropMapRewardRule('custom_landmark', landmarkId);
+        dropRewardRule('custom_landmark', landmarkId);
       }
     }, studioDeleteConfirmOpts);
   });
