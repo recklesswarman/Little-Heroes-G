@@ -134,12 +134,12 @@ await check("the parent's tab shows each kid's words, and only text", () => {
   assert.ok(!html.includes('<img src=x>'));
 });
 
-await check('the Sunday reminder starts off and is one switch in the settings', () => {
-  assert.equal(kidSpelling(kidId).settings.sundayReminder, false);
-  change({ op: 'settings', settings: { sundayReminder: true } });
-  assert.equal(kidSpelling(kidId).settings.sundayReminder, true);
+await check('the reminder for new words starts off and is one switch in the settings', () => {
+  assert.equal(kidSpelling(kidId).settings.newWordsReminder, false);
+  change({ op: 'settings', settings: { newWordsReminder: true } });
+  assert.equal(kidSpelling(kidId).settings.newWordsReminder, true);
   const panel = fs.readFileSync(new URL('../src/views/SpellingWordsPanel.js', import.meta.url), 'utf8');
-  assert.ok(panel.includes('data-spelling-switch="sundayReminder"'));
+  assert.ok(panel.includes('data-spelling-switch="newWordsReminder"'));
 });
 
 console.log(`\nSpelling Words on the website: ${passed} checks passed.`);

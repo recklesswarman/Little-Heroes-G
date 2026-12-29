@@ -27,7 +27,7 @@ const GAMES = [
   { key: 'mix', icon: 'swap_horiz', title: 'Mixed-up Letters' },
   { key: 'cover', icon: 'visibility_off', title: 'Look, Cover, Spell' },
   { key: 'pick', icon: 'check', title: 'Which One Is Right?', detail: 'Also shows wrong spellings.' },
-  { key: 'test', icon: 'checklist', title: 'Practice Test', detail: 'All words, without hints.' }
+  { key: 'test', icon: 'checklist', title: 'Practice Test', detail: 'All words, without help.' }
 ];
 const STATES = {
   new: ['New', 'bg-surface-container-highest text-on-surface-variant'],
@@ -328,7 +328,7 @@ function testPage(kid, spelling) {
     ${right.length ? `${heading('Right', right.length)}<div class="${CARD}"><p class="text-base text-inverse-surface break-words">${escapeHtml(right.map(({ word }) => word).join(', '))}</p></div>` : ''}
     ${earlier.length ? heading('Earlier tests') + rows(earlier.map((old) => `
       <div class="min-h-[52px] py-2 flex items-center gap-3">${renderIcon('checklist', { className: 'text-xl text-secondary' })}<span class="flex-1 font-headline text-sm font-black text-inverse-surface">${capital(dayWords(old.at))}</span><span class="text-sm text-inverse-surface">${old.answers.filter(({ isRight }) => isRight).length} of ${old.answers.length}</span></div>`)) : ''}
-    ${hint('Kids take the test without hints. Words they miss come back sooner in the games.')}`);
+    ${hint('Kids take the test without help. Words they miss come back sooner in the games.')}`);
 }
 
 const pastPage = (kids, kid, spelling) => screen('Past weeks', `
@@ -364,7 +364,7 @@ function settingsPage(kids, kid, { settings }) {
       switchRow({ id: 'spelling-set-past', icon: 'history', title: 'Review past weeks', detail: 'Kids can open their old words.', on: settings.pastWeeks, data: 'data-spelling-switch="pastWeeks"' })
     ])}
     ${heading('For you')}
-    ${rows([switchRow({ id: 'spelling-set-sunday', icon: 'notifications', title: 'Remind me on Sunday', detail: 'An alert in the Android app, to add the words for the new week.', on: settings.sundayReminder, data: 'data-spelling-switch="sundayReminder"' })])}
+    ${rows([switchRow({ id: 'spelling-set-new-words', icon: 'notifications', title: 'Remind me on Monday', detail: 'An alert in the Android app at 6 PM, if the new words aren\'t in yet.', on: settings.newWordsReminder, data: 'data-spelling-switch="newWordsReminder"' })])}
     ${hint('A round pays 25 coins, up to 20 rounds a day, together with the other learning games.')}`);
 }
 
