@@ -22,6 +22,7 @@ import com.littleheroes.core.push.PushDestination
 import com.littleheroes.core.push.PushEffect
 import com.littleheroes.feature.signin.SignInFlow
 import com.littleheroes.feature.signin.UnlockScreen
+import com.littleheroes.widget.WidgetsEffect
 
 /** Picks what to show: who uses the device, then joining or signing in, then that side of the app. */
 @Composable
@@ -52,6 +53,13 @@ fun HeroApp(
                     onConsumePush()
                 }
             }
+            is PushDestination.KidBrushing -> {
+                if (device.role == DeviceRole.Kid) {
+                    pushDestination.heroId?.let(services.kid.players::choose)
+                } else {
+                    onConsumePush()
+                }
+            }
             is PushDestination.KidShop -> {
                 if (device.role == DeviceRole.Kid) {
                     pushDestination.heroId?.let(services.kid.players::choose)
@@ -61,6 +69,7 @@ fun HeroApp(
             }
         }
     }
+    WidgetsEffect(services, isParentDevice = device.role == DeviceRole.Parent)
     Surface(Modifier.fillMaxSize()) {
         when (device.role) {
             null -> WelcomeScreen(onPick = { device.role = it })

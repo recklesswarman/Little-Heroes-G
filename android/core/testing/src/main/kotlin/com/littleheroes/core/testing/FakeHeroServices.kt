@@ -685,4 +685,6 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val kid = FakeKidServices(::record)
+
+    override val homeScreen = FakeHomeScreen()
 }

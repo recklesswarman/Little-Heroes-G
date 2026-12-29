@@ -185,4 +185,5 @@ interface HeroServices {
     val chores: ChoresRepository
     val rex: RexRepository
     val spelling: SpellingRepository
+    val homeScreen: HomeScreenRepository
 }

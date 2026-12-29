@@ -1,0 +1,108 @@
+<resources>
+    <string name="widget_window_close">Close</string>
+    <string name="widget_window_working">Working</string>
+    <string name="widget_loading_title">One moment</string>
+    <string name="widget_open_app">Open the app</string>
+    <string name="widget_try_again">Try again</string>
+    <string name="widget_back">Back</string>
+    <string name="widget_a_kid">Your kid</string>
+
+    <string name="widget_approve_title">Approve this?</string>
+    <string name="widget_approve_all_title">Approve all %d?</string>
+    <string name="widget_reject_title">Reject this?</string>
+    <string name="widget_approve_button">Approve</string>
+    <string name="widget_approve_all_button">Approve all %d</string>
+    <string name="widget_reject_button">Reject</string>
+    <string name="widget_approved">Approved</string>
+    <string name="widget_rejected">Rejected</string>
+    <plurals name="widget_some_done">
+        <item quantity="one">%d request approved</item>
+        <item quantity="other">%d requests approved</item>
+    </plurals>
+
+    <string name="widget_plus">+%s</string>
+    <string name="widget_minus">−%s</string>
+    <string name="widget_points_spoken">%s gold points</string>
+    <string name="widget_kid_and_time">%1$s, %2$s</string>
+    <plurals name="widget_gets">
+        <item quantity="one">%1$s gets %2$s gold point.</item>
+        <item quantity="other">%1$s gets %2$s gold points.</item>
+    </plurals>
+    <plurals name="widget_gets_not">
+        <item quantity="one">%1$s doesn\'t get the %2$s gold point. The coins and XP for it are taken back.</item>
+        <item quantity="other">%1$s doesn\'t get the %2$s gold points. The coins and XP for it are taken back.</item>
+    </plurals>
+    <plurals name="widget_pays">
+        <item quantity="one">%1$s pays %2$s gold point.</item>
+        <item quantity="other">%1$s pays %2$s gold points.</item>
+    </plurals>
+    <plurals name="widget_keeps">
+        <item quantity="one">%1$s keeps the %2$s gold point.</item>
+        <item quantity="other">%1$s keeps the %2$s gold points.</item>
+    </plurals>
+
+    <string name="widget_just_now">just now</string>
+    <plurals name="widget_minutes_ago">
+        <item quantity="one">%d min ago</item>
+        <item quantity="other">%d min ago</item>
+    </plurals>
+    <plurals name="widget_hours_ago">
+        <item quantity="one">%d hour ago</item>
+        <item quantity="other">%d hours ago</item>
+    </plurals>
+    <plurals name="widget_days_ago">
+        <item quantity="one">%d day ago</item>
+        <item quantity="other">%d days ago</item>
+    </plurals>
+
+    <string name="widget_offline_title">No connection</string>
+    <string name="widget_nothing_changed">Nothing was changed. %s</string>
+    <string name="widget_offline_pin">Your PIN is checked online. Connect to the internet, then try again.</string>
+    <string name="widget_offline_reject">Connect to the internet, then try again.</string>
+    <string name="widget_gone_title">Already answered</string>
+    <string name="widget_gone_one">Someone already answered this request. Nothing was changed.</string>
+    <string name="widget_gone_all">No requests are waiting any more. Nothing was changed.</string>
+    <string name="widget_not_allowed_title">Not on this device</string>
+    <string name="widget_not_allowed">Only a parent\'s own device can do this. Open Little Heroes and sign in as a parent.</string>
+    <string name="widget_no_pin_title">Set a PIN first</string>
+    <string name="widget_no_pin">Your family has no PIN yet. Open Little Heroes to choose one.</string>
+
+    <string name="widget_pin_delete">Delete last digit</string>
+    <plurals name="widget_pin_digits">
+        <item quantity="one">%d digit entered</item>
+        <item quantity="other">%d digits entered</item>
+    </plurals>
+    <string name="widget_wrong_pin">Wrong PIN. Try again.</string>
+    <string name="widget_too_many">Too many wrong tries. Wait a few minutes, then try again.</string>
+    <plurals name="widget_wait">
+        <item quantity="one">Too many wrong tries. Wait %d minute, then try again.</item>
+        <item quantity="other">Too many wrong tries. Wait %d minutes, then try again.</item>
+    </plurals>
+    <string name="widget_no_connection">No connection. Check your internet, then try again.</string>
+    <string name="widget_failed">That didn\'t work. Try again.</string>
+    <string name="widget_kid_gone">That kid isn\'t in the family any more.</string>
+
+    <string name="widget_message_title">Send a message</string>
+    <string name="widget_message_pin_title">Enter your PIN to send this</string>
+    <string name="widget_quote">“%s”</string>
+    <string name="widget_all_kids">All kids</string>
+    <string name="widget_message_label">Your message</string>
+    <string name="widget_message_placeholder">Write something short</string>
+    <plurals name="widget_message_left">
+        <item quantity="one">%d character left</item>
+        <item quantity="other">%d characters left</item>
+    </plurals>
+    <string-array name="widget_message_lines">
+        <item>Great job today</item>
+        <item>Time to brush</item>
+        <item>Come downstairs</item>
+    </string-array>
+    <string name="widget_send_all">Send to all kids</string>
+    <string name="widget_send_one">Send to %s</string>
+    <string name="widget_sent_all">Sent to all kids</string>
+    <string name="widget_sent_one">Sent to %s</string>
+
+    <string name="widget_pick_title">Whose widget is this?</string>
+    <string name="widget_pick_signed_out_title">Open Little Heroes first</string>
+    <string name="widget_pick_signed_out">Sign in or join your family there. Then add the widget again.</string>
+</resources>

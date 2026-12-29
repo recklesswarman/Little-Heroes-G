@@ -90,6 +90,7 @@ dependencies {
     implementation(project(":feature:spelling"))
     implementation(project(":feature:stories"))
     implementation(project(":feature:studio"))
+    implementation(project(":widget"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)
