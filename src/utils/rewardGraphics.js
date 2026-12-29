@@ -18,55 +18,55 @@ export const REWARD_ASSET_BASE_PATH = '/assets/rewards';
 
 export const REWARD_ASSET_MAP = {
   // Weapons
-  laser_toothbrush: `${REWARD_ASSET_BASE_PATH}/laser_toothbrush.svg`,
-  sparkle_wand: `${REWARD_ASSET_BASE_PATH}/sparkle_wand.svg`,
-  sonic_foam_cannon: `${REWARD_ASSET_BASE_PATH}/sonic_foam_cannon.svg`,
-  plasma_hydra_blade: `${REWARD_ASSET_BASE_PATH}/plasma_hydra_blade.svg`,
-  weapon_plasma_saber: `${REWARD_ASSET_BASE_PATH}/weapon_plasma_saber.svg`,
-  weapon_hydro_blaster: `${REWARD_ASSET_BASE_PATH}/weapon_hydro_blaster.svg`,
-  comet_tail_whip: `${REWARD_ASSET_BASE_PATH}/comet_tail_whip.svg`,
-  storm_trident_lance: `${REWARD_ASSET_BASE_PATH}/storm_trident_lance.svg`,
+  laser_toothbrush: `${REWARD_ASSET_BASE_PATH}/laser_toothbrush.webp`,
+  sparkle_wand: `${REWARD_ASSET_BASE_PATH}/sparkle_wand.webp`,
+  sonic_foam_cannon: `${REWARD_ASSET_BASE_PATH}/sonic_foam_cannon.webp`,
+  plasma_hydra_blade: `${REWARD_ASSET_BASE_PATH}/plasma_hydra_blade.webp`,
+  weapon_plasma_saber: `${REWARD_ASSET_BASE_PATH}/weapon_plasma_saber.webp`,
+  weapon_hydro_blaster: `${REWARD_ASSET_BASE_PATH}/weapon_hydro_blaster.webp`,
+  comet_tail_whip: `${REWARD_ASSET_BASE_PATH}/comet_tail_whip.webp`,
+  storm_trident_lance: `${REWARD_ASSET_BASE_PATH}/storm_trident_lance.webp`,
 
   // Avatar Gear
-  cowl_hero: `${REWARD_ASSET_BASE_PATH}/cowl_hero.svg`,
-  hero_cape: `${REWARD_ASSET_BASE_PATH}/hero_cape.svg`,
-  golden_dragon_armor: `${REWARD_ASSET_BASE_PATH}/golden_dragon_armor.svg`,
-  neon_stride_boots: `${REWARD_ASSET_BASE_PATH}/neon_stride_boots.svg`,
-  ember_ridge_helm: `${REWARD_ASSET_BASE_PATH}/ember_ridge_helm.svg`,
-  phoenix_ember_wings: `${REWARD_ASSET_BASE_PATH}/phoenix_ember_wings.svg`,
+  cowl_hero: `${REWARD_ASSET_BASE_PATH}/cowl_hero.webp`,
+  hero_cape: `${REWARD_ASSET_BASE_PATH}/hero_cape.webp`,
+  golden_dragon_armor: `${REWARD_ASSET_BASE_PATH}/golden_dragon_armor.webp`,
+  neon_stride_boots: `${REWARD_ASSET_BASE_PATH}/neon_stride_boots.webp`,
+  ember_ridge_helm: `${REWARD_ASSET_BASE_PATH}/ember_ridge_helm.webp`,
+  phoenix_ember_wings: `${REWARD_ASSET_BASE_PATH}/phoenix_ember_wings.webp`,
 
   // Pet Gear
-  crown_golden_horn: `${REWARD_ASSET_BASE_PATH}/crown_golden_horn.svg`,
-  goggles_aviator: `${REWARD_ASSET_BASE_PATH}/goggles_aviator.svg`,
-  tiara_phoenix: `${REWARD_ASSET_BASE_PATH}/tiara_phoenix.svg`,
-  cape_shadow_wing: `${REWARD_ASSET_BASE_PATH}/cape_shadow_wing.svg`,
-  cape_meteor_blaze: `${REWARD_ASSET_BASE_PATH}/cape_meteor_blaze.svg`,
-  armor_obsidian_plate: `${REWARD_ASSET_BASE_PATH}/armor_obsidian_plate.svg`,
-  boots_rocket_jump: `${REWARD_ASSET_BASE_PATH}/boots_rocket_jump.svg`,
+  crown_golden_horn: `${REWARD_ASSET_BASE_PATH}/crown_golden_horn.webp`,
+  goggles_aviator: `${REWARD_ASSET_BASE_PATH}/goggles_aviator.webp`,
+  tiara_phoenix: `${REWARD_ASSET_BASE_PATH}/tiara_phoenix.webp`,
+  cape_shadow_wing: `${REWARD_ASSET_BASE_PATH}/cape_shadow_wing.webp`,
+  cape_meteor_blaze: `${REWARD_ASSET_BASE_PATH}/cape_meteor_blaze.webp`,
+  armor_obsidian_plate: `${REWARD_ASSET_BASE_PATH}/armor_obsidian_plate.webp`,
+  boots_rocket_jump: `${REWARD_ASSET_BASE_PATH}/boots_rocket_jump.webp`,
 
   // Accessories
-  wizard_hat: `${REWARD_ASSET_BASE_PATH}/wizard_hat.svg`,
-  scout_headband: `${REWARD_ASSET_BASE_PATH}/scout_headband.svg`,
-  astro_belt: `${REWARD_ASSET_BASE_PATH}/astro_belt.svg`,
-  cosmic_compass: `${REWARD_ASSET_BASE_PATH}/cosmic_compass.svg`,
-  minty_frost_brush: `${REWARD_ASSET_BASE_PATH}/minty_frost_brush.svg`,
-  glacier_shield_saber: `${REWARD_ASSET_BASE_PATH}/glacier_shield_saber.svg`,
-  cryo_mint_aegis_brush: `${REWARD_ASSET_BASE_PATH}/cryo_mint_aegis_brush.svg`,
+  wizard_hat: `${REWARD_ASSET_BASE_PATH}/wizard_hat.webp`,
+  scout_headband: `${REWARD_ASSET_BASE_PATH}/scout_headband.webp`,
+  astro_belt: `${REWARD_ASSET_BASE_PATH}/astro_belt.webp`,
+  cosmic_compass: `${REWARD_ASSET_BASE_PATH}/cosmic_compass.webp`,
+  minty_frost_brush: `${REWARD_ASSET_BASE_PATH}/minty_frost_brush.webp`,
+  glacier_shield_saber: `${REWARD_ASSET_BASE_PATH}/glacier_shield_saber.webp`,
+  cryo_mint_aegis_brush: `${REWARD_ASSET_BASE_PATH}/cryo_mint_aegis_brush.webp`,
 
   // Badges
-  mint_knight_badge: `${REWARD_ASSET_BASE_PATH}/mint_knight_badge.svg`,
-  emerald_streak_medal: `${REWARD_ASSET_BASE_PATH}/emerald_streak_medal.svg`,
-  cosmic_explorer_badge: `${REWARD_ASSET_BASE_PATH}/cosmic_explorer_badge.svg`,
-  rocket_badge: `${REWARD_ASSET_BASE_PATH}/rocket_badge.svg`,
-  bedtime_bravery_badge: `${REWARD_ASSET_BASE_PATH}/bedtime_bravery_badge.svg`,
+  mint_knight_badge: `${REWARD_ASSET_BASE_PATH}/mint_knight_badge.webp`,
+  emerald_streak_medal: `${REWARD_ASSET_BASE_PATH}/emerald_streak_medal.webp`,
+  cosmic_explorer_badge: `${REWARD_ASSET_BASE_PATH}/cosmic_explorer_badge.webp`,
+  rocket_badge: `${REWARD_ASSET_BASE_PATH}/rocket_badge.webp`,
+  bedtime_bravery_badge: `${REWARD_ASSET_BASE_PATH}/bedtime_bravery_badge.webp`,
 
   // Trophies
-  star_trophy: `${REWARD_ASSET_BASE_PATH}/star_trophy.svg`,
-  golden_champion_cup: `${REWARD_ASSET_BASE_PATH}/golden_champion_cup.svg`,
-  rocket_speed_trophy: `${REWARD_ASSET_BASE_PATH}/rocket_speed_trophy.svg`,
-  trophy_sugarfang: `${REWARD_ASSET_BASE_PATH}/trophy_sugarfang.svg`,
-  trophy_plaque_phantom: `${REWARD_ASSET_BASE_PATH}/trophy_plaque_phantom.svg`,
-  trophy_sugar_bandit: `${REWARD_ASSET_BASE_PATH}/trophy_sugar_bandit.svg`,
+  star_trophy: `${REWARD_ASSET_BASE_PATH}/star_trophy.webp`,
+  golden_champion_cup: `${REWARD_ASSET_BASE_PATH}/golden_champion_cup.webp`,
+  rocket_speed_trophy: `${REWARD_ASSET_BASE_PATH}/rocket_speed_trophy.webp`,
+  trophy_sugarfang: `${REWARD_ASSET_BASE_PATH}/trophy_sugarfang.webp`,
+  trophy_plaque_phantom: `${REWARD_ASSET_BASE_PATH}/trophy_plaque_phantom.webp`,
+  trophy_sugar_bandit: `${REWARD_ASSET_BASE_PATH}/trophy_sugar_bandit.webp`,
   trophy_plaque_kraken: `${REWARD_ASSET_BASE_PATH}/trophy_plaque_kraken.svg`,
   trophy_cavity_knight: `${REWARD_ASSET_BASE_PATH}/trophy_cavity_knight.svg`,
   trophy_tartar_titan: `${REWARD_ASSET_BASE_PATH}/trophy_tartar_titan.svg`,
@@ -85,37 +85,29 @@ export const REWARD_ASSET_MAP = {
   trophy_flawless_sweep: `${REWARD_ASSET_BASE_PATH}/trophy_flawless_sweep.svg`,
 
   // Stickers
-  starlight_dino: `${REWARD_ASSET_BASE_PATH}/starlight_dino.svg`,
-  cosmic_rocket: `${REWARD_ASSET_BASE_PATH}/cosmic_rocket.svg`,
-  solar_ember_sticker: `${REWARD_ASSET_BASE_PATH}/solar_ember_sticker.svg`,
-  aqua_bubble_sticker: `${REWARD_ASSET_BASE_PATH}/aqua_bubble_sticker.svg`,
+  starlight_dino: `${REWARD_ASSET_BASE_PATH}/starlight_dino.webp`,
+  cosmic_rocket: `${REWARD_ASSET_BASE_PATH}/cosmic_rocket.webp`,
+  solar_ember_sticker: `${REWARD_ASSET_BASE_PATH}/solar_ember_sticker.webp`,
+  aqua_bubble_sticker: `${REWARD_ASSET_BASE_PATH}/aqua_bubble_sticker.webp`,
 
   // Loot
-  gem_trove: `${REWARD_ASSET_BASE_PATH}/gem_trove.svg`,
-  star_crystal_crate: `${REWARD_ASSET_BASE_PATH}/star_crystal_crate.svg`,
-  golden_dino_relic: `${REWARD_ASSET_BASE_PATH}/golden_dino_relic.svg`,
-  radiant_energy_orb: `${REWARD_ASSET_BASE_PATH}/radiant_energy_orb.svg`,
+  gem_trove: `${REWARD_ASSET_BASE_PATH}/gem_trove.webp`,
+  star_crystal_crate: `${REWARD_ASSET_BASE_PATH}/star_crystal_crate.webp`,
+  golden_dino_relic: `${REWARD_ASSET_BASE_PATH}/golden_dino_relic.webp`,
+  radiant_energy_orb: `${REWARD_ASSET_BASE_PATH}/radiant_energy_orb.webp`,
 
   // Snacks & Pet Food
-  flame_kibble_bowl: `${REWARD_ASSET_BASE_PATH}/flame_kibble_bowl.svg`,
-  starlight_berry_pod: `${REWARD_ASSET_BASE_PATH}/starlight_berry_pod.svg`,
-  jungle_honey_comb: `${REWARD_ASSET_BASE_PATH}/jungle_honey_comb.svg`,
-  mega_bubble_soap: `${REWARD_ASSET_BASE_PATH}/mega_bubble_soap.svg`,
-  food_starberry_bites: `${REWARD_ASSET_BASE_PATH}/food_starberry_bites.svg`,
-  glowing_moon_melon: `${REWARD_ASSET_BASE_PATH}/glowing_moon_melon.svg`,
-  thunderclap_tonic: `${REWARD_ASSET_BASE_PATH}/thunderclap_tonic.svg`,
+  flame_kibble_bowl: `${REWARD_ASSET_BASE_PATH}/flame_kibble_bowl.webp`,
+  starlight_berry_pod: `${REWARD_ASSET_BASE_PATH}/starlight_berry_pod.webp`,
+  jungle_honey_comb: `${REWARD_ASSET_BASE_PATH}/jungle_honey_comb.webp`,
+  mega_bubble_soap: `${REWARD_ASSET_BASE_PATH}/mega_bubble_soap.webp`,
+  food_starberry_bites: `${REWARD_ASSET_BASE_PATH}/food_starberry_bites.webp`,
+  glowing_moon_melon: `${REWARD_ASSET_BASE_PATH}/glowing_moon_melon.webp`,
+  thunderclap_tonic: `${REWARD_ASSET_BASE_PATH}/thunderclap_tonic.webp`,
 
   // Music tracks
-  turbo_groove_track: `${REWARD_ASSET_BASE_PATH}/turbo_groove_track.svg`,
-  starlight_serenade_track: `${REWARD_ASSET_BASE_PATH}/starlight_serenade_track.svg`,
-
-  // 2026 shop items that would otherwise share an emoji or icon with another item
-  seed26_weapons_bubble_blaster: `${REWARD_ASSET_BASE_PATH}/seed26_weapons_bubble_blaster.svg`,
-  seed26_petgear_ocean_scarf: `${REWARD_ASSET_BASE_PATH}/seed26_petgear_ocean_scarf.svg`,
-  seed26_gear_explorer_cap: `${REWARD_ASSET_BASE_PATH}/seed26_gear_explorer_cap.svg`,
-  seed26_acc_sun_visor: `${REWARD_ASSET_BASE_PATH}/seed26_acc_sun_visor.svg`,
-  seed26_gear_star_boots: `${REWARD_ASSET_BASE_PATH}/seed26_gear_star_boots.svg`,
-  seed26_loot_starlight_toy_chest: `${REWARD_ASSET_BASE_PATH}/seed26_loot_starlight_toy_chest.svg`,
+  turbo_groove_track: `${REWARD_ASSET_BASE_PATH}/turbo_groove_track.webp`,
+  starlight_serenade_track: `${REWARD_ASSET_BASE_PATH}/starlight_serenade_track.webp`,
 
   // Default fallback
   reward_fallback: `${REWARD_ASSET_BASE_PATH}/reward_fallback.svg`
@@ -136,6 +128,9 @@ export function getRewardAssetUrl(itemId, category = '') {
   if (REWARD_ASSET_MAP[itemId]) {
     return REWARD_ASSET_MAP[itemId];
   }
+
+  // The items added in 2026 all have a picture of their own
+  if (String(itemId).startsWith('seed26_')) return `${REWARD_ASSET_BASE_PATH}/${itemId}.webp`;
 
   // Category fallback guesses
   const cat = (category || '').toLowerCase();
