@@ -237,7 +237,7 @@ class FirebaseAuthService {
       ]);
       const code = links.map((link) => normalizeLinkedHouseholdCode(link?.householdCode)).find(Boolean);
       if (!code) return `We found no family for ${user.email || 'this account'}. Sign in with the account you use in the app.`;
-      const res = await ledgerClient.joinHouseholdWithInvite(code, '', deviceId || '', firestoreSync.getDeviceName());
+      const res = await ledgerClient.joinHouseholdWithInvite(code, '', deviceId || '', firestoreSync.getDeviceName(), 15000);
       if (res?.joined === true) return '';
     } catch (err) {
       ignoreExpectedError('auth_revoked_device_return', err);
