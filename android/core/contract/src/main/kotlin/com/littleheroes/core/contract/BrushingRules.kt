@@ -26,7 +26,7 @@ object BrushingRules {
     }
 
     /** [week] is the web's name for it, such as "2026-W52". */
-    data class WeeklyChallenge(val week: String, val id: String, val target: Long, val coins: Long, val xp: Long, val sparks: Long)
+    data class WeeklyChallenge(val week: String, val id: String, val target: Long, val coins: Long, val xp: Long, val sparks: Long, val title: String, val description: String)
 
     private val challenges: List<JsonObject> by lazy { WebData.load("weekly_challenges").jsonArray.map { it.jsonObject } }
 
@@ -36,9 +36,11 @@ object BrushingRules {
         val week = day.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR)
         val challenge = challenges[(year * 53 + week) % challenges.size]
         fun amount(key: String) = challenge.getValue(key).jsonPrimitive.long
+        fun text(key: String) = challenge.getValue(key).jsonPrimitive.content
         return WeeklyChallenge(
             "$year-W${week.toString().padStart(2, '0')}", challenge.getValue("id").jsonPrimitive.content,
             amount("targetCount"), amount("rewardCoins"), amount("rewardXp"), amount("rewardSparks"),
+            text("title"), text("description"),
         )
     }
 }
