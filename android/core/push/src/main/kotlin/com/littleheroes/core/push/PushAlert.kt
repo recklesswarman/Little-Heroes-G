@@ -6,7 +6,7 @@ enum class PushKind(val wire: String, val isParent: Boolean) {
     Request("request", isParent = true),
     Reply("reply", isParent = true),
 
-    /** Sunday: time to add spelling words. */
+    /** Monday: time to add spelling words. */
     Spelling("spelling", isParent = true),
     Approved("approved", isParent = false),
     Redo("redo", isParent = false),
