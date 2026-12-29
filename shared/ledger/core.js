@@ -356,6 +356,8 @@ function planRecordActivity(inputs) {
     lockTaskId = null,
     photoProof = null,
     occurredAt = null,
+    // Only the server sets this, when a parent counts a chore that was refused.
+    ignoreDailyCap = false,
     curves = DEFAULT_HERO_CUM_XP_TABLE,
     now,
     actor
@@ -376,7 +378,7 @@ function planRecordActivity(inputs) {
   // toward the newer day, so it can't reset today's cap.
   const countDay = prevCountEntry && prevCountEntry.day > day ? prevCountEntry.day : day;
   const prevCount = prevCountEntry && prevCountEntry.day === countDay ? prevCountEntry.count : 0;
-  if (dailyCap > 0 && prevCount >= dailyCap) {
+  if (!ignoreDailyCap && dailyCap > 0 && prevCount >= dailyCap) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
 
