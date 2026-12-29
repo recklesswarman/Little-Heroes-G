@@ -14,7 +14,7 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     override val things = MutableStateFlow(
         listOf(
             StudioThing("t1", StudioKind.PetGear, "Cyber Visor", "/assets/rewards/boots_rocket_jump.svg", StudioWay.Gift, 150),
-            StudioThing("t2", StudioKind.Villain, "Plaque Sugar King", "/assets/bosses/sugar_bandit.jpg", null, 65),
+            StudioThing("t2", StudioKind.Villain, "Plaque Sugar King", "/assets/bosses/sugar_bandit.webp", null, 65),
             StudioThing("t3", StudioKind.Furniture, "Cozy Starlight Bed", "", StudioWay.Shop, 200, heroId = "hero_1"),
             StudioThing("t4", StudioKind.Snack, "Orchard Harvest", "", StudioWay.Goal, 20, heroId = "hero_2"),
         ),
