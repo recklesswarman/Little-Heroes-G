@@ -1,45 +1,65 @@
 package com.littleheroes.core.testing
 
-import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.RexRules
+import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.QuestState
+import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RexAnswer
-import com.littleheroes.core.data.RexClosedReason
-import com.littleheroes.core.data.RexStatus
+import com.littleheroes.core.data.RexCard
+import com.littleheroes.core.data.RexDoor
+import com.littleheroes.core.data.RexFacts
+import com.littleheroes.core.data.RexQuestion
 import com.littleheroes.core.data.RexTalk
-import com.littleheroes.core.data.RexTurn
+import com.littleheroes.core.data.RexTalkRepository
 import com.littleheroes.core.data.RexWeek
-import kotlinx.coroutines.flow.Flow
+import com.littleheroes.core.data.Treat
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 
-class FakeRexTalk(
-    private val kid: FakeKidServices,
-    private val record: (String) -> Unit,
-) : RexTalk {
-    val statusState = MutableStateFlow(RexStatus(phrases = RexRules.startPhrases))
-    val weekState = MutableStateFlow(RexWeek(choresDone = 14, streak = 5, readingSessions = 4, workouts = 2))
-    var blockedTopics: List<String> = emptyList()
-    var nextAnswer: ((String) -> RexAnswer)? = null
-    val sentMessages = mutableListOf<String>()
+/** Rex with made-up answers. Set [answer] to try another one. */
+class FakeRexTalk(private val kid: FakeKidServices, private val record: (String) -> Unit) : RexTalkRepository {
+    override val door = MutableStateFlow(RexDoor.Open)
+    override val cheers = MutableStateFlow(RexRules.startPhrases)
+    val treats = MutableStateFlow(
+        listOf(
+            Treat("movie", "Movie night", "You pick the film.", 60, "movie"),
+            Treat("pizza", "Pizza night", "With the toppings you like.", 200, "card_giftcard"),
+        ),
+    )
+    val week = MutableStateFlow(RexWeek(chores = 14, daysInARow = 5, reading = 4, workouts = 2))
+    override val facts = combine(kid.quests.today, treats, kid.wallet, week) { quests, treats, wallet, week -> RexFacts(quests, treats, wallet.goldPointsToSpend, week) }
 
-    override fun status(kidId: String): Flow<RexStatus> = statusState
-    override fun week(kidId: String): Flow<RexWeek> = weekState
-
-    override suspend fun say(kidId: String, message: String, history: List<RexTurn>): RexAnswer {
-        record("rexTalk $kidId $message")
-        if (KidWords.outgoingProblem(message, blockedTopics) != null) {
-            return RexAnswer.OtherTopic(KidWords.safeLine("Rex", "Juniper", 1))
+    var answer: suspend (message: String, question: RexQuestion?) -> RexAnswer = { _, question ->
+        when (question) {
+            RexQuestion.Left -> RexAnswer.Said("Four to go, Juniper! Want to set the table first?", RexCard.Quests)
+            RexQuestion.Finished -> RexAnswer.Said("Yay! Which one did you finish?", RexCard.Quests)
+            RexQuestion.Reward -> RexAnswer.Said("You have 140 points. Which one do you want?", RexCard.Rewards)
+            RexQuestion.Week -> RexAnswer.Said("You did 14 chores and read 4 times this week. That's a 5-day streak!", RexCard.Week)
+            null -> RexAnswer.Said("Rawr! That sounds like fun.", null)
         }
-        statusState.value.closed?.let { reason ->
-            val text = when (reason) {
-                RexClosedReason.Resting -> "Shhh! I'm resting. Ask a grown-up to wake me up!"
-                RexClosedReason.Asleep -> "Yawn! I'm asleep. See you in the morning!"
-                RexClosedReason.OutOfTalks -> "We had so much fun talking today! Let's talk again tomorrow."
-            }
-            return RexAnswer.Closed(reason, text)
+    }
+
+    override fun talk() = object : RexTalk {
+        override suspend fun say(message: String, question: RexQuestion?): RexAnswer {
+            record("say $message")
+            if (!kid.online.value) throw HeroException(Reason.Offline)
+            return answer(message, question)
         }
-        if (!kid.online.value) return RexAnswer.Offline
-        sentMessages += message
-        nextAnswer?.let { return it(message) }
-        return RexAnswer.Reply("You are doing great! Let's keep going!")
+    }
+
+    override suspend fun finish(questId: String): Boolean {
+        val quest = kid.quests.today.first().find { it.id == questId && (it.state == QuestState.ToDo || it.state == QuestState.TryAgain) } ?: return false
+        kid.quests.finish(quest)
+        return true
+    }
+
+    var askError: HeroException? = null
+
+    override suspend fun ask(treat: Treat, tryId: String) {
+        record("ask for ${treat.id}")
+        askError?.let { throw it }
+        treats.update { all -> all.map { if (it.id == treat.id) it.copy(isWaiting = true) else it } }
     }
 }

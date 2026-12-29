@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -55,12 +56,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.littleheroes.core.contract.RexPhrase
+import com.littleheroes.core.contract.RexRules
 import com.littleheroes.core.data.Quest
 import com.littleheroes.core.data.QuestState
-import com.littleheroes.core.data.RexClosedReason
-import com.littleheroes.core.data.RexPageTarget
-import com.littleheroes.core.data.RexStatus
+import com.littleheroes.core.data.RexDoor
+import com.littleheroes.core.data.RexFacts
+import com.littleheroes.core.data.RexPage
+import com.littleheroes.core.data.RexQuestion
 import com.littleheroes.core.data.RexWeek
+import com.littleheroes.core.data.Treat
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidSound
 import com.littleheroes.core.design.KidType
@@ -108,46 +113,44 @@ internal fun RexChatScreen(scope: KidScope) {
     val sounds = LocalKidSounds.current
     val coroutineScope = rememberCoroutineScope()
     val greeting = stringResource(R.string.rexchat_greeting, scope.kid.name)
+    val otherTopicBubble = stringResource(R.string.rexchat_other_topic_bubble, scope.kid.name)
 
     val state = remember(scope.kid.id, ears) {
         RexChatState(
-            kidId = scope.kid.id,
             kidName = scope.kid.name,
-            kidServices = scope.services.kid,
-            kidShop = scope.services.kidShop,
+            rex = scope.services.kid.rex,
             ears = ears,
             voice = voice,
             coroutineScope = coroutineScope,
             greeting = greeting,
+            otherTopicBubble = otherTopicBubble,
         )
     }
     DisposableEffect(state) {
         onDispose { state.dispose() }
     }
 
-    val status by remember(scope.kid.id) { scope.services.kid.rexTalk.status(scope.kid.id) }
-        .collectAsStateWithLifecycle(RexStatus())
-    val quests by remember(scope.kid.id) { scope.services.kid.quests.today }
-        .collectAsStateWithLifecycle(emptyList())
-    val shop by remember(scope.kid.id) { scope.services.kidShop.shop(scope.kid.id) }
-        .collectAsStateWithLifecycle(null)
-    val week by remember(scope.kid.id) { scope.services.kid.rexTalk.week(scope.kid.id) }
-        .collectAsStateWithLifecycle(RexWeek())
-    val online by scope.services.kid.online.collectAsStateWithLifecycle()
+    val rex = scope.services.kid.rex
+    val door by remember(scope.kid.id) { rex.door }.collectAsStateWithLifecycle(RexDoor.Open)
+    val cheers by remember(scope.kid.id) { rex.cheers }.collectAsStateWithLifecycle(emptyList())
+    val facts by remember(scope.kid.id) { rex.facts }
+        .collectAsStateWithLifecycle(RexFacts(emptyList(), emptyList(), 0L, RexWeek()))
 
     val micOffBubble = stringResource(R.string.rexchat_mic_off_bubble)
     val askMicBubble = stringResource(R.string.rexchat_mic_ask_bubble)
+    val lostBubble = stringResource(R.string.rexchat_lost_bubble)
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         state.onPermissionResult(granted, micOffBubble)
     }
 
-    val closed = status.closed
+    val effectiveDoor = state.closedOverride ?: door
+    val closed = effectiveDoor.takeIf { it != RexDoor.Open }
     val effectiveBubble = when (closed) {
-        RexClosedReason.Asleep -> stringResource(R.string.rexchat_asleep_bubble, scope.kid.name)
-        RexClosedReason.Resting -> stringResource(R.string.rexchat_resting_bubble)
-        RexClosedReason.OutOfTalks -> stringResource(R.string.rexchat_used_bubble)
-        null -> when (state.step) {
-            RexStep.Offline -> stringResource(R.string.rexchat_lost_bubble)
+        RexDoor.Asleep -> stringResource(R.string.rexchat_asleep_bubble, scope.kid.name)
+        RexDoor.Resting -> stringResource(R.string.rexchat_resting_bubble)
+        RexDoor.AllUsed -> stringResource(R.string.rexchat_used_bubble)
+        RexDoor.Open, null -> when (state.step) {
+            RexStep.Offline -> state.bubbleText.takeIf { it != greeting && it != state.lastFailedMessage } ?: lostBubble
             RexStep.Listening -> stringResource(R.string.rexchat_listening_bubble)
             else -> state.bubbleText
         }
@@ -162,7 +165,7 @@ internal fun RexChatScreen(scope: KidScope) {
             Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
                 RexStage(
                     bubble = effectiveBubble,
-                    night = closed == RexClosedReason.Asleep || closed == RexClosedReason.Resting,
+                    night = closed == RexDoor.Asleep || closed == RexDoor.Resting,
                     showHearAgain = closed != null || state.step !is RexStep.Listening,
                     wide = true,
                     onHearAgain = {
@@ -174,13 +177,9 @@ internal fun RexChatScreen(scope: KidScope) {
                 RexRightPane(
                     scope = scope,
                     state = state,
-                    status = status,
+                    cheers = cheers,
                     closed = closed,
-                    online = online,
-                    quests = quests,
-                    treats = shop?.treats.orEmpty(),
-                    pointsHave = shop?.points ?: 0L,
-                    week = week,
+                    facts = facts,
                     isPhone = isPhone,
                     onTalkTap = {
                         sounds.play(KidSound.Tap)
@@ -202,7 +201,7 @@ internal fun RexChatScreen(scope: KidScope) {
                 ) {
                     RexStage(
                         bubble = effectiveBubble,
-                        night = closed == RexClosedReason.Asleep || closed == RexClosedReason.Resting,
+                        night = closed == RexDoor.Asleep || closed == RexDoor.Resting,
                         showHearAgain = closed != null || state.step !is RexStep.Listening,
                         wide = false,
                         onHearAgain = {
@@ -214,13 +213,9 @@ internal fun RexChatScreen(scope: KidScope) {
                     RexRightPane(
                         scope = scope,
                         state = state,
-                        status = status,
+                        cheers = cheers,
                         closed = closed,
-                        online = online,
-                        quests = quests,
-                        treats = shop?.treats.orEmpty(),
-                        pointsHave = shop?.points ?: 0L,
-                        week = week,
+                        facts = facts,
                         isPhone = isPhone,
                         scrollable = false,
                         showBottomBar = false,
@@ -353,13 +348,9 @@ private fun SpeechBubble(
 private fun RexRightPane(
     scope: KidScope,
     state: RexChatState,
-    status: RexStatus,
-    closed: RexClosedReason?,
-    online: Boolean,
-    quests: List<Quest>,
-    treats: List<com.littleheroes.core.data.Treat>,
-    pointsHave: Long,
-    week: RexWeek,
+    cheers: List<RexPhrase>,
+    closed: RexDoor?,
+    facts: RexFacts,
     isPhone: Boolean,
     onTalkTap: () -> Unit,
     onRequestMic: () -> Unit,
@@ -389,7 +380,7 @@ private fun RexRightPane(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (closed != null) {
-                    ClosedCard(closed, status.wakeHour, scope)
+                    ClosedCard(closed, wakeHour = 6, scope = scope)
                 } else {
                     when (val step = state.step) {
                         RexStep.Offline -> OfflineCard(
@@ -399,7 +390,7 @@ private fun RexRightPane(
                             },
                             onCheer = {
                                 sounds.play(KidSound.Tap)
-                                state.hearCheer(status.phrases, defaultCheer)
+                                state.hearCheer(cheers, defaultCheer)
                             },
                         )
                         RexStep.AskMic -> AskMicCard(
@@ -438,11 +429,7 @@ private fun RexRightPane(
                             scope = scope,
                             state = state,
                             card = step.card,
-                            quests = quests,
-                            treats = treats,
-                            pointsHave = pointsHave,
-                            week = week,
-                            online = online,
+                            facts = facts,
                         )
                     }
                 }
@@ -468,12 +455,8 @@ private fun RexRightPane(
 private fun ReadyContent(
     scope: KidScope,
     state: RexChatState,
-    card: RexCard,
-    quests: List<Quest>,
-    treats: List<com.littleheroes.core.data.Treat>,
-    pointsHave: Long,
-    week: RexWeek,
-    online: Boolean,
+    card: UiRexCard,
+    facts: RexFacts,
 ) {
     val sounds = LocalKidSounds.current
     state.kidMessage?.let { msg ->
@@ -499,11 +482,10 @@ private fun ReadyContent(
     val qReward = stringResource(R.string.rexchat_q_reward)
     val qWeek = stringResource(R.string.rexchat_q_week)
     val sentBubble = stringResource(R.string.rexchat_chore_sent_bubble)
-    val askedBubble = { title: String -> contextFreeFormat(title) }
 
     when (card) {
-        RexCard.Questions, RexCard.OtherTopic -> {
-            if (card == RexCard.OtherTopic) {
+        UiRexCard.Questions, UiRexCard.OtherTopic -> {
+            if (card == UiRexCard.OtherTopic) {
                 Text(
                     stringResource(R.string.rexchat_other_topic_note),
                     style = KidType.section,
@@ -513,37 +495,24 @@ private fun ReadyContent(
             ReadyQuestionsGrid(
                 onLeft = {
                     sounds.play(KidSound.Tap)
-                    state.showChoresLeft(qLeft, qLeft)
+                    state.askReadyQuestion(RexQuestion.Left, qLeft)
                 },
                 onFinished = {
                     sounds.play(KidSound.Tap)
-                    state.showChoresLeft(qFinished, qLeft)
+                    state.askReadyQuestion(RexQuestion.Finished, qFinished)
                 },
                 onReward = {
                     sounds.play(KidSound.Tap)
-                    val firstTreat = treats.firstOrNull { !it.isWaiting }
-                    if (firstTreat != null) {
-                        state.showReward(
-                            treat = firstTreat,
-                            pointsHave = pointsHave,
-                            enoughBubble = "You have $pointsHave points, so you can get ${firstTreat.title}. Should I ask your parent?",
-                            shortBubble = "${firstTreat.title} is ${firstTreat.costPoints} points. You need ${(firstTreat.costPoints - pointsHave).coerceAtLeast(1)} more. One chore could do it!",
-                        )
-                    } else if (online) {
-                        state.send(qReward)
-                    }
+                    state.askReadyQuestion(RexQuestion.Reward, qReward)
                 },
                 onWeek = {
                     sounds.play(KidSound.Tap)
-                    state.showWeek(
-                        qWeek,
-                        "You did ${week.choresDone} chores and read ${week.readingSessions} times this week. That's a ${week.streak}-day streak!",
-                    )
+                    state.askReadyQuestion(RexQuestion.Week, qWeek)
                 },
             )
         }
-        RexCard.ChoresLeft -> {
-            val left = quests.filter { it.state == QuestState.ToDo || it.state == QuestState.TryAgain }
+        UiRexCard.ChoresLeft -> {
+            val left = facts.quests.filter { it.state == QuestState.ToDo || it.state == QuestState.TryAgain }
             if (left.isEmpty()) {
                 Text(stringResource(R.string.rexchat_chores_done_all), style = KidType.section, textAlign = TextAlign.Center)
             } else {
@@ -564,7 +533,7 @@ private fun ReadyContent(
                 }
             }
         }
-        is RexCard.ChoreSent -> {
+        is UiRexCard.ChoreSent -> {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -577,7 +546,7 @@ private fun ReadyContent(
                 ) {
                     Column(Modifier.weight(1f)) {
                         Text(card.title, style = KidType.section)
-                        Text(stringResource(R.string.rexchat_chore_sent_points, card.points.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pluralStringResource(R.plurals.rexchat_chore_sent_points, card.points.toInt(), card.points.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(KidIcons.Clock, null, Modifier.size(18.dp), tint = Color(0xFFF59E0B))
@@ -587,10 +556,60 @@ private fun ReadyContent(
             }
             SecondaryPill(stringResource(R.string.rexchat_q_left)) {
                 sounds.play(KidSound.Tap)
-                state.showChoresLeft(qLeft, qLeft)
+                state.askReadyQuestion(RexQuestion.Left, qLeft)
             }
         }
-        is RexCard.RewardEnough -> {
+        UiRexCard.Rewards -> {
+            val treats = facts.treats
+            if (treats.isEmpty()) {
+                Text(stringResource(R.string.rexchat_reward_none), style = KidType.section, textAlign = TextAlign.Center)
+            } else {
+                Text(stringResource(R.string.rexchat_rewards_pick), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    treats.forEach { treat ->
+                        val need = (treat.costPoints - facts.points).coerceAtLeast(1).toInt()
+                        val enoughBubble = pluralStringResource(R.plurals.rexchat_reward_enough_bubble, facts.points.toInt(), facts.points.toInt(), treat.title)
+                        val shortBubble = pluralStringResource(
+                            R.plurals.rexchat_reward_short_bubble,
+                            need,
+                            treat.title,
+                            treat.costPoints.toInt(),
+                            need,
+                        )
+                        Surface(
+                            onClick = {
+                                if (!treat.isWaiting) {
+                                    sounds.play(KidSound.Tap)
+                                    state.selectReward(treat, facts.points, enoughBubble, shortBubble)
+                                }
+                            },
+                            enabled = !treat.isWaiting,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                        ) {
+                            Row(
+                                Modifier.padding(14.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                CircleIcon(RexIcons.Gift, Color(0xFFF59E0B))
+                                Column(Modifier.weight(1f)) {
+                                    Text(treat.title, style = KidType.section)
+                                    Text(
+                                        if (treat.isWaiting) stringResource(R.string.rexchat_reward_waiting)
+                                        else pluralStringResource(R.plurals.rexchat_reward_have, treat.costPoints.toInt(), treat.costPoints.toInt(), facts.points.toInt()),
+                                        style = KidType.body,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        is UiRexCard.RewardEnough -> {
             Surface(
                 Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(18.dp),
@@ -600,7 +619,7 @@ private fun ReadyContent(
                     CircleIcon(RexIcons.Gift, Color(0xFFF59E0B))
                     Column {
                         Text(card.treat.title, style = KidType.section)
-                        Text(stringResource(R.string.rexchat_reward_have, card.treat.costPoints.toInt(), card.pointsHave.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pluralStringResource(R.plurals.rexchat_reward_have, card.treat.costPoints.toInt(), card.treat.costPoints.toInt(), card.pointsHave.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -620,7 +639,7 @@ private fun ReadyContent(
                 }
             }
         }
-        is RexCard.RewardShort -> {
+        is UiRexCard.RewardShort -> {
             val need = card.treat.costPoints.coerceAtLeast(1L)
             val progress = (card.pointsHave.toFloat() / need.toFloat()).coerceIn(0f, 1f)
             Surface(
@@ -632,7 +651,7 @@ private fun ReadyContent(
                     CircleIcon(RexIcons.Gift, Color(0xFFF59E0B))
                     Column {
                         Text(card.treat.title, style = KidType.section)
-                        Text(stringResource(R.string.rexchat_chore_points, card.treat.costPoints.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(pluralStringResource(R.plurals.rexchat_chore_points, card.treat.costPoints.toInt(), card.treat.costPoints.toInt()), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -641,14 +660,14 @@ private fun ReadyContent(
                 modifier = Modifier.fillMaxWidth().height(12.dp).clip(RoundedCornerShape(6.dp)),
                 color = Color(0xFFF59E0B),
             )
-            Text(stringResource(R.string.rexchat_reward_of, card.pointsHave.toInt(), card.treat.costPoints.toInt()), style = KidType.body)
+            Text(pluralStringResource(R.plurals.rexchat_reward_of, card.treat.costPoints.toInt(), card.pointsHave.toInt(), card.treat.costPoints.toInt()), style = KidType.body)
             PrimaryGreenButton(stringResource(R.string.rexchat_reward_see_chores), Modifier.fillMaxWidth()) {
                 sounds.play(KidSound.Tap)
-                state.showChoresLeft(qLeft, qLeft)
+                state.askReadyQuestion(RexQuestion.Left, qLeft)
             }
         }
-        is RexCard.OpenPage -> {
-            val (label, area) = targetLabelAndArea(card.target)
+        is UiRexCard.OpenPage -> {
+            val (label, area) = targetLabelAndArea(card.page)
             PrimaryGreenButton(label, Modifier.fillMaxWidth()) {
                 sounds.play(KidSound.Open)
                 scope.nav.open(area)
@@ -658,10 +677,10 @@ private fun ReadyContent(
                 state.openQuestions()
             }
         }
-        RexCard.Week -> {
-            WeekGrid(week)
+        UiRexCard.Week -> {
+            WeekGrid(facts.week)
         }
-        RexCard.None -> {
+        UiRexCard.None -> {
             SecondaryPill(stringResource(R.string.rexchat_pick_something)) {
                 sounds.play(KidSound.Tap)
                 state.openQuestions()
@@ -670,16 +689,15 @@ private fun ReadyContent(
     }
 }
 
-private fun contextFreeFormat(title: String) = "I asked your parent for $title!"
-
 @Composable
-private fun targetLabelAndArea(target: RexPageTarget): Pair<String, KidArea> = when (target) {
-    RexPageTarget.Quests -> stringResource(R.string.rexchat_go_quests) to KidArea.Quests
-    RexPageTarget.Map -> stringResource(R.string.rexchat_go_map) to KidArea.Map
-    RexPageTarget.Pets -> stringResource(R.string.rexchat_go_pets) to KidArea.Pets
-    RexPageTarget.Shop -> stringResource(R.string.rexchat_go_shop) to KidArea.Shop
-    RexPageTarget.Stories -> stringResource(R.string.rexchat_go_stories) to KidArea.Stories
-    RexPageTarget.Brushing -> stringResource(R.string.rexchat_go_brushing) to KidArea.Brushing
+private fun targetLabelAndArea(page: RexPage): Pair<String, KidArea> = when (page) {
+    RexPage.Quests -> stringResource(R.string.rexchat_go_quests) to KidArea.Quests
+    RexPage.Map -> stringResource(R.string.rexchat_go_map) to KidArea.Map
+    RexPage.Pets -> stringResource(R.string.rexchat_go_pets) to KidArea.Pets
+    RexPage.Shop -> stringResource(R.string.rexchat_go_shop) to KidArea.Shop
+    RexPage.Bedtime, RexPage.Books -> stringResource(R.string.rexchat_go_stories) to KidArea.Stories
+    RexPage.Brushing -> stringResource(R.string.rexchat_go_brushing) to KidArea.Brushing
+    RexPage.Workout -> stringResource(R.string.rexchat_go_workout) to KidArea.Pets
 }
 
 @Composable
@@ -747,7 +765,7 @@ private fun ChoreRow(quest: Quest, onDone: () -> Unit, onPlay: () -> Unit) {
                 Text(quest.title, style = KidType.section)
                 Text(
                     if (quest.isBrushing) stringResource(R.string.rexchat_chore_brushing)
-                    else stringResource(R.string.rexchat_chore_points, quest.goldPoints.toInt()),
+                    else pluralStringResource(R.plurals.rexchat_chore_points, quest.goldPoints.toInt(), quest.goldPoints.toInt()),
                     style = KidType.body,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -775,9 +793,9 @@ private fun WeekGrid(week: RexWeek) {
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        WeekStat("${week.choresDone}", stringResource(R.string.rexchat_week_chores), RexGreen, Modifier.weight(1f))
-        WeekStat("${week.streak}", stringResource(R.string.rexchat_week_streak), Color(0xFFFBBF24), Modifier.weight(1f))
-        WeekStat("${week.readingSessions}", stringResource(R.string.rexchat_week_reading), Color(0xFF93C5FD), Modifier.weight(1f))
+        WeekStat("${week.chores}", stringResource(R.string.rexchat_week_chores), RexGreen, Modifier.weight(1f))
+        WeekStat("${week.daysInARow}", stringResource(R.string.rexchat_week_streak), Color(0xFFFBBF24), Modifier.weight(1f))
+        WeekStat("${week.reading}", stringResource(R.string.rexchat_week_reading), Color(0xFF93C5FD), Modifier.weight(1f))
         WeekStat("${week.workouts}", stringResource(R.string.rexchat_week_workouts), Color(0xFFD8B4FE), Modifier.weight(1f))
     }
 }
@@ -865,10 +883,11 @@ private fun MicOffCard(onPickQuestion: () -> Unit, onType: () -> Unit) {
 }
 
 @Composable
-private fun ClosedCard(reason: RexClosedReason, wakeHour: Int, scope: KidScope) {
+private fun ClosedCard(reason: RexDoor, wakeHour: Int, scope: KidScope) {
     val sounds = LocalKidSounds.current
     when (reason) {
-        RexClosedReason.Asleep -> {
+        RexDoor.Open -> Unit
+        RexDoor.Asleep -> {
             CircleIcon(RexIcons.Moon, Color(0xFF93C5FD), size = 72.dp, iconSize = 34.dp)
             Text(stringResource(R.string.rexchat_asleep_title, wakeHour), Modifier.semantics { heading() }, style = KidType.title, textAlign = TextAlign.Center)
             Text(stringResource(R.string.rexchat_asleep_detail), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -881,7 +900,7 @@ private fun ClosedCard(reason: RexClosedReason, wakeHour: Int, scope: KidScope) 
                 scope.nav.open(KidArea.Brushing)
             }
         }
-        RexClosedReason.Resting -> {
+        RexDoor.Resting -> {
             CircleIcon(RexIcons.Moon, Color(0xFF93C5FD), size = 72.dp, iconSize = 34.dp)
             Text(stringResource(R.string.rexchat_resting_title), Modifier.semantics { heading() }, style = KidType.title, textAlign = TextAlign.Center)
             Text(stringResource(R.string.rexchat_resting_detail), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -894,7 +913,7 @@ private fun ClosedCard(reason: RexClosedReason, wakeHour: Int, scope: KidScope) 
                 scope.nav.open(KidArea.Pets)
             }
         }
-        RexClosedReason.OutOfTalks -> {
+        RexDoor.AllUsed -> {
             CircleIcon(KidIcons.Heart, RexGreen, size = 72.dp, iconSize = 34.dp)
             Text(stringResource(R.string.rexchat_used_title), Modifier.semantics { heading() }, style = KidType.title, textAlign = TextAlign.Center)
             Text(stringResource(R.string.rexchat_used_detail), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)

@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.contract.RexRules
-import com.littleheroes.core.data.RexStatus
 import com.littleheroes.core.design.KidSound
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.LocalKidSounds
@@ -57,8 +56,7 @@ private val MicIcon by lazy { kidIcon("M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3
  */
 @Composable
 fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
-    val status by remember(scope.kid.id) { scope.services.kid.rexTalk.status(scope.kid.id) }
-        .collectAsStateWithLifecycle(RexStatus())
+    val phrases by scope.services.kid.rex.cheers.collectAsStateWithLifecycle(RexRules.startPhrases)
     val voice = LocalReadAloud.current
     val sounds = LocalKidSounds.current
     var showCard by remember(scope.kid.id) { mutableStateOf(false) }
@@ -66,12 +64,35 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
     val defaultCheer = stringResource(R.string.rexchat_default_cheer, scope.kid.name)
     val openLabel = stringResource(R.string.rexchat_talk_with_rex)
 
-    Box(modifier, contentAlignment = Alignment.BottomEnd) {
+    Box(modifier, contentAlignment = Alignment.TopEnd) {
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Surface(
+                onClick = {
+                    sounds.play(KidSound.Tap)
+                    if (!showCard) {
+                        val cheer = if (phrases.isNotEmpty()) {
+                            RexRules.spoken(phrases[cheerIndex % phrases.size].text, scope.kid.name)
+                        } else {
+                            defaultCheer
+                        }
+                        cheerIndex++
+                        voice.speak(cheer)
+                        showCard = true
+                    } else {
+                        showCard = false
+                    }
+                },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                border = BorderStroke(2.dp, Color(0xFF4ADE80)),
+                modifier = Modifier.size(60.dp).semantics { contentDescription = openLabel },
+            ) {
+                PetPicture(petOf("1").picture, Modifier.padding(6.dp))
+            }
             if (showCard) {
-                val phrases = status.phrases
+                val shownIndex = (cheerIndex - 1).coerceAtLeast(0)
                 val cheer = if (phrases.isNotEmpty()) {
-                    RexRules.spoken(phrases[cheerIndex % phrases.size].text, scope.kid.name)
+                    RexRules.spoken(phrases[shownIndex % phrases.size].text, scope.kid.name)
                 } else {
                     defaultCheer
                 }
@@ -100,30 +121,6 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
                         }
                     }
                 }
-            }
-            Surface(
-                onClick = {
-                    sounds.play(KidSound.Tap)
-                    if (!showCard) {
-                        val phrases = status.phrases
-                        val cheer = if (phrases.isNotEmpty()) {
-                            RexRules.spoken(phrases[cheerIndex % phrases.size].text, scope.kid.name)
-                        } else {
-                            defaultCheer
-                        }
-                        cheerIndex++
-                        voice.speak(cheer)
-                        showCard = true
-                    } else {
-                        showCard = false
-                    }
-                },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(2.dp, Color(0xFF4ADE80)),
-                modifier = Modifier.size(60.dp).semantics { contentDescription = openLabel },
-            ) {
-                PetPicture(petOf("1").picture, Modifier.padding(6.dp))
             }
         }
     }

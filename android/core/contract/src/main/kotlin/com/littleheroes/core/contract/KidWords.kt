@@ -3,24 +3,22 @@ package com.littleheroes.core.contract
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Checks words that a parent writes and a kid will see or hear. Port of `guardCompanionReply` in shared/storyEngine/companionGuard.js. */
+/** Checks words that a parent writes and a kid will see or hear. Port of shared/storyEngine/companionGuard.js. */
 object KidWords {
-    const val CHAT_REPLY_MAX = 600
-    const val CHAT_TOPICS_MAX = 20
-
-    enum class Problem {
-        Empty,
+    /** [reason] is the web's code for it, which is all that the parent's safety log keeps. */
+    enum class Problem(val reason: String) {
+        Empty("empty"),
 
         /** On the web's list of words that no story for small kids has. */
-        Blocked,
+        Blocked("blocked-term"),
 
         /** The family doesn't want to talk about it. */
-        Topic,
-        Link,
-        Instruction,
+        Topic("avoid-topic"),
+        Link("link"),
+        Instruction("instruction-text"),
 
         /** Read out loud, it would sound cut off. */
-        Unfinished,
+        Unfinished("too-short"),
     }
 
     private val blocked by lazy {
@@ -32,30 +30,9 @@ object KidWords {
     private const val EMOJI = "[\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{1F000}-\\x{1FAFF}]"
     private val sentenceEnd = Regex("([.!?\\u2026](?:[\\s\"'\\u201d\\u2019)*\\]]|\\uFE0F|$EMOJI)*|$EMOJI\\uFE0F?|\\*)$")
 
+    private const val LONGEST_ANSWER = 600
+
     fun tidy(text: String): String = text.replace(Regex("\\p{Cc}"), " ").replace(MealRules.SPACES, " ").trim()
-
-    /** Parent topics to avoid: cleaned, deduped, bounded to [CHAT_TOPICS_MAX]. */
-    fun cleanTopics(vararg lists: List<String>): List<String> {
-        val out = mutableListOf<String>()
-        for (list in lists) {
-            for (raw in list) {
-                val t = StoryRules.cleanTopic(raw)
-                if (t != null && t !in out) out.add(t)
-                if (out.size >= CHAT_TOPICS_MAX) return out
-            }
-        }
-        return out
-    }
-
-    /**
-     * A kid's message before it is sent: only the parent's avoided topics and instruction text stop it.
-     * Port of `guardChildMessage`.
-     */
-    fun outgoingProblem(text: String, blockedTopics: List<String> = emptyList()): Problem? = when {
-        blockedTopics.any { it.trim().length > 1 && text.contains(it.trim(), ignoreCase = true) } -> Problem.Topic
-        instruction.containsMatchIn(text) -> Problem.Instruction
-        else -> null
-    }
 
     /** Null when kids may see [text]. With [isSpoken] it has to be a whole sentence. */
     fun problem(text: String, blockedTopics: List<String> = emptyList(), isSpoken: Boolean = false): Problem? {
@@ -63,7 +40,7 @@ object KidWords {
         return when {
             body.isEmpty() -> Problem.Empty
             blocked.containsMatchIn(body) -> Problem.Blocked
-            blockedTopics.any { it.trim().length > 1 && body.contains(it.trim(), ignoreCase = true) } -> Problem.Topic
+            isAbout(body, blockedTopics) -> Problem.Topic
             link.containsMatchIn(body) -> Problem.Link
             instruction.containsMatchIn(body) -> Problem.Instruction
             isSpoken && (body.split(' ').size < 3 || !sentenceEnd.containsMatchIn(body)) -> Problem.Unfinished
@@ -71,32 +48,22 @@ object KidWords {
         }
     }
 
-    /**
-     * Checks and tidies a companion reply before a child sees or hears it, cutting at a sentence if
-     * longer than [maxLength]. Returns null when blocked. Port of `guardCompanionReply`.
-     */
-    fun reply(text: String, blockedTopics: List<String> = emptyList(), maxLength: Int = CHAT_REPLY_MAX): String? {
-        if (problem(text, blockedTopics, isSpoken = true) != null) return null
-        var body = tidy(text)
-        if (maxLength > 0 && body.length > maxLength) {
-            val cut = body.take(maxLength)
-            val end = maxOf(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "))
-            body = if (end > 80) cut.take(end + 1) else cut.trim()
-        }
-        return body
+    /** `guardChildMessage`: only what a parent blocked, and orders to the helper, keep a kid's own words from being sent. */
+    fun messageProblem(text: String, blockedTopics: List<String>): Problem? = when {
+        isAbout(text, blockedTopics) -> Problem.Topic
+        instruction.containsMatchIn(text) -> Problem.Instruction
+        else -> null
     }
 
-    /** A kind fixed line in the pet's voice when a message or reply is blocked. Port of `safeCompanionLine`. */
-    fun safeLine(petName: String = "Your pet", childName: String = "Little Hero", seed: Int = 0): String {
-        val pet = petName.ifEmpty { "Your pet" }.take(40)
-        val child = childName.ifEmpty { "Little Hero" }.take(30)
-        val index = (kotlin.math.abs(seed.toLong()) % 4L).toInt()
-        return when (index) {
-            0 -> "*Wiggle ears!* $pet would love to talk about something cozy and fun, $child! Tell me about your day!"
-            1 -> "*Happy hop!* Let's talk about something super fun instead, $child! What was the best part of your day?"
-            2 -> "*Warm smile!* $pet is thinking about our next adventure, $child! Want to hear about it?"
-            else -> "*Gentle cheer!* $child, you are doing great! Let's find something fun to do together!"
-        }
+    private fun isAbout(text: String, topics: List<String>) = topics.any { it.trim().length > 1 && text.contains(it.trim(), ignoreCase = true) }
+
+    /** A long answer ends after a whole sentence, if there is one. */
+    fun shortened(text: String): String {
+        val body = tidy(text)
+        if (body.length <= LONGEST_ANSWER) return body
+        val cut = body.take(LONGEST_ANSWER)
+        val end = listOf(". ", "! ", "? ").maxOf(cut::lastIndexOf)
+        return if (end > 80) cut.take(end + 1) else cut.trim()
     }
 
     /** The first word that is on the list, to tell the parent which one it is. */

@@ -104,6 +104,9 @@ internal class HouseholdWeeklyReport(
 
     private val counted: Flow<List<Counted>> = combine(inputs, minutes) { saved, _ -> saved.count(now()) }
 
+    /** One kid's week, for Rex. */
+    fun weekOf(kidId: String): Flow<Fields> = counted.mapNotNull { all -> all.find { it.kid.id == kidId }?.let { fromJson(it.summary).asFields() } }.distinctUntilChanged()
+
     override val weeks = counted.map { all -> all.map { it.toKidWeek() } }
 
     override suspend fun send() {
@@ -148,7 +151,7 @@ internal class HouseholdWeeklyReport(
     }
 }
 
-internal fun zoneOf(name: String?): ZoneId = try {
+private fun zoneOf(name: String?): ZoneId = try {
     name?.let(ZoneId::of)
 } catch (_: DateTimeException) {
     null
@@ -162,4 +165,4 @@ private fun Any?.plain(): Any? = when (this) {
     else -> this
 }
 
-internal fun Map<String, Any?>.asJson() = toJson(plain()) as JsonObject
+private fun Map<String, Any?>.asJson() = toJson(plain()) as JsonObject

@@ -6,16 +6,16 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.littleheroes.core.contract.RexPhrase
 import com.littleheroes.core.contract.RexRules
-import com.littleheroes.core.data.Quest
-import com.littleheroes.core.data.QuestState
-import com.littleheroes.core.data.RexAction
-import com.littleheroes.core.data.RexAnswer
-import com.littleheroes.core.data.RexPageTarget
-import com.littleheroes.core.data.RexTurn
-import com.littleheroes.core.data.Treat
 import com.littleheroes.core.data.HeroException
-import com.littleheroes.core.data.KidServices
-import com.littleheroes.core.data.KidShopRepository
+import com.littleheroes.core.data.Quest
+import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.RexAnswer
+import com.littleheroes.core.data.RexCard as DataRexCard
+import com.littleheroes.core.data.RexDoor
+import com.littleheroes.core.data.RexPage
+import com.littleheroes.core.data.RexQuestion
+import com.littleheroes.core.data.RexTalkRepository
+import com.littleheroes.core.data.Treat
 import com.littleheroes.core.design.ReadAloud
 import com.littleheroes.core.voice.Ears
 import com.littleheroes.core.voice.Heard
@@ -25,20 +25,21 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-internal sealed interface RexCard {
-    data object Questions : RexCard
-    data object OtherTopic : RexCard
-    data object ChoresLeft : RexCard
-    data class ChoreSent(val title: String, val points: Long) : RexCard
-    data class RewardEnough(val treat: Treat, val pointsHave: Long, val tryId: String, val asking: Boolean = false) : RexCard
-    data class RewardShort(val treat: Treat, val pointsHave: Long) : RexCard
-    data class OpenPage(val target: RexPageTarget) : RexCard
-    data object Week : RexCard
-    data object None : RexCard
+internal sealed interface UiRexCard {
+    data object Questions : UiRexCard
+    data object OtherTopic : UiRexCard
+    data object ChoresLeft : UiRexCard
+    data class ChoreSent(val title: String, val points: Long) : UiRexCard
+    data object Rewards : UiRexCard
+    data class RewardEnough(val treat: Treat, val pointsHave: Long, val tryId: String, val asking: Boolean = false) : UiRexCard
+    data class RewardShort(val treat: Treat, val pointsHave: Long) : UiRexCard
+    data class OpenPage(val page: RexPage) : UiRexCard
+    data object Week : UiRexCard
+    data object None : UiRexCard
 }
 
 internal sealed interface RexStep {
-    data class Ready(val card: RexCard = RexCard.Questions) : RexStep
+    data class Ready(val card: UiRexCard = UiRexCard.Questions) : RexStep
     data object Listening : RexStep
     data object Type : RexStep
     data object AskMic : RexStep
@@ -48,16 +49,15 @@ internal sealed interface RexStep {
 
 @Stable
 internal class RexChatState(
-    private val kidId: String,
     private val kidName: String,
-    private val kidServices: KidServices,
-    private val kidShop: KidShopRepository,
+    private val rex: RexTalkRepository,
     private val ears: Ears,
     private val voice: ReadAloud,
     private val coroutineScope: CoroutineScope,
     greeting: String,
+    private val otherTopicBubble: String,
 ) {
-    var step by mutableStateOf<RexStep>(RexStep.Ready(RexCard.Questions))
+    var step by mutableStateOf<RexStep>(RexStep.Ready(UiRexCard.Questions))
         private set
     var bubbleText by mutableStateOf(greeting)
         private set
@@ -66,16 +66,16 @@ internal class RexChatState(
     var thinking by mutableStateOf(false)
         private set
     var typedText by mutableStateOf("")
+    var closedOverride by mutableStateOf<RexDoor?>(null)
+        private set
     var lastFailedMessage by mutableStateOf<String?>(null)
         private set
+    private var lastFailedQuestion: RexQuestion? = null
 
-    private val history = mutableListOf<RexTurn>()
+    private val talk = rex.talk()
     private var sendJob: Job? = null
     private var cheerIndex = 0
-
-    fun hearAgain() {
-        voice.speak(bubbleText)
-    }
+    private var disposed = false
 
     fun hearCheer(phrases: List<RexPhrase>, defaultCheer: String) {
         val text = if (phrases.isNotEmpty()) {
@@ -91,7 +91,7 @@ internal class RexChatState(
 
     fun openQuestions() {
         kidMessage = null
-        step = RexStep.Ready(RexCard.Questions)
+        step = RexStep.Ready(UiRexCard.Questions)
     }
 
     fun openType(bubble: String) {
@@ -131,7 +131,7 @@ internal class RexChatState(
                 is Heard.Words -> {
                     val spoken = heard.text.trim()
                     if (spoken.isEmpty()) {
-                        step = RexStep.Ready(RexCard.Questions)
+                        step = RexStep.Ready(UiRexCard.Questions)
                     } else {
                         send(spoken)
                     }
@@ -146,101 +146,93 @@ internal class RexChatState(
     fun stopListening() {
         ears.stop(forget = false)
         if (step == RexStep.Listening) {
-            step = RexStep.Ready(RexCard.Questions)
+            step = RexStep.Ready(UiRexCard.Questions)
         }
     }
 
-    fun showChoresLeft(question: String, reply: String) {
-        kidMessage = question
-        bubbleText = reply
-        voice.speak(reply)
-        step = RexStep.Ready(RexCard.ChoresLeft)
-    }
-
-    fun showWeek(question: String, reply: String) {
-        kidMessage = question
-        bubbleText = reply
-        voice.speak(reply)
-        step = RexStep.Ready(RexCard.Week)
+    fun askReadyQuestion(question: RexQuestion, message: String) {
+        send(message, question)
     }
 
     fun finishChore(quest: Quest, sentBubble: String) {
         if (quest.isBrushing || !quest.canFinish) return
         coroutineScope.launch {
             try {
-                kidServices.quests.finish(quest)
-                bubbleText = sentBubble
-                voice.speak(sentBubble)
-                step = RexStep.Ready(RexCard.ChoreSent(quest.title, quest.goldPoints))
+                if (rex.finish(quest.id)) {
+                    bubbleText = sentBubble
+                    voice.speak(sentBubble)
+                    step = RexStep.Ready(UiRexCard.ChoreSent(quest.title, quest.goldPoints))
+                }
             } catch (_: HeroException) {
-                // Already waiting or offline; keep current state.
+                // Already waiting, offline, or another kid took the tablet.
             }
         }
     }
 
-    fun showReward(treat: Treat, pointsHave: Long, enoughBubble: String, shortBubble: String) {
+    fun selectReward(treat: Treat, pointsHave: Long, enoughBubble: String, shortBubble: String) {
         if (pointsHave >= treat.costPoints) {
             bubbleText = enoughBubble
             voice.speak(enoughBubble)
-            step = RexStep.Ready(RexCard.RewardEnough(treat, pointsHave, UUID.randomUUID().toString()))
+            step = RexStep.Ready(UiRexCard.RewardEnough(treat, pointsHave, UUID.randomUUID().toString()))
         } else {
             bubbleText = shortBubble
             voice.speak(shortBubble)
-            step = RexStep.Ready(RexCard.RewardShort(treat, pointsHave))
+            step = RexStep.Ready(UiRexCard.RewardShort(treat, pointsHave))
         }
     }
 
-    fun confirmAskReward(card: RexCard.RewardEnough, askedBubble: String) {
+    fun confirmAskReward(card: UiRexCard.RewardEnough, askedBubble: String) {
         if (card.asking) return
         step = RexStep.Ready(card.copy(asking = true))
         coroutineScope.launch {
             try {
-                kidShop.ask(kidId, card.treat, card.tryId)
+                rex.ask(card.treat, card.tryId)
                 bubbleText = askedBubble
                 voice.speak(askedBubble)
-                step = RexStep.Ready(RexCard.Questions)
+                step = RexStep.Ready(UiRexCard.Questions)
             } catch (_: HeroException) {
                 step = RexStep.Ready(card.copy(asking = false))
             }
         }
     }
 
-    fun send(rawMessage: String) {
+    fun send(rawMessage: String, question: RexQuestion? = null) {
         val text = rawMessage.trim()
         if (text.isEmpty() || thinking) return
         typedText = ""
         kidMessage = text
         lastFailedMessage = text
+        lastFailedQuestion = question
         thinking = true
-        val snapshotKid = kidId
         sendJob?.cancel()
         sendJob = coroutineScope.launch {
-            val answer = kidServices.rexTalk.say(snapshotKid, text, history.toList())
-            if (snapshotKid != kidId) return@launch
-            thinking = false
-            when (answer) {
-                is RexAnswer.Reply -> {
-                    lastFailedMessage = null
-                    history += RexTurn(isKid = true, text = text)
-                    history += RexTurn(isKid = false, text = answer.text)
-                    bubbleText = answer.text
-                    voice.speak(answer.text)
-                    step = RexStep.Ready(cardFor(answer.actions))
+            val answer = try {
+                talk.say(text, question)
+            } catch (e: HeroException) {
+                if (disposed) return@launch
+                thinking = false
+                if (e.reason != Reason.NotAllowed) {
+                    step = RexStep.Offline
                 }
-                is RexAnswer.OtherTopic -> {
-                    lastFailedMessage = null
-                    bubbleText = answer.text
-                    voice.speak(answer.text)
-                    step = RexStep.Ready(RexCard.OtherTopic)
+                return@launch
+            }
+            if (disposed) return@launch
+            thinking = false
+            lastFailedMessage = null
+            lastFailedQuestion = null
+            when (answer) {
+                is RexAnswer.Said -> {
+                    bubbleText = answer.words
+                    voice.speak(answer.words)
+                    step = RexStep.Ready(mapCard(answer.card))
+                }
+                RexAnswer.OtherTopic -> {
+                    bubbleText = otherTopicBubble
+                    voice.speak(otherTopicBubble)
+                    step = RexStep.Ready(UiRexCard.OtherTopic)
                 }
                 is RexAnswer.Closed -> {
-                    lastFailedMessage = null
-                    bubbleText = answer.text
-                    voice.speak(answer.text)
-                    step = RexStep.Ready(RexCard.Questions)
-                }
-                RexAnswer.Offline -> {
-                    step = RexStep.Offline
+                    closedOverride = answer.door
                 }
             }
         }
@@ -248,35 +240,37 @@ internal class RexChatState(
 
     fun retry() {
         val msg = lastFailedMessage
-        if (msg != null) send(msg) else step = RexStep.Ready(RexCard.Questions)
+        if (msg != null) send(msg, lastFailedQuestion) else step = RexStep.Ready(UiRexCard.Questions)
     }
 
     fun dispose() {
+        disposed = true
         sendJob?.cancel()
         ears.stop(forget = true)
     }
 
-    private suspend fun cardFor(actions: List<RexAction>): RexCard {
-        val sent = actions.filterIsInstance<RexAction.ChoreSent>().firstOrNull()
-        if (sent != null) {
-            val pts = kidServices.quests.today.first().find { it.id == sent.choreId }?.goldPoints ?: 0L
-            return RexCard.ChoreSent(sent.title, pts)
-        }
-        val reward = actions.filterIsInstance<RexAction.AskReward>().firstOrNull()
-        if (reward != null) {
-            val shop = kidShop.shop(kidId).first()
-            val treat = shop.treats.find { it.id == reward.rewardId }
+    private suspend fun mapCard(card: DataRexCard?): UiRexCard = when (card) {
+        DataRexCard.Quests -> UiRexCard.ChoresLeft
+        DataRexCard.Week -> UiRexCard.Week
+        DataRexCard.Rewards -> UiRexCard.Rewards
+        is DataRexCard.Reward -> {
+            val facts = rex.facts.first()
+            val treat = facts.treats.find { it.id == card.id }
             if (treat != null) {
-                val have = shop.points
-                return if (have >= treat.costPoints) {
-                    RexCard.RewardEnough(treat, have, UUID.randomUUID().toString())
+                if (facts.points >= treat.costPoints) {
+                    UiRexCard.RewardEnough(treat, facts.points, UUID.randomUUID().toString())
                 } else {
-                    RexCard.RewardShort(treat, have)
+                    UiRexCard.RewardShort(treat, facts.points)
                 }
+            } else {
+                UiRexCard.Rewards
             }
         }
-        val nav = actions.filterIsInstance<RexAction.OpenPage>().firstOrNull()
-        if (nav != null) return RexCard.OpenPage(nav.target)
-        return RexCard.None
+        is DataRexCard.Sent -> {
+            val quest = rex.facts.first().quests.find { it.id == card.questId }
+            if (quest != null) UiRexCard.ChoreSent(quest.title, quest.goldPoints) else UiRexCard.ChoresLeft
+        }
+        is DataRexCard.Page -> UiRexCard.OpenPage(card.page)
+        null -> UiRexCard.None
     }
 }

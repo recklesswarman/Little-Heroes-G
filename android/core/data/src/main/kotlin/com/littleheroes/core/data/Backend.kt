@@ -77,7 +77,7 @@ internal interface QuestHelpers {
     suspend fun newQuests(about: Fields): Fields?
 
     /** `chatWithPet` in functions/src/petCompanion.ts. */
-    suspend fun chatWithPet(about: Fields): Fields? = null
+    suspend fun chat(message: Fields): Fields?
 }
 
 /** Adds [amount] to whatever the server has, so two devices can both count. */

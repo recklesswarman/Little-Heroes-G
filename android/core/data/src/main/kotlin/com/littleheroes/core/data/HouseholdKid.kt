@@ -398,7 +398,6 @@ internal class HouseholdKid(
     home: KidHome,
     helpers: QuestHelpers,
     pets: KidPetsRepository,
-    shop: KidShopRepository,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
@@ -406,6 +405,8 @@ internal class HouseholdKid(
     idToken: suspend () -> String?,
     sendLater: () -> Unit,
     looks: LookStore,
+    shop: KidShopRepository,
+    weekOf: (kidId: String) -> Flow<Fields>,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -427,12 +428,12 @@ internal class HouseholdKid(
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)
     override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
-    override val rexTalk: RexTalk = HouseholdRexTalk(home, daily, shop, helpers, server, idToken, StorySafetyLog(home), online)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
     override val spelling: SpellingPractice = PlayerSpelling(home, activities)
     override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
     override val profile: ProfileRepository = HouseholdProfile(home)
+    override val rex: RexTalkRepository = HouseholdRexTalk(home, daily, pets, shop, wallet, weekOf, server, helpers, idToken, online)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

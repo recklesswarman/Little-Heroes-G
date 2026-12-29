@@ -19,24 +19,44 @@
 
     <!-- Chores left / sent -->
     <string name="rexchat_chores_done_all">You finished everything for today!</string>
-    <string name="rexchat_chore_points">%1$d points</string>
+    <plurals name="rexchat_chore_points">
+        <item quantity="one">%1$d point</item>
+        <item quantity="other">%1$d points</item>
+    </plurals>
     <string name="rexchat_chore_brushing">Done by playing the battle</string>
     <string name="rexchat_chore_i_did_it">I did it!</string>
     <string name="rexchat_chore_play">Play</string>
     <string name="rexchat_chore_waiting">Waiting</string>
-    <string name="rexchat_chore_sent_points">%1$d points when your parent says yes</string>
+    <plurals name="rexchat_chore_sent_points">
+        <item quantity="one">%1$d point when your parent says yes</item>
+        <item quantity="other">%1$d points when your parent says yes</item>
+    </plurals>
     <string name="rexchat_chore_sent_bubble">Great helping! I told your parent. Your points come when they say yes.</string>
 
     <!-- Rewards -->
     <string name="rexchat_reward_none">Ask a grown-up to add a reward first!</string>
-    <string name="rexchat_reward_have">%1$d points. You have %2$d.</string>
-    <string name="rexchat_reward_enough_bubble">You have %1$d points, so you can get %2$s. Should I ask your parent?</string>
+    <plurals name="rexchat_reward_have">
+        <item quantity="one">%1$d point. You have %2$d.</item>
+        <item quantity="other">%1$d points. You have %2$d.</item>
+    </plurals>
+    <plurals name="rexchat_reward_enough_bubble">
+        <item quantity="one">You have %1$d point, so you can get %2$s. Should I ask your parent?</item>
+        <item quantity="other">You have %1$d points, so you can get %2$s. Should I ask your parent?</item>
+    </plurals>
     <string name="rexchat_reward_not_now">Not now</string>
     <string name="rexchat_reward_yes_ask">Yes, ask!</string>
     <string name="rexchat_reward_asked_bubble">I asked your parent for %1$s!</string>
-    <string name="rexchat_reward_short_bubble">%1$s is %2$d points. You need %3$d more. One chore could do it!</string>
-    <string name="rexchat_reward_of">%1$d of %2$d points</string>
+    <plurals name="rexchat_reward_short_bubble">
+        <item quantity="one">%1$s is %2$d points. You need %3$d more. One chore could do it!</item>
+        <item quantity="other">%1$s is %2$d points. You need %3$d more. One chore could do it!</item>
+    </plurals>
+    <plurals name="rexchat_reward_of">
+        <item quantity="one">%1$d of %2$d point</item>
+        <item quantity="other">%1$d of %2$d points</item>
+    </plurals>
     <string name="rexchat_reward_see_chores">See my chores</string>
+    <string name="rexchat_rewards_pick">Pick a reward to check!</string>
+    <string name="rexchat_reward_waiting">Waiting for parent</string>
 
     <!-- Open page -->
     <string name="rexchat_stay_here">Stay here</string>
@@ -46,13 +66,13 @@
     <string name="rexchat_go_shop">Open the shop</string>
     <string name="rexchat_go_stories">Pick a bedtime story</string>
     <string name="rexchat_go_brushing">Let\'s go brush!</string>
+    <string name="rexchat_go_workout">Do a Dino Workout!</string>
 
     <!-- Week -->
     <string name="rexchat_week_chores">chores done</string>
     <string name="rexchat_week_streak">days in a row</string>
     <string name="rexchat_week_reading">times reading</string>
     <string name="rexchat_week_workouts">workouts</string>
-    <string name="rexchat_week_bubble">You did %1$d chores and read %2$d times this week. That\'s a %3$d-day streak!</string>
 
     <!-- Type -->
     <string name="rexchat_type_bubble">You can type to me too!</string>
@@ -61,6 +81,7 @@
     <string name="rexchat_send_to_rex">Send to Rex</string>
 
     <!-- Other topic -->
+    <string name="rexchat_other_topic_bubble">Let\'s talk about something super fun instead, %1$s! What was the best part of your day?</string>
     <string name="rexchat_other_topic_note">Some things are better to talk about with a grown-up you trust.</string>
 
     <!-- Microphone -->

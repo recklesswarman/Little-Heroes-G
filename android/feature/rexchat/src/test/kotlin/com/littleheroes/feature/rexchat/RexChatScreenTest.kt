@@ -12,13 +12,13 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
+import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidProfile
-import com.littleheroes.core.data.KidWallet
-import com.littleheroes.core.data.RexAction
+import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.RexAnswer
-import com.littleheroes.core.data.RexClosedReason
-import com.littleheroes.core.data.RexPageTarget
-import com.littleheroes.core.data.RexStatus
+import com.littleheroes.core.data.RexCard
+import com.littleheroes.core.data.RexDoor
+import com.littleheroes.core.data.RexPage
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
@@ -27,6 +27,7 @@ import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
 import com.littleheroes.core.voice.Ears
 import com.littleheroes.core.voice.Heard
+import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -72,23 +73,23 @@ class RexChatScreenTest {
     }
 
     @Test
-    fun `shows resting, asleep, and out of talks closed states`() {
+    fun `shows resting, asleep, and all used closed states`() {
         val services = FakeHeroServices()
-        services.kid.rexTalk.statusState.value = RexStatus(closed = RexClosedReason.Resting)
+        services.kid.rex.door.value = RexDoor.Resting
         openScreen(services)
         compose.onNodeWithText("Rex is resting").assertIsDisplayed()
 
-        services.kid.rexTalk.statusState.value = RexStatus(closed = RexClosedReason.Asleep, wakeHour = 6)
+        services.kid.rex.door.value = RexDoor.Asleep
         compose.onNodeWithText("Rex sleeps until 6 in the morning").assertIsDisplayed()
 
-        services.kid.rexTalk.statusState.value = RexStatus(closed = RexClosedReason.OutOfTalks)
+        services.kid.rex.door.value = RexDoor.AllUsed
         compose.onNodeWithText("All done talking for today").assertIsDisplayed()
     }
 
     @Test
-    fun `avoided topic shows grown-up note without sending`() {
+    fun `other topic shows grown-up note and ready questions`() {
         val services = FakeHeroServices()
-        services.kid.rexTalk.blockedTopics = listOf("spiders")
+        services.kid.rex.answer = { _, _ -> RexAnswer.OtherTopic }
         openScreen(services)
 
         compose.onNodeWithText("Type").performClick()
@@ -96,7 +97,7 @@ class RexChatScreenTest {
         compose.onNodeWithText("Send to Rex").performClick()
 
         compose.onNodeWithText("Some things are better to talk about with a grown-up you trust.").assertIsDisplayed()
-        assertEquals(emptyList<String>(), services.kid.rexTalk.sentMessages)
+        compose.onNodeWithText("What's left today?").assertIsDisplayed()
     }
 
     @Test
@@ -122,24 +123,28 @@ class RexChatScreenTest {
         openScreen(services)
 
         compose.onNodeWithText("Can I have a reward?").performClick()
+        compose.onNodeWithText("Movie night").performClick()
         compose.onNodeWithText("Yes, ask!").assertIsDisplayed()
-        assertEquals(0, services.calls.count { it.startsWith("ask ") })
+        assertEquals(0, services.calls.count { it.startsWith("ask for ") })
 
         compose.onNodeWithText("Not now").performClick()
-        assertEquals(0, services.calls.count { it.startsWith("ask ") })
+        assertEquals(0, services.calls.count { it.startsWith("ask for ") })
 
         compose.onNodeWithText("Can I have a reward?").performClick()
+        compose.onNodeWithText("Movie night").performClick()
         compose.onNodeWithText("Yes, ask!").performClick()
-        assertEquals(1, services.calls.count { it.startsWith("ask ") })
+        assertEquals(1, services.calls.count { it == "ask for movie" })
     }
 
     @Test
     fun `reward short shows progress and chores button`() {
         val services = FakeHeroServices()
-        services.kidShop.shop.value = services.kidShop.shop.value.copy(points = 20)
+        services.kid.wallet.value = services.kid.wallet.value.copy(goldPoints = 20, heldGoldPoints = 0)
         openScreen(services)
 
         compose.onNodeWithText("Can I have a reward?").performClick()
+        compose.onNodeWithText("Movie night").performClick()
+        compose.onNodeWithText("20 of 60 points").assertIsDisplayed()
         compose.onNodeWithText("See my chores").performScrollTo().assertIsDisplayed()
     }
 
@@ -147,8 +152,8 @@ class RexChatScreenTest {
     fun `open page card navigates only on tap`() {
         val services = FakeHeroServices()
         val opened = mutableListOf<KidArea>()
-        services.kid.rexTalk.nextAnswer = {
-            RexAnswer.Reply("Brushing time! Let's go beat a villain.", listOf(RexAction.OpenPage(RexPageTarget.Brushing)))
+        services.kid.rex.answer = { _, _ ->
+            RexAnswer.Said("Brushing time! Let's go beat a villain.", RexCard.Page(RexPage.Brushing))
         }
         openScreen(services, onOpen = { opened += it })
 
@@ -162,9 +167,12 @@ class RexChatScreenTest {
     }
 
     @Test
-    fun `offline shows retry and hear a cheer`() {
+    fun `offline shows retry and hear a cheer updates bubble`() {
         val services = FakeHeroServices()
         services.kid.online.value = false
+        services.kid.rex.cheers.value = listOf(
+            com.littleheroes.core.contract.RexPhrase("c1", "You rock, {name}!", com.littleheroes.core.contract.PhraseKind.Encourage),
+        )
         openScreen(services)
 
         compose.onNodeWithText("Type").performClick()
@@ -173,6 +181,7 @@ class RexChatScreenTest {
 
         compose.onNodeWithText("Rex can't talk right now").assertIsDisplayed()
         compose.onNodeWithText("Hear a cheer").performClick()
+        compose.onNodeWithText("You rock, Juniper!").assertIsDisplayed()
         compose.onNodeWithText("Try again").assertIsDisplayed()
     }
 
@@ -196,8 +205,13 @@ class RexChatScreenTest {
     }
 
     @Test
-    fun `switching kid clears previous kid conversation`() {
+    fun `switching kid clears previous kid conversation and ignores late reply`() {
         val services = FakeHeroServices()
+        val gate = CompletableDeferred<Unit>()
+        services.kid.rex.answer = { _, _ ->
+            gate.await()
+            throw HeroException(Reason.NotAllowed)
+        }
         val nav = object : KidNavigator {
             override fun open(place: KidPlace) = Unit
             override fun back() = Unit
@@ -214,8 +228,12 @@ class RexChatScreenTest {
                 }
             }
         }
-        compose.onNodeWithText("Hi, Juniper! What do you want to talk about?").assertIsDisplayed()
+        compose.onNodeWithText("Type").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Hello!")
+        compose.onNodeWithText("Send to Rex").performClick()
+
         currentKid.value = services.kid.otis
+        gate.complete(Unit)
         compose.onNodeWithText("Hi, Otis! What do you want to talk about?").assertIsDisplayed()
     }
 }

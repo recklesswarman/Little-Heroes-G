@@ -1,433 +1,372 @@
 package com.littleheroes.core.data
 
-import com.littleheroes.core.contract.FamilyWeek
 import com.littleheroes.core.contract.KidWords
+import com.littleheroes.core.contract.LedgerIds
+import com.littleheroes.core.contract.PictureBooks
 import com.littleheroes.core.contract.RexRules
-import com.littleheroes.core.contract.SafetyKind
-import com.littleheroes.core.contract.StoryRules
-import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.jsonArray
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import java.io.IOException
 import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
-import java.util.concurrent.ConcurrentHashMap
+import java.time.LocalTime
 
-private const val AGENT_PATH = "/api/rex/agent"
-private const val CHAT_PATH = "/api/rex/chat"
-private const val RECORDS = 200L
-private const val MAX_HISTORY = 8
-private const val MAX_ACTIONS = 2
-private const val WAKE_HOUR = 6
-
+/**
+ * Follows `talkToRexAGY` in src/services/heroAgentService.js, with the same three helpers in the same order. The
+ * checks come first: a message about a topic the family blocked is never sent, and Rex's own rules hold for each helper.
+ * Unlike the web, an answer never brings a habit or points by itself, and no page opens without a tap.
+ */
 internal class HouseholdRexTalk(
     private val home: KidHome,
     private val quests: QuestRepository,
+    private val pets: KidPetsRepository,
     private val shop: KidShopRepository,
-    private val helpers: QuestHelpers,
+    private val wallet: Flow<KidWallet>,
+    /** A kid's last seven days, in the web's own words. */
+    private val weekOf: (kidId: String) -> Flow<Fields>,
     private val server: HomeServer,
+    private val helpers: QuestHelpers,
     private val idToken: suspend () -> String?,
-    private val safety: StorySafetyLog,
     private val online: StateFlow<Boolean>,
-) : RexTalk {
-    private val turnsByKidDay = ConcurrentHashMap<Pair<String, LocalDate>, Int>()
-    private val sentChoresByKidDay = ConcurrentHashMap.newKeySet<Triple<String, LocalDate, String>>()
-    private val turnBump = MutableStateFlow(0)
+) : RexTalkRepository {
+    private val safety = StorySafetyLog(home)
+
+    /** `parentSettings`. */
+    private val family: Flow<Fields?> = home.forPlayer { path, _ ->
+        // The household always exists on the server, so nothing there means it hasn't loaded.
+        home.documents.watch(path, SETTINGS).mapNotNull { seen -> seen.value }.map { it[SETTINGS].asFields() }
+    }
 
     private val minutes = flow {
         while (true) {
-            emit(home.now().epochSecond / 60)
-            delay(60_000)
+            emit(Unit)
+            delay(TICK_MS)
         }
+    }
+
+    override val door: Flow<RexDoor> = combine(family, home.hero, home.clock, minutes) { family, hero, clock, _ ->
+        doorOf(family.toRexSettings(), hero, home.now().atZone(clock.zone).toLocalTime())
     }.distinctUntilChanged()
 
-    private val householdSettings: Flow<Fields> = home.account.sharedLive(home.scope, DEFAULT_STOP_TIMEOUT_MILLIS) { ready ->
-        home.documents.watch("households/${ready.householdCode}", "parentSettings")
-            .map { it.value.orEmpty() }
+    /** `checkCompanionRules` in src/services/companionSafety.js. */
+    private fun doorOf(rules: RexSettings, hero: Fields, time: LocalTime): RexDoor = when {
+        !rules.canChat -> RexDoor.Resting
+        time.hour >= rules.bedtimeHour || time.hour < WAKES_AT -> RexDoor.Asleep
+        rules.chatsADay < RexRules.NO_LIMIT && talksToday(hero) >= rules.chatsADay -> RexDoor.AllUsed
+        else -> RexDoor.Open
     }
 
-    private val timeZone: Flow<ZoneId> = home.account.sharedLive(home.scope, DEFAULT_STOP_TIMEOUT_MILLIS) { ready ->
-        home.documents.watch("households/${ready.householdCode}/ledger_config/household", "timeZone")
-            .map { zoneOf(it.value?.text("timeZone")) }
-    }
+    private fun talksToday(hero: Fields): Long =
+        if (hero.text("companionTurnsDate") == webDate(home.now())) hero.number("companionTurnsToday") ?: 0 else 0
 
-    override fun status(kidId: String): Flow<RexStatus> =
-        combine(householdSettings, timeZone, minutes, turnBump) { household, zone, _, _ ->
-            val settings = household["parentSettings"].asFields().toRexSettings()
-            val instant = home.now()
-            val local = instant.atZone(zone)
-            val closed = gateReason(settings, kidId, local.toLocalDate(), local.hour)
-            RexStatus(
-                closed = closed,
-                wakeHour = WAKE_HOUR,
-                voice = settings.voice,
-                phrases = settings.phrases,
-            )
-        }.distinctUntilChanged()
-
-    override fun week(kidId: String): Flow<RexWeek> = home.account.sharedLive(home.scope, DEFAULT_STOP_TIMEOUT_MILLIS) { ready ->
-        val path = "households/${ready.householdCode}"
-        val household = home.documents.watch("$path/heroes/$kidId").map { it.value.orEmpty() }
-        val wallet = home.documents.watch("$path/wallets/$kidId").map { it.value.orEmpty() }
-        val logs = home.documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it }
-        val movements = home.documents.watchHousehold(path, "movementSessionHistory").map { it.value.orEmpty() }
-        val requests = home.documents.watchAll("$path/approval_requests", "status" to "pending").map { it.value }
-        combine(
-            combine(household, wallet, timeZone, ::Triple),
-            combine(logs, movements, requests, ::Triple),
-        ) { (heroDoc, walletDoc, zone), (logDocs, houseDoc, reqDocs) ->
-            summarizeWeek(kidId, heroDoc, walletDoc, logDocs, houseDoc, reqDocs, zone)
-        }.distinctUntilChanged()
-    }
-
-    override suspend fun say(kidId: String, message: String, history: List<RexTurn>): RexAnswer {
-        val code = (home.account.value as? Account.Ready)?.householdCode ?: return RexAnswer.Offline
-        val household = withTimeoutOrNull(5_000) { householdSettings.first() }.orEmpty()
-        val settings = household["parentSettings"].asFields().toRexSettings()
-        val avoidTopics = topicsIn(household)
-        val zone = withTimeoutOrNull(2_000) { timeZone.first() } ?: ZoneId.systemDefault()
-        val kid = withTimeoutOrNull(2_000) { home.kids.first() }?.find { it.id == kidId }
-        val childName = kid?.name?.trim()?.ifEmpty { null } ?: "Little Hero"
-        val petId = kid?.activePetId ?: "1"
-        val petName = petShortName(petId)
-        val seed = home.now().toEpochMilli().toInt()
-
-        // 1. Outgoing safety check before anything leaves the device.
-        val outgoing = KidWords.outgoingProblem(message, avoidTopics)
-        if (outgoing != null) {
-            val reason = if (outgoing == KidWords.Problem.Topic) "avoid-topic" else "instruction-text"
-            safety.add(SafetyKind.MessageBlocked.key, listOf(reason))
-            return RexAnswer.OtherTopic(KidWords.safeLine(petName, childName, seed))
-        }
-
-        // 2. Parent's Rex rules: on/off, Rex's bedtime, and daily chats.
-        val local = home.now().atZone(zone)
-        val today = local.toLocalDate()
-        val closed = gateReason(settings, kidId, today, local.hour)
-        if (closed != null) {
-            return RexAnswer.Closed(closed, closedLine(closed, petName, childName))
-        }
-
-        // 3. Offline check before consuming a turn or making network requests.
-        if (!online.value) return RexAnswer.Offline
-
-        // Count one turn now that the gate is open and we are online.
-        turnsByKidDay.compute(kidId to today) { _, prev -> (prev ?: 0) + 1 }
-        turnBump.update { it + 1 }
-
-        val token = heroErrors { idToken() }
-        val headers = if (token != null) {
-            mapOf("Authorization" to "Bearer $token", "X-Household-Code" to code)
-        } else {
-            emptyMap()
-        }
-
-        val currentQuests = withTimeoutOrNull(2_000) { quests.today.first() }.orEmpty()
-        val currentShop = withTimeoutOrNull(2_000) { shop.shop(kidId).first() }
-        val currentWeek = withTimeoutOrNull(2_000) { week(kidId).first() } ?: RexWeek()
-
-        // Route 0: POST /api/rex/agent
-        if (token != null) {
-            val agentPayload = buildAgentPayload(
-                message = message,
-                kidId = kidId,
-                childName = childName,
-                petId = petId,
-                petName = petName,
-                householdCode = code,
-                settings = settings,
-                avoidTopics = avoidTopics,
-                history = history,
-                quests = currentQuests,
-                shop = currentShop,
-                week = currentWeek,
-            )
-            val agentAnswer = postJson(AGENT_PATH, headers, agentPayload)
-            val agentReply = agentAnswer?.text("reply")?.takeIf { it.isNotBlank() }
-            if (agentReply != null) {
-                val safe = checkReply(agentReply, avoidTopics, petName, childName, seed)
-                if (safe.blocked) return RexAnswer.Reply(safe.text)
-                val actions = applyAgentActions(agentAnswer["actions"] as? List<*>, kidId, today, currentQuests, currentShop)
-                return RexAnswer.Reply(safe.text, actions)
-            }
-        }
-
-        // Route 1: POST /api/rex/chat
-        if (token != null) {
-            val chatPayload = mapOf(
-                "message" to message,
-                "heroId" to kidId,
-                "childId" to kidId,
-                "heroName" to childName,
-                "childName" to childName,
-                "householdId" to code,
-                "petId" to petId,
-                "appState" to mapOf(
-                    "hero" to mapOf("id" to kidId, "name" to childName),
-                    "parentRules" to mapOf(
-                        "tone" to settings.tone.key,
-                        "focusHabits" to settings.habits.map { it.key },
-                        "avoidTopics" to avoidTopics,
-                    ),
-                ),
-            )
-            val chatAnswer = postJson(CHAT_PATH, headers, chatPayload)
-            val parentNote = chatAnswer?.text("parentNote").orEmpty()
-            val chatReply = chatAnswer?.text("reply")?.takeIf { it.isNotBlank() && !parentNote.contains("error", ignoreCase = true) }
-            if (chatReply != null) {
-                val safe = checkReply(chatReply, avoidTopics, petName, childName, seed)
-                if (safe.blocked) return RexAnswer.Reply(safe.text)
-                val suggested = chatAnswer.text("suggestedAction")?.let(::parseSuggestedAction)
-                return RexAnswer.Reply(safe.text, listOfNotNull(suggested))
-            }
-        }
-
-        // Route 2: chatWithPet Cloud Function fallback
-        val cfReply = try {
-            val cfPayload = mapOf(
-                "householdCode" to code,
-                "heroId" to kidId,
-                "message" to message,
-                "petId" to petId,
-                "petName" to petName,
-                "childName" to childName,
-                "heroName" to childName,
-                "clientHour" to local.hour,
-                "timezoneOffsetMinutes" to -(zone.rules.getOffset(home.now()).totalSeconds / 60),
-                "focusHabits" to settings.habits.map { it.key },
-            )
-            val cfRes = helpers.chatWithPet(cfPayload)
-            val reply = cfRes?.text("reply")?.takeIf { it.isNotBlank() }
-            if (reply != null && cfRes["offline"] != true && cfRes["fallback"] != true) reply else null
-        } catch (_: Throwable) {
-            null
-        }
-        if (cfReply != null) {
-            val safe = checkReply(cfReply, avoidTopics, petName, childName, seed)
-            return RexAnswer.Reply(safe.text)
-        }
-
-        return RexAnswer.Offline
-    }
-
-    private fun gateReason(settings: RexSettings, kidId: String, today: LocalDate, hour: Int): RexClosedReason? = when {
-        !settings.canChat -> RexClosedReason.Resting
-        hour >= settings.bedtimeHour || hour < WAKE_HOUR -> RexClosedReason.Asleep
-        settings.chatsADay < RexRules.NO_LIMIT && (turnsByKidDay[kidId to today] ?: 0) >= settings.chatsADay -> RexClosedReason.OutOfTalks
-        else -> null
-    }
-
-    private fun closedLine(reason: RexClosedReason, petName: String, childName: String): String = when (reason) {
-        RexClosedReason.Resting -> "*Shhh...* $petName is resting! Ask a grown-up to wake them up!"
-        RexClosedReason.Asleep -> "*Yawn...* $petName is fast asleep for the night! See you in the morning, $childName!"
-        RexClosedReason.OutOfTalks -> "*Happy wave!* We had so much fun chatting today! Let's rest our screens and play in the real world, $childName!"
-    }
-
-    private data class CheckedReply(val text: String, val blocked: Boolean)
-
-    private suspend fun checkReply(
-        raw: String,
-        avoidTopics: List<String>,
-        petName: String,
-        childName: String,
-        seed: Int,
-    ): CheckedReply {
-        val checked = KidWords.reply(raw, avoidTopics)
-        if (checked != null) return CheckedReply(checked, blocked = false)
-        val problem = KidWords.problem(raw, avoidTopics, isSpoken = true)
-        val reason = when (problem) {
-            KidWords.Problem.Blocked -> "blocked-term"
-            KidWords.Problem.Topic -> "avoid-topic"
-            KidWords.Problem.Link -> "link"
-            KidWords.Problem.Instruction -> "instruction-text"
-            KidWords.Problem.Empty, KidWords.Problem.Unfinished, null -> null
-        }
-        if (reason != null) safety.add(SafetyKind.ReplyBlocked.key, listOf(reason))
-        return CheckedReply(KidWords.safeLine(petName, childName, seed), blocked = true)
-    }
-
-    private suspend fun postJson(path: String, headers: Map<String, String>, body: Fields): Fields? = try {
-        val answer = server.send(path, headers, toJson(body).toString())
-        if (answer.status in 200..299) {
-            parseJsonObject(answer.body.decodeToString())
-        } else {
-            null
-        }
-    } catch (_: IOException) {
-        null
-    }
-
-    private suspend fun applyAgentActions(
-        rawActions: List<*>?,
-        kidId: String,
-        today: LocalDate,
-        currentQuests: List<Quest>,
-        currentShop: KidShop?,
-    ): List<RexAction> {
-        val out = mutableListOf<RexAction>()
-        for (raw in rawActions.orEmpty().take(MAX_ACTIONS)) {
-            val action = raw.asFields() ?: continue
-            when (action.text("type")) {
-                "submit_chore" -> {
-                    val choreId = action.text("choreId") ?: continue
-                    val quest = currentQuests.find { it.id == choreId } ?: continue
-                    val key = Triple(kidId, today, quest.id)
-                    if (quest.isBrushing || !quest.canFinish || key in sentChoresByKidDay) continue
-                    try {
-                        quests.finish(quest)
-                        sentChoresByKidDay += key
-                        out += RexAction.ChoreSent(quest.id, quest.title)
-                    } catch (_: HeroException) {
-                        // Already sent or unavailable; skip without crashing.
-                    }
-                }
-                "request_reward" -> {
-                    val rewardId = action.text("rewardId") ?: continue
-                    val treat = currentShop?.treats?.find { it.id == rewardId } ?: continue
-                    // Never send a reward request until the kid taps "Yes, ask!".
-                    out += RexAction.AskReward(treat.id, treat.title)
-                }
-                "navigate" -> {
-                    val view = action.text("view") ?: continue
-                    val target = mapViewToTarget(view) ?: continue
-                    if (out.none { it is RexAction.OpenPage }) {
-                        out += RexAction.OpenPage(target)
-                    }
-                }
-            }
-        }
-        return out
-    }
-
-    private fun parseSuggestedAction(raw: String): RexAction.OpenPage? {
-        val parts = raw.split(':', limit = 2)
-        if (parts.size != 2 || parts[0] != "navigate") return null
-        return mapViewToTarget(parts[1])?.let(RexAction::OpenPage)
-    }
-
-    private fun mapViewToTarget(view: String): RexPageTarget? = when (view) {
-        "dashboard" -> RexPageTarget.Quests
-        "shop" -> RexPageTarget.Shop
-        "pet_sanctuary", "dino_workout" -> RexPageTarget.Pets
-        "quest_map" -> RexPageTarget.Map
-        "bedtime_story", "story_library" -> RexPageTarget.Stories
-        "battle" -> RexPageTarget.Brushing
-        else -> null
-    }
-
-    private fun buildAgentPayload(
-        message: String,
-        kidId: String,
-        childName: String,
-        petId: String,
-        petName: String,
-        householdCode: String,
-        settings: RexSettings,
-        avoidTopics: List<String>,
-        history: List<RexTurn>,
-        quests: List<Quest>,
-        shop: KidShop?,
-        week: RexWeek,
-    ): Fields = mapOf(
-        "message" to message,
-        "petId" to petId,
-        "childName" to childName,
-        "householdCode" to householdCode,
-        "history" to history.takeLast(MAX_HISTORY).map {
-            mapOf("role" to if (it.isKid) "user" else "model", "text" to it.text.take(500))
-        },
-        "appState" to mapOf(
-            "hero" to mapOf("id" to kidId, "name" to childName),
-            "activePet" to mapOf("id" to petId, "name" to petName),
+    private fun count(kid: Doc) = home.updateHero(
+        mapOf(
+            "companionTurnsToday" to if (talksToday(kid.fields) > 0) Plus(1) else 1L,
+            "companionTurnsDate" to webDate(home.now()),
         ),
-        "agentContext" to mapOf(
-            "chores" to quests.take(30).map { q ->
+        stamped = setOf("companionTurnsToday", "companionTurnsDate"),
+        kidId = kid.id,
+    )
+
+    override val cheers = family.map { it.toRexSettings().phrases }.distinctUntilChanged()
+
+    private val week: Flow<Fields> = home.forPlayer { _, kid -> weekOf(kid) }
+
+    override val facts: Flow<RexFacts> = combine(
+        quests.today,
+        home.forPlayer { _, kid -> shop.shop(kid) },
+        // The week takes longest to load, and the rest doesn't wait for it.
+        week.onStart { emit(emptyMap()) },
+    ) { today, shop, week ->
+        fun count(key: String) = (week.number(key) ?: 0).coerceIn(0, 9_999).toInt()
+        RexFacts(today, shop.treats, shop.points, RexWeek(count("choresDone"), count("streak"), count("readingSessions"), count("workouts")))
+    }.distinctUntilChanged()
+
+    private val finishing = Mutex()
+
+    override suspend fun finish(questId: String): Boolean = finish(questId, home.playingKid().id)
+
+    /** What was sent and doesn't show on the kid's list yet, with the time it went. */
+    private val onTheWay = mutableMapOf<Pair<String, String>, Instant>()
+
+    /** Rex can hear "I did it" twice. The second time counts only once the first one was on the kid's list. */
+    private suspend fun finish(questId: String, kidId: String): Boolean = finishing.withLock {
+        val quest = find(quests.today.first(), questId) ?: return false
+        val key = kidId to LedgerIds.canonicalTaskId(questId)
+        if (quest.isBrushing || quest.state !in TO_DO || onTheWay[key]?.plusMillis(LOST_MS)?.isAfter(home.now()) == true) return false
+        still(kidId)
+        quests.finish(quest)
+        onTheWay[key] = home.now()
+        withTimeoutOrNull(SHOWS_MS) { quests.today.first { now -> find(now, questId)?.state !in TO_DO } }?.let { onTheWay -= key }
+        true
+    }
+
+    private fun find(all: List<Quest>, id: String) = LedgerIds.canonicalTaskId(id).let { task -> all.find { LedgerIds.canonicalTaskId(it.id) == task } }
+
+    override suspend fun ask(treat: Treat, tryId: String) = shop.ask(home.playingKid().id, treat, tryId)
+
+    /** Another kid can have taken the tablet while Rex was thinking. */
+    private fun still(kidId: String) {
+        if (home.playingKid().id != kidId) throw HeroException(Reason.NotAllowed)
+    }
+
+    override fun talk(): RexTalk = Talk(home.playingKid().id)
+
+    private inner class Talk(private val kidId: String) : RexTalk {
+        private val said = ArrayDeque<Fields>()
+
+        override suspend fun say(message: String, question: RexQuestion?): RexAnswer {
+            still(kidId)
+            val words = KidWords.tidy(message).take(LONGEST)
+            val family = family.first()
+            val topics = family.toFamilyStories().blockedTopics
+            KidWords.messageProblem(words, topics)?.let {
+                safety.add(MESSAGE_BLOCKED, listOf(it.reason))
+                return RexAnswer.OtherTopic
+            }
+            val kid = home.playingKid()
+            val door = doorOf(family.toRexSettings(), kid.fields, home.now().atZone(home.clock.first().zone).toLocalTime())
+            if (door != RexDoor.Open) return RexAnswer.Closed(door)
+            if (!online.value) throw HeroException(Reason.Offline)
+            count(kid)
+
+            val about = about(kid, family, topics)
+            val answer = agent(words, about) ?: chat(words, about) ?: pet(words, about) ?: throw HeroException(Reason.Offline)
+            still(kidId)
+            val reply = answer.text("reply").orEmpty()
+            KidWords.problem(reply, topics, isSpoken = true)?.let {
+                if (it !in TECHNICAL) safety.add(REPLY_BLOCKED, listOf(it.reason))
+                return RexAnswer.OtherTopic
+            }
+            val shown = KidWords.shortened(reply)
+            remember("user", words)
+            remember("model", shown)
+            return RexAnswer.Said(withoutStage(shown), cardFor(words, question, answer))
+        }
+
+        private fun remember(role: String, text: String) {
+            said += mapOf("role" to role, "text" to text)
+            while (said.size > REMEMBERED) said.removeFirst()
+        }
+
+        private suspend fun cardFor(message: String, question: RexQuestion?, answer: Fields): RexCard? {
+            val actions = (answer["actions"] as? List<*>).orEmpty().mapNotNull { it.asFields() }.take(MAX_ACTIONS)
+            val cards = actions.mapNotNull { action ->
+                when (action.text("type")) {
+                    "submit_chore" -> action.text("choreId")?.let { sent(it) }
+                    "request_reward" -> action.text("rewardId")?.let(RexCard::Reward)
+                    "navigate" -> pages[action.text("view")]?.let(RexCard::Page)
+                    else -> null
+                }
+            }
+            // What was sent matters most. A page to open can also be asked for again.
+            cards.minByOrNull { if (it is RexCard.Page) 1 else 0 }?.let { return it }
+            answer.text("suggestedAction")?.takeIf { it.startsWith("navigate:") }?.let { pages[it.removePrefix("navigate:")] }?.let { return RexCard.Page(it) }
+            return when (question) {
+                RexQuestion.Left, RexQuestion.Finished -> RexCard.Quests
+                RexQuestion.Reward -> RexCard.Rewards
+                RexQuestion.Week -> RexCard.Week
+                null -> cardFor(message, facts.first().treats)
+            }
+        }
+
+        /** Null for something that isn't on the kid's list, or that only its game can finish. */
+        private suspend fun sent(id: String): RexCard? {
+            try {
+                finish(id, kidId)
+            } catch (_: HeroException) {
+                // The kid can still tap "I did it!" on the list.
+                still(kidId)
+                return RexCard.Quests
+            }
+            val quest = find(quests.today.first(), id) ?: return null
+            return if (quest.isBrushing) RexCard.Page(RexPage.Brushing) else RexCard.Sent(quest.id)
+        }
+
+        /** `server/rexAgentService.js`. It can look things up and say what to do, which the app then does. */
+        private suspend fun agent(message: String, about: About): Fields? = post(
+            "/api/rex/agent",
+            mapOf(
+                "message" to message, "petId" to REX, "childName" to about.name, "history" to said.toList(),
+                "appState" to about.state, "agentContext" to about.context, "parentRules" to about.rules, "householdCode" to about.code,
+            ),
+        )
+
+        private suspend fun chat(message: String, about: About): Fields? = post(
+            "/api/rex/chat",
+            mapOf(
+                "message" to message, "heroId" to kidId, "childId" to kidId, "heroName" to about.name, "childName" to about.name,
+                "householdId" to about.code, "petId" to REX, "appState" to about.state,
+            ),
+        )?.takeUnless { "error" in it.text("parentNote").orEmpty().lowercase() }
+
+        /** `chatWithPet` in functions/src/petCompanion.ts. */
+        private suspend fun pet(message: String, about: About): Fields? = try {
+            withTimeoutOrNull(PATIENCE_MS) {
+                heroErrors {
+                    helpers.chat(
+                        mapOf(
+                            "householdCode" to about.code, "heroId" to kidId, "message" to message, "petId" to REX,
+                            "childName" to about.name, "heroName" to about.name, "clientHour" to about.hour, "avoidTopics" to about.rules["avoidTopics"],
+                            "focusHabits" to about.rules["focusHabits"], "interests" to about.rules["interests"], "readingLevel" to about.rules["readingLevel"],
+                        ),
+                    )
+                }
+            }?.takeIf { it.text("reply") != null }
+        } catch (_: HeroException) {
+            null
+        }
+
+        private suspend fun post(path: String, body: Fields): Fields? = try {
+            val headers = heroErrors { idToken() }?.let { mapOf("Authorization" to "Bearer $it", "X-Household-Code" to home.account.ready().householdCode) }
+            headers?.let {
+                val answer = server.send(path, it, toJson(body).toString())
+                parseJsonObject(answer.body.decodeToString())?.takeIf { answer.status in 200..299 && it.text("reply") != null }
+            }
+        } catch (_: IOException) {
+            null
+        } catch (_: HeroException) {
+            null
+        }
+    }
+
+    /** What the helpers get to know: `buildAppState` and `buildRexAgentContext` on the web. */
+    private class About(val code: String, val name: String, val hour: Int, val state: Fields, val context: Fields, val rules: Fields)
+
+    private suspend fun about(kid: Doc, family: Fields?, topics: List<String>): About {
+        val hero = kid.fields
+        val name = hero.text("name") ?: "Little Hero"
+        val here = home.now().atZone(home.clock.first().zone)
+        val today = quests.today.first()
+        val store = shop.shop(kid.id).first()
+        val mine = withTimeoutOrNull(EXTRAS_MS) { pets.pets(kid.id).first() }
+        val week = withTimeoutOrNull(EXTRAS_MS) { week.first() }.orEmpty()
+        val stops = withTimeoutOrNull(EXTRAS_MS) { quests.stops.first() }.orEmpty()
+        val level = PictureBooks.levelFor(hero.text("gameDifficulty"), hero.text("readingLevel"), hero["storyProfile"].asFields()?.text("ageBand"))
+        val settings = family.toRexSettings()
+        val rules = mapOf(
+            "tone" to settings.tone.key,
+            "focusAreas" to focusOf(hero, settings), "focusHabits" to focusOf(hero, settings),
+            "interests" to PictureBooks.interests((hero["interests"] as? List<*>).orEmpty().filterIsInstance<String>()),
+            "readingLevel" to (hero.text("readingLevel") ?: levels[level - 1].first),
+            "avoidTopics" to topics.take(MAX_TOPICS),
+        )
+        val isDone = { quest: Quest -> quest.state !in TO_DO }
+        val next = stops.firstOrNull { !isDone(it.quest) }?.quest
+        val progress = wallet.first().level
+        val difficulty = hero.text("gameDifficulty") ?: levels[level - 1].second
+        val person = mapOf(
+            "id" to kid.id, "name" to name, "level" to progress.level, "points" to store.points, "coins" to store.coins,
+            "streak" to (hero.number("streak") ?: 0), "gameDifficulty" to difficulty, "readingLevel" to rules["readingLevel"],
+            "interests" to rules["interests"], "focusHabits" to rules["focusHabits"],
+        )
+        val state = mapOf(
+            "hero" to person,
+            "heroContext" to rules - "focusAreas" + mapOf("childName" to name, "gameDifficulty" to difficulty, "localDate" to here.toLocalDate().toString()),
+            "parentRules" to rules - "interests" - "readingLevel" - "focusAreas",
+            "localDate" to here.toLocalDate().toString(),
+            "timezoneOffsetMinutes" to -here.offset.totalSeconds / 60,
+            "activePet" to mine?.buddy?.let { mapOf("id" to it.id, "name" to it.name, "species" to it.species, "level" to it.level) },
+            "petVitals" to mine?.let { all -> all.buddy.needs.toFields() + ("onExpedition" to all.trips.any { it.petId == all.buddy.id }) },
+            "questProgress" to mapOf(
+                "currentWaypointId" to next?.id, "currentWaypointTitle" to next?.title,
+                "completedWaypointCount" to stops.count { isDone(it.quest) }, "totalWaypoints" to stops.size,
+                "completedQuestIds" to stops.map { it.quest }.filter(isDone).map { it.id },
+                "nextQuestTitle" to next?.title, "nextQuestDescription" to next?.description,
+            ),
+        ).filterValues { it != null }
+        val context = mapOf(
+            "chores" to today.take(MAX_LIST).map { quest ->
                 mapOf(
-                    "id" to q.id,
-                    "title" to q.title,
-                    "when" to "Today",
-                    "points" to q.goldPoints,
-                    "status" to when (q.state) {
+                    "id" to quest.id, "title" to quest.title.take(50), "points" to quest.goldPoints, "needsGame" to quest.isBrushing,
+                    "when" to stops.find { it.quest.id == quest.id }?.part?.name?.lowercase().orEmpty(),
+                    "status" to when (quest.state) {
                         QuestState.ToDo, QuestState.TryAgain -> "to_do"
                         QuestState.Sending, QuestState.Waiting -> "waiting_for_parent"
                         QuestState.Done -> "done"
                     },
-                    "needsGame" to q.isBrushing,
                 )
             },
             "rewards" to mapOf(
-                "points" to (shop?.points ?: 0L),
-                "coins" to (shop?.coins ?: 0L),
-                "rewards" to shop?.treats.orEmpty().take(30).map { t ->
-                    mapOf(
-                        "id" to t.id,
-                        "title" to t.title,
-                        "costPoints" to t.costPoints,
-                        "alreadyRequested" to t.isWaiting,
-                    )
+                "points" to store.points, "coins" to store.coins,
+                "rewards" to store.treats.take(MAX_LIST).map {
+                    mapOf("id" to it.id, "title" to it.title.take(50), "costPoints" to it.costPoints, "alreadyRequested" to it.isWaiting)
                 },
             ),
-            "week" to mapOf(
-                "choresDone" to week.choresDone,
-                "streak" to week.streak,
-                "readingSessions" to week.readingSessions,
-                "workouts" to week.workouts,
-            ),
-        ),
-        "parentRules" to mapOf(
-            "tone" to settings.tone.key,
-            "focusAreas" to settings.habits.map { it.key },
-            "focusHabits" to settings.habits.map { it.key },
-            "avoidTopics" to avoidTopics,
-        ),
-    )
-
-    private fun summarizeWeek(
-        kidId: String,
-        heroDoc: Fields,
-        walletDoc: Fields,
-        logDocs: List<Doc>,
-        houseDoc: Fields,
-        reqDocs: List<Doc>,
-        zone: ZoneId,
-    ): RexWeek {
-        val state = mapOf(
-            "taskCompletionLogs" to logDocs.map { it.fields + ("id" to it.id) },
-            "movementSessionHistory" to (houseDoc["movementSessionHistory"] as? List<*>).orEmpty(),
-            "pendingApprovals" to reqDocs.map { it.fields + ("id" to it.id) },
+            "week" to week,
         )
-        val profile = heroDoc + mapOf(
-            "id" to kidId,
-            "points" to (walletDoc.number("goldPoints") ?: 0),
-            "coins" to (walletDoc.number("coins") ?: 0),
-        )
-        val summary = FamilyWeek.summarize(state.asJson(), profile.asJson(), home.now(), zone)
-        fun intOf(key: String) = (summary[key]?.toString()?.toDoubleOrNull()?.toInt()) ?: 0
-        return RexWeek(
-            choresDone = intOf("choresDone"),
-            streak = intOf("streak"),
-            readingSessions = intOf("readingSessions"),
-            workouts = intOf("workouts"),
-        )
+        return About(home.account.ready().householdCode, name, here.hour, state, context, rules)
     }
 
-    private fun petShortName(petId: String): String =
-        WebData.load("pets").jsonArray
-            .map { it.jsonObject }
-            .find { it["id"]?.jsonPrimitive?.content == petId }
-            ?.get("shortName")?.jsonPrimitive?.content
-            ?: "Rex"
+    /** A kid's own habits, or the family's. */
+    private fun focusOf(hero: Fields, settings: RexSettings): List<String> =
+        (hero["focusHabits"] as? List<*>).orEmpty().filterIsInstance<String>().ifEmpty { settings.habits.map { it.key } }
+
+    private companion object {
+        const val SETTINGS = "parentSettings"
+        const val TICK_MS = 15_000L
+        const val WAKES_AT = 6
+
+        /** The page is always Rex, whichever pet comes along. */
+        const val REX = "1"
+        val TO_DO = setOf(QuestState.ToDo, QuestState.TryAgain)
+
+        /** The most that `chatWithPet` takes. */
+        const val LONGEST = 500
+        const val REMEMBERED = 8
+        const val MAX_ACTIONS = 2
+        const val MAX_LIST = 30
+        const val MAX_TOPICS = 20
+        const val PATIENCE_MS = 15_000L
+
+        /** Nice for Rex to know, but a kid is waiting. */
+        const val EXTRAS_MS = 1_500L
+        const val SHOWS_MS = 5_000L
+        const val LOST_MS = 60_000L
+        const val MESSAGE_BLOCKED = "chat-message-blocked"
+        const val REPLY_BLOCKED = "chat-reply-blocked"
+
+        /** An answer that was cut off says nothing about safety, so the parent doesn't read about it. */
+        val TECHNICAL = setOf(KidWords.Problem.Empty, KidWords.Problem.Unfinished)
+
+        val levels = listOf("pre_reader" to "easy", "early" to "medium", "independent" to "hard")
+
+        /** `ALLOWED_VIEWS` in src/services/rexAgentClient.js: kid pages, never the parent's. */
+        val pages = mapOf(
+            "dashboard" to RexPage.Quests, "shop" to RexPage.Shop, "pet_sanctuary" to RexPage.Pets, "quest_map" to RexPage.Map,
+            "bedtime_story" to RexPage.Bedtime, "story_library" to RexPage.Books, "battle" to RexPage.Brushing, "dino_workout" to RexPage.Workout,
+        )
+    }
 }
+
+/** What to show beside an answer that did nothing. Rex's words can be wrong, the family's records aren't. */
+internal fun cardFor(message: String, treats: List<Treat>): RexCard? {
+    val words = wordsOf(message)
+    val named = treats.maxByOrNull { treat -> wordsOf(treat.title).count { it in words } }
+    val hits = named?.let { treat -> wordsOf(treat.title).count { it in words } } ?: 0
+    fun says(vararg any: String) = any.any { it in words }
+    return when {
+        named != null && hits > 0 && hits >= minOf(2, wordsOf(named.title).size) -> RexCard.Reward(named.id)
+        says("reward", "rewards", "prize", "prizes", "treat", "treats") -> RexCard.Rewards
+        says("week", "streak") -> RexCard.Week
+        says("chore", "chores", "quest", "quests", "left", "finished", "todo") || Regex("\\bto do\\b", RegexOption.IGNORE_CASE).containsMatchIn(message) -> RexCard.Quests
+        else -> null
+    }
+}
+
+private val small = setOf("the", "a", "an", "of", "and", "or", "my", "for", "to", "with", "choice", "mins", "minutes", "time")
+private fun wordsOf(text: String): Set<String> = Regex("[\\p{L}\\p{N}]+").findAll(text.lowercase()).map { it.value }.filter { it !in small }.toSet()
+
+/** Rex's helpers write what he does between stars, such as `*Happy hop!*`. Nobody has to read or hear that. */
+internal fun withoutStage(text: String): String =
+    text.replace(Regex("\\*[^*]*\\*"), " ").replace(Regex("\\s+"), " ").trim().ifEmpty { text.replace("*", "").trim() }

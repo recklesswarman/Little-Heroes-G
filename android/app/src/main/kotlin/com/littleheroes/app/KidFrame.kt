@@ -165,7 +165,7 @@ internal fun KidFrame(
                         onBack = path::back,
                     )
                     if (!fullScreen && here.area != KidArea.RexChat && entryOf(KidArea.RexChat) === rexChatEntry) {
-                        RexTapOverlay(currentScope, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(16.dp))
+                        RexTapOverlay(currentScope, Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(16.dp))
                     }
                 }
             }
