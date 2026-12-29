@@ -18,6 +18,8 @@
 
     <string name="push_spelling_title">New spelling words?</string>
     <string name="push_spelling_body">Tap to add the words for the new week.</string>
+    <string name="push_update_title">Version %1$s is ready</string>
+    <string name="push_update_body">Tap to see what\'s new.</string>
 
     <plurals name="push_approved_title">
         <item quantity="one">Quest approved!</item>

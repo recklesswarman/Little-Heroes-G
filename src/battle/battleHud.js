@@ -89,12 +89,16 @@ const panel = (id, title, body, extra = '', footer = '') => `
     </div>${footer ? `<div class="bh-foot">${footer}</div>` : ''}
   </section>`;
 
+/** A parent's own picture. It stays hidden until it has loaded, so a broken one never shows. */
+const ownPicture = (url, className) =>
+  url ? `<img class="${className}" src="${escapeHtml(url)}" alt="" onload="this.classList.add('is-in')" />` : '';
+
 function villainGrid(m) {
   return `<div role="group" aria-label="Villains" class="bh-villains">${m.villains
     .map(
       (v) => `
       <button type="button" class="villain-switch-btn" data-villain-id="${escapeHtml(v.id)}" aria-pressed="${v.on}">
-        <span class="bh-face"><span style="background-image:url('${escapeHtml(picture(v.pic))}')"></span></span>
+        <span class="bh-face"><span style="background-image:url('${escapeHtml(picture(v.pic))}')"></span>${ownPicture(v.own, 'bh-own')}</span>
         <span class="bh-villain-name">${escapeHtml(v.name)}</span>
       </button>`
     )
@@ -290,7 +294,8 @@ function winHtml(m) {
   return panel(
     'colosseum-victory-modal',
     w.mate ? 'You both won!' : 'You won!',
-    `<p>${escapeHtml(w.villain)} is clean now. It might come back to help you!</p>
+    `${ownPicture(w.own, 'bh-own-win')}
+    <p>${escapeHtml(w.villain)} is clean now. It might come back to help you!</p>
     ${
       w.paid
         ? `<div class="bh-prizes">

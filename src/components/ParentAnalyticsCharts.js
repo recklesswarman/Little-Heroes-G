@@ -14,6 +14,7 @@ import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
+import { refreshScreenMinutes, screenMinutesOn, screenMinutesRecord } from '../services/screenMinutesRecord.js';
 import { renderInsightsFilterBar } from './parentInsightsFilterBar.js';
 import {
   isControlBusy,
@@ -165,9 +166,8 @@ function buildScreenTimeBalanceDescription({ dates = [], earnedMinutes = [], red
   return `${timeframeLabel} screen time versus responsibility balance chart across ${daysCount} days. Average earned responsibility: ${perDay(avgEarned)}. Average screen time redeemed: ${perDay(avgRedeemed)}. Average net balance: ${perDay(avgNet, true)}. Daily cap: ${dailyCap}m. ${capWarningSummary} Expand the daily data table below for day-by-day figures.`;
 }
 
-function renderRoutineDataTableDisclosure(routine) {
-  const { dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = routine || {};
-  const timeframeLabel = is30d ? '30-day' : '7-day';
+function renderRoutineRows(routine) {
+  const { dates = [], completionRates = [], streaks = [], milestones = [] } = routine || {};
   const milestonesByIndex = new Map();
   for (const m of (Array.isArray(milestones) ? milestones : [])) {
     const idx = Array.isArray(m?.coord) ? m.coord[0] : -1;
@@ -178,7 +178,7 @@ function renderRoutineDataTableDisclosure(routine) {
     }
   }
 
-  const rowsHtml = dates.map((date, idx) => {
+  return dates.map((date, idx) => {
     const dayMilestones = milestonesByIndex.get(idx) || [];
     const milestoneText = dayMilestones.length > 0 ? dayMilestones.join(', ') : '';
     const milestoneCellHtml = milestoneText
@@ -194,6 +194,10 @@ function renderRoutineDataTableDisclosure(routine) {
       </tr>
     `;
   }).join('');
+}
+
+function renderRoutineDataTableDisclosure(routine) {
+  const timeframeLabel = routine?.is30d ? '30-day' : '7-day';
 
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
@@ -217,7 +221,7 @@ function renderRoutineDataTableDisclosure(routine) {
               </tr>
             </thead>
             <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
-              ${rowsHtml}
+              ${renderRoutineRows(routine)}
             </tbody>
           </table>
         </div>
@@ -226,11 +230,10 @@ function renderRoutineDataTableDisclosure(routine) {
   `;
 }
 
-function renderScreenTimeDataTableDisclosure(screenTime) {
-  const { dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60, is30d = false } = screenTime || {};
-  const timeframeLabel = is30d ? '30-day' : '7-day';
+function renderScreenTimeRows(screenTime) {
+  const { dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60 } = screenTime || {};
 
-  const rowsHtml = dates.map((date, idx) => {
+  return dates.map((date, idx) => {
     const redeemed = redeemedMinutes[idx];
     const net = netBalance[idx];
     const netLabel = known(net) ? signed(net, 'm') : NOT_RECORDED;
@@ -250,6 +253,11 @@ function renderScreenTimeDataTableDisclosure(screenTime) {
       </tr>
     `;
   }).join('');
+}
+
+function renderScreenTimeDataTableDisclosure(screenTime) {
+  const { dailyCap = 60, is30d = false } = screenTime || {};
+  const timeframeLabel = is30d ? '30-day' : '7-day';
 
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
@@ -274,7 +282,7 @@ function renderScreenTimeDataTableDisclosure(screenTime) {
               </tr>
             </thead>
             <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
-              ${rowsHtml}
+              ${renderScreenTimeRows(screenTime)}
             </tbody>
           </table>
         </div>
@@ -296,6 +304,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
     heroes: state.heroes,
     selectedHero: state.selectedHero,
     completionLogs: state.taskCompletionLogs,
+    screenMinutes: screenMinutesRecord(),
     metrics
   };
   const routineAriaLabel = buildRoutineConsistencyDescription(metrics.routine);
@@ -331,7 +340,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
               ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
               <div>
                 <h3 id="analytics-screentime-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Minutes earned with finished tasks, and minutes used today. Used minutes aren't kept for earlier days yet.</p>
+                <p class="text-xs text-on-surface-variant font-bold">Minutes earned with finished tasks, and minutes used in big games. Days without a record stay empty.</p>
               </div>
             </div>
             <div class="flex items-center gap-2 text-xs font-black shrink-0">
@@ -349,7 +358,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
 /**
  * Aggregates daily completion percentage, streaks, earned minutes, and redeemed minutes
  * from store state across the requested timeframe. Only what is recorded: a day before the first
- * kept log, a streak day before the current streak, and minutes used on an earlier day are null.
+ * kept log, a streak day before the current streak, and minutes used before they were kept are null.
  */
 export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
   const state = store.getState() || {};
@@ -412,7 +421,16 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
 
   const expectedPerKid = 4; // Standard daily core routines (morning, brushing, learning, bedtime)
   const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
-  const usedToday = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);
+  const minutesRecord = screenMinutesRecord();
+  // Today's count on the kid's profile can be ahead of the record, and the other way round.
+  const todayText = new Date().toDateString();
+  const usedToday = (h) => (h.screenTimeUsageDate && h.screenTimeUsageDate !== todayText ? 0 : Number(h.screenTimeUsedToday) || 0);
+  const usedOn = (dateKey, isToday) => {
+    const kids = targetKids
+      .map((h) => (isToday ? Math.max(usedToday(h), screenMinutesOn(h.id, dateKey, minutesRecord) || 0) : screenMinutesOn(h.id, dateKey, minutesRecord)))
+      .filter((minutes) => minutes !== null);
+    return kids.length || isToday ? kids.reduce((sum, minutes) => sum + minutes, 0) : null;
+  };
 
   const now = new Date();
   const baseYear = now.getFullYear();
@@ -453,8 +471,7 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     const earned = hasRecords ? (bucket?.points || 0) * screenTimeRate : null;
     earnedMinutes.push(earned);
 
-    // Only today's used minutes are kept.
-    const redeemed = i === 0 ? usedToday : null;
+    const redeemed = usedOn(dateKey, i === 0);
     redeemedMinutes.push(redeemed);
     netBalance.push(earned === null || redeemed === null ? null : earned - redeemed);
   }
@@ -835,7 +852,8 @@ export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', m
       pendingRenderMetrics.timeframe === timeframe &&
       pendingRenderMetrics.heroes === state.heroes &&
       pendingRenderMetrics.selectedHero === state.selectedHero &&
-      pendingRenderMetrics.completionLogs === state.taskCompletionLogs
+      pendingRenderMetrics.completionLogs === state.taskCompletionLogs &&
+      pendingRenderMetrics.screenMinutes === screenMinutesRecord()
     ) {
       resolvedMetrics = pendingRenderMetrics.metrics;
     }
@@ -844,6 +862,10 @@ export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', m
   disposeAnalyticsCharts();
   registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
+  const shownRecord = screenMinutesRecord();
+  refreshScreenMinutes().then(() => {
+    if (generation === chartsGeneration && screenMinutesRecord() !== shownRecord) updateAnalyticsCharts({ selectedKidId, timeframe });
+  });
   return loadEcharts()
     .then((echarts) => {
       if (generation === chartsGeneration) {
@@ -869,6 +891,8 @@ export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' 
   const routineEl = document.getElementById('chart-routine-consistency');
   const screenTimeEl = document.getElementById('chart-screentime-balance');
   if (!routineEl || !screenTimeEl) return false;
+  const metrics = aggregateMetrics(selectedKidId, timeframe);
+  refreshDataTables(metrics);
 
   const canReuseRoutine =
     routineChartInstance &&
@@ -880,12 +904,23 @@ export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' 
     (typeof screenTimeChartInstance.isDisposed !== 'function' || !screenTimeChartInstance.isDisposed());
 
   if (canReuseRoutine && canReuseScreenTime) {
-    const metrics = aggregateMetrics(selectedKidId, timeframe);
     routineChartInstance.setOption(getRoutineConsistencyOption(metrics.routine), { notMerge: true });
     screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime), { notMerge: true });
     return true;
   }
-  return initAnalyticsCharts({ selectedKidId, timeframe });
+  return initAnalyticsCharts({ selectedKidId, timeframe, metrics });
+}
+
+/** The numbers under the charts, and what a screen reader hears for the pictures. */
+function refreshDataTables({ routine, screenTime }) {
+  const put = (id, html) => {
+    const body = document.getElementById(id)?.querySelector?.('tbody');
+    if (body) body.innerHTML = html;
+  };
+  put('routine-daily-data-table', renderRoutineRows(routine));
+  put('screentime-daily-data-table', renderScreenTimeRows(screenTime));
+  document.getElementById('chart-routine-consistency')?.setAttribute?.('aria-label', buildRoutineConsistencyDescription(routine));
+  document.getElementById('chart-screentime-balance')?.setAttribute?.('aria-label', buildScreenTimeBalanceDescription(screenTime));
 }
 
 function drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics = null }) {

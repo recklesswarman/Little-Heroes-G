@@ -13,12 +13,12 @@ private class FakePushTransport(
 
     override suspend fun installationId(): String? = fid
 
-    override suspend fun register(code: String, role: String, heroId: String?, installationId: String) {
+    override suspend fun register(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?) {
         if (failNext) {
             failNext = false
             throw RuntimeException("offline")
         }
-        calls += "register:$code:$role:${heroId.orEmpty()}:$installationId"
+        calls += "register:$code:$role:${heroId.orEmpty()}:$installationId${appVersion?.let { ":v$it" }.orEmpty()}"
     }
 
     override suspend fun unregister(code: String, installationId: String) {
@@ -33,20 +33,20 @@ class PushRegistrarTest {
     @Test
     fun `parent registers only when unlocked and deduplicates`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(parent, isParentDevice = true, unlocked = false, kidId = null)
         assertEquals(emptyList<String>(), transport.calls)
 
         registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
         registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
-        assertEquals(listOf("register:FAM1:parent::fid_test_12345"), transport.calls)
+        assertEquals(listOf("register:FAM1:parent::fid_test_12345:v3"), transport.calls)
     }
 
     @Test
     fun `kid registers when hero is chosen and updates when hero changes`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = null)
         assertEquals(emptyList<String>(), transport.calls)
@@ -66,7 +66,7 @@ class PushRegistrarTest {
     @Test
     fun `unregister clears registration so signing in again registers`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
         registrar.unregister(parent)
@@ -74,9 +74,9 @@ class PushRegistrarTest {
 
         assertEquals(
             listOf(
-                "register:FAM1:parent::fid_test_12345",
+                "register:FAM1:parent::fid_test_12345:v3",
                 "unregister:FAM1:fid_test_12345",
-                "register:FAM1:parent::fid_test_12345",
+                "register:FAM1:parent::fid_test_12345:v3",
             ),
             transport.calls,
         )
@@ -85,7 +85,7 @@ class PushRegistrarTest {
     @Test
     fun `failed registration is not cached and retries on next sync`() = runTest {
         val transport = FakePushTransport(failNext = true)
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
         assertEquals(emptyList<String>(), transport.calls)
@@ -97,7 +97,7 @@ class PushRegistrarTest {
     @Test
     fun `a new installation ID reaches the server once`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.idChanged("fid_new_12345")
         assertEquals(emptyList<String>(), transport.calls)
@@ -115,7 +115,7 @@ class PushRegistrarTest {
     @Test
     fun `a new installation ID that was not saved is tried again`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
         transport.failNext = true
@@ -128,12 +128,25 @@ class PushRegistrarTest {
     @Test
     fun `parent account never registers as kid even when device shows kids side`() = runTest {
         val transport = FakePushTransport()
-        val registrar = PushRegistrar(transport)
+        val registrar = PushRegistrar(transport, appVersion = 3)
 
         registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
         registrar.sync(parent, isParentDevice = false, unlocked = false, kidId = "hero_1")
         registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
 
-        assertEquals(listOf("register:FAM1:parent::fid_test_12345"), transport.calls)
+        assertEquals(listOf("register:FAM1:parent::fid_test_12345:v3"), transport.calls)
+    }
+
+    @Test
+    fun `a tablet that goes back to the kids signs up without a version`() = runTest {
+        val transport = FakePushTransport()
+        val registrar = PushRegistrar(transport, appVersion = 3)
+
+        registrar.sync(parent, isParentDevice = true, unlocked = true, kidId = null)
+        registrar.unregister(parent)
+        registrar.sync(Account.SignedOut, isParentDevice = false, unlocked = false, kidId = null)
+        registrar.sync(kidAccount, isParentDevice = false, unlocked = false, kidId = "hero_1")
+
+        assertEquals("register:FAM1:kid:hero_1:fid_test_12345", transport.calls.last())
     }
 }

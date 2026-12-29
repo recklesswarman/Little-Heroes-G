@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.littleheroes.core.data.AppRelease
+import com.littleheroes.core.data.AppUpdate
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
 import org.junit.Assert.assertEquals
@@ -38,10 +40,12 @@ class MoreTabTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
+    private val services = FakeHeroServices()
+
     private fun show() = compose.setContent {
         LittleHeroesTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {})
+                MoreTab(services, "parent@example.com", onOpenKids = {})
             }
         }
     }
@@ -52,13 +56,26 @@ class MoreTabTest {
     fun pagesOpenInTheAppAndBackReturnsToTheList() {
         show()
         compose.onRoot().savePicture("more-with-pages")
-        for ((row, words) in mapOf("Kids and household" to "Your family", "Tasks and routines" to "At a set time", "Learning level" to "Every level can win the battle", "Spelling words" to "This week", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family", "Rex companion" to "How Rex talks")) {
+        for ((row, words) in mapOf("Kids and household" to "Your family", "Tasks and routines" to "At a set time", "Learning level" to "Every level can win the battle", "Spelling words" to "This week", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family", "Rex companion" to "How Rex talks", "App updates" to "On this phone")) {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithText("Family and habits").assertIsDisplayed()
+            // The list stays where it was, so after the last rows its top is out of view.
+            compose.onNodeWithText("Family and habits").assertExists()
         }
         assertNull(shadowOf(compose.activity).nextStartedActivity)
+    }
+
+    @Test
+    fun aNewVersionHasACardAtTheTopOnlyWhenThereIsOne() {
+        show()
+        compose.onNodeWithText("Version 2, up to date").assertExists()
+        compose.onNodeWithText("See what’s new and update").assertDoesNotExist()
+        services.appUpdate.value = AppUpdate(2, AppRelease(3, 45_000_000, "a", services.now), services.now)
+        compose.onNodeWithText("See what’s new and update").assertIsDisplayed()
+        compose.onRoot().savePicture("more-with-new-version")
+        compose.onNodeWithText("See what’s new and update").performClick()
+        compose.onNodeWithText("On this phone").assertExists()
     }
 
     @Test
@@ -103,7 +120,7 @@ class MoreTabTest {
         var tapped by mutableStateOf(false)
         compose.setContent {
             LittleHeroesTheme {
-                MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {}, toSpelling = tapped, onSpellingShown = { tapped = false })
+                MoreTab(services, "parent@example.com", onOpenKids = {}, toSpelling = tapped, onAlertShown = { tapped = false })
             }
         }
         compose.onNodeWithText("Screen time and bedtime").performScrollTo().performClick()
@@ -114,6 +131,21 @@ class MoreTabTest {
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Family and habits").assertExists()
         }
+    }
+
+    @Test
+    fun aTappedAlertOpensTheNewVersion() {
+        var tapped by mutableStateOf(true)
+        compose.setContent {
+            LittleHeroesTheme {
+                MoreTab(services, "parent@example.com", onOpenKids = {}, toUpdates = tapped, onAlertShown = { tapped = false })
+            }
+        }
+        compose.onNodeWithText("Family and habits").assertDoesNotExist()
+        compose.onNodeWithText("On this phone").assertExists()
+        compose.runOnIdle { assertFalse(tapped) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Family and habits").assertExists()
     }
 
     @Test
@@ -130,7 +162,7 @@ class MoreTabTest {
     @Test
     fun theWayBackIsKept() {
         val restoring = StateRestorationTester(compose)
-        restoring.setContent { LittleHeroesTheme { MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {}) } }
+        restoring.setContent { LittleHeroesTheme { MoreTab(services, "parent@example.com", onOpenKids = {}) } }
         for (link in listOf("Screen time and bedtime", "Rex's bedtime", "Blocked topics")) compose.onNodeWithText(link).performScrollTo().performClick()
         compose.onNodeWithText("Story controls").assertExists()
         restoring.emulateSavedInstanceStateRestore()

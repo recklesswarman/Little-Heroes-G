@@ -13,6 +13,8 @@ import androidx.core.content.ContextCompat
 object PushNotifier {
     fun show(context: Context, alert: PushAlert) {
         if (!hasPermission(context)) return
+        // The phone may have updated while the alert was on its way.
+        if (alert.kind == PushKind.AppUpdate && (alert.refId.toLongOrNull() ?: return) <= installedVersion(context)) return
         PushChannels.ensure(context)
         val channelId = if (alert.kind.isParent) PushChannels.PARENT_CHANNEL_ID else PushChannels.KID_CHANNEL_ID
         val (title, body) = formatMessage(context, alert)
@@ -51,6 +53,9 @@ object PushNotifier {
         }
     }
 
+    internal fun installedVersion(context: Context): Long =
+        context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+
     internal fun hasPermission(context: Context): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
@@ -77,6 +82,8 @@ object PushNotifier {
 
             // Says nothing about a kid or a word, whatever the server sent.
             PushKind.Spelling -> context.getString(R.string.push_spelling_title) to context.getString(R.string.push_spelling_body)
+
+            PushKind.AppUpdate -> context.getString(R.string.push_update_title, alert.refId) to context.getString(R.string.push_update_body)
 
             PushKind.Approved -> {
                 val title = context.resources.getQuantityString(R.plurals.push_approved_title, alert.count, alert.count)

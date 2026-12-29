@@ -39,6 +39,28 @@ class HouseholdInsightsTest {
     }
 
     @Test
+    fun `minutes of all devices add up, and a day before the record has none`() = runTest {
+        val setup = Setup(this)
+        val day = START.atZone(ZoneId.systemDefault()).toLocalDate()
+        listOf("hero_1", "hero_2").forEach {
+            setup.documents.put("$HOME/heroes/$it", "name" to it, "screenTimeUsedToday" to 30L, "screenTimeUsageDate" to webDate(START))
+            setup.documents.put("$HOME/wallets/$it", "balances" to emptyMap<String, Any?>())
+        }
+        val without = setup.services.insights.records.first().kids.first()
+        assertEquals(listOf(30, null), listOf(without.usedToday, without.usedOn(day.minusDays(1))))
+
+        val days = mapOf("$day" to mapOf("phone_counter" to 20L, "tablet_counter" to 15L), "${day.minusDays(2)}" to mapOf("rest" to 4L, "phone_counter" to 5L))
+        setup.documents.put(
+            "$HOME/ledger_config/screenMinutes",
+            "kids" to mapOf("hero_1" to mapOf("from" to "${day.minusDays(3)}", "days" to days), "hero_2" to mapOf("from" to "soon")),
+        )
+        val (first, second) = setup.services.insights.records.first { it.kids.first().minutesSince != null }.kids
+        assertEquals(35, first.usedToday)
+        assertEquals(listOf(0, 9, 0, null), (1L..4L).map { first.usedOn(day.minusDays(it)) })
+        assertEquals(listOf(30, null), listOf(second.usedToday, second.usedOn(day.minusDays(1))))
+    }
+
+    @Test
     fun `the parents' history is read, also from the web's snapshot`() = runTest {
         val setup = Setup(this)
         setup.documents.put("$HOME/heroes/hero_1", "name" to "Juniper")
