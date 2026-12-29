@@ -127,6 +127,11 @@ async function run() {
     await assertFails(updateDoc(doc(kidDb, `households/${CODE}/wallets/hero_a`), { version: 999 }));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/ledger_transactions/fake_txn`), { txnId: 'fake_txn' }));
     await assertFails(getDoc(doc(kidDb, `households/${CODE}/private/parentAuth`)));
+    // Refused offline chores (#1059): members read, only the server writes.
+    await assertSucceeds(getDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(outsiderDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(unauthDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(setDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`), { status: 'counted' }));
 
     // heroes/{heroId}: member can update profile fields and valid profileFieldStamps,
     // cannot create/delete, cannot write LEDGER_HERO_FIELDS (including fieldStamps)

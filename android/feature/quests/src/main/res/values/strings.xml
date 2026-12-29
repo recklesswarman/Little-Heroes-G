@@ -121,4 +121,7 @@
     <string name="goal_make_bed">Make the bed</string>
     <string name="goal_any">Any habit</string>
     <string name="goal_habit">Habit</string>
+    <string name="missed_title">%s isn\'t counted yet</string>
+    <string name="missed_title_day">%1$s from %2$s isn\'t counted yet</string>
+    <string name="missed_detail">A grown-up can look.</string>
 </resources>
