@@ -157,6 +157,16 @@ class ProfileScreenTest {
     }
 
     @Test
+    fun heroGearIsWorn() {
+        show()
+        compose.onNodeWithText("Hero Guardian Cowl").performScrollTo().performClick()
+        compose.waitForIdle()
+        savePicture("profile-gear")
+        assertTrue("${services.calls}", services.calls.any { "cowl_hero" in it })
+        compose.onNodeWithContentDescription("Wearing: Hero Guardian Cowl").assertExists()
+    }
+
+    @Test
     fun anotherPetComesAlong() {
         show()
         tap("Switch pet")
