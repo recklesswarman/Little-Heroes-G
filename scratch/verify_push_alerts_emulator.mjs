@@ -159,6 +159,10 @@ try {
     week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
   });
   const remind = (nowMs) => queueSpellingReminders(db, nowMs);
+  // It looks at every household, and other scripts leave theirs in this emulator.
+  for (const kid of (await db.collectionGroup('heroes').get()).docs) {
+    if (kid.data().spelling && !kid.ref.path.startsWith(`${hRef.path}/`)) await kid.ref.update({ spelling: FieldValue.delete() });
+  }
   const saveSpelling = (heroId, op, args, nowMs) => call(PARENT, 'saveSpelling', { heroId, op, deviceId: 'phone', ...args }, nowMs);
   // It is on from the first list. A kid without a list needs no reminder, and a parent can switch it off.
   assert.equal(await remind(MONDAY - 7 * DAY), 0, 'no kid has a list');
