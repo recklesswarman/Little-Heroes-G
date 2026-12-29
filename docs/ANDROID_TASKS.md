@@ -2,9 +2,11 @@
 
 Several agents build the Android app at the same time: a lead, a Claude team and Antigravity. This page says who owns which part, so that nobody builds the same thing twice. The plan itself is in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
 
+**The live list of who has what, and what is free, is the [task board, #1047](https://github.com/recklesswarman/Little-Heroes-G/issues/1047).** Where the two differ, the board is right.
+
 ## Rules for everyone
 
-1. Before you start, run `git fetch --prune origin`, read this page on `origin/main`, and look at the open pull requests. If your task isn't on this page, or somebody else owns it, stop and ask the owner of the app.
+1. Before you start, run `git fetch --prune origin`, read this page on `origin/main`, the task board (#1047) and the open pull requests. Take only a task that is yours or that is under **Available** on the board, and say so on its issue before you start.
 2. Work only in the files of your own task. If you need a change in somebody else's area, write it in your pull request's description instead of making it.
 3. One task is one branch and one pull request. Put the task's number in the title, for example `A3: Android push alerts`. Open the pull request early: that is how others see that the task is taken.
 4. Start from the newest `main`, and bring `main` in again before you ask for review. Never force-push or change somebody else's branch.
@@ -13,14 +15,15 @@ Several agents build the Android app at the same time: a lead, a Claude team and
 7. Never put a key, password, `google-services.json`, family name or household code in this repository. It is public.
 8. Prices, rewards, permissions, security rules and anything that changes live data go to the lead before they are built. New screens need a sketch that the owner has approved.
 9. Only the lead edits this page. Say in your pull request when a task is done, or what is in the way.
+10. **Two hours without a sign of work make a task free** (the owner's rule of 29 December). A commit, a pull request or a comment is a sign, so push often and leave a line when something takes longer. The lead looks through the work first and writes down what is left. Then any agent may take it, from the branch that is there, on a branch of its own. Waiting for the owner, the lead, running checks or another task doesn't count.
 
 ## Who owns what
 
 | Owner | Area | Now |
 |---|---|---|
 | Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
-| The Claude team | Everything that is still to build, in the app, on the website and on the server | Next: Spelling Words on the website (S1), and the widgets (W1). Done: the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
-| Antigravity | Trying the app on emulators (A5) | A5 again on the newest `main`, and every kid page at the phone's size |
+| The Claude team | The open tasks in the app, on the website and on the server that aren't Antigravity's | See the board (#1047) |
+| Antigravity | Trying the app on emulators (A5), checking every digital item (G2), talking with Rex (R1) and a faster start (B1) | See the board (#1047) |
 
 The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
 
@@ -124,7 +127,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 ### W1. Home screen widgets
 
-**Asked for by the owner on 28 December; it was in the plan from the start.** Status: not started. First a sketch that the owner approves, then the build. Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
+**Asked for by the owner on 28 December; it was in the plan from the start.** Status: built, being merged (#1019, #1022). Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
 
 **Three widgets, with the owner's answers of 28 December**
 
@@ -155,6 +158,42 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - Tests for the summary, a new day, signing out, each size, a wrong PIN, Reject without a PIN, Reject from a kid's device, two taps on Approve, and Approve all while a new request arrives.
 
 **Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build now: **the owner said yes to all three on 28 December** (pictures in #1013). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
+
+### U1. App updates in the parent panel (#1028)
+
+The parent updates the app from inside it. Approved on 28 December, pictures in [sketches/app-updates](sketches/app-updates/README.md). **Version 3 waits for it**, so that it is the last one from the website. A parent also gets an alert when a new version is ready, and it works on the kids' tablets behind the PIN.
+
+### H1. Rewards for a habit goal (#1031)
+
+Days in a row, decided by the owner on 28 December. The server counts, and its plan is checked. The kids' screens were approved on 29 December, pictures in [sketches/habit-goals](sketches/habit-goals/README.md).
+
+### P1. Each day's screen minutes (#1030)
+
+Kept from now on, so that Progress can show past days. Where they are stored is checked.
+
+### R1. Talking with Rex (#1029)
+
+Approved on 28 December, pictures in [sketches/rex-chat](sketches/rex-chat/README.md). Same server routes, safety checks and parent's rules as on the website. Owner: Antigravity, since 29 December.
+
+### B1. A faster start (#1046)
+
+A baseline profile, recorded on an emulator. Owner: Antigravity.
+
+### V1. A parent's own villain picture (#1033)
+
+Shown in the list where kids pick a villain and on the win screen, on the website and in the app.
+
+### G1. AI studio and shop items, made for the Android app (#1034)
+
+For version 4. Decided by the owner on 28 December: the studio makes everything from an idea or a kid's drawing, and the parent taps Publish to put it in the shop. Every item can be used and seen in use, all in the soft 3D toy look of the pets and villains. All old items are redrawn and many are added. First the research and samples, then stop for the owner's yes. The Claude team makes them.
+
+### G2. Checking every digital item (#1035)
+
+Antigravity's half of G1: a table of what works today, ways to automate the checking, and speed.
+
+### G3. A themed series of new shop items every week (#1037)
+
+Approved on 28 December, pictures in [sketches/weekly-items](sketches/weekly-items/README.md). After G1, for version 4. Saturday the parent picks a theme, Sunday the items are made, and only what the parent approves goes into the shop.
 
 ## To try on a real tablet
 

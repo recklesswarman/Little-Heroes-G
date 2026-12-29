@@ -87,7 +87,7 @@ fun ParentTabs(
         toTab = when (pushDestination) {
             is PushDestination.ParentInbox -> ParentTab.Inbox
             is PushDestination.ParentSpelling -> ParentTab.More
-            is PushDestination.KidQuests, is PushDestination.KidShop, null -> null
+            is PushDestination.KidQuests, is PushDestination.KidBrushing, is PushDestination.KidShop, null -> null
         },
         // For the spelling words, More still has to open the page.
         onTabShown = { if (it == ParentTab.Inbox) onConsumePush() },
