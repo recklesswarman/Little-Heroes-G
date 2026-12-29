@@ -42,6 +42,22 @@ data class ApprovalRequest(
     val photo: PhotoProof? = null,
 )
 
+/** Why the server refused a chore that was done without a connection. */
+enum class MissedReason { Late, DayLimit, Waiting, Gone, Error }
+
+/** A chore like that, until a parent counts or removes it. */
+data class MissedChore(
+    val id: String,
+    val heroId: String,
+    val title: String,
+    val doneAt: Instant,
+    val reason: MissedReason,
+    val coins: Long = 0,
+    val goldPoints: Long = 0,
+    /** The same chore was already paid for that day. */
+    val alsoThatDay: Boolean = false,
+)
+
 /** A real-life reward the parent made, such as a trip to the park. */
 data class FamilyReward(
     val id: String,

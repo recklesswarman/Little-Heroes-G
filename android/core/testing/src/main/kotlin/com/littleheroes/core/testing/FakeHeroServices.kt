@@ -48,6 +48,7 @@ import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidNumbers
 import com.littleheroes.core.data.KidScreenTime
 import com.littleheroes.core.data.KidStories
+import com.littleheroes.core.data.MissedChore
 import com.littleheroes.core.data.KidWeek
 import com.littleheroes.core.data.ManagedTablet
 import com.littleheroes.core.data.NewReward
@@ -221,6 +222,13 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override val messages = MutableStateFlow(
             listOf(KidMessage("m1", "hero_2", "Great job today", false, now.minusSeconds(900), "heart", now.minusSeconds(600))),
         )
+        override val missed = MutableStateFlow(emptyList<MissedChore>())
+        override suspend fun countMissed(chore: MissedChore) = answered("countMissed", chore)
+        override suspend fun removeMissed(chore: MissedChore) = answered("removeMissed", chore)
+        private fun answered(call: String, chore: MissedChore) {
+            record("$call ${chore.id}")
+            missed.update { all -> all.filterNot { it.id == chore.id } }
+        }
         override suspend fun approve(request: ApprovalRequest, more: Int) = answer("approve", request)
         override suspend fun reject(request: ApprovalRequest, more: Int) = answer("reject", request)
         private fun answer(call: String, request: ApprovalRequest) {
