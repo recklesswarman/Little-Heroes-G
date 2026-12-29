@@ -306,22 +306,22 @@ const renderLook = (asking) => `
 function renderDone(state) {
   const isTest = session.game === 'test';
   const name = hero().name || 'hero';
-  const sayButton = (word) => `data-spelling-say="${escapeHtml(word.id)}" id="spelling-word-${escapeHtml(word.id)}" aria-label="Hear ${escapeHtml(word.text)}"`;
+  const sayButton = (word) => `data-spelling-say="${escapeHtml(word.id)}" id="spelling-word-${escapeHtml(word.id)}"`;
   const missed = state.toPractice.length === 0 ? '' : isTest
     ? `<h3 class="text-lg font-black text-white">Let's practice these</h3>
       <ul class="w-full flex flex-col gap-2">${state.toPractice.map((word) => `
         <li class="rounded-2xl bg-[#22313d] pl-4 pr-2 py-1.5 flex flex-wrap items-center gap-x-3">
           <span class="kid-read text-xl sm:text-2xl font-black text-white break-all">${escapeHtml(word.text)}</span>
           <span class="ml-auto text-base font-bold text-[#ffb95f] break-all">You wrote ${escapeHtml(state.wrote.get(word.id) || '')}</span>
-          <button type="button" ${sayButton(word)} class="w-12 h-12 rounded-full text-white inline-flex items-center justify-center cursor-pointer">${renderIcon('volume_up', { className: 'text-2xl' })}</button>
+          <button type="button" ${sayButton(word)} aria-label="Hear ${escapeHtml(word.text)}" class="w-12 h-12 rounded-full text-white inline-flex items-center justify-center cursor-pointer">${renderIcon('volume_up', { className: 'text-2xl' })}</button>
         </li>`).join('')}</ul>`
     : `<h3 class="text-lg font-black text-white">Words to practice</h3>
-      <div class="flex flex-wrap justify-center gap-2">${state.toPractice.map((word) => `<button type="button" ${sayButton(word)} class="kid-read min-h-[48px] rounded-full bg-[#3b2d1a] text-[#ffb95f] px-4 text-lg font-black inline-flex items-center gap-2 break-all cursor-pointer">${renderIcon('volume_up', { className: 'text-xl' })}${escapeHtml(word.text)}</button>`).join('')}</div>`;
+      <div class="flex flex-wrap justify-center gap-2">${state.toPractice.map((word) => `<button type="button" ${sayButton(word)} aria-label="Hear ${escapeHtml(word.text)}" class="kid-read min-h-[48px] rounded-full bg-[#3b2d1a] text-[#ffb95f] px-4 text-lg font-black inline-flex items-center gap-2 break-all cursor-pointer">${renderIcon('volume_up', { className: 'text-xl' })}${escapeHtml(word.text)}</button>`).join('')}</div>`;
   const pay = (icon, amount, unit, color) => `<div class="rounded-3xl bg-[#17222b] py-4 flex items-center justify-center gap-2 ${color}">${icon}<span class="text-xl font-black">+${amount}</span><span class="text-sm font-bold text-slate-300">${unit}</span></div>`;
   const canPractice = isTest && state.practiceIn;
   return frame(isTest ? GAMES.test.name : 'Spelling Words', CHEERS[state.stars](name), `
     <section class="${PANEL} flex-1 min-h-[280px] flex flex-col items-center justify-center gap-3 text-center">
-      <div role="img" aria-label="${state.stars} of 3 stars" class="flex items-end gap-2">${[1, 2, 3].map((n) => renderIcon('star', { style: `font-size:${n === 2 ? 72 : 48}px`, className: n <= state.stars ? 'text-[#ffb95f]' : 'text-slate-600', filled: true })).join('')}</div>
+      <div role="img" aria-label="${state.stars} of 3 stars" class="flex items-end gap-2">${[1, 2, 3].map((n) => renderIcon('star', { style: `font-size:${n === 2 ? 72 : 48}px`, className: n <= state.stars ? 'text-[#ffb95f]' : 'text-[#4b5d6b]', filled: true })).join('')}</div>
       <h2 id="spelling-done-title" class="font-headline text-3xl font-black text-white">${isTest ? `You got ${state.right} of ${state.questions}!` : 'You finished it!'}</h2>
       ${isTest ? '' : `<p class="text-lg font-bold text-slate-200">Right on the first try: ${state.right} of ${state.questions}</p>`}
       ${missed}

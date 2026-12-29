@@ -201,7 +201,7 @@ const screen = (title, body, { back = true } = {}) => `
   <section id="spelling-words-tab" data-spelling-panel="${ui.page}" class="flex flex-col gap-4 animate-fade-in">
     <div class="flex items-center gap-2">
       ${back ? `<button type="button" id="spelling-panel-back" data-spelling-panel-back aria-label="Back" class="${ROUND} bg-surface-container-highest text-inverse-surface">${renderIcon('arrow_back', { className: 'text-xl' })}</button>` : ''}
-      <h2 id="spelling-panel-title" tabindex="-1" class="font-headline text-xl font-black text-secondary outline-none">${title}</h2>
+      <h2 id="spelling-panel-title" tabindex="-1" class="font-headline text-xl font-black text-secondary">${title}</h2>
     </div>
     ${body}
   </section>`;

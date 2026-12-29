@@ -476,12 +476,12 @@ function renderAdaptiveMasteryHub(hero) {
         </article>
 
         ${drawnSpellingCard ? `
-        <article class="bg-[#131d2e] border border-slate-800 hover:border-violet-400/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors" data-purpose="spelling-words-card">
+        <article class="bg-[#131d2e] border border-slate-800 hover:border-sky-400/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors" data-purpose="spelling-words-card">
           <div>
             <h3 class="font-headline text-sm font-bold text-white">Spelling Words</h3>
             <p class="text-xs text-slate-400 mt-1.5">${drawnSpellingCard}</p>
           </div>
-          <button type="button" data-open-view="spelling_words" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-violet-400/15 border border-slate-700 hover:border-violet-400/50 text-xs font-bold text-violet-300 transition-colors cursor-pointer">
+          <button type="button" data-open-view="spelling_words" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-sky-400/15 border border-slate-700 hover:border-sky-400/50 text-xs font-bold text-sky-300 transition-colors cursor-pointer">
             Open Words
           </button>
         </article>` : ''}
