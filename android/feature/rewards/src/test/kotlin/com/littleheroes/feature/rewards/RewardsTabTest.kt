@@ -1,5 +1,6 @@
 package com.littleheroes.feature.rewards
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -429,13 +430,25 @@ class RewardsTabTest {
 
     /** Pictures for people to look at, in feature/rewards/build/screenshots. They are not compared. */
     private fun savePicture(name: String, of: SemanticsNodeInteraction = compose.onRoot()) {
+        compose.waitForIdle()
+        compose.assertFits(name)
         val file = File("build/screenshots/rewards-$name.png").apply { parentFile?.mkdirs() }
         val bitmap = of.captureToImage().asAndroidBitmap()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun phoneWithLargestText() = pictures("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = pictures("phone-wide")
 }
 
 private const val LONG_NAME = "A whole weekend at the big adventure park with cousins"
-private const val PHONE = "w411dp-h914dp-xhdpi"
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
 private const val TABLET = "w1280dp-h800dp-land-xhdpi"
 private const val SMALL_LANDSCAPE = "w568dp-h320dp-land-xhdpi"
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

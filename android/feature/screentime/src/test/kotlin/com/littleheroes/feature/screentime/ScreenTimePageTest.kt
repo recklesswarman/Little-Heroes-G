@@ -1,5 +1,6 @@
 package com.littleheroes.feature.screentime
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,9 +34,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36, 37], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36, 37], qualifiers = PHONE)
 class ScreenTimePageTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -58,6 +61,7 @@ class ScreenTimePageTest {
 
     private fun picture(name: String) {
         compose.waitForIdle()
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -124,4 +128,14 @@ class ScreenTimePageTest {
         picture("screen-time-large")
         compose.onNodeWithText("Pause games now").performScrollTo().assertIsDisplayed()
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun largestText() = minutesAreAddedAndGamesPaused()
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = minutesAreAddedAndGamesPaused()
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

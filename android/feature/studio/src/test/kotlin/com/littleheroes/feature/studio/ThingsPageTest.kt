@@ -1,5 +1,6 @@
 package com.littleheroes.feature.studio
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -29,9 +30,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36], qualifiers = PHONE)
 class ThingsPageTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -54,6 +57,7 @@ class ThingsPageTest {
             shadowOf(Looper.getMainLooper()).idle()
             compose.waitForIdle()
         }
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -135,4 +139,12 @@ class ThingsPageTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun givesAGiftAgainOnATablet() = givesAgain("tablet")
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun saysHowKidsGetThemWithLargestText() = saysHowKidsGetThem("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun givesAGiftAgainWithLargestText() = givesAgain("phone-largest-text")
 }

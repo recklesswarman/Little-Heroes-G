@@ -1,5 +1,6 @@
 package com.littleheroes.feature.settings
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.graphics.Color
 import androidx.activity.ComponentActivity
@@ -56,7 +57,8 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-private const val PHONE = "w411dp-h914dp-xhdpi"
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 private const val SMALL_PHONE = "w320dp-h568dp-xhdpi"
 
 @RunWith(RobolectricTestRunner::class)
@@ -221,6 +223,7 @@ class PagesTest {
 
     private fun picture(name: String) {
         compose.waitForIdle()
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -306,4 +309,14 @@ class PagesTest {
         compose.onNodeWithText("Your list").performScrollTo()
         picture("songs-small-large-text-list")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun kidsAndHouseholdPagesWithLargestText() = kidsAndHouseholdPages()
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun kidsAndHouseholdPagesOnAWiderPhone() = kidsAndHouseholdPages()
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

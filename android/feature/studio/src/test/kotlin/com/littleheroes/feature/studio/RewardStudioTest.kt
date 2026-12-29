@@ -1,5 +1,6 @@
 package com.littleheroes.feature.studio
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -41,9 +42,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36], qualifiers = PHONE)
 class RewardStudioTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -68,6 +71,7 @@ class RewardStudioTest {
             shadowOf(Looper.getMainLooper()).idle()
             compose.waitForIdle()
         }
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -240,4 +244,14 @@ class RewardStudioTest {
         assertEquals("120 180", "${made.coins} ${made.seconds}")
         find("${made.name} waits in the brushing battle.")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun makesGearOnAPhoneWithLargestText() = makesGearForTheShop("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun makesGearOnAWiderPhone() = makesGearForTheShop("phone-wide")
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

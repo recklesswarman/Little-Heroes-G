@@ -1,5 +1,6 @@
 package com.littleheroes.feature.inbox
 
+import com.littleheroes.core.testing.assertFits
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
@@ -361,6 +362,7 @@ class InboxTabTest {
     /** Pictures for people to look at. They are not compared. */
     private fun savePicture(name: String, node: SemanticsNodeInteraction = compose.onRoot()) {
         compose.waitForIdle()
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { node.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -379,7 +381,17 @@ class InboxTabTest {
         box(0xFFFFB961.toInt(), 300f, 440f, 440f, 560f)
         return bitmap
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun phoneWithLargestText() = checkAndSave("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = checkAndSave("phone-wide")
 }
 
-private const val PHONE = "w411dp-h914dp-xhdpi"
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
 private const val TABLET = "w1280dp-h800dp-land-xhdpi"
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

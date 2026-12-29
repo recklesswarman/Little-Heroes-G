@@ -1,5 +1,6 @@
 package com.littleheroes.feature.settings
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import androidx.activity.ComponentActivity
@@ -40,9 +41,11 @@ import org.robolectric.annotation.GraphicsMode
 import org.robolectric.shadows.ShadowDialog
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36, 37], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36, 37], qualifiers = PHONE)
 class StoryPagesTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -83,6 +86,7 @@ class StoryPagesTest {
                 compose.runOnUiThread { dialog.draw(Canvas(picture)) }
             }
         }
+        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -246,4 +250,8 @@ class StoryPagesTest {
         compose.onNodeWithContentDescription("Remove Pip").performScrollTo().performClick()
         picture("stories-friends-small-large-text")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun hubWithLargestText() = theHubShowsEachKidAndTheWholeFamily()
 }
