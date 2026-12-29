@@ -439,8 +439,7 @@ jobs:
         if: always() && matrix.part == 'tests'
         working-directory: android/app/build/screenshots
         run: |
-          montage rex-quests-phone.png rex-card-phone.png rex-chat-phone.png rex-quests-phone-large-text.png rex-card-phone-large-text.png rex-chat-phone-large-text.png -background '#888' -tile 3x -geometry '+8+8' -quality 55 sheet.jpg
-          base64 -w0 sheet.jpg | fold -w 60000 | head -9 | awk '{print "::notice title=sheet" NR "::" $0}'
+          for f in rex-*.png; do echo "PIC $f $(base64 -w0 "$f")"; done
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
