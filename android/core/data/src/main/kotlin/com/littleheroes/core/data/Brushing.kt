@@ -38,6 +38,8 @@ data class BrushingSetup(
     val shieldBonus: Int = 0,
     /** How much harder the kid's weapon hits, in percent. It pays nothing extra. */
     val hitBonus: Int = 0,
+    /** The battle music from the shop that the kid chose, one of [com.littleheroes.core.contract.BattleTunes]. */
+    val tune: String? = null,
     /** A parent asked for it today, and the kid hasn't done it yet. */
     val floss: Boolean = false,
     /** A parent asked for it today. */
