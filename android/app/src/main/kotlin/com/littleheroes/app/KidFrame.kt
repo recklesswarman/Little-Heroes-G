@@ -1,5 +1,6 @@
 package com.littleheroes.app
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -46,8 +48,11 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.LocalKidHeaderRex
 import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.gifts.GiftNote
+import com.littleheroes.feature.rexchat.RexTapOverlay
+import com.littleheroes.feature.rexchat.rexChatEntry
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
 @Stable
@@ -152,14 +157,24 @@ internal fun KidFrame(
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
                 if (here.area.isTab && !fullScreen) GiftNote(scope, withGoals = here.area != KidArea.Quests)
-                NavDisplay(
-                    entries = entries,
-                    modifier = Modifier.weight(1f),
-                    transitionSpec = { quickFade() },
-                    popTransitionSpec = { quickFade() },
-                    predictivePopTransitionSpec = { quickFade() },
-                    onBack = path::back,
-                )
+                Box(Modifier.weight(1f)) {
+                    val rexHeaderButton: (@Composable (KidScope) -> Unit)? =
+                        if (!fullScreen && entryOf(KidArea.RexChat) === rexChatEntry) {
+                            { headerScope -> RexTapOverlay(headerScope) }
+                        } else {
+                            null
+                        }
+                    CompositionLocalProvider(LocalKidHeaderRex provides rexHeaderButton) {
+                        NavDisplay(
+                            entries = entries,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = { quickFade() },
+                            popTransitionSpec = { quickFade() },
+                            predictivePopTransitionSpec = { quickFade() },
+                            onBack = path::back,
+                        )
+                    }
+                }
             }
             if (!wide && !fullScreen) BottomNavigation(here.area.tab, path::open)
         }

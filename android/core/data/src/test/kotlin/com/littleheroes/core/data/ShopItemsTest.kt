@@ -90,7 +90,7 @@ class ShopItemsTest {
         ItemUse.HeroWears -> heroGearXp(mapOf("equippedPetGear" to item.id), emptyMap()) > 0
         ItemUse.Toy, ItemUse.Look -> true
         ItemUse.Music -> battleWith("equippedGear" to mapOf("music" to item.id)).tune == item.id && File(public, "assets/music/${item.id}.webm").isFile
-        // Nothing in the app asks for them yet. Test the effect here when something does.
+        // Nothing in the app asks for these yet. Test the effect here when something does.
         ItemUse.Collect -> false
     }
 
