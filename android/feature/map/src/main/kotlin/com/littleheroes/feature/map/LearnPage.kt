@@ -67,10 +67,12 @@ private class Score(val stars: Int, val mastery: Int)
 internal fun LearnPage(scope: KidScope, tabs: @Composable () -> Unit) {
     val learner by remember(scope) { scope.services.kid.learning.learner }.collectAsStateWithLifecycle(null)
     var pickedId by rememberSaveable { mutableStateOf<String?>(null) }
-    val cards = learner?.let { cardsFor(it, scope) }.orEmpty()
+    val spelling by remember(scope) { scope.services.kid.spelling.mine }.collectAsStateWithLifecycle(null)
+    val isLoading = learner == null || spelling == null
+    val cards = learner.takeUnless { isLoading }?.let { cardsFor(it, hasSpelling = spelling?.settings?.on == true, scope) }.orEmpty()
     val picked = cards.find { it.id == pickedId } ?: cards.firstOrNull()
     MapPage(
-        scope, picked?.id, stringResource(R.string.learn_subtitle), isLoading = learner == null, top = { tabs() },
+        scope, picked?.id, stringResource(R.string.learn_subtitle), isLoading = isLoading, top = { tabs() },
         island = { modifier ->
             BoxWithConstraints(modifier) {
                 val card = @Composable { card: LearnCard -> Card(card, isNext = card == cards.first(), card == picked) { pickedId = card.id } }
@@ -101,7 +103,7 @@ internal fun LearnPage(scope: KidScope, tabs: @Composable () -> Unit) {
 private val LearnCard.picture get() = "file:///android_asset/learn/$id.svg"
 
 @Composable
-private fun cardsFor(learner: Learner, scope: KidScope): List<LearnCard> {
+private fun cardsFor(learner: Learner, hasSpelling: Boolean, scope: KidScope): List<LearnCard> {
     val order = remember(learner) {
         val now = Instant.now()
         LearningOrder.of(
@@ -125,6 +127,10 @@ private fun cardsFor(learner: Learner, scope: KidScope): List<LearnCard> {
     }
     val letters = learner.letters.size.coerceAtMost(26)
     val practice = listOfNotNull(
+        LearnCard(
+            "spelling_words", stringResource(R.string.learn_spelling), stringResource(R.string.learn_spelling_text), stringResource(R.string.learn_spelling_open),
+            KidPlace(KidArea.Learning, "spelling"),
+        ).takeIf { hasSpelling },
         LearnCard("math_lab", stringResource(R.string.learn_math_lab), stringResource(R.string.learn_math_lab_text), stringResource(R.string.learn_math_lab_open), KidPlace(KidArea.Learning, "math")),
         LearnCard(
             "letter_sounds", stringResource(R.string.learn_letters),

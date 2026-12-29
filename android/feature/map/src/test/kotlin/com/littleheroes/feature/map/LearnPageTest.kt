@@ -97,11 +97,21 @@ class LearnPageTest {
     @Test
     fun practiceOpensItsOwnPlace() {
         show()
-        for ((card, button) in listOf("Math Lab, practice" to "Open the lab", "Letter Sounds, practice" to "Open the cards", "Picture books, practice" to "Open the books")) {
+        for ((card, button) in listOf(
+            "Spelling Words, practice" to "Open the words", "Math Lab, practice" to "Open the lab", "Letter Sounds, practice" to "Open the cards", "Picture books, practice" to "Open the books",
+        )) {
             compose.onNodeWithContentDescription(card).performClick()
             compose.onNodeWithText(button).performClick()
         }
-        assertEquals(listOf(KidPlace(KidArea.Learning, "math"), KidPlace(KidArea.Learning, "letters"), KidPlace(KidArea.Stories, "books")), opened)
+        assertEquals(listOf(KidPlace(KidArea.Learning, "spelling"), KidPlace(KidArea.Learning, "math"), KidPlace(KidArea.Learning, "letters"), KidPlace(KidArea.Stories, "books")), opened)
+    }
+
+    @Test
+    fun aParentCanTurnSpellingOff() {
+        services.spelling.lists.update { all -> all.mapValues { (_, it) -> it.copy(settings = it.settings.copy(on = false)) } }
+        show()
+        compose.onNodeWithContentDescription("Math Lab, practice").assertIsDisplayed()
+        compose.onAllNodesWithContentDescription("Spelling Words, practice").assertCountEquals(0)
     }
 
     @Test

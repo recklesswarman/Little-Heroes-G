@@ -141,4 +141,54 @@ class HouseholdSpellingTest {
         assertTrue(full("A week has at most 20 words"))
         assertFalse(full("There are no words to copy"))
     }
+
+    private fun TestScope.juniperSpells(known: Fields = emptyMap()): Setup {
+        val documents = FakeDocuments().apply {
+            put("$HOME/heroes/hero_1", "name" to "Juniper", "spelling" to mapOf("week" to mapOf("id" to "wk1", "startedAt" to 1_000L, "words" to listOf(word("w1", "garden"), word("w2", "bridge")))), "spellingKnown" to known)
+        }
+        return Setup(this, documents, device = FakeDevice().apply { kidId = "hero_1" }).apply {
+            server.answer = { mapOf("alreadyDone" to false, "txnDoc" to mapOf("delta" to mapOf("HABIT_TOKENS" to 25L, "HERO_XP" to 20L))) }
+            backgroundScope.launch { services.kid.spelling.mine.collect {} }
+            runCurrent()
+        }
+    }
+
+    @Test
+    fun `an answer moves only that word, from what is saved now`() = runTest {
+        val setup = juniperSpells(known = mapOf("w2" to mapOf("m" to 75L, "a" to 1L, "c" to 1L, "s" to 1L)))
+        val spelling = setup.services.kid.spelling
+        val words = spelling.mine.first().words
+        spelling.answered(words[0], firstTry = false)
+        runCurrent()
+        spelling.answered(words[1], firstTry = true)
+        runCurrent()
+        assertEquals(listOf(WordState.NeedsPractice, WordState.Knows), spelling.mine.first().words.map { it.state })
+    }
+
+    @Test
+    fun `a practice test is kept for the parent and counts for each word`() = runTest {
+        val setup = juniperSpells()
+        val spelling = setup.services.kid.spelling
+        val week = spelling.mine.first().week!!
+        spelling.tested(week, week.words.reversed(), listOf("brige", "garden"))
+        runCurrent()
+        val saved = spelling.mine.first()
+        assertEquals(listOf(SpellingAnswer("bridge", "brige"), SpellingAnswer("garden", "garden")), saved.tests.single().answers)
+        assertEquals(1, saved.tests.single().right)
+        assertEquals(listOf(WordState.GettingThere, WordState.NeedsPractice), saved.words.map { it.state })
+        spelling.tested(week, week.words, listOf("garden", "bridge"))
+        runCurrent()
+        assertEquals("each test is its own", 2, spelling.mine.first().tests.size)
+    }
+
+    @Test
+    fun `a round pays like the other learning games, once`() = runTest {
+        val setup = juniperSpells()
+        val round = LearningRound("spelling_hear", "world_quiz_spelling_hear", "Hear and Spell", "r1", right = 4, questions = 5)
+        assertEquals(Earned(coins = 25, heroXp = 20), setup.services.kid.spelling.finish(round))
+        setup.services.kid.spelling.finish(round)
+        val sent = setup.server.calls.filter { it.action == "recordActivity" }.map { it.args }
+        assertEquals(listOf("world_map", "world_quiz_spelling_hear", "quiz_r1"), listOf("activityType", "activityId", "cycleId").map { sent[0][it] })
+        assertEquals("the same ID, so the server pays once", sent[0]["cycleId"], sent[1]["cycleId"])
+    }
 }
