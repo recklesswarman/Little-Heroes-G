@@ -54,6 +54,7 @@ class WidgetPicturesTest {
     private fun all(look: String) {
         draw("widget_kid_small_$look", DpSize(158.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW) }
         draw("widget_kid_wide_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS.copy(isLive = false), 1, null, NOW) }
+        draw("widget_kid_small_offline_$look", DpSize(158.dp, 180.dp)) { KidContent(NEWS.copy(isLive = false), 1, null, NOW) }
         draw("widget_kid_online_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW) }
         draw("widget_kid_free_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS.copy(kids = NEWS.kids.mapValues { it.value.copy(quests = 0, questsLeft = 0) }), 1, null, NOW) }
         draw("widget_kid_new_day_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW.plusSeconds(18 * 3600)) }
@@ -61,6 +62,8 @@ class WidgetPicturesTest {
         draw("widget_parent_wide_$look", DpSize(332.dp, 194.dp)) { ParentContent(NEWS, NOW) }
         draw("widget_parent_tall_$look", DpSize(332.dp, 376.dp)) { ParentContent(NEWS, NOW) }
         draw("widget_parent_nothing_$look", DpSize(332.dp, 180.dp)) { ParentContent(NEWS.copy(parent = ParentNews(emptyList(), NOW.toEpochMilli())), NOW) }
+        draw("widget_parent_offline_$look", DpSize(332.dp, 194.dp)) { ParentContent(NEWS.copy(isLive = false), NOW) }
+        draw("widget_fridge_offline_$look", DpSize(332.dp, 376.dp)) { FridgeContent(FRIDGE.copy(isLive = false), null, NOW) }
         draw("widget_parent_tablet_$look", DpSize(500.dp, 266.dp)) { ParentContent(NEWS, NOW) }
         draw("widget_fridge_small_$look", DpSize(300.dp, 160.dp)) { FridgeContent(FRIDGE, null, NOW) }
         draw("widget_fridge_phone_$look", DpSize(332.dp, 376.dp)) { FridgeContent(FRIDGE, null, NOW) }
