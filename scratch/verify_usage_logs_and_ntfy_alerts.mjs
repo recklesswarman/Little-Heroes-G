@@ -715,6 +715,8 @@ await test('Cloudflare Worker offloads daily quota writes and alerts to ctx.wait
     idFromName: (name) => name,
     get: () => ({
       fetch: async (url, init) => {
+        // The firm daily cap has to answer before a picture is drawn; only the counting waits.
+        if (String(url).endsWith('/book')) return counterInstance.fetch(new Request(url, init));
         await new Promise((r) => setTimeout(r, DO_DELAY_MS));
         if (shouldFailDo) {
           doCompleted = true;
