@@ -26,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -54,6 +55,8 @@ import com.littleheroes.core.pictures.KidButton
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.kidText
 import com.littleheroes.core.pictures.kidTitle
+import com.littleheroes.core.voice.Ears
+import com.littleheroes.core.voice.TabletEars
 import com.littleheroes.feature.learning.Panel
 import com.littleheroes.feature.learning.R
 import com.littleheroes.feature.learning.answerBack
@@ -61,6 +64,9 @@ import com.littleheroes.feature.learning.read.ReadingTry.Step
 import com.littleheroes.feature.learning.rest
 import com.littleheroes.feature.learning.wrongBack
 import kotlinx.coroutines.delay
+
+/** Null: the tablet's own. Tests give their own ears. */
+internal val LocalEars = staticCompositionLocalOf<Ears?> { null }
 
 @Composable
 internal fun rememberReadingTry(key: Any, sentence: String, isDone: Boolean, onMiss: () -> Unit, onGood: () -> Unit): ReadingTry {

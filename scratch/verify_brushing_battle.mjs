@@ -21,6 +21,7 @@ import {
   isGoldenBattle
 } from '../src/state/workflows/battleWorkflow.js';
 import { battleMediaController } from '../src/services/battleMediaController.js';
+import { HYGIENE_BOSSES } from '../src/data/hygieneBossesData.js';
 import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../shared/ledger/goldenVillain.js';
 import { battleHudHtml, battleHudKey, battleTip, formatBattleTime } from '../src/battle/battleHud.js';
 
@@ -381,6 +382,50 @@ await test('leaving the page mid-battle stops everything and asks nothing', () =
   assert.equal(getBattleTelemetryState().isBattleRunning, false);
   assert.equal(colosseum().isDefeatModalOpen, false);
   quitBattle();
+});
+
+await test("a parent's own villain shows its own picture in the list and on the win screen", () => {
+  const url = 'https://example.com/goblin.png?a=1&b=2';
+  const goblin = { id: 'ai_boss_1', name: 'The Crumb Goblin', targetChildProfile: 'all', rewardCoins: 60, isParentCrafted: true };
+  const own = [
+    { ...goblin, image: url },
+    { ...goblin, id: 'ai_boss_2', name: 'No Picture' },
+    { ...goblin, id: 'ai_boss_3', name: 'Bad Picture', image: 'javascript:alert(1)' }
+  ];
+  const button = (id) => hud().split('<button').find((b) => b.includes(`data-villain-id="${id}"`));
+  HYGIENE_BOSSES.unshift(...own); // As a sync does.
+  store.state.parentCustomBosses = own;
+  freshDay();
+  try {
+    open();
+    byId('battle-pick-villain-btn').click();
+    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 17, 'each villain once');
+    assert.match(button('ai_boss_1'), /<img class="bh-own" src="https:\/\/example\.com\/goblin\.png\?a=1&amp;b=2" alt=""/);
+    assert.match(button('ai_boss_1'), /background-image/, 'the ready-made face stays under it, for a picture that does not load');
+    for (const id of ['ai_boss_2', 'ai_boss_3', 'sugar_bandit']) {
+      assert.doesNotMatch(button(id), /<img/);
+      assert.match(button(id), /background-image/);
+    }
+    document.querySelectorAll('.villain-switch-btn').find((b) => b.getAttribute('data-villain-id') === 'ai_boss_1').click();
+    byId('battle-pick-villain-btn').click();
+    byId('battle-preflight-fallback-btn').click();
+    assert.doesNotMatch(hud(), /goblin\.png/, 'a drawn villain stands in during the fight');
+    brush(60);
+    assert.match(hud(), /<img class="bh-own-win" src="https:\/\/example\.com\/goblin\.png[^>]*>\s*<p>Crumb Goblin is clean now/);
+    byId('colosseum-play-again-btn').click();
+
+    // Taken back on another device: this one still has a copy in its catalog.
+    store.state.parentCustomBosses = own.slice(1);
+    open();
+    byId('battle-pick-villain-btn').click();
+    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 16);
+    assert.equal(button('ai_boss_1'), undefined);
+    assert.doesNotMatch(hud(), /goblin\.png/);
+  } finally {
+    store.state.parentCustomBosses = [];
+    HYGIENE_BOSSES.splice(0, own.length);
+    freshDay();
+  }
 });
 
 await test('words on the screen: time, tips and names are written safely', () => {

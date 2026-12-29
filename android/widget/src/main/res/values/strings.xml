@@ -21,6 +21,7 @@
         <item quantity="other">%d left</item>
     </plurals>
     <string name="widget_no_quests">No quests today</string>
+    <string name="widget_no_quests_short">No quests</string>
     <string name="widget_all_done">All quests done!</string>
     <string name="widget_all_done_short">All done!</string>
     <plurals name="widget_points">
@@ -59,4 +60,29 @@
     <string name="widget_reject_spoken">Reject %1$s for %2$s</string>
     <string name="widget_approve_spoken">Approve %1$s for %2$s</string>
     <string name="widget_approve_all">Approve all %d</string>
+
+    <string name="widget_fridge_name">Fridge</string>
+    <string name="widget_fridge_detail">Chores, calendar, meals and the family challenge for the kid with this tablet.</string>
+    <string name="widget_done_of">%1$s of %2$s done</string>
+    <string name="widget_rest_waits">The rest waits for a parent.</string>
+    <string name="widget_waiting_word">waiting</string>
+    <string name="widget_chore_done">%s, done</string>
+    <string name="widget_chore_waiting">%s, waiting for a parent</string>
+    <string name="widget_chore_to_do">%s, to do</string>
+    <string name="widget_weather_now">%1$d°, %2$s</string>
+    <string name="widget_weather_high">Up to %1$d°, %2$s</string>
+    <string name="widget_next_up">Next up</string>
+    <string name="widget_meals">Meals</string>
+    <string name="widget_challenge">Family challenge</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_everyone">everyone</string>
+    <string name="widget_breakfast">Breakfast</string>
+    <string name="widget_lunch">Lunch</string>
+    <string name="widget_dinner">Dinner</string>
+    <string name="widget_snack">Snack</string>
+    <string name="widget_school_breakfast">School breakfast</string>
+    <string name="widget_school_lunch">School lunch</string>
+    <string name="widget_meal_today">%s today</string>
+    <string name="widget_meal_tomorrow">%s tomorrow</string>
 </resources>

@@ -1,6 +1,8 @@
 package com.littleheroes.feature.learning.read
 
 import com.littleheroes.core.contract.LearningLevel
+import com.littleheroes.core.voice.Ears
+import com.littleheroes.core.voice.Heard
 import com.littleheroes.feature.learning.quiz.LearningGame
 import com.littleheroes.feature.learning.read.ReadingTry.Step
 import org.junit.Assert.assertEquals

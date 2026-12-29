@@ -20,6 +20,7 @@ import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -34,6 +35,7 @@ import com.littleheroes.core.contract.MotionRules
 import com.littleheroes.core.data.Brush
 import com.littleheroes.core.data.BrushingReward.Pay
 import com.littleheroes.core.contract.BrushingSongs
+import com.littleheroes.core.data.BrushingVillain
 import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
@@ -320,6 +322,43 @@ class BrushingScreenTest {
         seconds(120 + 16)
         press("Fight again")
         shown("Beat the Plaque Kraken!")
+    }
+
+    private fun ownPictures() = compose.onAllNodesWithTag(OWN_PICTURE, useUnmergedTree = true).fetchSemanticsNodes().size
+
+    @Test
+    fun aParentsOwnVillainShowsItsOwnPicture() {
+        val goblin = BrushingVillain("goblin", "Crumb Goblin", 2, isOwn = true, picture = "/assets/battle/rex-tip.webp")
+        val broken = BrushingVillain("broken", "Broken Picture", 3, isOwn = true, picture = "file:///nothing/here.png")
+        val plain = BrushingVillain("plain", "No Picture", 4, isOwn = true)
+        fake.setup.update { it.copy(villains = it.villains + goblin + broken + plain) }
+        open()
+        press("Pick another villain")
+        savePicture("own-pick-wide")
+        assertEquals("only the one that loads", 1, ownPictures())
+        press("Crumb Goblin")
+        press("Done")
+        press("Start brushing")
+        savePicture("own-play-wide")
+        assertEquals("a drawn villain stands in", 0, ownPictures())
+        seconds(120 + 16)
+        savePicture("own-win-wide")
+        assertEquals(1, ownPictures())
+        reads("Crumb Goblin is clean now. It might come back to help you!")
+
+        // One whose picture doesn't load: only its name, as before. Then a parent takes the goblin back.
+        fake.setup.update { it.copy(villains = it.villains - goblin) }
+        press("Fight again")
+        press("Pick another villain")
+        savePicture("own-taken-back-wide")
+        assertEquals(0, ownPictures())
+        press("Broken Picture")
+        press("Done")
+        press("Start brushing")
+        seconds(120 + 16)
+        savePicture("own-broken-wide")
+        assertEquals(0, ownPictures())
+        reads("Broken Picture is clean now. It might come back to help you!")
     }
 
     @Test
