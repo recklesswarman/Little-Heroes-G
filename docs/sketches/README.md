@@ -18,7 +18,7 @@ A page has to fit these devices, whatever size its sketch has:
 |---|---|---|
 | OnePlus 13 (parent) | 1440 x 3168, 510 ppi | 360 x 792, measured |
 | Galaxy Tab A9+ (kid) | 1920 x 1200, 206 ppi | 1280 x 800 at 240 dpi, assumed from the emulator |
-| Galaxy Tab S10 FE (kid) | 2304 x 1440, 249 ppi ([Samsung](https://www.samsung.com/us/support/answer/ANS10005059/)) | not measured |
+| Galaxy Tab S10 Lite (kid) | 2112 x 1320, 10.9 inches ([Samsung](https://www.samsung.com/ca/tablets/galaxy-tab-s/galaxy-tab-s10-lite-gray-128gb-sm-x400nzaaxac/)) | not measured |
 
 - The ppi of a screen isn't the dpi that Android works with, so don't work out the dp from it.
 - The parent sketches are 52 dp wider than the real phone. Check that nothing is cut off at 360 dp.

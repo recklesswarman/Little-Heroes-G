@@ -13,7 +13,7 @@ While the Android app is being built, the family can use the web app, the Androi
 | Users | Kids and parents, by role | One app that opens in kid mode or parent mode. Parent mode is designed for a phone first. |
 | Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
-| Devices | OnePlus 13 (parent), Galaxy Tab A9+ and Galaxy Tab S10 FE (kids) | All run Android 16, and the phone is moving to Android 17. The A9+ (4 GB of memory) is the slower tablet, so it sets the speed target for games. Amazon Fire is out of scope. |
+| Devices | OnePlus 13 (parent), Galaxy Tab A9+ and Galaxy Tab S10 Lite (kids) | All run Android 16, and the phone is moving to Android 17. The A9+ (4 GB of memory) is the slower tablet, so it sets the speed target for games. Amazon Fire is out of scope. |
 | Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
 | Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
 | App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
