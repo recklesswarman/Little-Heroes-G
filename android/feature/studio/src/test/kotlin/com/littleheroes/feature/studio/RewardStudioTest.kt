@@ -19,6 +19,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
+import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HqPlace
 import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.Reason
@@ -128,7 +129,6 @@ class RewardStudioTest {
         pick("Rug")
         press("Next: details")
         press("Next: give it")
-        compose.onNodeWithText("For a habit", substring = true).assertDoesNotExist()
         family.failWith = Reason.Offline
         press("Give it")
         assertTrue(family.studio.given.isEmpty())
@@ -138,6 +138,26 @@ class RewardStudioTest {
         val made = family.studio.given.single()
         assertEquals(listOf(look.id, look.picture, HqPlace.Rug, StudioWay.Gift, null), listOf(made.lookId, made.picture, made.hqPlace, made.way, made.heroId))
         assertEquals("trying again is the same thing", 1, family.calls.filter { it.startsWith("give ") }.toSet().size)
+    }
+
+    @Test
+    fun setsAGoalForDaysInARow() {
+        open()
+        press("Weapon")
+        press("Next: details")
+        press("Next: give it")
+        gone("Which habit?")
+        pick("For a habit, days in a row")
+        gone("Drink water") // Not one of this family's habits.
+        pick("Make the bed")
+        repeat(6) { compose.onNodeWithContentDescription("More: Days in a row").performScrollTo().performClick() }
+        find("7")
+        repeat(2) { compose.onNodeWithContentDescription("Less: Days in a row").performScrollTo().performClick() }
+        savePicture("studio-goal")
+        press("Set the goal")
+        val made = family.studio.given.single()
+        assertEquals(listOf(StudioWay.Goal, GoalHabit.MakeBed, 5), listOf(made.way, made.goalHabit, made.goalDays))
+        find("${made.name} is a goal now. The days count from now on.")
     }
 
     @Test

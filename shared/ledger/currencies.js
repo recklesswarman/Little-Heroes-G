@@ -99,6 +99,9 @@ export const PARENT_GRANT_REASONS = new Set([
   "parent_edit"
 ]);
 
+/** For the gift of a reached habit goal. In neither list, so no device can grant with it. */
+export const HABIT_GOAL_REASON = "habit_goal";
+
 export const MEMBER_GRANT_REASONS = new Set([
   "hq_milestone",
   "boss_trophy",

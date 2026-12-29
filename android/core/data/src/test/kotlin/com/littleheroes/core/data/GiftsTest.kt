@@ -11,6 +11,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.IOException
+import java.time.ZoneId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -119,5 +121,56 @@ class GiftsTest {
         val pets = setup.services.kidPets.pets("hero_1").first()
         assertTrue(pets.eggs.isEmpty())
         assertTrue(pets.pets.single { it.id == "pet_9" }.isOwned)
+    }
+
+    private fun goal(id: String, habit: String, days: Long, vararg more: Pair<String, Any?>, kids: Fields = emptyMap()) =
+        id to mapOf("itemId" to id, "kind" to "studio_item", "title" to "Saved name", "habitId" to habit, "targetDays" to days, "heroId" to null, "kids" to kids, *more)
+
+    private fun Setup.goals(vararg goals: Pair<String, Fields>) = documents.put("$HOME/ledger_config/habit_goals", "goals" to goals.toMap())
+    private fun daysAgo(days: Long) = START.atZone(ZoneId.of("America/New_York")).toLocalDate().minusDays(days).toString()
+
+    @Test
+    fun `the goal with the fewest days left comes first`() = runTest {
+        val setup = home()
+        setup.goals(
+            goal("visor", "make_bed", 5, kids = mapOf("hero_1" to mapOf("days" to listOf(daysAgo(2), daysAgo(1))))),
+            goal("bed", "tidy_toys", 3, "heroId" to "hero_1", "kind" to "hq_furniture", kids = mapOf("hero_1" to mapOf("days" to listOf(daysAgo(1)), "waiting" to mapOf("r1" to daysAgo(0))))),
+            goal("gone", "something_new", 7, kids = mapOf("hero_1" to mapOf("days" to listOf(daysAgo(3))))),
+            goal("theirs", "any", 1, "heroId" to "hero_2"),
+        )
+        val goals = setup.services.gifts.goals("hero_1").first()
+        assertEquals(listOf("bed", "visor", "gone"), goals.map { it.itemId })
+        assertEquals(listOf("Moon Bed", "Star Visor", "Saved name"), goals.map { it.prize })
+        assertEquals("a day that waits doesn't count yet", listOf(1, 2, 0), goals.map { it.days })
+        assertEquals(listOf(GoalHabit.TidyToys, GoalHabit.MakeBed, null), goals.map { it.habit })
+        assertEquals("only after a missed day", listOf(false, false, true), goals.map { it.isNewStart })
+        assertTrue(goals.all { it.gift == null })
+        assertTrue("nothing to open yet", setup.waiting("hero_1").isEmpty())
+        assertEquals(listOf("theirs", "visor", "gone"), setup.services.gifts.goals("hero_2").first().map { it.itemId })
+    }
+
+    @Test
+    fun `a reached goal is a box, and the server gives what is in it`() = runTest {
+        val setup = home(crate(bed))
+        setup.goals(
+            goal("visor", "make_bed", 5, kids = mapOf("hero_1" to mapOf("reachedAt" to "2026-12-24"), "hero_2" to mapOf("reachedAt" to "2026-12-24", "claimedAt" to "2026-12-25"))),
+            goal("other", "any", 1),
+        )
+        assertEquals(listOf("bed", "visor"), setup.waiting("hero_1").map { it.itemId })
+        assertEquals("the kid has opened it", listOf("other"), setup.services.gifts.goals("hero_2").first().map { it.itemId })
+        val goal = setup.services.gifts.goals("hero_1").first().first()
+        val gift = goal.gift!!
+        assertEquals(listOf(5, 5), listOf(goal.days, goal.targetDays))
+        assertEquals(listOf("Star Visor", StudioKind.PetGear, "Wow, look at me!", true), listOf(gift.name, gift.kind, gift.voice, gift.isForGoal))
+
+        setup.server.answer = { throw IOException() }
+        assertEquals(Reason.Offline, reasonOf { setup.services.gifts.open("hero_1", gift) })
+        val profile = { setup.documents.saved.value.getValue("$HOME/heroes/hero_1") }
+        assertFalse("not put on without the server", "equippedPetGearMap" in profile())
+        setup.server.answer = { emptyMap<String, Any?>() }
+        setup.services.gifts.open("hero_1", gift)
+        assertEquals(listOf("hero_1", "visor"), setup.server.last("claimHabitGoal").args.let { listOf(it["heroId"], it["itemId"]) })
+        assertTrue("equippedPetGearMap" in profile())
+        assertEquals("the other box stays closed", emptyList<Any>(), setup.crates().single()["openedByHeroIds"])
     }
 }

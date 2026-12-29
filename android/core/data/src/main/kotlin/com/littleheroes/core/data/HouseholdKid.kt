@@ -157,7 +157,7 @@ internal data class HouseholdClock(val bedtime: Bedtime, val zone: ZoneId)
 /** The same default as the server's parseTimeZoneSnapshot. */
 private val defaultZone: ZoneId = ZoneId.of("America/New_York")
 
-private fun Fields?.toHouseholdClock() = HouseholdClock(
+internal fun Fields?.toHouseholdClock() = HouseholdClock(
     toBedtime(),
     try {
         this?.text("timeZone")?.let(ZoneId::of)

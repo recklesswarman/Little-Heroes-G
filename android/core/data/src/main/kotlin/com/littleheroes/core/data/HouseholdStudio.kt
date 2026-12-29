@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.StoryRules
@@ -35,6 +36,7 @@ internal class HouseholdStudio(
     private val ledger: Ledger,
     private val session: ParentSession,
     private val kids: Flow<List<Kid>>,
+    chores: Flow<List<ParentChore>>,
     private val now: () -> Instant,
     private val server: HomeServer,
     private val idToken: suspend () -> String?,
@@ -51,6 +53,8 @@ internal class HouseholdStudio(
     override val blockedTopics = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", "parentSettings").mapNotNull { seen -> seen.value?.let(::topicsIn) }
     }
+
+    override val goalHabits = chores.map(::habitsForGoals)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override val notReceived = account.sharedLive(scope, stopTimeoutMillis) { home ->
@@ -104,7 +108,7 @@ internal class HouseholdStudio(
         val code = account.ready().householdCode
         val home = "households/$code"
         val isVillain = thing.kind == StudioKind.Villain
-        if (thing.way == StudioWay.Goal || (thing.way == StudioWay.Shop && thing.coins < 1) || (isVillain && thing.coins !in VILLAIN_COINS)) throw HeroException(Reason.Refused)
+        if ((thing.way == StudioWay.Goal && thing.goalDays !in 1..HabitGoals.MAX_DAYS) || (thing.way == StudioWay.Shop && thing.coins < 1) || (isVillain && thing.coins !in VILLAIN_COINS)) throw HeroException(Reason.Refused)
         val household = heroErrors { documents.get(home, "parentSettings") } ?: throw HeroException(Reason.NoLongerThere)
         if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
         val kids = thing.heroId?.let(::listOf) ?: currentKids()
@@ -118,14 +122,23 @@ internal class HouseholdStudio(
         val soldAs = thing.kind.soldAs ?: throw HeroException(Reason.Refused)
         // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
         session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) {
+            val giftKind = if (thing.kind == StudioKind.Furniture) soldAs else "studio_item"
+            if (thing.way == StudioWay.Goal) {
+                // The server counts the days, and gives it when the kid opens the box.
+                val servings = if (thing.kind == StudioKind.Snack) thing.servings else null
+                ledger.run(
+                    code, "setHabitGoal", "itemId" to thing.id, "kind" to giftKind, "title" to thing.name,
+                    "habitId" to thing.goalHabit.key, "targetDays" to thing.goalDays, "heroId" to thing.heroId, "servings" to servings,
+                )
+                return@withParent
+            }
             val entry = arrayOf("itemId" to thing.id, "title" to thing.name, "heroIds" to listOfNotNull(thing.heroId), "active" to true, *bites(thing))
             if (thing.way == StudioWay.Shop) {
                 ledger.run(code, "upsertCatalog", *entry, "kind" to soldAs, "costCoins" to thing.coins)
             } else {
-                val kind = if (thing.kind == StudioKind.Furniture) soldAs else "studio_item"
-                if (thing.kind != StudioKind.Furniture) ledger.run(code, "upsertCatalog", *entry, "kind" to kind, "costCoins" to 0)
+                if (thing.kind != StudioKind.Furniture) ledger.run(code, "upsertCatalog", *entry, "kind" to giftKind, "costCoins" to 0)
                 kids.forEach { kid ->
-                    ledger.run(code, "grantItem", "heroId" to kid, "kind" to kind, "itemId" to thing.id, "reason" to "parent_gift", "uniqueSuffix" to "gift_${kid}_${thing.id}")
+                    ledger.run(code, "grantItem", "heroId" to kid, "kind" to giftKind, "itemId" to thing.id, "reason" to "parent_gift", "uniqueSuffix" to "gift_${kid}_${thing.id}")
                 }
             }
         }
@@ -203,6 +216,7 @@ internal class HouseholdStudio(
         // The server first, so nothing is still for sale that the parent no longer sees. Trying again finishes it.
         session.withParent(WaitingTask(ParentTask.TakeBack, thing.name)) {
             shopEntries(home, thing).forEach { ledger.run(code, "upsertCatalog", "kind" to it, "itemId" to thing.id, "active" to false) }
+            if (thing.way == StudioWay.Goal) ledger.run(code, "removeHabitGoal", "itemId" to thing.id)
             waiting.forEach { ledger.run(code, "revokeItem", "heroId" to it, "itemId" to thing.id, "clientUuid" to "delete_${thing.id}") }
         }
         val isKept = (owners - waiting.toSet()).isNotEmpty()
@@ -289,7 +303,7 @@ internal class HouseholdStudio(
             "id" to id, "name" to KidWords.tidy(name), "title" to KidWords.tidy(name), "desc" to KidWords.tidy(story), "craftedBy" to KidWords.tidy(madeBy).ifEmpty { "Mom & Dad" },
             "deliveryMethod" to way.key, "targetChildProfile" to (heroId ?: "all"), "costCoins" to coins, "isParentCrafted" to true, "isCustomAI" to true, "unlocked" to false,
             "createdAt" to now.toString(),
-        ) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
+        ) + (if (way == StudioWay.Goal) mapOf("bountyRequirement" to mapOf("habitId" to goalHabit.key, "targetStreakDays" to goalDays.toLong())) else emptyMap()) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
             StudioKind.Weapon -> mapOf(
                 "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(),
                 "statBonusLabel" to "+$percent% Boss Attack Power", "voiceLine" to KidWords.tidy(voice), "icon" to "swords",

@@ -617,6 +617,20 @@ const SPELLING_CASES = {
   ].map((text) => [text])
 };
 
+/** A kid's part of a goal, seen on 2 January: rows across the new year, gaps, days that wait and days from before. */
+const GOAL_KIDS = [
+  null, { days: [] }, { days: ['2027-01-02'] }, { days: ['2026-12-31', '2027-01-01'] }, { days: ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-02'] },
+  { days: ['2026-12-31'] }, { days: ['2026-12-29', '2026-12-30', '2027-01-01'] },
+  { days: ['2026-12-31', '2027-01-02'], waiting: { r1: '2027-01-01' } }, { days: ['2026-12-31'], waiting: { r1: '2027-01-01', r2: '2027-01-02' } },
+  { days: [], waiting: { r1: '2027-01-02' } }, { days: ['2027-01-02'], carried: { count: 2, day: '2027-01-01' } },
+  { days: [], carried: { count: 3, day: '2027-01-02' } }, { days: [], carried: { count: 3, day: '2026-12-31' } },
+  { days: ['2027-01-01'], carried: { count: 1, day: '2026-12-31' } }, { days: [], reachedAt: '2027-01-01T10:00:00Z' }
+];
+const GOAL_CASES = {
+  goalHabitId: ['tidy_toys', 'clean_toys', 'any', '', null].map((id) => [id]),
+  daysInARow: GOAL_KIDS.flatMap((kid) => [1, 3, 7].map((targetDays) => [kid, targetDays, '2027-01-02']))
+};
+
 const GOLDEN_CASES = {
   isGoldenVillain: DAYS.flatMap((day) => [[day, 'morning_brush'], [day, 'bedtime_brush']])
 };
@@ -714,6 +728,7 @@ export async function buildFixtures() {
       wordLength: spelling.MAX_WORD_LENGTH, hintLength: spelling.MAX_HINT_LENGTH, weekWords: spelling.MAX_WEEK_WORDS,
       pastWeeks: spelling.MAX_PAST_WEEKS, tests: spelling.MAX_TESTS, roundWords: { ...spelling.ROUND_WORDS }, games: { ...spelling.SPELLING_GAMES }
     },
+    habit_goals: runSome(await load('shared/ledger/habitGoals.js'), GOAL_CASES, 'shared/ledger/habitGoals.js'),
     golden: runSome(await load('shared/ledger/goldenVillain.js'), GOLDEN_CASES, 'shared/ledger/goldenVillain.js'),
     weeks: runSome(await load('src/data/weeklyChallengesData.js'), WEEK_CASES, 'src/data/weeklyChallengesData.js')
       .map(({ fn, args, result }) => ({ fn, args, result: `${result.weekKey} ${result.challenge.id}` })),

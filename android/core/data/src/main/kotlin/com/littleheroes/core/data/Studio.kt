@@ -52,12 +52,15 @@ data class NewThing(
     val voice: String,
     val madeBy: String,
     val picture: String,
-    /** A gift or for the shop. Rewards for a habit don't reach the kids yet. A villain just joins the battle. */
+    /** A villain just joins the battle. */
     val way: StudioWay,
     /** The price in the shop, or what beating a villain pays. */
     val coins: Long,
     /** Null for all kids. */
     val heroId: String?,
+    /** For [StudioWay.Goal]: what to do, and for how many days in a row. */
+    val goalHabit: GoalHabit = GoalHabit.BrushTeeth,
+    val goalDays: Int = 3,
     val color: String = "#06b6d4",
     val glow: String = "none",
     val place: GearPlace = GearPlace.Head,
@@ -106,8 +109,11 @@ interface StudioRepository {
     /** Topics the family doesn't want to talk about. */
     val blockedTopics: Flow<List<String>>
 
+    /** The habits a goal can have: what the family does, and nothing that rests on days without school. */
+    val goalHabits: Flow<List<GoalHabit>>
+
     /**
-     * Gives it to the kids or puts it in the shop. [Reason.Refused] when a kid shouldn't read its words, for
+     * Gives it to the kids, puts it in the shop or sets it as a goal. [Reason.Refused] when a kid shouldn't read its words, for
      * or for an amount outside what the web offers.
      */
     suspend fun give(thing: NewThing)
@@ -121,6 +127,6 @@ interface StudioRepository {
     /** Gives a gift to exactly the kids who haven't got it, in a wrapped box. */
     suspend fun giveAgain(thing: StudioThing)
 
-    /** Nobody can get it any more. Kids keep what they have, and a gift that is still wrapped goes back. */
+    /** Nobody can get it any more, and a goal for it ends. Kids keep what they have, and a gift that is still wrapped goes back. */
     suspend fun takeBack(thing: StudioThing)
 }

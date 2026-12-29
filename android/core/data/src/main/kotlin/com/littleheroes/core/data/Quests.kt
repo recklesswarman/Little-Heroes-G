@@ -9,7 +9,6 @@ import com.littleheroes.core.contract.PictureBooks
 import com.littleheroes.core.contract.SchoolDays
 import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -156,15 +155,7 @@ internal class HouseholdQuests(
     }
 
     /** The family's day, which changes at midnight while the tablet lies on the table. */
-    internal val day: Flow<LocalDate> = combine(
-        home.clock,
-        flow {
-            while (true) {
-                emit(home.now())
-                delay(60_000)
-            }
-        },
-    ) { clock, now -> now.atZone(clock.zone).toLocalDate() }.distinctUntilChanged()
+    internal val day: Flow<LocalDate> = familyDay(home.clock, home.now)
 
     /**
      * Canonical IDs of the chores that wait for a parent's answer. A brush from an earlier day is left

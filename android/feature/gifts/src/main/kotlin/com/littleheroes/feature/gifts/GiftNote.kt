@@ -55,13 +55,16 @@ import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
-/** Says that a gift from a parent waits, and opens it. Takes no room when there is none. */
+/**
+ * Says that a gift from a parent waits, and opens it. Takes no room when there is none.
+ * Leave out [withGoals] on a page that shows the reached goals itself.
+ */
 @Composable
-fun GiftNote(scope: KidScope, modifier: Modifier = Modifier) {
+fun GiftNote(scope: KidScope, modifier: Modifier = Modifier, withGoals: Boolean = true) {
     val gifts by remember(scope) { scope.services.gifts.gifts(scope.kid.id).catch { emit(emptyList()) } }.collectAsStateWithLifecycle(emptyList())
     // Stays while its box is open, also after it has left the list.
     var shown by remember(scope) { mutableStateOf<Gift?>(null) }
-    val next = gifts.firstOrNull()
+    val next = gifts.firstOrNull { withGoals || !it.isForGoal }
     if (next != null) {
         val colors = MaterialTheme.colorScheme
         Surface(modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), shape = MaterialTheme.shapes.large, color = colors.secondary) {
@@ -77,8 +80,9 @@ fun GiftNote(scope: KidScope, modifier: Modifier = Modifier) {
     shown?.let { gift -> GiftBox(scope, gift) { shown = null } }
 }
 
+/** A closed box, and what is in it once the kid opens it. Keep it on the page until [onClose], also when the gift has left the lists. */
 @Composable
-private fun GiftBox(scope: KidScope, gift: Gift, onClose: () -> Unit) {
+fun GiftBox(scope: KidScope, gift: Gift, onClose: () -> Unit) {
     val work = rememberCoroutineScope()
     val sounds = LocalKidSounds.current
     val voice = LocalReadAloud.current

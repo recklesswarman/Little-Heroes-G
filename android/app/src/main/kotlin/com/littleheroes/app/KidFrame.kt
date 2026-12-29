@@ -151,7 +151,7 @@ internal fun KidFrame(
             // A full-screen area draws up to the edges and keeps clear of them itself.
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
-                if (here.area.isTab && !fullScreen) GiftNote(scope)
+                if (here.area.isTab && !fullScreen) GiftNote(scope, withGoals = here.area != KidArea.Quests)
                 NavDisplay(
                     entries = entries,
                     modifier = Modifier.weight(1f),
