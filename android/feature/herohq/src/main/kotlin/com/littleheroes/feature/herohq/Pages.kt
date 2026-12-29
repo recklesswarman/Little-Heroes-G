@@ -230,10 +230,11 @@ private fun FurnitureCard(thing: Furniture, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun trophyName(trophy: Trophy): String = trophyWords[trophy.id]?.let { stringResource(it.name) } ?: stringResource(R.string.hq_trophies)
+internal fun trophyName(trophy: Trophy): String = trophy.title ?: trophyWords[trophy.id]?.let { stringResource(it.name) } ?: stringResource(R.string.hq_trophies)
 
 @Composable
 private fun trophyHow(trophy: Trophy): String {
+    if (trophy.title != null) return stringResource(R.string.hq_got_in_shop)
     countedTrophies[trophy.id]?.let { return pluralStringResource(it, trophy.count, trophy.count) }
     return trophyWords[trophy.id]?.how?.let { stringResource(it) }.orEmpty()
 }
@@ -246,16 +247,22 @@ internal fun ColumnScope.TrophyPage(state: HqUiState.Open, model: HqViewModel, g
     val top: @Composable ColumnScope.() -> Unit = {
         KidTabs(
             listOf(
-                KidTab(TrophyTab.Trophies, stringResource(R.string.hq_trophies)), KidTab(TrophyTab.Treasures, stringResource(R.string.hq_treasures)),
+                KidTab(TrophyTab.Trophies, stringResource(R.string.hq_trophies)), KidTab(TrophyTab.Shop, stringResource(if (isPhoneWindow()) R.string.hq_shop_short else R.string.hq_from_shop)),
+                KidTab(TrophyTab.Treasures, stringResource(R.string.hq_treasures)),
                 KidTab(TrophyTab.Badges, stringResource(R.string.hq_badges)), KidTab(TrophyTab.Villains, stringResource(R.string.hq_villains)),
             ),
-            tab, { picked -> model.choose { it.copy(tab = picked, shelfPlace = null) } }, Modifier.fillMaxWidth(),
+            tab, { picked -> model.choose { it.copy(tab = picked, shelfPlace = it.shelfPlace.takeIf { picked == TrophyTab.Trophies || picked == TrophyTab.Shop }) } }, Modifier.fillMaxWidth(),
         )
         Hint(
             when (tab) {
                 TrophyTab.Trophies ->
                     if (place != null) stringResource(R.string.hq_pick_for_shelf, place + 1)
                     else pluralStringResource(R.plurals.hq_have_trophies, hq.trophies.size, hq.trophies.size)
+                TrophyTab.Shop -> when {
+                    hq.collection.isEmpty() -> stringResource(R.string.hq_nothing_from_shop)
+                    place != null -> stringResource(R.string.hq_pick_for_shelf, place + 1)
+                    else -> stringResource(R.string.hq_have_from_shop)
+                }
                 TrophyTab.Treasures -> stringResource(R.string.hq_found_treasures, hq.treasures.count { it.isFound }, hq.treasures.size)
                 TrophyTab.Badges -> stringResource(R.string.hq_have_badges, hq.badges.count { it.isEarned }, hq.badges.size)
                 TrophyTab.Villains -> stringResource(R.string.hq_cleaned_villains, hq.villains.count { it.timesCleaned > 0 }, hq.villains.size)
@@ -263,8 +270,8 @@ internal fun ColumnScope.TrophyPage(state: HqUiState.Open, model: HqViewModel, g
         )
     }
     when (tab) {
-        TrophyTab.Trophies -> Grid(195.dp, top) {
-            items(hq.trophies, key = { it.id }) { trophy ->
+        TrophyTab.Trophies, TrophyTab.Shop -> Grid(195.dp, top) {
+            items(if (tab == TrophyTab.Shop) hq.collection else hq.trophies, key = { it.id }) { trophy ->
                 Card(trophy.id in hq.shelf, { if (place != null) model.show(trophy.id, place) else model.choose { it.copy(trophyId = trophy.id) } }, edge = MaterialTheme.colorScheme.secondary) {
                     Tile(trophy.art(), trophyName(trophy), 278.dp, 104.dp) { Quiet(trophyHow(trophy)) }
                 }
@@ -445,7 +452,8 @@ internal fun TrophyWindow(state: HqUiState.Open, model: HqViewModel, speak: (Str
     Window(model::close) {
         val about = @Composable {
             Text(trophyHow(trophy), color = colors.secondary, style = kidText(17.sp))
-            if (words != null) Text(stringResource(words.about), style = kidText(17.sp))
+            val more = words?.let { stringResource(it.about) } ?: trophy.description
+            if (more.isNotEmpty()) Text(more, style = kidText(17.sp))
         }
         Row(horizontalArrangement = Arrangement.spacedBy(if (isPhone) 12.dp else 20.dp)) {
             WebPicture(trophy.art(), null, Modifier.size(if (isPhone) 84.dp else 140.dp).clip(RoundedCornerShape(24.dp)))
@@ -481,7 +489,7 @@ internal fun TrophyWindow(state: HqUiState.Open, model: HqViewModel, speak: (Str
                     val place = @Composable {
                         Text("${i + 1}", style = kidTitle(22.sp))
                         Box(Modifier.size(42.dp)) {
-                            state.hq.trophies.find { it.id == id }?.let { WebPicture(it.art(), null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) }
+                            state.hq.shown(id)?.let { WebPicture(it.art(), null, Modifier.fillMaxSize().clip(RoundedCornerShape(10.dp))) }
                         }
                     }
                     if (isPhone) Column(Modifier.padding(6.dp), Arrangement.spacedBy(2.dp), Alignment.CenterHorizontally) { place() }

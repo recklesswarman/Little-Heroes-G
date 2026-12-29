@@ -78,6 +78,7 @@ import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.KidBar
 import com.littleheroes.core.pictures.KidQuietButton
 import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidTitle
 import com.littleheroes.core.pictures.softEnd
 
@@ -92,6 +93,8 @@ internal fun ProfileScreen(scope: KidScope) {
     val me = kids?.find { it.kid.id == scope.kid.id }
     val looks = shop?.items.orEmpty().filter { it.use == ItemUse.Look && it.isOwned }
     val look = looks.find { it.isInUse }.tint
+    val gear = shop?.items.orEmpty().filter { it.use == ItemUse.HeroWears && it.isOwned }
+    val worn = gear.find { it.isInUse }
 
     KidPage(scope, stringResource(R.string.profile_title), onBack = scope.nav::back) {
         if (me == null) {
@@ -105,6 +108,7 @@ internal fun ProfileScreen(scope: KidScope) {
                 Text(stringResource(R.string.profile_failed), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body)
             }
             Players(kids.orEmpty(), me, scope)
+            Gear(gear, model, scope)
             Looks(looks, model, scope)
             ParentWays(scope)
         }
@@ -115,7 +119,7 @@ internal fun ProfileScreen(scope: KidScope) {
                         Modifier.width(372.dp).fillMaxHeight().clip(big).background(look.back).verticalScroll(rememberScrollState()).padding(24.dp),
                         Arrangement.spacedBy(14.dp, Alignment.CenterVertically), Alignment.CenterHorizontally,
                     ) {
-                        Portrait(me, look, 180.dp, scope)
+                        Portrait(me, look, 180.dp, worn, scope)
                         Column(horizontalAlignment = Alignment.CenterHorizontally) { Name(me) }
                         Chips(me, scope, Alignment.CenterHorizontally)
                         Level(scope, look)
@@ -133,7 +137,7 @@ internal fun ProfileScreen(scope: KidScope) {
                 Column(Modifier.fillMaxSize().then(if (isPhone) Modifier.softEnd(scroll) else Modifier).verticalScroll(scroll), Arrangement.spacedBy(if (isPhone) 18.dp else 24.dp)) {
                     Column(Modifier.fillMaxWidth().clip(big).background(look.back).padding(if (isPhone) 16.dp else 24.dp), Arrangement.spacedBy(18.dp)) {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                            Portrait(me, look, if (isPhone) 132.dp else 180.dp, scope)
+                            Portrait(me, look, if (isPhone) 132.dp else 180.dp, worn, scope)
                             Column(Modifier.widthIn(min = 240.dp).weight(1f), Arrangement.spacedBy(12.dp)) {
                                 Column { Name(me) }
                                 Chips(me, scope, Alignment.Start)
@@ -165,8 +169,15 @@ private val KidItem?.tint: Color get() = Color((this?.color ?: "#2ecc71").toColo
 private val Color.back: Color get() = lerp(Color(0xFF051612), this, 0.22f)
 
 @Composable
-private fun Portrait(me: KidCard, look: Color, size: Dp, scope: KidScope) = Box(Modifier.size(size)) {
+private fun Portrait(me: KidCard, look: Color, size: Dp, worn: KidItem?, scope: KidScope) = Box(Modifier.size(size)) {
     KidAvatar(me.kid, Modifier.border(6.dp, look, CircleShape).padding(10.dp), size)
+    worn?.picture?.let {
+        val wearing = stringResource(R.string.profile_wearing, worn.title)
+        WebPicture(
+            it, wearing,
+            Modifier.align(Alignment.BottomStart).size(size * 0.38f).background(look.back, CircleShape).padding(4.dp).background(Color(0xFF12233A), CircleShape).padding(size * 0.04f),
+        )
+    }
     val words = stringResource(R.string.profile_change_picture)
     Box(
         Modifier.align(Alignment.BottomEnd).size(56.dp).background(look.back, CircleShape).padding(4.dp).clip(CircleShape).background(MaterialTheme.colorScheme.primary)
@@ -301,6 +312,30 @@ private fun Players(kids: List<KidCard>, me: KidCard, scope: KidScope) = Column(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun Gear(gear: List<KidItem>, model: ProfileViewModel, scope: KidScope) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    SectionTitle(stringResource(R.string.profile_gear), stringResource(R.string.profile_look_hint))
+    Cards(250.dp) { modifier ->
+        for (item in gear) {
+            Surface(
+                { if (!item.isInUse) model.wear(item) }, modifier.semantics { selected = item.isInUse }, shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.surfaceContainer, border = BorderStroke(3.dp, if (item.isInUse) MaterialTheme.colorScheme.primary else Color.Transparent),
+            ) {
+                Row(Modifier.heightIn(min = 90.dp).padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                    WebPicture(item.picture.orEmpty(), null, Modifier.size(72.dp).clip(small).background(Color(0xFF12233A)).padding(4.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = kidTitle(17.sp))
+                        if (item.bonus.isNotEmpty()) Text(item.bonus, style = KidType.body.copy(fontSize = 16.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (model.saving == item.id) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 3.dp)
+                    else if (item.isInUse) Icon(KidIcons.Check, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+            }
+        }
+        LookCard(stringResource(R.string.profile_more_gear), MaterialTheme.colorScheme.surfaceContainerHighest, false, modifier, KidIcons.Shop) { scope.nav.open(KidArea.Shop) }
     }
 }
 

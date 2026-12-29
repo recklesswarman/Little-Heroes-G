@@ -159,7 +159,7 @@ private fun Shelf(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
     fun spot(i: Int) = Modifier.at(Place(plan.firstPrize + i * plan.step, plan.prizeTop, plan.prize, plan.prize), scale)
     val shape = RoundedCornerShape(scale * 26)
     hq.shelf.forEachIndexed { i, id ->
-        val trophy = hq.trophies.find { it.id == id }
+        val trophy = hq.shown(id)
         val words = if (trophy == null) stringResource(R.string.hq_put_trophy) else trophyName(trophy)
         if (trophy == null && model == null) return@forEachIndexed
         val press = if (model == null) Modifier else Modifier.press(words) {
