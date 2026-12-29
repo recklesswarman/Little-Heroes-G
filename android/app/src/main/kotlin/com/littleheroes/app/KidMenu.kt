@@ -62,6 +62,7 @@ internal val KidArea.label
         KidArea.Profile -> R.string.area_profile
         KidArea.HeroHq -> R.string.area_hero_hq
         KidArea.Brushing -> R.string.area_brushing
+        KidArea.RexChat -> R.string.area_rex
     }
 
 private class Tab(val area: KidArea, val icon: ImageVector, val color: Color)

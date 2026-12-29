@@ -75,6 +75,9 @@ internal interface QuestHelpers {
 
     /** `generateDailyMicroQuests` in functions/src/subagents.ts. It keeps to the parent's blocked topics. */
     suspend fun newQuests(about: Fields): Fields?
+
+    /** `chatWithPet` in functions/src/petCompanion.ts. */
+    suspend fun chat(message: Fields): Fields?
 }
 
 /** Adds [amount] to whatever the server has, so two devices can both count. */
