@@ -565,7 +565,7 @@ assert(
   'renderRewardImage blocks attribute breakout in item.image'
 );
 assert(
-  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.webp"'),
   'renderRewardImage falls back to category asset URL when item.image is rejected'
 );
 
@@ -627,8 +627,8 @@ const validBuiltinImgHtml = renderRewardImage({
   name: 'Laser Toothbrush'
 });
 assert(
-  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
-  'renderRewardImage preserves built-in /assets/rewards/*.svg images'
+  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.webp"'),
+  'renderRewardImage preserves built-in /assets/rewards/*.webp images'
 );
 
 console.log('\n--- 11. renderRewardModal validates image URLs and escapes icon names ---');

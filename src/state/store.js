@@ -830,8 +830,8 @@ const defaultState = {
       name: 'Hero Rocket Badge',
       type: 'Sticker',
       category: 'Stickers',
-      image: '/assets/rewards/rocket_badge.svg',
-      assetUrl: '/assets/rewards/rocket_badge.svg'
+      image: '/assets/rewards/rocket_badge.webp',
+      assetUrl: '/assets/rewards/rocket_badge.webp'
     },
     {
       id: 'wizard_hat',
@@ -839,8 +839,8 @@ const defaultState = {
       name: 'Enchanted Wizard Hat',
       type: 'Accessory',
       category: 'Accessories',
-      image: '/assets/rewards/wizard_hat.svg',
-      assetUrl: '/assets/rewards/wizard_hat.svg'
+      image: '/assets/rewards/wizard_hat.webp',
+      assetUrl: '/assets/rewards/wizard_hat.webp'
     },
     {
       id: 'gem_trove',
@@ -848,8 +848,8 @@ const defaultState = {
       name: 'Crystal Gem Trove',
       type: 'Loot',
       category: 'Loot',
-      image: '/assets/rewards/gem_trove.svg',
-      assetUrl: '/assets/rewards/gem_trove.svg'
+      image: '/assets/rewards/gem_trove.webp',
+      assetUrl: '/assets/rewards/gem_trove.webp'
     },
     {
       id: 'star_trophy',
@@ -857,8 +857,8 @@ const defaultState = {
       name: 'Awesome Job Star',
       type: 'Trophy',
       category: 'Trophies',
-      image: '/assets/rewards/star_trophy.svg',
-      assetUrl: '/assets/rewards/star_trophy.svg'
+      image: '/assets/rewards/star_trophy.webp',
+      assetUrl: '/assets/rewards/star_trophy.webp'
     }
   ],
 
