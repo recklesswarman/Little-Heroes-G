@@ -52,7 +52,7 @@ internal fun VoicePage(stories: Stories, state: StoriesState, model: StoriesView
             samples.stop()
             model.pick(it)
         }
-        Hint(stringResource(R.string.voice_detail, kid.name))
+        Hint(stringResource(R.string.kid_voice_detail, kid.name))
         state.note?.let { Message(it) }
         if (failed) Message(problem(R.string.voice_none))
         Column(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
@@ -76,7 +76,7 @@ internal fun VoicePage(stories: Stories, state: StoriesState, model: StoriesView
                     readers.chunked(columns).forEach { row ->
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             row.forEach { reader ->
-                                val line = stringResource(R.string.voice_line, reader.name)
+                                val line = stringResource(R.string.kid_voice_line, reader.name)
                                 ReaderCard(
                                     reader, isOn = reader.petId == picked, isPlaying = reader.petId == playing, Modifier.weight(1f),
                                     onPick = { if (!state.busy && reader.petId != picked) model.setVoice(kid, reader.petId) },
