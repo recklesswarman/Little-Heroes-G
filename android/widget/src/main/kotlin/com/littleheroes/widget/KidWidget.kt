@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.text.format.DateUtils
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -101,6 +102,8 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
     val isWide = LocalSize.current.width >= KidWidget.WIDE.width
     val large = context.hasLargeText
     val huge = context.hasHugeText
+    // At the largest text a line of its own for "Updated at" doesn't fit. A sign and the time take its place.
+    val tucked = huge && note != null
     Frame(openApp(context) { PushDestination.openQuests(it, kidId) }) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             HeroPicture(picture, if (!isWide) 44.dp else if (large) 72.dp else 92.dp, kid.name)
@@ -118,24 +121,42 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
                         Spacer(GlanceModifier.width(12.dp))
                         Brushing(kid, isWide = !large)
                     }
-                    if (note != null) Words(note, 13.sp, Look.soft)
+                    if (note != null && !tucked) Words(note, 13.sp, Look.soft)
                 }
             }
         }
         if (!isWide) {
-            Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Points(kid)
-                Spacer(GlanceModifier.defaultWeight())
-                Brushing(kid, isWide = false)
+            // Where there is room for only one, how old the numbers are matters more than the numbers.
+            if (tucked) {
+                Stale(kid.seenAt, note)
+            } else {
+                Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Points(kid)
+                    Spacer(GlanceModifier.defaultWeight())
+                    Brushing(kid, isWide = false)
+                }
+                if (note != null) Words(note, 13.sp, Look.soft)
             }
-            if (note != null) Words(note, 13.sp, Look.soft)
         }
         Spacer(GlanceModifier.height(8.dp))
-        RoundButton(
-            context.getString(R.string.widget_brush), context.getString(R.string.widget_brush_spoken, kid.name),
-            openApp(context) { PushDestination.openBrushing(it, kidId) }, GlanceModifier.fillMaxWidth(), R.drawable.widget_brush, isMain = true,
-        )
+        Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            RoundButton(
+                context.getString(R.string.widget_brush), context.getString(R.string.widget_brush_spoken, kid.name),
+                openApp(context) { PushDestination.openBrushing(it, kidId) }, GlanceModifier.defaultWeight(), R.drawable.widget_brush, isMain = true,
+            )
+            if (isWide && tucked) {
+                Spacer(GlanceModifier.width(8.dp))
+                Stale(kid.seenAt, note)
+            }
+        }
     }
+}
+
+/** A sign for "no connection" and the time of the numbers. TalkBack hears [spoken], the whole sentence. */
+@Composable
+private fun Stale(at: Long, spoken: String) {
+    val time = DateUtils.formatDateTime(LocalContext.current, at, DateUtils.FORMAT_SHOW_TIME)
+    WithSign(R.drawable.widget_offline, time, spoken, Look.soft)
 }
 
 @Composable
