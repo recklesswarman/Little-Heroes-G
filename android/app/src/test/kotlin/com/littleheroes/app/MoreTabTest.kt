@@ -40,7 +40,9 @@ class MoreTabTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
 
-    private fun show(services: FakeHeroServices = FakeHeroServices()) = compose.setContent {
+    private val services = FakeHeroServices()
+
+    private fun show() = compose.setContent {
         LittleHeroesTheme {
             Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                 MoreTab(services, "parent@example.com", onOpenKids = {})
@@ -65,8 +67,7 @@ class MoreTabTest {
 
     @Test
     fun aNewVersionHasACardAtTheTopOnlyWhenThereIsOne() {
-        val services = FakeHeroServices()
-        show(services)
+        show()
         compose.onNodeWithText("Version 2, up to date").assertExists()
         compose.onNodeWithText("See what’s new and update").assertDoesNotExist()
         services.appUpdate.value = AppUpdate(2, AppRelease(3, 45_000_000, "a", services.now), services.now)
