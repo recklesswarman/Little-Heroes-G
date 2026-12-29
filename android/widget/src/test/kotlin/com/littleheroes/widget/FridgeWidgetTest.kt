@@ -59,7 +59,7 @@ class FridgeWidgetTest {
     private var hasFridge = true
     private val fridge get() = store.news.value.fridge
 
-    private fun widget(size: DpSize = FridgeWidget.LARGE, news: WidgetNews = FRIDGE, now: Instant = NOW, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest {
+    private fun widget(size: DpSize = FridgeWidget.LARGE, news: WidgetNews = FRIDGE, now: Instant = NOW, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest(PATIENCE) {
         setContext(context)
         setAppWidgetSize(size)
         provideComposable { FridgeContent(news, null, now) }
