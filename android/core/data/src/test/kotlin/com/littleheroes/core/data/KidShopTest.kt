@@ -203,7 +203,7 @@ class KidShopTest {
 
     @Test
     fun `feeding uses one up and fills the pet that is with the kid`() = runTest {
-        val setup = Setup(this).family("petSanctuary" to mapOf("petNeedsMap" to mapOf("9" to mapOf("hunger" to 40L, "hygiene" to 50L, "joy" to 90L)), "mine" to true))
+        val setup = Setup(this).family("petSanctuary" to mapOf("petNeedsMap" to mapOf("9" to mapOf("hunger" to 40L, "hygiene" to 50L, "joy" to 90L, "energy" to 20L)), "mine" to true))
         setup.sells("digital_gear", "jungle_honey_comb", "costCoins" to 25L)
         assertTrue(setup.item("jungle_honey_comb").let { it.canBuy && !it.isOwned && it.left == 0 })
         setup.owns("jungle_honey_comb", "servingsRemaining" to 2L)
@@ -214,12 +214,27 @@ class KidShopTest {
         assertEquals("9", setup.server.last("consume").args["petId"])
         assertEquals("try-5", setup.server.last("consume").args["clientUuid"])
         val saved = setup.documents.saved.value.getValue(hero)
-        val needs = mapOf("hunger" to 75L, "hygiene" to 50L, "joy" to 100L, "energy" to 100L)
+        // 35 tummy, 20 joy and 15 energy as from every snack, and the 50 energy on its card.
+        val needs = mapOf("hunger" to 75L, "hygiene" to 50L, "joy" to 100L, "energy" to 85L)
         val sanctuary = saved["petSanctuary"].asFields()!!
         assertEquals(needs, sanctuary["petNeedsMap"].asFields()!!["9"])
         assertEquals(true, sanctuary["mine"])
         assertEquals(setup.now().toEpochMilli(), sanctuary["needsLastTendedAt"].asFields()!!["9"])
         assertEquals(needs, saved["petStatsMap"].asFields()!!["9"])
+    }
+
+    @Test
+    fun `a snack gives what its card says on top`() = runTest {
+        val setup = Setup(this).family()
+        val gives = mapOf(
+            "seed26_snacks_banana" to PetNeeds(tummy = 35, clean = 0, happy = 50, energy = 15),
+            "seed26_snacks_melon_moon" to PetNeeds(tummy = 35, clean = 0, happy = 20, energy = 45),
+            "mega_bubble_soap" to PetNeeds(tummy = 35, clean = 45, happy = 20, energy = 15),
+        )
+        for (id in gives.keys) setup.sells("digital_gear", id, "costCoins" to 25L)
+        assertEquals(gives, gives.keys.associateWith { setup.item(it).snackGives })
+        setup.sells("digital_gear", "goggles_aviator", "costCoins" to 25L)
+        assertEquals("only snacks", null, setup.item("goggles_aviator").snackGives)
     }
 
     @Test
