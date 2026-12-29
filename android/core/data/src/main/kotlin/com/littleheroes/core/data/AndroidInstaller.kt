@@ -9,6 +9,7 @@ import android.content.pm.PackageInfo
 import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.os.UserManager
+import android.os.storage.StorageManager
 import androidx.core.content.ContextCompat
 import androidx.core.content.IntentCompat
 import kotlinx.coroutines.CoroutineDispatcher
@@ -40,6 +41,16 @@ internal class AndroidInstaller(private val context: Context, private val io: Co
                 rules.hasUserRestriction(UserManager.DISALLOW_INSTALL_APPS) -> InstallPermission.Blocked
             packages.canRequestPackageInstalls() -> InstallPermission.Given
             else -> InstallPermission.NotYet
+        }
+    }
+
+    override fun makeRoom(folder: File, bytes: Long): Boolean {
+        val storage = context.getSystemService(StorageManager::class.java)
+        return try {
+            val place = storage.getUuidForPath(folder)
+            (storage.getAllocatableBytes(place) >= bytes).also { fits -> if (fits) storage.allocateBytes(place, bytes) }
+        } catch (_: IOException) {
+            false
         }
     }
 

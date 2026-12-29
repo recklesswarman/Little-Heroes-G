@@ -44,6 +44,7 @@ class AppUpdatesTest {
 
     /** What Android reads in the file. */
     private var inFile: AppFile? = own.copy(version = 3)
+    private var room = 2000L
     private var installAnswer = InstallAnswer.Done
     private val installs = mutableListOf<String>()
 
@@ -73,6 +74,7 @@ class AppUpdatesTest {
         override val installed = own
         override fun read(file: File) = inFile
         override fun permission() = InstallPermission.Given
+        override fun makeRoom(folder: File, bytes: Long) = bytes <= room
         override suspend fun install(file: File, onAsking: () -> Unit): InstallAnswer {
             installs += file.name
             return installAnswer
@@ -102,6 +104,17 @@ class AppUpdatesTest {
         assertEquals(listOf("Widgets"), update.newest!!.whatsNew)
         assertEquals("Bearer token of uid_parent", sentHeaders["Authorization"])
         assertEquals("TESTFAM", sentHeaders["X-Household-Code"])
+    }
+
+    @Test
+    fun `without room for the file and for Android's own copy nothing is downloaded`() = runTest {
+        val setup = ready()
+        setup.updates.look()
+        room = 1999
+        setup.updates.download()
+        runCurrent()
+        assertEquals(UpdateStep.Stopped(UpdateProblem.NoRoom), setup.step)
+        assertEquals(emptyList<String>(), left())
     }
 
     @Test
