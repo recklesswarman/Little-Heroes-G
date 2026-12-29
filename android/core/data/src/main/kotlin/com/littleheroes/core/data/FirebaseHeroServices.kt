@@ -37,12 +37,14 @@ fun createHeroServices(context: Context): HeroServices {
         scope = scope,
         outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
         looks = LooksFile(File(app.noBackupFilesDir, "story_looks.json")),
+        played = PlayedFile(File(app.noBackupFilesDir, "played_minutes.json")),
         online = onlineState(app),
         disk = Dispatchers.IO,
         helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
         sendLater = { sendOutboxLater(app) },
         switches = FirebaseSwitches(firebase, scope),
         fridgeStore = FridgeFile(File(app.noBackupFilesDir, "fridge.json")),
+        updateParts = UpdateParts(File(app.cacheDir, "updates"), AndroidInstaller(app)),
     )
 }
 
@@ -68,6 +70,8 @@ class FirebaseHeroServices internal constructor(
     override val switches: SwitchesRepository = FixedSwitches,
     menus: PublicWeb = PlainWeb(MENU_CHARS),
     fridgeStore: FridgeStore = MemoryFridge(),
+    updateParts: UpdateParts = UpdateParts(),
+    played: PlayedStore = MemoryPlayed(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -99,6 +103,7 @@ class FirebaseHeroServices internal constructor(
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val push: PushRepository = HouseholdPush(ledger)
     override val fridge: FridgeRepository = HouseholdFridge(documents, household.account, streams, meals, server, signIn::idToken, online, fridgeStore, disk, now, scope)
+    override val updates: UpdatesRepository = HouseholdUpdates(server, updateParts, household.account, signIn::idToken, session, disk, now, scope)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
     override val gifts: GiftRepository = HouseholdGifts(documents, household.account, ledger, now)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
@@ -106,7 +111,7 @@ class FirebaseHeroServices internal constructor(
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks, played)
     }
 
     override val homeScreen: HomeScreenRepository = HouseholdHomeScreen(

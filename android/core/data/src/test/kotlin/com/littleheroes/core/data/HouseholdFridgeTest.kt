@@ -44,6 +44,9 @@ class HouseholdFridgeTest {
         ${event("Otis dentist", "\"hero_2\"")},
         ${event("Family game night", "\"hero_1\",\"hero_2\"")},
         ${event("Doctor's appointment", "")},
+        ${event("Tax appointment", "", more = ""","isFamily":false""")},
+        ${event("Dinner at Grandma's", "", more = ""","isFamily":true""")},
+        ${event("Otis recital", "\"hero_2\"", more = ""","isFamily":true""")},
         ${event("No school: Winter recess", "", "2026-12-28", ""","school":true""")},
         ${event("No school: Pre-K and K", "\"hero_2\"", "2026-12-29", ""","school":true""")},
         {"title":"No kids listed","day":"2026-12-26"},{"title":"Odd","day":"soon","heroIds":["hero_1"]}],
@@ -87,13 +90,13 @@ class HouseholdFridgeTest {
         val fridge = setup.services.fridge.look("hero_1")!!
         assertEquals(friday, fridge.day)
         assertEquals(
-            listOf("Juniper swim lesson" to false, "Family game night" to true, "No school: Winter recess" to true),
+            listOf("Juniper swim lesson" to false, "Family game night" to true, "Dinner at Grandma's" to true, "No school: Winter recess" to true),
             fridge.events!!.map { it.title to it.isForEveryone },
         )
         assertEquals("4:30 PM", fridge.events.first().time)
         assertEquals(START, fridge.updatedAt)
         val kept = setup.fridge.saved.toString()
-        for (secret in listOf("Otis", "dentist", "Doctor", "Pre-K", "hero_2")) assertFalse("$secret isn't kept", secret in kept)
+        for (secret in listOf("Otis", "dentist", "Doctor", "Tax", "Pre-K", "hero_2")) assertFalse("$secret isn't kept", secret in kept)
     }
 
     @Test

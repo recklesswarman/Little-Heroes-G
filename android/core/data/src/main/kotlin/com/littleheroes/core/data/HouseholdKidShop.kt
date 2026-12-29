@@ -217,7 +217,8 @@ internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season
     val changedGear = byId(household["parentCustomToys"]) + byId(household["digitalGear"])
     val changedLooks = byId(household["profileThemes"])
     val looks = builtInLooks.associateBy { it.text("id").orEmpty() }
-    val items = catalog.mapNotNull { entry ->
+    // An item can have two entries, from when it was a gift that a parent took back. The one that is on counts.
+    val items = catalog.sortedBy { it.fields["active"] == false }.mapNotNull { entry ->
         val price = entry.fields
         val id = price.text("itemId") ?: return@mapNotNull null
         // Taken back or no longer sold. A kid who has it keeps it.
@@ -235,7 +236,7 @@ internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season
             }
             else -> null
         }
-    }.filter { it.isOwned || it.costCoins > 0 || it.costSparks > 0 }
+    }.filter { it.isOwned || it.costCoins > 0 || it.costSparks > 0 }.distinctBy { it.id }
     return mixed(items)
 }
 

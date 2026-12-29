@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same words on a tablet. -->
+<resources>
+    <string name="updates_here">On this tablet</string>
+    <string name="updates_blocked_detail">Family Link or another rule on this tablet</string>
+    <string name="updates_blocked_1">In Google’s Family Link app on your own phone, choose the child whose tablet this is.</string>
+    <string name="updates_blocked_2">Allow apps from unknown sources for this tablet.</string>
+    <string name="updates_unchanged">Nothing changed on this tablet. Your app works as before.</string>
+</resources>

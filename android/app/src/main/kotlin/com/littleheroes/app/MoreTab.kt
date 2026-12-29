@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Reason
@@ -69,12 +70,15 @@ import com.littleheroes.feature.settings.TasksPage
 import com.littleheroes.feature.signin.signOut
 import com.littleheroes.feature.spelling.SpellingPage
 import com.littleheroes.feature.studio.RewardStudioPage
+import com.littleheroes.feature.updates.AppUpdatesPage
+import com.littleheroes.feature.updates.NewVersionCard
+import com.littleheroes.feature.updates.versionWords
 import kotlinx.coroutines.launch
 
 /** The family board stays on the website: its one address from CLAUDE.md, and the `fridge` route in src/routing/routeManifest.js. */
 private const val FRIDGE_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge"
 
-private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex, Spelling }
+private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex, Spelling, AppUpdates }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage)
 
@@ -100,11 +104,14 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_reports, R.drawable.ic_more_reports, MorePage.Coaching),
         MoreRow(R.string.more_week, R.drawable.ic_more_week, MorePage.SundayReport),
     ),
+    R.string.more_this_app to listOf(
+        MoreRow(R.string.more_updates, R.drawable.ic_more_update, MorePage.AppUpdates),
+    ),
 )
 
 /**
  * Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back.
- * Starts with [kidId]'s page when there is one. [toSpelling] is true when a tapped alert asks for the spelling words.
+ * Starts with [kidId]'s page when there is one. [toSpelling] or [toUpdates] is true when a tapped alert asks for that page.
  */
 @Composable
 fun MoreTab(
@@ -114,7 +121,8 @@ fun MoreTab(
     modifier: Modifier = Modifier,
     kidId: String? = null,
     toSpelling: Boolean = false,
-    onSpellingShown: () -> Unit = {},
+    toUpdates: Boolean = false,
+    onAlertShown: () -> Unit = {},
 ) {
     // The pages that are open, each from the one before it.
     var trail by rememberSaveable { mutableStateOf(if (kidId == null) emptyList() else listOf(MorePage.Kids)) }
@@ -127,11 +135,10 @@ fun MoreTab(
         trail = trail.dropLast(1)
         firstKid = null
     }
-    LaunchedEffect(toSpelling) {
-        if (toSpelling) {
-            trail = listOf(MorePage.Spelling)
-            onSpellingShown()
-        }
+    LaunchedEffect(toSpelling, toUpdates) {
+        val page = if (toSpelling) MorePage.Spelling else if (toUpdates) MorePage.AppUpdates else return@LaunchedEffect
+        trail = listOf(page)
+        onAlertShown()
     }
     BackHandler(enabled = trail.isNotEmpty(), onBack = back)
     when (trail.lastOrNull()) {
@@ -165,6 +172,7 @@ fun MoreTab(
         MorePage.Skills -> LearningSkillsPage(services, back, modifier)
         MorePage.Activity -> ActivityPage(services, back, modifier)
         MorePage.Coaching -> CoachingPage(services, back, modifier, onAsk = { open(MorePage.Ask) }, onKidSettings = { open(MorePage.Kids) })
+        MorePage.AppUpdates -> AppUpdatesPage(services, back, modifier)
         MorePage.Ask -> AskPage(services, back, modifier)
         MorePage.SundayReport -> {
             val browser = LocalUriHandler.current
@@ -182,16 +190,20 @@ private fun MoreList(
     onOpenKids: () -> Unit,
     modifier: Modifier,
 ) {
+    val update by services.updates.update.collectAsStateWithLifecycle()
+    val unlockedUntil by services.unlock.unlockedUntil.collectAsStateWithLifecycle()
+    LaunchedEffect(unlockedUntil != null) { services.updates.lookIfUnlocked() }
     ScrollingPage(modifier.fillMaxSize(), scroll) {
         PageHeader(stringResource(R.string.tab_more))
         Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            if (update.isNewer) NewVersionCard(update) { onOpen(MorePage.AppUpdates) }
             SECTIONS.forEach { (title, rows) ->
                 SectionTitle(title)
                 Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
                     Column(Modifier.padding(horizontal = 16.dp, vertical = 2.dp)) {
                         rows.forEachIndexed { index, row ->
                             if (index > 0) HorizontalDivider(color = MaterialTheme.colorScheme.surfaceContainerHighest)
-                            RowButton(row) { onOpen(row.page) }
+                            RowButton(row, if (row.page == MorePage.AppUpdates) versionWords(update) else null) { onOpen(row.page) }
                         }
                     }
                 }
@@ -205,7 +217,7 @@ private fun MoreList(
 }
 
 @Composable
-private fun RowButton(row: MoreRow, onClick: () -> Unit) {
+private fun RowButton(row: MoreRow, detail: String?, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth()
@@ -215,7 +227,10 @@ private fun RowButton(row: MoreRow, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(row.icon), null, Modifier.size(24.dp), tint = colors.tertiary)
-        Text(stringResource(row.name), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(row.name), style = MaterialTheme.typography.titleLarge.copy(fontSize = 16.sp, lineHeight = 21.sp))
+            if (detail != null) Text(detail, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+        }
         Icon(
             painterResource(R.drawable.ic_more_next),
             null,

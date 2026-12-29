@@ -20,6 +20,8 @@ export const WEB_RULES = [
   'shared/heroPersonalization.js',
   'shared/heroPersonalizationPresets.js',
   'shared/spelling.js',
+  // Which build latest.json offers, for the alert about a new version of the Android app.
+  'shared/androidRelease.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];

@@ -191,7 +191,11 @@ internal fun Doc.toKidWallet(): KidWallet {
 }
 
 /** Games close by the same rules as on the web: `getScreenTimeLockReason` in src/state/store.js. */
-internal class HouseholdPlayTime(private val home: KidHome, private val walletDoc: Flow<Doc>) : PlayTimeRepository {
+internal class HouseholdPlayTime(
+    private val home: KidHome,
+    private val walletDoc: Flow<Doc>,
+    private val counted: PlayedMinutes,
+) : PlayTimeRepository {
     private val clock = flow {
         while (true) {
             emit(home.now())
@@ -205,8 +209,10 @@ internal class HouseholdPlayTime(private val home: KidHome, private val walletDo
 
     override fun played(minutes: Int) {
         if (minutes <= 0) return
-        val hero = home.playingKid().fields
+        val kid = home.playingKid()
+        val hero = kid.fields
         val today = webDate(home.now())
+        counted.add(kid.id, minutes)
         val bank = hero.number("screenTimeMinutes") ?: DEFAULT_BANK
         home.updateHero(
             buildMap {
@@ -267,13 +273,18 @@ private fun gameCoinsLeft(wallet: Fields, today: LocalDate): Long {
     return (gameCoinsADay - paid).coerceAtLeast(0)
 }
 
-internal class HouseholdActivities(private val home: KidHome, private val outbox: Outbox) : ActivityRepository {
+internal class HouseholdActivities(
+    private val home: KidHome,
+    private val outbox: Outbox,
+    private val counted: PlayedMinutes,
+) : ActivityRepository {
     override val unsent = outbox.unsent
 
     override fun dismiss(key: String) = outbox.dismiss(key)
 
     override suspend fun sendWaiting(): Boolean {
-        if (!outbox.sendAll()) return false
+        val isDone = outbox.sendAll()
+        if (!counted.sendWaiting() || !isDone) return false
         // The lines for the reports, and anything else that was done without a connection.
         home.documents.waitUntilSent()
         return true
@@ -405,6 +416,7 @@ internal class HouseholdKid(
     idToken: suspend () -> String?,
     sendLater: () -> Unit,
     looks: LookStore,
+    played: PlayedStore,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -414,9 +426,10 @@ internal class HouseholdKid(
 
     override val players: PlayerRepository = home
     override val wallet: Flow<KidWallet> = walletDoc.map { it.toKidWallet() }.distinctUntilChanged()
-    override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc)
+    private val counted = PlayedMinutes(played, home.ledger, home.account, online, home.scope, disk, home.now, sendLater)
+    override val playTime: PlayTimeRepository = HouseholdPlayTime(home, walletDoc, counted)
     private val recorder =
-        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk, sendLater))
+        HouseholdActivities(home, Outbox(outbox, home.ledger, home.account, online, home.scope, disk, sendLater), counted)
     override val activities: ActivityRepository = recorder
     override val workouts: WorkoutRepository = HouseholdWorkouts(home, activities)
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))

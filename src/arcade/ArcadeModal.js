@@ -14,6 +14,7 @@ import { store } from '../state/store.js';
 import { HABIT_COINS, formatCompanionBedtimeFallback } from '../utils/userCopy.js';
 import { renderCompanionBadgeHtml } from '../components/companionDisplay.js';
 import { Sound } from '../audio/sfx.js';
+import { countScreenMinute, sendScreenMinutes } from '../services/screenMinutes.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
@@ -215,6 +216,7 @@ export class ArcadeModal {
       if (this.modalState !== ARCADE_MODAL_STATES.READY || this.isPaused || this.isGameOver) return;
       if (typeof document !== 'undefined' && document.hidden) return;
       const res = store.consumeScreenTime(this.hero.id, 1);
+      countScreenMinute(this.hero.id);
       if (res && res.locked) {
         this.keptCoins = this.payStoppedRound();
         this.close();
@@ -247,6 +249,7 @@ export class ArcadeModal {
     this.setModalState(ARCADE_MODAL_STATES.CLOSED);
     this._engineLoadToken++;
     this.stopScreenTimeTracking();
+    sendScreenMinutes();
     try {
       if (typeof stopCompanionAudio === 'function') stopCompanionAudio();
     } catch (e) {

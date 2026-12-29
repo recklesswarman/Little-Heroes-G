@@ -78,6 +78,15 @@ setGoals(goal('cape'));
 store.deleteCustomAIGear('cape');
 await store.__lastLedgerOp;
 assert.ok(calls.some(({ action, args }) => action === 'removeHabitGoal' && args.itemId === 'cape'));
+const turnedOff = (itemId) => calls.filter(({ action, args }) => action === 'upsertCatalog' && args.itemId === itemId).map(({ args }) => [args.kind, args.active]);
+assert.deepEqual(turnedOff('cape'), [['studio_item', false]], 'the entry that the goal made, and no second one');
+store.publishCustomAIFurniture({ id: 'goal_bed', name: 'Goal Bed', slot: 'bed', deliveryMethod: 'habit_bounty', targetChildProfile: 'a', bountyRequirement: { habitId: 'make_bed', targetStreakDays: 2 } });
+await store.__lastLedgerOp;
+setGoals(goal('goal_bed'));
+store.deleteCustomAIFurniture('goal_bed');
+await store.__lastLedgerOp;
+assert.ok(calls.some(({ action, args }) => action === 'removeHabitGoal' && args.itemId === 'goal_bed'));
+assert.deepEqual(turnedOff('goal_bed'), [], 'furniture has no entry for a goal');
 
 // 5. Only habits the family has, and none that rests on days without school.
 state.habitIslands = [{ id: 'drink_water' }];

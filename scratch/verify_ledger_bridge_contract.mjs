@@ -558,6 +558,8 @@ async function run() {
       await syncSnapshot();
       await op(() => store.deleteCustomAIToy('studio_wrapped'));
       assert.equal(await ownedQty('studio_wrapped'), 0, 'a gift nobody unwrapped goes back');
+      assert.equal((await catalogOf('studio_item:studio_wrapped')).active, false, 'its own entry is turned off');
+      assert.equal(await catalogOf('digital_gear:studio_wrapped'), undefined, 'and no second one is made');
       await op(() => store.publishCustomAIFurniture({ id: 'studio_goal', name: 'Goal', slot: 'bed', deliveryMethod: 'habit_bounty' }));
       assert.equal(await ownedQty('studio_goal'), 0);
       assert.equal(await catalogOf('hq_furniture:studio_goal'), undefined, 'and is not for sale');
