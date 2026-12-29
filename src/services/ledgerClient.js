@@ -483,7 +483,7 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
  * Interactive device pairing: calls joinHousehold (passing inviteToken when supplied)
  * and surfaces server errors (such as permission-denied for missing/expired invite tokens).
  */
-export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device') {
+export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device', timeoutMs = 0) {
   const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) {
     const err = new Error('Invalid household code');
@@ -496,7 +496,7 @@ export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId =
   const args = cleanInvite
     ? { deviceId, deviceLabel, inviteToken: cleanInvite }
     : { deviceId, deviceLabel };
-  return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true });
+  return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true, timeoutMs });
 }
 
 /**
