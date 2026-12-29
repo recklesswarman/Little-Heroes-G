@@ -67,6 +67,20 @@ class PushNotifierTest {
     }
 
     @Test
+    fun `a new version is announced until the phone has it`() {
+        shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName).longVersionCode = 4
+        val manager = shadowOf(context.getSystemService(NotificationManager::class.java))
+        for (seen in listOf("4", "3", "", "soon")) PushNotifier.show(context, PushAlert(PushKind.AppUpdate, count = 1, text = "", refId = seen, heroId = null))
+        assertTrue(manager.allNotifications.isEmpty())
+
+        PushNotifier.show(context, PushAlert(PushKind.AppUpdate, count = 1, text = "", refId = "5", heroId = null))
+        val extras = manager.allNotifications.single().extras
+        assertEquals("Version 5 is ready", extras.getString(Notification.EXTRA_TITLE))
+        assertEquals("Tap to see what's new.", extras.getString(Notification.EXTRA_TEXT))
+    }
+
+    @Test
     fun `formatMessage handles grouped counts and blank fallback text`() {
         val manyRequests = PushNotifier.formatMessage(
             context,

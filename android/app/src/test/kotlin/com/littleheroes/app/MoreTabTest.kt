@@ -118,7 +118,7 @@ class MoreTabTest {
         var tapped by mutableStateOf(false)
         compose.setContent {
             LittleHeroesTheme {
-                MoreTab(services, "parent@example.com", onOpenKids = {}, toSpelling = tapped, onSpellingShown = { tapped = false })
+                MoreTab(services, "parent@example.com", onOpenKids = {}, toSpelling = tapped, onAlertShown = { tapped = false })
             }
         }
         compose.onNodeWithText("Screen time and bedtime").performScrollTo().performClick()
@@ -129,6 +129,21 @@ class MoreTabTest {
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
             compose.onNodeWithText("Family and habits").assertExists()
         }
+    }
+
+    @Test
+    fun aTappedAlertOpensTheNewVersion() {
+        var tapped by mutableStateOf(true)
+        compose.setContent {
+            LittleHeroesTheme {
+                MoreTab(services, "parent@example.com", onOpenKids = {}, toUpdates = tapped, onAlertShown = { tapped = false })
+            }
+        }
+        compose.onNodeWithText("Family and habits").assertDoesNotExist()
+        compose.onNodeWithText("On this phone").assertExists()
+        compose.runOnIdle { assertFalse(tapped) }
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Family and habits").assertExists()
     }
 
     @Test

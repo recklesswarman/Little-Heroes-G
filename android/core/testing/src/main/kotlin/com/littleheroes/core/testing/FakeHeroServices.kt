@@ -645,7 +645,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val push = object : PushRepository {
-        override suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String) =
+        override suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?) =
             record("registerPush $code $role ${heroId.orEmpty()} $installationId")
 
         override suspend fun unregisterPush(code: String, installationId: String) =

@@ -152,7 +152,8 @@ interface SecurityRepository {
 }
 
 interface PushRepository {
-    suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String)
+    /** [appVersion] is this app's version on a parent's phone, for the alert about a new one. */
+    suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?)
     suspend fun unregisterPush(code: String, installationId: String)
 }
 

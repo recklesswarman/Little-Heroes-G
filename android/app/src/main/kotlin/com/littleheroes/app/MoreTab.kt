@@ -111,7 +111,7 @@ private val SECTIONS = listOf(
 
 /**
  * Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back.
- * Starts with [kidId]'s page when there is one. [toSpelling] is true when a tapped alert asks for the spelling words.
+ * Starts with [kidId]'s page when there is one. [toSpelling] or [toUpdates] is true when a tapped alert asks for that page.
  */
 @Composable
 fun MoreTab(
@@ -121,7 +121,8 @@ fun MoreTab(
     modifier: Modifier = Modifier,
     kidId: String? = null,
     toSpelling: Boolean = false,
-    onSpellingShown: () -> Unit = {},
+    toUpdates: Boolean = false,
+    onAlertShown: () -> Unit = {},
 ) {
     // The pages that are open, each from the one before it.
     var trail by rememberSaveable { mutableStateOf(if (kidId == null) emptyList() else listOf(MorePage.Kids)) }
@@ -134,11 +135,10 @@ fun MoreTab(
         trail = trail.dropLast(1)
         firstKid = null
     }
-    LaunchedEffect(toSpelling) {
-        if (toSpelling) {
-            trail = listOf(MorePage.Spelling)
-            onSpellingShown()
-        }
+    LaunchedEffect(toSpelling, toUpdates) {
+        val page = if (toSpelling) MorePage.Spelling else if (toUpdates) MorePage.AppUpdates else return@LaunchedEffect
+        trail = listOf(page)
+        onAlertShown()
     }
     BackHandler(enabled = trail.isNotEmpty(), onBack = back)
     when (trail.lastOrNull()) {
