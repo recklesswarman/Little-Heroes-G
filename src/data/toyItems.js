@@ -19,6 +19,8 @@ const item = (id, category, subCategory, rarity, price, name, desc, more) => ({
   assetUrl: `${PICTURES}/${id}.webp`,
   renderGradient: 'from-cyan-900/60 via-slate-900 to-slate-950',
   isUnlocked: false,
+  // Kids see it once it is in the family's list on the server (src/services/newShopItems.js).
+  waitsForServer: true,
   voiceLine: `Wow, the ${name}! That looks great on you, hero!`,
   ...more
 });
