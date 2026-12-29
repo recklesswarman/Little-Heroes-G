@@ -7,6 +7,7 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
+import com.littleheroes.core.data.KidSpelling
 import com.littleheroes.core.data.KidWallet
 import com.littleheroes.core.data.PetProgress
 import com.littleheroes.core.data.MapStop
@@ -22,13 +23,14 @@ import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.UnsentActivity
 import com.littleheroes.core.data.WorkoutDay
 import com.littleheroes.core.data.WorkoutRepository
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import java.time.Instant
 
 /** The kids' side of the made-up family. Change any of its flows to try another situation. */
-class FakeKidServices(private val record: (String) -> Unit) : KidServices {
+class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<Map<String, KidSpelling>>) : KidServices {
     val juniper = KidProfile("hero_1", "Juniper", activePetId = "1")
     val otis = KidProfile("hero_2", "Otis", activePetId = "3")
 
@@ -103,6 +105,7 @@ class FakeKidServices(private val record: (String) -> Unit) : KidServices {
     }
 
     override val brushing = FakeBrushing(this, record)
+    override val spelling = FakeSpellingPractice(this, spellingLists, record)
 
     override val quests = Quests()
 

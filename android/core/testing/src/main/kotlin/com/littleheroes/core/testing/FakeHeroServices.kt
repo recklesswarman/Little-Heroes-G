@@ -684,5 +684,5 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override suspend fun setReminder(kid: Kid, reminder: Reminder, on: Boolean) = record("setReminder ${kid.id} ${reminder.key} $on")
     }
 
-    override val kid = FakeKidServices(::record)
+    override val kid = FakeKidServices(::record, spelling.lists)
 }
