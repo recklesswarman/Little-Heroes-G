@@ -441,6 +441,9 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "approveReward", "rejectReward", "revokeItem", "adjust"
 ]);
 
+// Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
+const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward"]);
+
 const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
@@ -786,7 +789,11 @@ async function dispatchLedgerActionInner(
   if (LEDGER_MONEY_ACTIONS.has(action)) {
     const needsParentSession = LEDGER_PARENT_MONEY_ACTIONS.has(action) ||
       (action === "grantItem" && currenciesMod.PARENT_GRANT_REASONS.has(String(args.reason || "").trim()));
-    await requireLedgerAccess(db, code, auth, { requireParent: needsParentSession, nowMs });
+    await requireLedgerAccess(db, code, auth, {
+      requireParent: needsParentSession,
+      ownAccountIsEnough: LEDGER_NO_PIN_ACTIONS.has(action),
+      nowMs
+    });
   }
 
   // --- Parent-only catalog & reward_rules upserts ---
