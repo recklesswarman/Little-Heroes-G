@@ -1,4 +1,4 @@
-// The Sunday reminder for parents: time to add the new spelling words.
+// The Monday reminder for parents: time to add the new spelling words.
 //
 // It is an alert like the others (push.ts), so it waits for the end of bedtime and says nothing
 // about a kid or a word. One alert per household, however many kids need words.
@@ -9,8 +9,8 @@ import { errorSummary, logLedgerError, runLedgerScheduledWithTrace } from "./log
 import { DEFAULT_TIME_ZONE, queueAlert } from "./push";
 import { needsNewWords } from "./webRules/spelling.js";
 
-/** 5 PM on Sunday, on the family's own clock. */
-export const REMINDER_HOUR = 17;
+/** 6 PM on Monday, when the new words have come home from school, on the family's own clock. */
+export const REMINDER_HOUR = 18;
 const HOUSEHOLDS_AT_ONCE = 8;
 
 /** The day and hour in `timeZone`. */
@@ -22,7 +22,7 @@ function clockIn(timeZone: string, nowMs: number): { weekday: string; hour: numb
   return { weekday: part("weekday"), hour: Number(part("hour")), day: `${part("year")}-${part("month")}-${part("day")}` };
 }
 
-/** The Sunday it is time to remind on, such as "2026-12-27", or null at any other time. */
+/** The Monday it is time to remind on, such as "2026-12-28", or null at any other time. */
 export function reminderDay(timeZone: unknown, nowMs: number): string | null {
   let now;
   try {
@@ -31,7 +31,7 @@ export function reminderDay(timeZone: unknown, nowMs: number): string | null {
     // A saved time zone that doesn't exist, as in quietUntilMs.
     now = clockIn(DEFAULT_TIME_ZONE, nowMs);
   }
-  return now.weekday === "Sun" && now.hour === REMINDER_HOUR ? now.day : null;
+  return now.weekday === "Mon" && now.hour === REMINDER_HOUR ? now.day : null;
 }
 
 /** Queues the household's reminder when it is time. False when it isn't, or when it was queued already. */
@@ -55,7 +55,7 @@ async function remindHousehold(db: Firestore, code: string, heroIds: string[], n
 
 /** Queues the reminder in every household where it is due now. Returns how many. */
 export async function queueSpellingReminders(db: Firestore, nowMs: number): Promise<number> {
-  const asked = await db.collectionGroup("heroes").where("spelling.settings.sundayReminder", "==", true).select("spelling").get();
+  const asked = await db.collectionGroup("heroes").where("spelling.settings.newWordsReminder", "==", true).select("spelling").get();
   const households = new Map<string, string[]>();
   for (const hero of asked.docs) {
     const household = hero.ref.parent.parent;
@@ -81,8 +81,8 @@ export async function queueSpellingReminders(db: Firestore, nowMs: number): Prom
 export function createSpellingReminderJob(getDb: () => Firestore) {
   return onSchedule(
     {
-      // Each hour while it is Sunday anywhere. Which hour counts is up to each family's clock.
-      schedule: "0 * * * 0,1",
+      // Each hour while it is Monday anywhere. Which hour counts is up to each family's clock.
+      schedule: "0 * * * 1,2",
       timeZone: "Etc/UTC",
       region: "us-central1",
       minInstances: 0,

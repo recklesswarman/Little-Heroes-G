@@ -47,7 +47,7 @@ class HouseholdSpellingTest {
     fun `words come with what the kid knows`() = runTest {
         val kid = setup(
             "spelling" to mapOf(
-                "settings" to mapOf("on" to true, "roundWords" to 7L, "pastWeeks" to false, "sundayReminder" to true, "games" to mapOf("hear" to false, "pick" to true)),
+                "settings" to mapOf("on" to true, "roundWords" to 7L, "pastWeeks" to false, "newWordsReminder" to true, "games" to mapOf("hear" to false, "pick" to true)),
                 "week" to mapOf(
                     "id" to "wk2", "startedAt" to 2_000L,
                     "words" to listOf(word("w1", "garden"), word("w2", "their", "hint" to "It is their house."), word("w3", "bridge"), word("w4", "planet"), word("w5", "Garden"), word("w6", "<b>"), 7),
@@ -69,7 +69,7 @@ class HouseholdSpellingTest {
         assertEquals(listOf("bridge"), kid.week?.tricky?.map { it.text })
         assertEquals(listOf("wk1"), kid.past.map { it.id })
         assertEquals(
-            SpellingSettings(true, setOf(SpellingGame.Missing, SpellingGame.Mix, SpellingGame.Cover, SpellingGame.Pick, SpellingGame.Test), 7, pastWeeks = false, sundayReminder = true),
+            SpellingSettings(true, setOf(SpellingGame.Missing, SpellingGame.Mix, SpellingGame.Cover, SpellingGame.Pick, SpellingGame.Test), 7, pastWeeks = false, newWordsReminder = true),
             kid.settings,
         )
     }
@@ -123,7 +123,7 @@ class HouseholdSpellingTest {
         assertEquals(op("settings", "settings" to mapOf("games" to mapOf("pick" to true))), sent { setGame(juniper, SpellingGame.Pick, true) })
         assertEquals(op("settings", "settings" to mapOf("roundWords" to 6)), sent { setRoundWords(juniper, 6) })
         assertEquals(op("settings", "settings" to mapOf("pastWeeks" to false)), sent { setPastWeeks(juniper, false) })
-        assertEquals(op("settings", "settings" to mapOf("sundayReminder" to true)), sent { setSundayReminder(juniper, true) })
+        assertEquals(op("settings", "settings" to mapOf("newWordsReminder" to true)), sent { setNewWordsReminder(juniper, true) })
         assertEquals(before, setup.documents.saved.value)
     }
 

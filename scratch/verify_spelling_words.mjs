@@ -34,7 +34,7 @@ assert.deepEqual(parseSpellingWords(undefined), { words: [], refused: [] });
 
 // --- Nothing saved, or something broken ---
 const empty = readSpelling(undefined);
-assert.deepEqual(empty, { settings: { on: true, pastWeeks: true, sundayReminder: false, roundWords: 5, games: { ...SPELLING_GAMES } }, week: null, past: [] });
+assert.deepEqual(empty, { settings: { on: true, pastWeeks: true, newWordsReminder: false, roundWords: 5, games: { ...SPELLING_GAMES } }, week: null, past: [] });
 for (const raw of ['x', [], { settings: 'x', week: [], past: {} }, { week: { id: '../x', words: [] } }]) assert.deepEqual(readSpelling(raw), empty);
 assert.deepEqual(readSpelling({
   settings: { on: 'no', roundWords: 99, games: { hear: false, extra: true } },
@@ -133,8 +133,8 @@ fails(() => copySpelling({}, other, at()), 'failed-precondition');
 
 // --- Settings ---
 const set = (settings) => change(kid, 'settings', { settings }).spelling.settings;
-assert.deepEqual(set({ on: false, roundWords: 10, pastWeeks: false, sundayReminder: true, games: { pick: true, test: false } }),
-  { on: false, pastWeeks: false, sundayReminder: true, roundWords: 10, games: { ...SPELLING_GAMES, pick: true, test: false } });
+assert.deepEqual(set({ on: false, roundWords: 10, pastWeeks: false, newWordsReminder: true, games: { pick: true, test: false } }),
+  { on: false, pastWeeks: false, newWordsReminder: true, roundWords: 10, games: { ...SPELLING_GAMES, pick: true, test: false } });
 for (const bad of [undefined, {}, { games: {} }, { on: 1 }, { roundWords: 2 }, { roundWords: 11 }, { roundWords: 4.5 }, { coins: true }, { toString: true }, { games: { other: true } }, { games: 1 }]) {
   fails(() => set(bad), 'invalid-argument');
 }
@@ -168,7 +168,7 @@ try {
   walletService.getHeroProfile = realProfile;
 }
 
-// --- The Sunday reminder: only when it is on, and no words came in for three days ---
+// --- The reminder of new words: only when it is on, and no words came in for three days ---
 {
   const DAY = 86_400_000;
   const start = 1_800_000_000_000;
@@ -179,10 +179,10 @@ try {
   const due = (profile, day) => needsNewWords(profile.spelling, start + day * DAY);
   let kid = edit({}, 0, 'addWords', { words: ['garden'] });
   assert.equal(due(kid, 30), false, 'it starts off');
-  kid = edit(kid, 0, 'settings', { settings: { sundayReminder: true } });
+  kid = edit(kid, 0, 'settings', { settings: { newWordsReminder: true } });
   assert.deepEqual([2.9, 3].map((day) => due(kid, day)), [false, true]);
-  // On Sunday at 5 PM, words from Monday at 8 PM were for the old week, words from Friday at 8 PM are for the new one.
-  assert.deepEqual([5 + 21 / 24, 1 + 21 / 24].map((day) => due(kid, day)), [true, false]);
+  // On Monday at 6 PM, words from last Monday at 8 PM were for the old week, words from today at 4 PM are for the new one.
+  assert.deepEqual([6 + 22 / 24, 2 / 24].map((day) => due(kid, day)), [true, false]);
   const older = structuredClone(kid);
   delete older.spelling.week.addedAt;
   assert.deepEqual([2.9, 3].map((day) => due(older, day)), [false, true], 'a week from before counts from its start');
@@ -195,7 +195,7 @@ try {
   assert.deepEqual([kept.spelling.week.words.length, due(kept, 6)], [1, true]);
   assert.equal(due(edit(kept, 6, 'restoreWeek', { weekId: kid.spelling.week.id }), 7), false, 'a week brought back counts');
   assert.equal(due(edit(kid, 6, 'settings', { settings: { on: false } }), 6), false, 'not while Spelling Words is off');
-  assert.equal(needsNewWords({ settings: { sundayReminder: true } }, start), true, 'no list yet');
+  assert.equal(needsNewWords({ settings: { newWordsReminder: true } }, start), true, 'no list yet');
   for (const odd of [undefined, null, 5, [], { settings: 'x' }]) assert.equal(needsNewWords(odd, start), false);
 }
 

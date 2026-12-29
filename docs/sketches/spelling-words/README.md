@@ -44,7 +44,7 @@ Kid screens are 1280 x 800 on its side and 800 x 1280 upright. Parent screens ar
 | [386](386-ParentSpellPast.webp) | Past weeks | One row for each week, for the chosen kid. |
 | [387](387-ParentSpellWeek.webp), [scrolled](387-ParentSpellWeek-scrolled.webp) | One past week | The words, "Use these words this week", "Delete this week". |
 | [388](388-ParentSpellDelete.webp) | Delete a past week | Asks first. Coins stay. |
-| [389](389-ParentSpellSettings.webp), [scrolled](389-ParentSpellSettings-scrolled.webp) | Games and settings | For each kid: Spelling Words on or off, each game and the practice test on or off, words in a round (3 to 10, starts at 5), past weeks on or off, and a Sunday reminder for the parent (starts off). |
+| [389](389-ParentSpellSettings.webp), [scrolled](389-ParentSpellSettings-scrolled.webp) | Games and settings | For each kid: Spelling Words on or off, each game and the practice test on or off, words in a round (3 to 10, starts at 5), past weeks on or off, and a reminder for the parent (starts off; the picture says Sunday, the owner chose Monday at 6 PM later). |
 
 ## What the pictures leave open
 

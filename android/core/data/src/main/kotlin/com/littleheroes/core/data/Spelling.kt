@@ -48,7 +48,7 @@ data class SpellingSettings(
     val roundWords: Int = SpellingRules.USUAL_ROUND_WORDS,
     /** Kids can play with the words of past weeks. */
     val pastWeeks: Boolean = true,
-    val sundayReminder: Boolean = false,
+    val newWordsReminder: Boolean = false,
 )
 
 data class KidSpelling(
@@ -92,8 +92,8 @@ interface SpellingRepository {
     suspend fun setRoundWords(kid: Kid, count: Int)
     suspend fun setPastWeeks(kid: Kid, on: Boolean)
 
-    /** An alert for the parents, on a Sunday when no words were added lately. */
-    suspend fun setSundayReminder(kid: Kid, on: Boolean)
+    /** An alert for the parents, on a Monday when no words were added lately. */
+    suspend fun setNewWordsReminder(kid: Kid, on: Boolean)
 }
 
 /** The words of the kid who is playing, for the games. Results show at once and are sent when there is a connection. */
@@ -171,7 +171,7 @@ internal class HouseholdSpelling(
     override suspend fun setGame(kid: Kid, game: SpellingGame, on: Boolean) = set(kid, "games", mapOf(game.key to on))
     override suspend fun setRoundWords(kid: Kid, count: Int) = set(kid, "roundWords", count)
     override suspend fun setPastWeeks(kid: Kid, on: Boolean) = set(kid, "pastWeeks", on)
-    override suspend fun setSundayReminder(kid: Kid, on: Boolean) = set(kid, "sundayReminder", on)
+    override suspend fun setNewWordsReminder(kid: Kid, on: Boolean) = set(kid, "newWordsReminder", on)
 
     private suspend fun set(kid: Kid, name: String, value: Any) =
         save("settings", kid.name, "heroId" to kid.id, "settings" to mapOf(name to value))
@@ -230,7 +230,7 @@ private fun Fields.toSpellingSettings(): SpellingSettings {
         games = SpellingGame.entries.filter { isOn(games, it.key, it.startsOn) }.toSet(),
         roundWords = number("roundWords")?.takeIf { it in SpellingRules.roundWords }?.toInt() ?: usual.roundWords,
         pastWeeks = isOn(this, "pastWeeks", usual.pastWeeks),
-        sundayReminder = isOn(this, "sundayReminder", usual.sundayReminder),
+        newWordsReminder = isOn(this, "newWordsReminder", usual.newWordsReminder),
     )
 }
 

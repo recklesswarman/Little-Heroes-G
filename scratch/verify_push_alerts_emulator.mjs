@@ -149,30 +149,30 @@ try {
   ]);
   assert.equal(await queued(), 0);
 
-  // --- The Sunday reminder to add spelling words ---
-  const SUNDAY = Date.parse('2026-12-27T22:00:00.000Z'); // 5 PM in New York
+  // --- The Monday reminder to add spelling words ---
+  const MONDAY = Date.parse('2026-12-28T23:00:00.000Z'); // 6 PM in New York
   const HOUR = 60 * MINUTE;
   const DAY = 24 * HOUR;
   const heroes = hRef.collection('heroes');
   const spelling = (addedAt, settings = {}) => ({
-    settings: { sundayReminder: true, ...settings },
+    settings: { newWordsReminder: true, ...settings },
     week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
   });
   const remind = (nowMs) => queueSpellingReminders(db, nowMs);
-  await heroes.doc('kid_a').update({ spelling: spelling(SUNDAY - 6 * DAY + 3 * HOUR) }); // Monday, 8 PM
-  await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY - 20 * DAY) });
-  for (const other of [SUNDAY - HOUR, SUNDAY + HOUR, SUNDAY - DAY, SUNDAY + DAY]) assert.equal(await remind(other), 0, 'only at 5 PM on Sunday');
-  assert.deepEqual((await Promise.all([remind(SUNDAY), remind(SUNDAY)])).sort(), [0, 1], 'two runs at once queue one');
-  assert.deepEqual(await deliver(SUNDAY), ['fid_parent_phone:spelling:1:'], 'one alert for two kids, only for the parent');
+  await heroes.doc('kid_a').update({ spelling: spelling(MONDAY - 7 * DAY + 2 * HOUR) }); // last Monday, 8 PM
+  await heroes.doc('kid_b').update({ spelling: spelling(MONDAY - 20 * DAY) });
+  for (const other of [MONDAY - HOUR, MONDAY + HOUR, MONDAY - DAY, MONDAY + DAY]) assert.equal(await remind(other), 0, 'only at 6 PM on Monday');
+  assert.deepEqual((await Promise.all([remind(MONDAY), remind(MONDAY)])).sort(), [0, 1], 'two runs at once queue one');
+  assert.deepEqual(await deliver(MONDAY), ['fid_parent_phone:spelling:1:'], 'one alert for two kids, only for the parent');
   assert.deepEqual([outbox[0].heroId, JSON.stringify(outbox).includes('garden')], ['', false], 'it names no kid and no word');
-  assert.equal(await remind(SUNDAY + 5 * MINUTE), 0, 'once a Sunday');
-  await heroes.doc('kid_b').update({ spelling: spelling(SUNDAY) });
-  assert.equal(await remind(SUNDAY + 7 * DAY), 1, 'the next Sunday is a new one');
-  await deliver(SUNDAY + 7 * DAY);
-  // Words from Friday at 8 PM, the switch off, Spelling Words off: nothing.
-  const later = SUNDAY + 14 * DAY;
-  await heroes.doc('kid_b').update({ spelling: spelling(0, { sundayReminder: false }) });
-  for (const quiet of [spelling(later - 2 * DAY + 3 * HOUR), spelling(0, { on: false })]) {
+  assert.equal(await remind(MONDAY + 5 * MINUTE), 0, 'once a Monday');
+  await heroes.doc('kid_b').update({ spelling: spelling(MONDAY) });
+  assert.equal(await remind(MONDAY + 7 * DAY), 1, 'the next Monday is a new one');
+  await deliver(MONDAY + 7 * DAY);
+  // Words from this Monday at 4 PM, the switch off, Spelling Words off: nothing.
+  const later = MONDAY + 14 * DAY;
+  await heroes.doc('kid_b').update({ spelling: spelling(0, { newWordsReminder: false }) });
+  for (const quiet of [spelling(later - 2 * HOUR), spelling(0, { on: false })]) {
     await heroes.doc('kid_a').update({ spelling: quiet });
     assert.equal(await remind(later), 0);
   }
@@ -181,10 +181,10 @@ try {
   await hRef.collection('wallets').doc('kid_a').update({ archived: true });
   assert.equal(await remind(later), 0);
   await hRef.collection('wallets').doc('kid_a').update({ archived: false });
-  // The family's own clock and bedtime: 5 PM in Los Angeles is 8 PM in New York.
+  // The family's own clock and bedtime: 6 PM in Los Angeles is 9 PM in New York.
   const config = hRef.collection('ledger_config').doc('household');
   const bedtimeBefore = (await config.get()).data().bedtime ?? null;
-  await config.update({ timeZone: 'America/Los_Angeles', bedtime: { enabled: true, start: '16:30', end: '18:00' } });
+  await config.update({ timeZone: 'America/Los_Angeles', bedtime: { enabled: true, start: '17:30', end: '19:00' } });
   assert.deepEqual([await remind(later), await remind(later + 3 * HOUR)], [0, 1]);
   assert.deepEqual(await deliver(later + 3 * HOUR), [], 'it waits for the end of bedtime');
   assert.deepEqual(await deliver(later + 4 * HOUR), ['fid_parent_phone:spelling:1:']);

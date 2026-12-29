@@ -21,7 +21,7 @@ export const MAX_HINT_LENGTH = 80;
 export const MAX_WEEK_WORDS = 20;
 export const MAX_PAST_WEEKS = 40;
 export const MAX_TESTS = 20;
-/** Words from this long before the Sunday reminder are for the new week, older ones were for the week that ends. */
+/** Words from this long before the reminder are for the new week, older ones were for the week that ends. */
 const FRESH_MS = 3 * 86_400_000;
 export const ROUND_WORDS = Object.freeze({ min: 3, max: 10, default: 5 });
 
@@ -35,7 +35,7 @@ export const SPELLING_GAMES = Object.freeze({
   pick: false,
   test: true
 });
-const SWITCHES = Object.freeze({ on: true, pastWeeks: true, sundayReminder: false });
+const SWITCHES = Object.freeze({ on: true, pastWeeks: true, newWordsReminder: false });
 
 /** A change that can't be made. `code` is one of the ledger's error codes. */
 export class SpellingError extends Error {
@@ -151,10 +151,10 @@ export function readSpelling(raw) {
 /** When words last came into a week. A week from before this was saved counts from its start. */
 const wordsAddedAt = (week) => week.addedAt ?? (week.words.length > 0 ? week.startedAt : 0);
 
-/** True when a parent asked for the Sunday reminder and added no words in the last three days. */
+/** True when a parent asked for the reminder of new words and added no words in the last three days. */
 export function needsNewWords(raw, nowMs) {
   const { settings, week } = readSpelling(raw);
-  return settings.on && settings.sundayReminder && (!week || nowMs - wordsAddedAt(week) >= FRESH_MS);
+  return settings.on && settings.newWordsReminder && (!week || nowMs - wordsAddedAt(week) >= FRESH_MS);
 }
 
 /** True when a word went wrong and isn't known yet, as `needsWork` for a skill. */
