@@ -19,7 +19,7 @@ Several agents build the Android app at the same time: a lead, a Claude team and
 | Owner | Area | Now |
 |---|---|---|
 | Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
-| The Claude team | Everything that is still to build, in the app, on the website and on the server | Next: Spelling Words on the website (S1), and the widgets (W1). Done: the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
+| The Claude team | Everything that is still to build, in the app, on the website and on the server | Now: the widgets (W1) and the "Family" calendar (#1024). Next, in this order: App updates (U1), rewards for a habit goal (H1), each day's screen minutes (P1), talking with Rex (R1). Done: Spelling Words on the website (#1017), the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
 | Antigravity | Trying the app on emulators (A5) | A5 again on the newest `main`, and every kid page at the phone's size |
 
 The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
@@ -124,7 +124,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 ### W1. Home screen widgets
 
-**Asked for by the owner on 28 December; it was in the plan from the start.** Status: not started. First a sketch that the owner approves, then the build. Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
+**Asked for by the owner on 28 December; it was in the plan from the start.** Status: built, being merged (#1019, #1022). Owner: the Claude team that builds the open tasks. Antigravity tries it on emulators afterwards.
 
 **Three widgets, with the owner's answers of 28 December**
 
@@ -155,6 +155,22 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - Tests for the summary, a new day, signing out, each size, a wrong PIN, Reject without a PIN, Reject from a kid's device, two taps on Approve, and Approve all while a new request arrives.
 
 **Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build now: **the owner said yes to all three on 28 December** (pictures in #1013). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.
+
+### U1. App updates in the parent panel (#1028)
+
+The parent updates the app from inside it. Approved on 28 December, pictures in [sketches/app-updates](sketches/app-updates/README.md). **Version 3 waits for it**, so that it is the last one from the website. A parent also gets an alert when a new version is ready, and it works on the kids' tablets behind the PIN.
+
+### H1. Rewards for a habit goal (#1031)
+
+Days in a row, decided by the owner on 28 December. The server counts. Post the plan for the server part for the lead's check first.
+
+### P1. Each day's screen minutes (#1030)
+
+Kept from now on, so that Progress can show past days. Post where they are stored for the lead's check first.
+
+### R1. Talking with Rex (#1029)
+
+Approved on 28 December, pictures in [sketches/rex-chat](sketches/rex-chat/README.md). Same server routes, safety checks and parent's rules as on the website.
 
 ## To try on a real tablet
 
