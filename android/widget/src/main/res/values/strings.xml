@@ -62,7 +62,7 @@
 
     <string name="widget_fridge_name">Fridge</string>
     <string name="widget_fridge_detail">Chores, calendar, meals and the family challenge for the kid with this tablet.</string>
-    <string name="widget_done_of">%1$d of %2$d done</string>
+    <string name="widget_done_of">%1$s of %2$s done</string>
     <string name="widget_rest_waits">The rest waits for a parent.</string>
     <string name="widget_waiting_word">waiting</string>
     <string name="widget_chore_done">%s, done</string>

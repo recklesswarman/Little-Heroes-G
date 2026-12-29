@@ -137,7 +137,7 @@ private fun ColumnScope.Chores(fridge: FridgeNews, picture: Bitmap?, isSmall: Bo
         HeroPicture(picture, 34.dp)
         Spacer(GlanceModifier.width(8.dp))
         Words(fridge.kid.name, 16.sp, isBold = true, modifier = GlanceModifier.defaultWeight())
-        if (all.isNotEmpty()) Words(context.getString(R.string.widget_done_of, done, all.size), 15.sp, Look.main, isBold = true)
+        if (all.isNotEmpty()) Words(context.getString(R.string.widget_done_of, number(done.toLong()), number(all.size.toLong())), 15.sp, Look.main, isBold = true)
     }
     if (all.isEmpty()) return Words(context.getString(R.string.widget_no_quests), 15.sp, Look.soft)
     Spacer(GlanceModifier.height(7.dp))
