@@ -1,10 +1,16 @@
 package com.littleheroes.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.view.WindowManager
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
+import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
@@ -30,6 +36,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.io.File
 
 /** The kids' side on a tablet that joined before. */
 @RunWith(RobolectricTestRunner::class)
@@ -80,10 +87,25 @@ class KidAppTest {
         compose.waitForIdle()
         compose.onRoot().savePicture("rex-quests-$name")
         compose.onNodeWithContentDescription("Talk with Rex").performClick()
-        compose.onAllNodes(isRoot())[1].savePicture("rex-card-$name")
+        saveScreenWithCard("rex-card-$name")
         compose.onNodeWithText("Talk with Rex").performClick()
         compose.onNodeWithText("What's left today?").assertExists()
         compose.onRoot().savePicture("rex-chat-$name")
+    }
+
+    /** The card is a window of its own, so it is drawn over the page where the screen would have it. */
+    private fun saveScreenWithCard(name: String) {
+        val roots = compose.onAllNodes(isRoot())
+        val card = (roots[1].fetchSemanticsNode().root as ViewRootForTest).view
+        val page = roots[0].captureToImage().asAndroidBitmap().copy(Bitmap.Config.ARGB_8888, true)
+        compose.runOnUiThread {
+            val at = card.rootView.layoutParams as WindowManager.LayoutParams
+            val canvas = Canvas(page)
+            canvas.translate(at.x.toFloat(), at.y.toFloat())
+            card.rootView.draw(canvas)
+        }
+        val file = File("build/screenshots/$name.png")
+        file.outputStream().use { page.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun assertHome(picture: String) {
