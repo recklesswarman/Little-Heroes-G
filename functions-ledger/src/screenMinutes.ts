@@ -36,7 +36,8 @@ function refusal(entry: Partial<Entry>, kids: ReadonlySet<string>, today: string
 
 /** Counts never go down, so sending the same total again, or an older one late, changes nothing. */
 function keepHighest(counters: Counters, counter: string, minutes: number): void {
-  if (counter in counters) {
+  // "in" would also be true for names that every object has, such as "toString".
+  if (Object.prototype.hasOwnProperty.call(counters, counter)) {
     counters[counter] = Math.max(counters[counter], minutes);
     return;
   }

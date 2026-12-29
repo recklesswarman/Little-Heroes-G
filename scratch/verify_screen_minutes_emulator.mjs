@@ -95,6 +95,10 @@ try {
   const days = (await kids()).kid_a.days;
   assert.deepEqual([days['2026-12-26'], days['2026-12-27']], [{ [PAD]: 9 }, { [PAD]: 2 }], 'one day ahead is fine');
 
+  // --- A counter named like something every object has is still a number ---
+  await save('toString', [['kid_b', '2026-12-27', 7]], at(26));
+  assert.deepEqual((await kids()).kid_b.days['2026-12-27'], { toString: 7 });
+
   // --- Too many counters keep the day's number ---
   for (let i = 0; i < 20; i += 1) await save(`counter_${String(i).padStart(3, '0')}`, [['kid_b', '2026-12-26', 10 + i]], at(26));
   await save('counter_new', [['kid_b', '2026-12-26', 5]], at(26));
