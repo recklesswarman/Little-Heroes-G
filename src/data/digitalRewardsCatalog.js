@@ -24,6 +24,7 @@
 
 import { getRewardAssetUrl, DEFAULT_FALLBACK_DATA_URI } from '../utils/rewardGraphics.js';
 import { SEED_2026_ITEMS } from './seedItems2026.js';
+import { TOY_ITEMS } from './toyItems.js';
 
 import { registerCatalog } from '../state/storeCatalogs.js';
 
@@ -1343,8 +1344,8 @@ export const DIGITAL_REWARDS_CATALOG = [
   }
 ];
 
-// New seed items (3 per tab) ride along in the same catalog so every merge-by-id path picks them up.
-SEED_2026_ITEMS.forEach((seed) => {
+// Newer items ride along in the same catalog so every merge-by-id path picks them up.
+[...SEED_2026_ITEMS, ...TOY_ITEMS].forEach((seed) => {
   if (!DIGITAL_REWARDS_CATALOG.some((i) => i.id === seed.id)) DIGITAL_REWARDS_CATALOG.push(seed);
 });
 
