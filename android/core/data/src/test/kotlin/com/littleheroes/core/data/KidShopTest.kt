@@ -103,13 +103,15 @@ class KidShopTest {
         builtInGear.keys.forEach { setup.sells("digital_gear", it, "costCoins" to 10L) }
         val items = setup.shop().items
         assertEquals(builtInGear.size, items.size)
-        val byGroup = items.groupingBy { it.group }.eachCount()
-        assertEquals(22, byGroup[ItemGroup.Battle])
+        // The older ones. The new ones (src/data/toyItems.js) come in groups and have their own test on the web.
+        val older = items.filterNot { it.id.startsWith("toy3d_") }
+        val byGroup = older.groupingBy { it.group }.eachCount()
+        assertEquals(17, byGroup[ItemGroup.Battle])
         assertEquals(14, byGroup[ItemGroup.Snacks])
         assertEquals(31, byGroup[ItemGroup.Collectibles])
-        assertEquals(36, byGroup[ItemGroup.HeroAndPet])
+        assertEquals(29, byGroup[ItemGroup.HeroAndPet])
         assertTrue(items.all { it.picture!!.startsWith("$WEB_ORIGIN/assets/") })
-        assertEquals(10, items.count { it.use == ItemUse.PetWears })
+        assertEquals(10, older.count { it.use == ItemUse.PetWears })
         assertEquals(ItemUse.Music, items.single { it.id == "turbo_groove_track" }.use)
     }
 
