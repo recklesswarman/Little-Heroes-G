@@ -14,7 +14,7 @@ import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp, getApps } = ledgerRequire('firebase-admin/app');
-const { getFirestore } = ledgerRequire('firebase-admin/firestore');
+const { FieldValue, getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
 const { deliverAlerts, sweepAlerts } = ledgerRequire('./lib/push.js');
 const { queueSpellingReminders } = ledgerRequire('./lib/spellingReminder.js');
@@ -159,7 +159,14 @@ try {
     week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
   });
   const remind = (nowMs) => queueSpellingReminders(db, nowMs);
-  await heroes.doc('kid_a').update({ spelling: spelling(MONDAY - 7 * DAY + 2 * HOUR) }); // last Monday, 8 PM
+  const saveSpelling = (heroId, op, args, nowMs) => call(PARENT, 'saveSpelling', { heroId, op, deviceId: 'phone', ...args }, nowMs);
+  // It is on from the first list. A kid without a list needs no reminder, and a parent can switch it off.
+  assert.equal(await remind(MONDAY - 7 * DAY), 0, 'no kid has a list');
+  await saveSpelling('kid_a', 'addWords', { words: ['garden'] }, MONDAY - 7 * DAY + 2 * HOUR); // last Monday, 8 PM
+  await saveSpelling('kid_a', 'settings', { settings: { newWordsReminder: false } }, MONDAY - 7 * DAY + 2 * HOUR);
+  assert.equal(await remind(MONDAY), 0, 'switched off');
+  await heroes.doc('kid_a').update({ spelling: FieldValue.delete() });
+  await saveSpelling('kid_a', 'addWords', { words: ['garden'] }, MONDAY - 7 * DAY + 2 * HOUR); // nothing switched
   await heroes.doc('kid_b').update({ spelling: spelling(MONDAY - 20 * DAY) });
   for (const other of [MONDAY - HOUR, MONDAY + HOUR, MONDAY - DAY, MONDAY + DAY]) assert.equal(await remind(other), 0, 'only at 6 PM on Monday');
   assert.deepEqual((await Promise.all([remind(MONDAY), remind(MONDAY)])).sort(), [0, 1], 'two runs at once queue one');

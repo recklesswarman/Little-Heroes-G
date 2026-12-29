@@ -89,7 +89,7 @@ No Claude team can do this. Use a test household, never the family's own.
 
 ### S1. Spelling Words
 
-**Asked for by the owner on 28 December.** Status: the sketch is approved (pictures in [docs/sketches/spelling-words](sketches/spelling-words/README.md)). Merged: storage and pay (#998), the parent's pages in the app (#1008), the reminder (#1015) and the kids' games (#1020). New words come home on Mondays, so the reminder comes on Monday at 6 PM. Next: the website.
+**Asked for by the owner on 28 December.** Status: the sketch is approved (pictures in [docs/sketches/spelling-words](sketches/spelling-words/README.md)). Merged: storage and pay (#998), the parent's pages in the app (#1008), the reminder (#1015) and the kids' games (#1020). New words come home on Mondays, so the reminder comes on Monday at 6 PM. It is on from the start. Next: the website.
 
 A tool that helps kids practise their spelling words of the week. The parent types the words, and the games use exactly those.
 

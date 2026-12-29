@@ -35,7 +35,7 @@ export const SPELLING_GAMES = Object.freeze({
   pick: false,
   test: true
 });
-const SWITCHES = Object.freeze({ on: true, pastWeeks: true, newWordsReminder: false });
+const SWITCHES = Object.freeze({ on: true, pastWeeks: true, newWordsReminder: true });
 
 /** A change that can't be made. `code` is one of the ledger's error codes. */
 export class SpellingError extends Error {
@@ -151,10 +151,14 @@ export function readSpelling(raw) {
 /** When words last came into a week. A week from before this was saved counts from its start. */
 const wordsAddedAt = (week) => week.addedAt ?? (week.words.length > 0 ? week.startedAt : 0);
 
-/** True when a parent asked for the reminder of new words and added no words in the last three days. */
+/**
+ * True when no words came in during the last three days. Not for a kid who never had a list, and not
+ * when a parent switched off the reminder or Spelling Words.
+ */
 export function needsNewWords(raw, nowMs) {
-  const { settings, week } = readSpelling(raw);
-  return settings.on && settings.newWordsReminder && (!week || nowMs - wordsAddedAt(week) >= FRESH_MS);
+  const { settings, week, past } = readSpelling(raw);
+  if (!settings.on || !settings.newWordsReminder) return false;
+  return week ? nowMs - wordsAddedAt(week) >= FRESH_MS : past.length > 0;
 }
 
 /** True when a word went wrong and isn't known yet, as `needsWork` for a skill. */

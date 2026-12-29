@@ -48,7 +48,7 @@ data class SpellingSettings(
     val roundWords: Int = SpellingRules.USUAL_ROUND_WORDS,
     /** Kids can play with the words of past weeks. */
     val pastWeeks: Boolean = true,
-    val newWordsReminder: Boolean = false,
+    val newWordsReminder: Boolean = true,
 )
 
 data class KidSpelling(
