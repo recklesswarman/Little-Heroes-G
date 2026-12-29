@@ -28,7 +28,7 @@ class ShopItemsTest {
             "armor_obsidian_plate", "boots_rocket_jump", "cape_meteor_blaze", "cape_shadow_wing", "seed26_petgear_brick_jetpack",
             "seed26_petgear_leaf_crown", "seed26_petgear_ocean_scarf",
         ),
-        // The profile keeps what is worn, but nothing shows it or counts its bonus.
+        // The older hero gear: the profile keeps what is worn, but nothing shows it or counts its bonus.
         "HeroWears" to setOf(
             "astro_belt", "cosmic_compass", "cowl_hero", "ember_ridge_helm", "golden_dragon_armor", "hero_cape", "neon_stride_boots",
             "phoenix_ember_wings", "scout_headband", "seed26_acc_compass_clip", "seed26_acc_hero_watch", "seed26_acc_sun_visor",
@@ -90,9 +90,11 @@ class ShopItemsTest {
         ItemUse.PetWears -> builtInGear.getValue(item.id).let {
             it.text("statBonusType") in setOf("coin_boost", "xp_boost", "damage_boost") && (it.number("statBonusPercent") ?: 0) > 0
         }
+        // XP for the hero who wears it.
+        ItemUse.HeroWears -> heroGearXp(mapOf("equippedPetGear" to item.id), emptyMap()) > 0
         ItemUse.Toy, ItemUse.Look -> true
         // Nothing in the app asks for these yet. Test the effect here when something does.
-        ItemUse.Music, ItemUse.HeroWears, ItemUse.Collect -> false
+        ItemUse.Music, ItemUse.Collect -> false
     }
 
     private suspend fun Setup.battleWith(vararg worn: Pair<String, Any?>): BrushingSetup {
