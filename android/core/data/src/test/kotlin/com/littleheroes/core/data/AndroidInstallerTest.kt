@@ -1,13 +1,17 @@
 package com.littleheroes.core.data
 
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.os.Looper
 import android.os.UserManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,13 +47,26 @@ class AndroidInstallerTest {
     @Test
     fun `Android's answer comes back`() {
         val file = File(context.cacheDir, "3.apk").apply { writeText("an app") }
-        for ((works, answer) in listOf(true to InstallAnswer.Done, false to InstallAnswer.Failed)) {
+        val answers = mapOf(
+            PackageInstaller.STATUS_SUCCESS to InstallAnswer.Done,
+            PackageInstaller.STATUS_FAILURE_ABORTED to InstallAnswer.ParentSaidNo,
+            PackageInstaller.STATUS_FAILURE_STORAGE to InstallAnswer.Failed,
+        )
+        for ((status, answer) in answers) {
             val result = CoroutineScope(Dispatchers.Unconfined).async { installer.install(file) {} }
-            val session = packages.mySessions.last()
+            val session = packages.mySessions.single()
             assertEquals(context.packageName, session.appPackageName)
-            shadowOf(packages).run { if (works) setSessionSucceeds(session.sessionId) else setSessionFails(session.sessionId) }
-            shadowOf(Looper.getMainLooper()).idle()
-            assertEquals(answer, runBlocking { result.await() })
+            // Robolectric's own answers don't say which session they are for, and a failure sends none.
+            say(session.sessionId + 1, PackageInstaller.STATUS_FAILURE)
+            assertFalse("the answer to another one", result.isCompleted)
+            say(session.sessionId, status)
+            assertEquals(answer, runBlocking { withTimeout(5_000) { result.await() } })
         }
+    }
+
+    private fun say(session: Int, status: Int) {
+        val answer = Intent("com.littleheroes.UPDATE_ANSWER").setPackage(context.packageName)
+        context.sendBroadcast(answer.putExtra(PackageInstaller.EXTRA_SESSION_ID, session).putExtra(PackageInstaller.EXTRA_STATUS, status))
+        shadowOf(Looper.getMainLooper()).idle()
     }
 }

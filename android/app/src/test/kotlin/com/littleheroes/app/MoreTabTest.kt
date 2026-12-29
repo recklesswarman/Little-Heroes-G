@@ -60,7 +60,8 @@ class MoreTabTest {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
-            compose.onNodeWithText("Family and habits").assertIsDisplayed()
+            // The list stays where it was, so after the last rows its top is out of view.
+            compose.onNodeWithText("Family and habits").assertExists()
         }
         assertNull(shadowOf(compose.activity).nextStartedActivity)
     }
