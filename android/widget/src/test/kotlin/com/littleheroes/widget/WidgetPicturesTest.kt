@@ -58,6 +58,10 @@ class WidgetPicturesTest {
         draw("widget_parent_tall_$look", DpSize(332.dp, 376.dp)) { ParentContent(NEWS, NOW) }
         draw("widget_parent_nothing_$look", DpSize(332.dp, 180.dp)) { ParentContent(NEWS.copy(parent = ParentNews(emptyList(), NOW.toEpochMilli())), NOW) }
         draw("widget_parent_tablet_$look", DpSize(500.dp, 266.dp)) { ParentContent(NEWS, NOW) }
+        draw("widget_fridge_small_$look", DpSize(300.dp, 160.dp)) { FridgeContent(FRIDGE, null, NOW) }
+        draw("widget_fridge_phone_$look", DpSize(332.dp, 376.dp)) { FridgeContent(FRIDGE, null, NOW) }
+        draw("widget_fridge_medium_$look", DpSize(500.dp, 266.dp)) { FridgeContent(FRIDGE, null, NOW) }
+        draw("widget_fridge_large_$look", DpSize(760.dp, 420.dp)) { FridgeContent(FRIDGE, null, NOW) }
         draw("widget_signed_out_$look", DpSize(158.dp, 180.dp)) { ParentContent(WidgetNews(), NOW) }
     }
 

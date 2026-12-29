@@ -2,6 +2,9 @@ package com.littleheroes.widget
 
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.KidToday
+import com.littleheroes.core.data.Player
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
@@ -9,6 +12,9 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
@@ -23,6 +29,8 @@ internal class NewsKeeper(
     private val store: WidgetStore,
     /** Whether there is a parent's widget. Without one, nothing about the requests is kept on this device. */
     private val hasParentWidget: () -> Boolean,
+    /** The same for the fridge widget. Unless told, what is there says so. */
+    private val hasFridgeWidget: () -> Boolean = { store.news.value.fridge != null },
     private val now: () -> Instant = Instant::now,
 ) {
     suspend fun follow(): Unit = coroutineScope {
@@ -49,6 +57,11 @@ internal class NewsKeeper(
                 coroutineScope { kids.forEach { launch { followKid(it) } } }
             }
         }
+        launch {
+            store.news.map { it.isParentDevice }.distinctUntilChanged().collectLatest { isParentDevice ->
+                if (!isParentDevice && hasFridgeWidget()) followFridge() else store.change { it.copy(fridge = null) }
+            }
+        }
         store.news.map { it.isParentDevice && account.isParent }.distinctUntilChanged().collectLatest { isParent ->
             if (isParent && hasParentWidget()) followRequests() else store.change { it.copy(parent = null) }
         }
@@ -68,6 +81,33 @@ internal class NewsKeeper(
                 }
             }
         }
+
+    /** Whoever plays on this tablet, and nobody else. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private suspend fun followFridge() = services.kid.players.player.flatMapLatest<Player, Pair<KidToday?, Boolean>> { player ->
+        when (player) {
+            Player.Loading -> emptyFlow()
+            is Player.Nobody -> flowOf(null to services.homeScreen.online.value)
+            is Player.Playing -> combine(services.homeScreen.kid(player.kid.id), services.homeScreen.online, ::Pair)
+        }
+    }
+        .keepTrying()
+        .collectLatest { (today, online) ->
+            // The copy on this device. Only [askForPlans] asks for more.
+            val plans = today?.let { services.fridge.look(it.kid.id, mayAsk = false) }?.toPlans()
+            store.change { news ->
+                val before = news.fridge?.takeIf { it.kidId == today?.kid?.id }
+                val seenAt = before?.takeIf { !online }?.let { Instant.ofEpochMilli(it.kid.seenAt) } ?: now()
+                news.copy(fridge = today?.toFridge(seenAt, plans), isLive = online)
+            }
+        }
+
+    /** Can take half a minute, and must not be cut short: the next time is an hour later. */
+    suspend fun askForPlans() {
+        val kidId = store.news.value.fridge?.kidId ?: return
+        val plans = services.fridge.look(kidId)?.toPlans()
+        store.change { news -> if (news.fridge?.kidId == kidId) news.copy(fridge = news.fridge.copy(plans = plans)) else news }
+    }
 
     private suspend fun followRequests() = combine(services.inbox.requests, services.family.kids, services.homeScreen.online, ::Triple)
         .keepTrying()

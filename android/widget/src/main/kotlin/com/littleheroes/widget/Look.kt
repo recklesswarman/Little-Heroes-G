@@ -52,6 +52,7 @@ internal object Look {
     val main = both(0xFF006D37, 0xFF54E98A)
     val onMain = both(0xFFFFFFFF, 0xFF003919)
     val side = both(0xFFDBE5DF, 0xFF2B3640)
+    val track = both(0xFFC5CEC8, 0xFF3A464F)
     val gold = both(0xFF8A4F00, 0xFFFFB961)
 
     private fun both(light: Long, dark: Long): ColorProvider = ColorProvider(day = Color(light), night = Color(dark))

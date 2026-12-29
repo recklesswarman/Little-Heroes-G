@@ -80,15 +80,17 @@ internal fun KidContent(news: WidgetNews, widget: Int, picture: Bitmap?, now: In
         !news.isSignedIn -> OpenTheApp()
         kidId == null -> PlainWidget(context.getString(R.string.widget_choose_kid), null, chooseKid(context, widget))
         kid == null -> OpenTheApp()
-        !kid.isToday(now) -> {
-            val isMorning = now.atZone(ZoneId.of(kid.zone)).hour < 12
-            PlainWidget(
-                context.getString(if (isMorning) R.string.widget_good_morning else R.string.widget_hello, kid.name),
-                context.getString(R.string.widget_new_day), openApp(context) { PushDestination.openQuests(it, kidId) },
-            )
-        }
+        !kid.isToday(now) -> NewDay(kid, now, openApp(context) { PushDestination.openQuests(it, kidId) })
         else -> KidDay(kid, kidId, picture, if (news.isOld(kid.seenAt, now)) context.updatedAt(kid.seenAt, now) else null)
     }
+}
+
+/** Today's quests aren't here yet, and yesterday's are over. */
+@Composable
+internal fun NewDay(kid: KidNews, now: Instant, onTap: Action) {
+    val context = LocalContext.current
+    val isMorning = now.atZone(ZoneId.of(kid.zone)).hour < 12
+    PlainWidget(context.getString(if (isMorning) R.string.widget_good_morning else R.string.widget_hello, kid.name), context.getString(R.string.widget_new_day), onTap)
 }
 
 @Composable
@@ -135,7 +137,7 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
 }
 
 @Composable
-private fun HeroPicture(picture: Bitmap?, side: Dp) = Image(
+internal fun HeroPicture(picture: Bitmap?, side: Dp) = Image(
     if (picture == null) ImageProvider(R.drawable.widget_rex) else ImageProvider(picture), null,
     GlanceModifier.size(side).cornerRadius(if (picture == null) 0.dp else side / 4), ContentScale.Fit,
 )
