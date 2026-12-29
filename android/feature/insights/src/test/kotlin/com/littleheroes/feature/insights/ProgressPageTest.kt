@@ -10,6 +10,7 @@ import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
@@ -59,6 +60,14 @@ class ProgressPageTest {
     }
 
     @Test
+    fun minutesOfEarlierDaysAreWhatWasKept() {
+        val records = family.records.value
+        // Juniper's minutes are kept for four days, Otis's for three.
+        assertEquals(listOf(null, null, 0, 60, 0, 60, 40), records.progress(null, 7).played.map { it.minutes })
+        assertEquals(listOf(null, null, null, 0, 0, 20, 25), records.progress("hero_2", 7).played.map { it.minutes })
+    }
+
+    @Test
     fun aFamilyWithNoRecordsHasOnlyDashes() {
         val records = family.records.value
         val progress = Records(records.kids, emptyList(), records.today).progress("hero_2", 30)
@@ -74,6 +83,8 @@ class ProgressPageTest {
         compose.onNodeWithText("Otis").performClick()
         compose.onNodeWithText("40").assertIsDisplayed()
         compose.onNodeWithText("Used today: 25 minutes of 45 allowed.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("20 minutes", substring = true).performScrollTo().assertIsDisplayed()
+        picture("progress-minutes")
         compose.onNodeWithText("Last 30 days").performScrollTo().performClick()
         compose.onNodeWithText("Activity").performScrollTo()
         picture("progress-month")
