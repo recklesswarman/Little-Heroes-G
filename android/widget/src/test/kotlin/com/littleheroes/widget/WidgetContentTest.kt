@@ -12,6 +12,10 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
+
+/** The first test of a run draws slowly on a busy computer, and Glance gives up after 2 seconds. */
+internal val PATIENCE = 30.seconds
 
 /** December 25, 2026, 1 PM in New York. */
 internal val NOW: Instant = Instant.parse("2026-12-25T18:00:00Z")
@@ -31,14 +35,14 @@ internal val NEWS = WidgetNews("f", isParentDevice = true, mapOf(1 to "hero_1"),
 class WidgetContentTest {
     private val context: Context = RuntimeEnvironment.getApplication()
 
-    private fun kid(size: DpSize = KidWidget.WIDE, news: WidgetNews = NEWS, now: Instant = NOW, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest {
+    private fun kid(size: DpSize = KidWidget.WIDE, news: WidgetNews = NEWS, now: Instant = NOW, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest(PATIENCE) {
         setContext(context)
         setAppWidgetSize(size)
         provideComposable { KidContent(news, 1, null, now) }
         check()
     }
 
-    private fun parent(size: DpSize = ParentWidget.FULL, news: WidgetNews = NEWS, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest {
+    private fun parent(size: DpSize = ParentWidget.FULL, news: WidgetNews = NEWS, check: GlanceAppWidgetUnitTest.() -> Unit) = runGlanceAppWidgetUnitTest(PATIENCE) {
         setContext(context)
         setAppWidgetSize(size)
         provideComposable { ParentContent(news, NOW) }
