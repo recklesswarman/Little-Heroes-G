@@ -17,6 +17,8 @@ data class PetNeeds(val tummy: Int, val clean: Int, val happy: Int, val energy: 
         (this.energy + energy).coerceIn(0, 100),
     )
 
+    internal operator fun plus(more: PetNeeds) = plus(more.tummy, more.clean, more.happy, more.energy)
+
     internal fun toFields(): Fields = mapOf(
         "hunger" to tummy.toLong(), "hygiene" to clean.toLong(), "joy" to happy.toLong(), "energy" to energy.toLong(),
     )

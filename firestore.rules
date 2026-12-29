@@ -498,6 +498,7 @@ service cloud.firestore {
       match /ledger_transactions/{txnId} { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /holds/{id}                  { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /approval_requests/{id}      { allow read: if isHouseholdMember(householdCode); allow write: if false; }
+      match /missed_chores/{id}          { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /inventory/{id}              { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /activity_locks/{id}         { allow read: if isHouseholdMember(householdCode); allow write: if false; }
       match /catalog/{id}                { allow read: if isHouseholdMember(householdCode); allow write: if false; }
