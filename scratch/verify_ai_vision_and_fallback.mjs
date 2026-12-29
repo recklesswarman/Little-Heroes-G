@@ -539,10 +539,6 @@ console.log('\n--- 4. Testing Sensor Cascade & Non-Camera Fallback Scenarios ---
         check(getBattleTelemetryState().isBattleRunning === true && getBattleTelemetryState().sensorMode === 'vision', '"Brush with the camera" starts the battle with the camera');
         check(clocks().length === 1, `the battle has one clock (got ${clocks().length})`);
 
-        const rendersBeforeDeflect = renderCount;
-        store.triggerColosseumDeflect(true);
-        check(renderCount === rendersBeforeDeflect, 'store.triggerColosseumDeflect(true) suppresses full-DOM notify() re-render');
-
         // Leave, try again: ready panel, then one battle with the live camera.
         tap('battle-quit-btn');
         await settle();

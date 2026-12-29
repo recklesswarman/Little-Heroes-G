@@ -10,6 +10,7 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { isInFamilyShop } from '../services/newShopItems.js';
 import {
   ROOM_THEMES,
   FURNITURE_SLOTS,
@@ -1241,7 +1242,7 @@ function renderWeaponModal(state, equippedWeapon) {
   const allWeapons = [
     ...DIGITAL_REWARDS_CATALOG.filter(item => item.category === 'Weapons'),
     ...(state.digitalGear || []).filter(item => item.category === 'Weapons' && !DIGITAL_REWARDS_CATALOG.some(d => d.id === item.id))
-  ];
+  ].filter(item => heroInventory.includes(item.id) || isInFamilyShop(item));
 
   return `
   <div id="hq-weapon-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
