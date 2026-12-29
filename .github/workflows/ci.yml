@@ -437,10 +437,11 @@ jobs:
           ./gradlew "${tasks[@]}" --continue
       - name: TEMPORARY widget pictures
         if: always() && matrix.part == 'tests'
-        working-directory: android/widget/build/screenshots
-        run: |
-          montage -label '%t' widget_kid_wide_huge.png widget_kid_small_offline_huge.png widget_parent_offline_huge.png widget_fridge_offline_huge.png widget_kid_wide_large.png widget_kid_wide_dark.png -resize 50% -tile 2x -geometry '+6+6>' -quality 60 sheet.jpg
-          base64 -w0 sheet.jpg | fold -w 60000 | head -9 | awk '{print "::notice title=sheet" NR "::" $0}'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: widget-pictures
+          path: android/widget/build/screenshots/
+          retention-days: 1
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
