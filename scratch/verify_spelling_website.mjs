@@ -2,6 +2,7 @@
 // The games' rules have a test of their own (verify_spelling_games.mjs). Made-up lists only.
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { changeSpelling } from '../shared/spelling.js';
 import { store } from '../src/state/store.js';
 import { registerLedgerServices } from '../src/services/ledgerFacade.js';
@@ -131,6 +132,14 @@ await check("the parent's tab shows each kid's words, and only text", () => {
   assert.match(html, /id="spelling-words-tab"/);
   for (const text of ['Juniper', 'Otis', 'friend', 'their', 'Add words', 'New week', '0 of 1 right']) assert.ok(html.includes(text), text);
   assert.ok(!html.includes('<img src=x>'));
+});
+
+await check('the Sunday reminder starts off and is one switch in the settings', () => {
+  assert.equal(kidSpelling(kidId).settings.sundayReminder, false);
+  change({ op: 'settings', settings: { sundayReminder: true } });
+  assert.equal(kidSpelling(kidId).settings.sundayReminder, true);
+  const panel = fs.readFileSync(new URL('../src/views/SpellingWordsPanel.js', import.meta.url), 'utf8');
+  assert.ok(panel.includes('data-spelling-switch="sundayReminder"'));
 });
 
 console.log(`\nSpelling Words on the website: ${passed} checks passed.`);

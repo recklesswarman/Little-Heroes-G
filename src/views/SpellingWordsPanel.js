@@ -363,6 +363,8 @@ function settingsPage(kids, kid, { settings }) {
       `<div class="min-h-[60px] py-3 flex items-center gap-3">${renderIcon('format_list_numbered', { className: 'text-xl text-secondary' })}<span class="flex-1 font-headline text-sm font-black text-inverse-surface">Words in a round</span>${step(-1, renderIcon('remove', { className: 'text-xl' }), 'Fewer words in a round')}<span id="spelling-round-words" role="status" class="min-w-[2ch] text-center font-headline text-lg font-black text-inverse-surface">${settings.roundWords}</span>${step(1, renderIcon('add', { className: 'text-xl' }), 'More words in a round')}</div>`,
       switchRow({ id: 'spelling-set-past', icon: 'history', title: 'Review past weeks', detail: 'Kids can open their old words.', on: settings.pastWeeks, data: 'data-spelling-switch="pastWeeks"' })
     ])}
+    ${heading('For you')}
+    ${rows([switchRow({ id: 'spelling-set-sunday', icon: 'notifications', title: 'Remind me on Sunday', detail: 'An alert in the Android app, to add the words for the new week.', on: settings.sundayReminder, data: 'data-spelling-switch="sundayReminder"' })])}
     ${hint('A round pays 25 coins, up to 20 rounds a day, together with the other learning games.')}`);
 }
 
