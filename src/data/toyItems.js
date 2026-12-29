@@ -54,6 +54,14 @@ const accessory = (id, rarity, price, seconds, name, desc) => item(`acc_${id}`, 
   voiceLine: `Wow, the ${name}! Now your Minty Shield lasts longer, hero!`
 });
 
+// Eaten by the pet in three bites, so a kid can buy it again (servingsPerBuy in shared/ledger/currencies.js knows them by id).
+const NEEDS = { hunger: 'Full Tummy', energy: 'Energy', joy: 'Joy' };
+const snack = (id, rarity, price, need, amount, name, desc) => item(`snack_${id}`, 'Snacks', 'food', rarity, price, name, desc, {
+  usageType: 'multi_use', servingsMax: 3, maxServings: 3,
+  statBonusType: `${need}_boost`, statBonusPercent: amount, statBonusLabel: `+${amount} ${NEEDS[need]}`,
+  voiceLine: `Yum, ${name}! Your pet will love it, hero!`
+});
+
 export const TOY_ITEMS = [
   weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
   weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
@@ -86,7 +94,17 @@ export const TOY_ITEMS = [
   accessory('walkie_talkie', 'rare', 160, 1, 'Walkie-Talkie', 'An orange walkie-talkie with a short antenna.'),
   accessory('penguin_umbrella', 'epic', 260, 2, 'Penguin Umbrella', 'An open umbrella that looks like a penguin.'),
   accessory('dragon_gloves', 'epic', 260, 2, 'Dragon Gloves', 'Green gloves with small orange claws.'),
-  accessory('crystal_tooth_shield', 'legendary', 360, 3, 'Crystal Tooth Shield', 'A round shield of clear blue crystal with a tooth.')
+  accessory('crystal_tooth_shield', 'legendary', 360, 3, 'Crystal Tooth Shield', 'A round shield of clear blue crystal with a tooth.'),
+  snack('crunchy_apple', 'common', 25, 'hunger', 25, 'Crunchy Apple', 'A red apple with a green leaf.'),
+  snack('orange_slices', 'common', 25, 'energy', 25, 'Orange Slices', 'Three juicy orange slices.'),
+  snack('pea_pod', 'common', 25, 'hunger', 25, 'Pea Pod', 'An open green pod with five round peas.'),
+  snack('cucumber_coins', 'common', 25, 'joy', 25, 'Cucumber Coins', 'A little stack of cucumber slices.'),
+  snack('pear', 'common', 25, 'hunger', 25, 'Pear', 'A yellow-green pear with a brown stem.'),
+  snack('watermelon_star', 'rare', 30, 'joy', 30, 'Watermelon Star', 'A piece of watermelon cut like a star.'),
+  snack('cheese_moon', 'rare', 30, 'energy', 30, 'Cheese Moon', 'A yellow cheese shaped like a half moon.'),
+  snack('little_sandwich', 'rare', 30, 'hunger', 30, 'Little Sandwich', 'A small sandwich with cheese and salad.'),
+  snack('fruit_rainbow', 'epic', 40, 'joy', 35, 'Fruit Rainbow', 'Fruit pieces laid out like a rainbow.'),
+  snack('golden_pineapple', 'legendary', 50, 'energy', 40, 'Golden Pineapple', 'A shiny golden pineapple with green leaves.')
 ];
 
 export const TOY_PET_GEAR = TOY_ITEMS.filter((i) => i.category === 'Pet Gear');

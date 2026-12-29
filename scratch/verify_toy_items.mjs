@@ -64,6 +64,13 @@ for (const item of byCategory('Accessories')) {
 assert.deepEqual([byCategory('Pet Gear').length, byCategory('Accessories').length], [10, 10]);
 console.log('  ✅ PASS: pet gear and accessories have the approved prices and bonuses');
 
+const approvedSnacks = { common: [25, 25], rare: [30, 30], epic: [40, 35], legendary: [50, 40] };
+for (const item of byCategory('Snacks')) {
+  assert.deepEqual([item.costCoins, item.statBonusPercent, item.maxServings], [...approvedSnacks[item.rarity], 3], `${item.id} has the approved price, bonus and bites`);
+}
+assert.equal(byCategory('Snacks').length, 10);
+console.log('  ✅ PASS: snacks have the approved prices and bites');
+
 // Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
 const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
 const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
