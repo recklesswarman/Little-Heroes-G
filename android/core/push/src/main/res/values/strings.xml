@@ -7,6 +7,11 @@
     <string name="push_lock_screen_title">Little Heroes</string>
 
     <string name="push_request_one_body">A hero finished something and is waiting for you.</string>
+    <plurals name="push_missed_title">
+        <item quantity="one">%d chore didn\'t count</item>
+        <item quantity="other">%d chores didn\'t count</item>
+    </plurals>
+    <string name="push_missed_body">Tap to count or remove it.</string>
     <plurals name="push_request_title">
         <item quantity="one">Hero check-in</item>
         <item quantity="other">%d waiting in Inbox</item>

@@ -197,3 +197,26 @@ internal fun fromJson(json: JsonElement): Any? = when (json) {
     is JsonPrimitive ->
         if (json.isString) json.content else json.booleanOrNull ?: json.longOrNull ?: json.doubleOrNull ?: json.content
 }
+
+/** A card from households/{code}/missed_chores, or null when it isn't one or has run out. */
+internal fun Doc.toMissedChore(now: Instant): MissedChore? {
+    if (fields.text("status") != "open") return null
+    val expires = fields.time("expiresAt")
+    if (expires != null && !expires.isAfter(now)) return null
+    return MissedChore(
+        id = id,
+        heroId = fields.text("heroId") ?: return null,
+        title = fields.text("title") ?: return null,
+        doneAt = fields.time("doneAt") ?: return null,
+        reason = when (fields.text("reason")) {
+            "late" -> MissedReason.Late
+            "day_limit" -> MissedReason.DayLimit
+            "waiting" -> MissedReason.Waiting
+            "gone" -> MissedReason.Gone
+            else -> MissedReason.Error
+        },
+        coins = fields.number("coins") ?: 0,
+        goldPoints = fields.number("points") ?: 0,
+        alsoThatDay = fields["alsoThatDay"] == true,
+    )
+}

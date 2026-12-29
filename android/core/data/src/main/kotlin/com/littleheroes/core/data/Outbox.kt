@@ -24,6 +24,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import java.io.File
 import java.io.IOException
+import java.time.Instant
+import java.time.format.DateTimeParseException
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.coroutines.CoroutineContext
 
@@ -81,6 +83,14 @@ internal class MemoryOutbox(var saved: List<OutboxEntry> = emptyList()) : Outbox
     }
 }
 
+private fun OutboxEntry.arg(name: String) = (args[name] as? JsonPrimitive)?.contentOrNull
+
+private fun instant(text: String): Instant? = try {
+    Instant.parse(text)
+} catch (_: DateTimeParseException) {
+    null
+}
+
 /** Sends in the order things were done, one at a time for each kid. */
 internal class Outbox(
     private val store: OutboxStore,
@@ -100,10 +110,24 @@ internal class Outbox(
 
     val unsent: Flow<List<UnsentActivity>> = combine(entries, account) { all, now ->
         val home = (now as? Account.Ready)?.householdCode
-        all.filter { it.householdCode == home }.map { UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed, (it.args["taskId"] as? JsonPrimitive)?.contentOrNull) }
+        all.filter { it.householdCode == home }.map {
+            UnsentActivity(it.key, it.kidId, it.type, it.id, it.title, it.failed, it.arg("taskId"), it.arg("occurredAt")?.let(::instant))
+        }
     }.distinctUntilChanged()
 
+    private val reporting = Mutex()
+
     init {
+        // A refused chore goes to the household, so a parent hears of it on any phone. Tried again
+        // when the connection returns and when the app next starts, also for one kept before.
+        scope.launch {
+            combine(account, online, entries) { now, on, all ->
+                val home = (now as? Account.Ready)?.householdCode.takeIf { on }
+                home?.let { it to all.refusedIn(it).map(OutboxEntry::key).toSet() }
+            }.distinctUntilChanged().collect { waiting ->
+                if (waiting != null && waiting.second.isNotEmpty()) report(waiting.first)
+            }
+        }
         scope.launch {
             combine(account, online, entries) { now, on, all ->
                 val home = (now as? Account.Ready)?.householdCode.takeIf { on }
@@ -120,6 +144,21 @@ internal class Outbox(
     }
 
     private fun List<OutboxEntry>.waitingIn(home: String) = filter { it.householdCode == home && !it.failed }
+
+    private fun List<OutboxEntry>.refusedIn(home: String) = filter { it.householdCode == home && it.failed }
+
+    /** The copy here is dropped only once the server has it. An older server doesn't know the action. */
+    private suspend fun report(home: String) = reporting.withLock {
+        for (entry in entries.value.refusedIn(home)) {
+            try {
+                val call = fromJson(entry.args).asFields().orEmpty()
+                val answer = ledger.run(home, "reportMissedChore", "key" to entry.key, "call" to call)
+                if (answer["reported"] == true) change { all -> all.filterNot { it.key == entry.key } }
+            } catch (e: HeroException) {
+                if (e.reason == Reason.Offline || e.reason == Reason.NotAllowed) break
+            }
+        }
+    }
 
     /** Null when the server hasn't answered yet; it is sent later. */
     suspend fun send(entry: OutboxEntry): Fields? {
@@ -147,6 +186,7 @@ internal class Outbox(
             else -> return true
         }
         entries.value.waitingIn(home).map(OutboxEntry::kidId).distinct().forEach { flush(home, it) }
+        report(home)
         return entries.value.waitingIn(home).isEmpty()
     }
 

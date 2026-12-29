@@ -81,6 +81,35 @@
         <item quantity="other">%d days ago</item>
     </plurals>
 
+    <string name="inbox_waiting_title">Waiting for you</string>
+    <string name="inbox_missed_title">Didn\'t count</string>
+    <string name="inbox_missed_who_when">%1$s, done %2$s</string>
+    <string name="inbox_missed_late">It reached us more than 3 days after it was done.</string>
+    <string name="inbox_missed_limit">%s already had the most for one day.</string>
+    <string name="inbox_missed_waiting">Another “%1$s” from %2$s was still waiting for your answer.</string>
+    <string name="inbox_missed_gone">This chore has since been changed or removed.</string>
+    <string name="inbox_missed_error">Something went wrong on our side.</string>
+    <string name="inbox_missed_gives">Counting it gives %s.</string>
+    <string name="inbox_missed_gives_both">Counting it gives %1$s and %2$s.</string>
+    <plurals name="inbox_missed_coins">
+        <item quantity="one">%s coin</item>
+        <item quantity="other">%s coins</item>
+    </plurals>
+    <plurals name="inbox_missed_points">
+        <item quantity="one">%s gold point</item>
+        <item quantity="other">%s gold points</item>
+    </plurals>
+    <string name="inbox_missed_also">This chore was already counted once that day.</string>
+    <string name="inbox_missed_answer_first">Answer the waiting one first.</string>
+    <string name="inbox_missed_count">Count it</string>
+    <string name="inbox_missed_remove">Remove</string>
+    <string name="inbox_missed_count_label">Count %1$s for %2$s</string>
+    <string name="inbox_missed_remove_label">Remove %1$s from %2$s</string>
+    <string name="inbox_missed_remove_ask">Remove “%s”?</string>
+    <string name="inbox_missed_remove_detail">%s gets nothing for it.</string>
+    <string name="inbox_missed_keep">Keep it</string>
+    <string name="inbox_missed_not_sent">Not saved. %s</string>
+
     <string name="request_title">Request</string>
     <string name="request_gone">Already answered</string>
     <string name="request_gone_detail">Someone answered this request, or it was taken back.</string>
