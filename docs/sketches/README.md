@@ -7,8 +7,22 @@ These are all 409 screens that the owner approved for the Android app, as pictur
 - **On GitHub:** pick a group below. Its page shows every screen with its number and title.
 - **In a copy of the repository:** `docs/sketches/<group>/<number>-<name>.webp`. An agent can open these files as pictures with its file tool. To find a screen by its number: `ls docs/sketches/*/042-*`.
 - **When somebody says "board 42" or "screen 42"**, it is the picture whose name starts with `042-`.
-- **Sizes:** the kids' screens are 1280 x 800 on their side and 800 x 1280 upright (names that end in `Tall`). The parent's are 412 x 906, a phone. The kids' pages have to fit the parent's phone too (360 dp wide), which most sketches don't show: use the upright one as the base.
+- **Sizes:** the pictures are drawings at 1280 x 800, 800 x 1280 (names that end in `Tall`) and 412 x 906. These are **not** the sizes of the devices. See [the devices](#the-devices).
 - **They stand still.** In the owner's own copy the buttons, games and battles work. Where a picture leaves a question open, read the code of the finished page or ask the owner.
+
+## The devices
+
+A page has to fit these devices, whatever size its sketch has:
+
+| Device | Pixels | Room for the app, in dp |
+|---|---|---|
+| OnePlus 13 (parent) | 1440 x 3168, 510 ppi | 360 x 792, measured |
+| Galaxy Tab A9+ (kid) | 1920 x 1200, 206 ppi | 1280 x 800 at 240 dpi, assumed from the emulator |
+| Galaxy Tab S10 FE (kid) | 2304 x 1440, 249 ppi ([Samsung](https://www.samsung.com/us/support/answer/ANS10005059/)) | not measured |
+
+- The ppi of a screen isn't the dpi that Android works with, so don't work out the dp from it.
+- The parent sketches are 52 dp wider than the real phone. Check that nothing is cut off at 360 dp.
+- The kids' pages have to fit the phone too. Most sketches don't show that: use the upright one as the base.
 
 ## The groups
 
@@ -63,7 +77,7 @@ The owner has the original, and it opens only for them. No agent has to wait for
 
 ## A new screen
 
-1. The next free number is **410**. Draw in the same style: look at the group it belongs to first.
+1. The next free number is **410**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
 2. Show it to the owner, in the owner's copy or as pictures, and **wait for the yes**.
 3. Then add the pictures here, in the group's folder, with a line on what it does, and build it.
 
