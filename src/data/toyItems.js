@@ -105,7 +105,7 @@ export const TOY_ITEMS = [
   accessory('crystal_tooth_shield', 'legendary', 360, 3, 'Crystal Tooth Shield', 'A round shield of clear blue crystal with a tooth.'),
   snack('crunchy_apple', 'common', 25, 'hunger', 25, 'Crunchy Apple', 'A red apple with a green leaf.'),
   snack('orange_slices', 'common', 25, 'energy', 25, 'Orange Slices', 'Three juicy orange slices.'),
-  snack('pea_pod', 'common', 25, 'hunger', 25, 'Pea Pod', 'An open green pod with five round peas.'),
+  snack('pea_pod', 'common', 25, 'hunger', 25, 'Pea Pod', 'An open green pod with round peas.'),
   snack('cucumber_coins', 'common', 25, 'joy', 25, 'Cucumber Coins', 'A little stack of cucumber slices.'),
   snack('pear', 'common', 25, 'hunger', 25, 'Pear', 'A yellow-green pear with a brown stem.'),
   snack('watermelon_star', 'rare', 30, 'joy', 30, 'Watermelon Star', 'A piece of watermelon cut like a star.'),
