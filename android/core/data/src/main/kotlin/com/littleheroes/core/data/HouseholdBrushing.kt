@@ -58,7 +58,10 @@ private fun Fields.toVillain(): BrushingVillain? {
     val index = villainIndex(id)
     val isDrawn = drawn[index].text("id") == id
     val name = if (isDrawn) drawn[index].text("name") else text("name")?.replace(Regex("^The\\s+", RegexOption.IGNORE_CASE), "")
-    return BrushingVillain(id, name ?: "villain", index, isOwn = !isDrawn, seconds = number("battleDurationSec")?.takeIf { it > 0 }?.coerceAtMost(600)?.toInt())
+    return BrushingVillain(
+        id, name ?: "villain", index, isOwn = !isDrawn, seconds = number("battleDurationSec")?.takeIf { it > 0 }?.coerceAtMost(600)?.toInt(),
+        picture = if (isDrawn) null else picture("image"),
+    )
 }
 
 internal fun villainsFor(household: Fields, kidId: String): List<BrushingVillain> {

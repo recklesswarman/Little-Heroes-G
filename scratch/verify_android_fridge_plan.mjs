@@ -74,8 +74,9 @@ assert.deepEqual(
     'No school: Winter recess': ['2026-12-28', '', [], true],
     'No school: Pre-K day off': ['2026-12-29', '', ['hero_2'], true]
   },
-  'HouseholdFridge.kt reads an empty heroIds as everyone only on a day without school'
+  'HouseholdFridge.kt reads an empty heroIds as everyone only on a day without school, or with isFamily'
 );
+assert.ok(body.events.every((e) => e.school || e.isFamily === false), 'a calendar without the name Family');
 assert.equal(body.weather.current.temp, 38);
 const [today] = body.weather.days;
 assert.deepEqual([today.date, today.label, today.high, today.low, today.rainChance], ['2026-12-25', 'Cloudy', 41, 29, 10]);
