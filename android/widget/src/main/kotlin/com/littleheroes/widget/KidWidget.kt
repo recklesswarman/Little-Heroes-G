@@ -110,7 +110,7 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
             Spacer(GlanceModifier.width(if (isWide) 12.dp else 8.dp))
             Column(GlanceModifier.defaultWeight()) {
                 // Large words leave room for one of the two, and the picture still says whose it is.
-                if (!isWide || !large || note == null && !huge) Words(kid.name, 14.sp, Look.soft)
+                if (!isWide && !tucked || !large || note == null && !huge) Words(kid.name, 14.sp, Look.soft)
                 Words(
                     context.questsLeft(kid, isWide && !huge, huge), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2,
                     modifier = GlanceModifier.semantics { contentDescription = context.questsLeft(kid, isWide = true) },
