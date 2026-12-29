@@ -122,7 +122,16 @@ class WidgetContentTest {
     @Config(fontScale = 2f)
     fun `very large text leaves room for the points, and TalkBack still hears the whole sentence`() = kid {
         shows("3 left", "140", "Brush")
-        hides("quests left today")
+        hides("quests left today", "Juniper")
         onNode(hasContentDescription("3 quests left today")).assertExists()
     }
+
+    @Test
+    @Config(fontScale = 2f)
+    fun `very large text without quests leaves the same room`() =
+        kid(news = with(JUNIPER.copy(quests = 0, questsLeft = 0))) {
+            shows("No quests", "140", "Brush")
+            hides("Juniper")
+            onNode(hasContentDescription("No quests today")).assertExists()
+        }
 }

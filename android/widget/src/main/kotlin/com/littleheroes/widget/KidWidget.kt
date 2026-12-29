@@ -100,15 +100,16 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
     val context = LocalContext.current
     val isWide = LocalSize.current.width >= KidWidget.WIDE.width
     val large = context.hasLargeText
+    val huge = context.hasHugeText
     Frame(openApp(context) { PushDestination.openQuests(it, kidId) }) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             HeroPicture(picture, if (!isWide) 44.dp else if (large) 72.dp else 92.dp, kid.name)
             Spacer(GlanceModifier.width(if (isWide) 12.dp else 8.dp))
             Column(GlanceModifier.defaultWeight()) {
                 // Large words leave room for one of the two, and the picture still says whose it is.
-                if (!isWide || !large || note == null) Words(kid.name, 14.sp, Look.soft)
+                if (!isWide || !large || note == null && !huge) Words(kid.name, 14.sp, Look.soft)
                 Words(
-                    context.questsLeft(kid, isWide && !context.hasHugeText), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2,
+                    context.questsLeft(kid, isWide && !huge, huge), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2,
                     modifier = GlanceModifier.semantics { contentDescription = context.questsLeft(kid, isWide = true) },
                 )
                 if (isWide) {
@@ -159,8 +160,8 @@ private fun Brushing(kid: KidNews, isWide: Boolean) {
     )
 }
 
-private fun Context.questsLeft(kid: KidNews, isWide: Boolean): String = when {
-    kid.quests == 0 -> getString(R.string.widget_no_quests)
+private fun Context.questsLeft(kid: KidNews, isWide: Boolean, huge: Boolean = false): String = when {
+    kid.quests == 0 -> getString(if (huge) R.string.widget_no_quests_short else R.string.widget_no_quests)
     kid.questsLeft == 0 -> getString(if (isWide) R.string.widget_all_done else R.string.widget_all_done_short)
     else -> resources.getQuantityString(if (isWide) R.plurals.widget_quests_left else R.plurals.widget_quests_left_short, kid.questsLeft, kid.questsLeft)
 }

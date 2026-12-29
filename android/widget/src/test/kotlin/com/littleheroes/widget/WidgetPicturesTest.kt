@@ -54,6 +54,8 @@ class WidgetPicturesTest {
     private fun all(look: String) {
         draw("widget_kid_small_$look", DpSize(158.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW) }
         draw("widget_kid_wide_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS.copy(isLive = false), 1, null, NOW) }
+        draw("widget_kid_online_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW) }
+        draw("widget_kid_free_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS.copy(kids = NEWS.kids.mapValues { it.value.copy(quests = 0, questsLeft = 0) }), 1, null, NOW) }
         draw("widget_kid_new_day_$look", DpSize(332.dp, 180.dp)) { KidContent(NEWS, 1, null, NOW.plusSeconds(18 * 3600)) }
         draw("widget_parent_small_$look", DpSize(158.dp, 180.dp)) { ParentContent(NEWS, NOW) }
         draw("widget_parent_wide_$look", DpSize(332.dp, 194.dp)) { ParentContent(NEWS, NOW) }
