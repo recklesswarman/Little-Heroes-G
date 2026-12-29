@@ -3,6 +3,9 @@
 // On the Pi:   GOOGLE_CALENDAR_ICS_URL is the calendar's *secret* iCal address (Google
 //              Calendar > Settings > the calendar > "Secret address in iCal format"). It
 //              stays in ~/apps/little-heroes.env and never reaches a browser.
+//              GOOGLE_FAMILY_CALENDAR_ICS_URL is an optional second one, for a family whose
+//              first is a parent's own calendar. Its events, and those of a calendar that is
+//              called "Family", carry isFamily: they are for every kid when they name none.
 // On App Hosting (and so GitHub Pages / Firebase Hosting, which call App Hosting): there is
 //              no calendar URL, so the request is relayed to the Pi over the same Tailscale
 //              Funnel path and token Rex's voice uses (PI_RELAY_URL / PI_RELAY_TOKEN).
@@ -11,7 +14,7 @@
 // codes (HOUSEHOLD_CODES on the Pi), the same code that already unlocks the household's
 // synced data. The Pi also requires the family network or the relay token.
 import { timingSafeTokenEqual } from './authTokenUtils.js';
-import { parseIcs, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shared/calendarPrep.js';
+import { parseIcs, mergeFamilyEvents, buildCalendarPlan, DEFAULT_CALENDAR_TIME_ZONE } from '../shared/calendarPrep.js';
 import { householdCodesFromEnv } from './householdReader.js';
 import { isFamilyNetworkRequest, hasValidRelayToken } from './localAiService.js';
 import { getPiRelayConfig } from './piRelayService.js';
@@ -37,9 +40,17 @@ const FETCH_TIMEOUT_MS = 15000;
 const RELAY_TIMEOUT_MS = 20000;
 
 export function getCalendarConfig(env = process.env) {
-  const url = String(env.GOOGLE_CALENDAR_ICS_URL || '').trim();
+  const address = (value) => {
+    const url = String(value || '').trim();
+    return /^https:\/\//i.test(url) ? url : '';
+  };
+  const own = address(env.GOOGLE_CALENDAR_ICS_URL);
+  const family = address(env.GOOGLE_FAMILY_CALENDAR_ICS_URL);
   return {
-    icsUrl: /^https:\/\//i.test(url) ? url : '',
+    calendars: [
+      ...(own ? [{ url: own, isFamily: own === family }] : []),
+      ...(family && family !== own ? [{ url: family, isFamily: true }] : [])
+    ],
     timeZone: String(env.CALENDAR_TIME_ZONE || env.REPORT_TIME_ZONE || DEFAULT_CALENDAR_TIME_ZONE).trim()
   };
 }
@@ -99,45 +110,60 @@ export function createCalendarService({
   verifyIdTokenImpl = null,
   authorizeMember = null
 } = {}) {
-  let cache = { at: 0, url: '', events: null };
-  let inFlight = null;
-  let inFlightUrl = '';
+  const feeds = new Map(); // address -> { at, events, inFlight }
 
-  async function loadEvents() {
-    const { icsUrl, timeZone } = getCalendarConfig(env);
-    if (!icsUrl) return null;
-    if (cache.events && cache.url === icsUrl && now() - cache.at < CACHE_MS) return cache.events;
-    if (inFlight && inFlightUrl === icsUrl) return inFlight;
-    inFlightUrl = icsUrl;
+  /** One calendar's events. Throws without its address, which is a secret and could end up in a log. */
+  function loadFeed({ url, isFamily }, timeZone) {
+    if (!feeds.has(url)) feeds.set(url, { at: 0, events: null, inFlight: null });
+    const feed = feeds.get(url);
+    if (feed.events && now() - feed.at < CACHE_MS) return Promise.resolve(feed.events);
+    if (feed.inFlight) return feed.inFlight;
     // Start the body after a tick, so even a fetch that throws at once finds `p` set when `finally` runs.
     const p = Promise.resolve().then(async () => {
       try {
-        const res = await fetchImpl(icsUrl, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { Accept: 'text/calendar' } });
+        const res = await fetchImpl(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { Accept: 'text/calendar' } });
         if (!res.ok) throw new Error(`calendar returned ${res.status}`);
         const text = await res.text();
         if (text.length > MAX_ICS_BYTES) throw new Error('calendar is too big');
-        const events = parseIcs(text, { timeZone });
-        cache = { at: now(), url: icsUrl, events };
-        return events;
+        feed.events = parseIcs(text, { timeZone, isFamily });
+        feed.at = now();
+        return feed.events;
       } catch (err) {
         // Keep the last good copy for a while rather than emptying the fridge on a blip.
-        if (cache.events && now() - cache.at < 6 * CACHE_MS) return cache.events;
-        throw err;
+        if (feed.events && now() - feed.at < 6 * CACHE_MS) return feed.events;
+        // eslint-disable-next-line preserve-caught-error -- the caught error can hold the secret address
+        throw new Error(String(err?.message || err).replace(/https?:\/\/\S+/gi, '(address)'));
       } finally {
-        if (inFlight === p) {
-          inFlight = null;
-          inFlightUrl = '';
-        }
+        if (feed.inFlight === p) feed.inFlight = null;
       }
     });
-    inFlight = p;
+    feed.inFlight = p;
     return p;
   }
 
+  /**
+   * The events of every calendar that is set up, or null without one. `isPartial` when one of them
+   * couldn't be read. Throws only when none could.
+   */
+  async function loadCalendars() {
+    const { calendars, timeZone } = getCalendarConfig(env);
+    if (!calendars.length) return { events: null, isPartial: false };
+    const results = await Promise.allSettled(calendars.map((c) => loadFeed(c, timeZone)));
+    const failed = results.filter((r) => r.status === 'rejected');
+    if (failed.length === results.length) throw failed[0].reason;
+    if (failed.length) {
+      serviceLogger.warn('One family calendar could not be read', { event: 'calendar_feed_error', error: String(failed[0].reason?.message || '').slice(0, 300) });
+    }
+    const [events, familyEvents] = results.map((r) => (r.status === 'fulfilled' ? r.value : []));
+    return { events: familyEvents ? mergeFamilyEvents(events, familyEvents) : events, isPartial: failed.length > 0 };
+  }
+
+  const loadEvents = async () => (await loadCalendars()).events;
+
   /** The plan for these kids, or { configured:false } when no calendar is set up here. */
   async function plan(heroes, { days = 7, month = false } = {}) {
-    const { icsUrl, timeZone } = getCalendarConfig(env);
-    if (!icsUrl) return { configured: false, events: [], prepTasks: [] };
+    const { calendars, timeZone } = getCalendarConfig(env);
+    if (!calendars.length) return { configured: false, events: [], prepTasks: [] };
     let weatherPromise = Promise.resolve(null);
     if (weather?.get) {
       try {
@@ -146,14 +172,15 @@ export function createCalendarService({
         weatherPromise = Promise.resolve(null);
       }
     }
-    const [events, forecast, schoolCal] = await Promise.all([
-      loadEvents(),
+    const [{ events, isPartial }, forecast, schoolCal] = await Promise.all([
+      loadCalendars(),
       weatherPromise,
       Promise.resolve().then(() => schoolCalendar())
     ]);
     if (!events) return { configured: false, events: [], prepTasks: [] };
     return {
       configured: true,
+      ...(isPartial ? { isPartial } : {}),
       ...buildCalendarPlan(events, sanitizeHeroes(heroes), { now: now(), days, timeZone, month, weather: forecast, schoolCalendar: schoolCal })
     };
   }
@@ -205,7 +232,10 @@ export function createCalendarService({
       return res.status(403).json({ error: 'Unknown household', configured: false });
     }
     try {
-      return res.json(await plan(heroes, { days, month }));
+      const { prepTasks, ...rest } = await plan(heroes, { days, month });
+      // Devices drop the chores that a plan no longer has (store.applyCalendarPlan), and leave them alone
+      // without a list. So a calendar that can't be read for a while doesn't take its chores away.
+      return res.json(rest.isPartial ? rest : { ...rest, prepTasks });
     } catch (err) {
       serviceLogger.warn('Family calendar read failed', { event: 'calendar_read_error', status: 502, error: String(err?.message || err).slice(0, 300) });
       return res.status(502).json({ error: 'Could not read the family calendar', configured: true, events: [], prepTasks: [] });
@@ -214,9 +244,9 @@ export function createCalendarService({
 
   /**
    * POST /api/calendar/plan (public/client endpoint).
-   * - On hosted servers (no GOOGLE_CALENDAR_ICS_URL): always verifies Firebase ID token and
+   * - On hosted servers (no calendar address): always verifies Firebase ID token and
    *   household membership before attaching PI_RELAY_TOKEN and relaying to the Pi.
-   * - On the Pi (GOOGLE_CALENDAR_ICS_URL set): allows direct family-network LAN requests, and
+   * - On the Pi (a calendar address is set): allows direct family-network LAN requests, and
    *   requires verified Firebase household membership for any non-LAN caller.
    */
   async function handlePlanRequest(req, res) {
@@ -225,9 +255,9 @@ export function createCalendarService({
     const days = Math.max(1, Math.min(14, Number(body.days) || 7));
     const heroes = sanitizeHeroes(body.heroes);
     const month = body.month === true;
-    const { icsUrl } = getCalendarConfig(env);
+    const hasCalendar = getCalendarConfig(env).calendars.length > 0;
 
-    if (!icsUrl) {
+    if (!hasCalendar) {
       // No calendar on this server: only relay to the Pi when a relay is configured AND the caller
       // is a verified Firebase member of the requested household.
       if (!getPiRelayConfig(env)) {
@@ -269,8 +299,8 @@ export function createCalendarService({
       logCalendarAuthRejection(req, 403, 'off_family_network');
       return res.status(403).json({ error: 'The family calendar is only available on the family network', configured: false });
     }
-    const { icsUrl } = getCalendarConfig(env);
-    if (!icsUrl) {
+    const hasCalendar = getCalendarConfig(env).calendars.length > 0;
+    if (!hasCalendar) {
       return res.json({ configured: false, events: [], prepTasks: [] });
     }
     const body = req.body && typeof req.body === 'object' ? req.body : {};

@@ -22,6 +22,8 @@ data class BrushingVillain(
     val isOwn: Boolean = false,
     /** How long a battle with it lasts, if a parent picked that for this villain. */
     val seconds: Int? = null,
+    /** The picture a parent gave this one. In the battle itself the drawn one stands in. */
+    val picture: String? = null,
 )
 
 data class BrushingSetup(
