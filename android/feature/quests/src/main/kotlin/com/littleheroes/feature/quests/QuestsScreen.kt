@@ -132,7 +132,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
                         NewsStrip(model)
-                        TabsAndGoal(model, scope, Modifier.width(372.dp))
+                        TabsAndGoal(model, scope, isWide = true)
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
                     Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
@@ -154,7 +154,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                                 }
                             }
                             NewsStrip(model)
-                            TabsAndGoal(model, scope, Modifier.fillMaxWidth())
+                            TabsAndGoal(model, scope, isWide = false)
                         }
                     }
                 }
@@ -266,14 +266,14 @@ private fun Tabs(model: QuestsViewModel, modifier: Modifier) = KidTabs(
 
 /** The kid's goal for days in a row stands beside the tabs, or below them on a phone. Without a goal there are only the tabs. */
 @Composable
-private fun TabsAndGoal(model: QuestsViewModel, scope: KidScope, alone: Modifier) {
+private fun TabsAndGoal(model: QuestsViewModel, scope: KidScope, isWide: Boolean) {
     val goals by remember(scope) { scope.services.gifts.goals(scope.kid.id).catch { emit(emptyList()) } }.collectAsStateWithLifecycle(emptyList())
     var areOpen by rememberSaveable(scope.kid.id) { mutableStateOf(false) }
     // Stays while its box is open, also after the goal has left the list.
     var gift by remember(scope) { mutableStateOf<Gift?>(null) }
     val first = goals.firstOrNull()
     if (first == null) {
-        Tabs(model, alone)
+        Tabs(model, if (isWide) Modifier.width(372.dp) else Modifier.fillMaxWidth())
     } else {
         val open = { if (first.gift != null) gift = first.gift else areOpen = true }
         BoxWithConstraints(Modifier.fillMaxWidth()) {
