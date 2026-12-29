@@ -174,6 +174,22 @@ class BrushingTest {
     }
 
     @Test
+    fun `hero gear asks for more XP, and the same coins`() = runTest {
+        suspend fun asked(worn: String?) = setup("equippedPetGear" to worn, "equippedPetGearMap" to mapOf("2" to emptyMap<String, Any?>())).let {
+            it.brushing.won(win())
+            runCurrent()
+            val sent = it.server.last("recordActivity").args
+            (sent["observedTokens"] as Number).toLong() to (sent["observedXp"] as Number).toLong()
+        }
+        val (coins, xp) = asked(null)
+        val (sameCoins, more) = asked("Butterfly Wings")
+        assertEquals(coins, sameCoins)
+        // 8 percent of the villain's 75 is 6, and the kid's streak and brush raise it a little.
+        assertTrue("$xp to $more", more - xp in 6..9)
+        assertEquals("an old one gives nothing", coins to xp, asked("Wizard Hat"))
+    }
+
+    @Test
     fun `a brush that was paid already keeps the streak and pays nothing`() = runTest {
         val setup = setup(
             "brushStreakData" to mapOf("count" to 4L, "lastDate" to here.toString()), "streak" to 9L,
