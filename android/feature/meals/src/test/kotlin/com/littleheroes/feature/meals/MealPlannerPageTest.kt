@@ -86,9 +86,9 @@ class MealPlannerPageTest {
 
     private fun savePicture(name: String) {
         compose.waitForIdle()
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     private fun everyPage(shape: String) {
@@ -101,7 +101,9 @@ class MealPlannerPageTest {
         compose.onNodeWithContentDescription("Meal settings").performScrollTo().performClick()
         reads("Maple Street School")
         savePicture("settings-$shape")
-        press("Back")
+        // Back scrolls away with the page in large text.
+        compose.onNode(hasText("Back") and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
         assertEquals(0, closed)
         press("Back")
         assertEquals(1, closed)

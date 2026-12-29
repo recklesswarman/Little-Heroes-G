@@ -365,7 +365,6 @@ class SecurityTabTest {
 
     private fun picture(name: String) {
         compose.waitForIdle()
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         val dialog = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView
         // captureToImage shows the page behind a dialog instead of the dialog.
@@ -377,6 +376,7 @@ class SecurityTabTest {
             }
         }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     @Test

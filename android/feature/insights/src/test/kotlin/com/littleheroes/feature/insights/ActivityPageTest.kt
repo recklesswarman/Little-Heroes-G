@@ -45,9 +45,9 @@ class ActivityPageTest {
 
     private fun picture(name: String) {
         compose.waitForIdle()
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     @Test

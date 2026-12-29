@@ -362,9 +362,9 @@ class InboxTabTest {
     /** Pictures for people to look at. They are not compared. */
     private fun savePicture(name: String, node: SemanticsNodeInteraction = compose.onRoot()) {
         compose.waitForIdle()
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { node.captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     /** A stand-in for a kid's photo, with an edge that shows whether it was cropped. */

@@ -12,7 +12,8 @@ import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
-internal const val PHONE = "w411dp-h914dp-xhdpi"
+internal const val PHONE = "w360dp-h792dp-port-xhdpi"
+internal const val WIDE_PHONE = "w411dp-h914dp-xhdpi"
 internal const val SMALL_PHONE = "w320dp-h568dp-xhdpi"
 internal const val PHONE_ON_ITS_SIDE = "w800dp-h360dp-land-xhdpi"
 internal const val TABLET = "w1280dp-h800dp-land-xhdpi"

@@ -12,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -411,6 +414,7 @@ class RewardsTabTest {
         compose.onNodeWithText("Real-life").performClick()
         if (name == "small-window") return
 
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(LONG_NAME))
         compose.onNodeWithText(LONG_NAME).performClick()
         savePicture("item-$name")
         compose.onNodeWithText("Remove reward").performScrollTo().performClick()
@@ -431,10 +435,10 @@ class RewardsTabTest {
     /** Pictures for people to look at, in feature/rewards/build/screenshots. They are not compared. */
     private fun savePicture(name: String, of: SemanticsNodeInteraction = compose.onRoot()) {
         compose.waitForIdle()
-        compose.assertFits(name)
         val file = File("build/screenshots/rewards-$name.png").apply { parentFile?.mkdirs() }
         val bitmap = of.captureToImage().asAndroidBitmap()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     @Test

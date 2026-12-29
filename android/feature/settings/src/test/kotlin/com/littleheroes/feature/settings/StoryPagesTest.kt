@@ -86,21 +86,22 @@ class StoryPagesTest {
                 compose.runOnUiThread { dialog.draw(Canvas(picture)) }
             }
         }
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        // The hub shortens a long list of blocked topics on purpose.
+        compose.assertFits(name, mayBeShortened = listOf("spiders, "))
     }
 
     @Test
     fun theHubShowsEachKidAndTheWholeFamily() {
         show()
-        compose.onNodeWithText("Ages 5 to 6, simple").assertIsDisplayed()
-        compose.onNodeWithText("Juniper she/her, pet they/them").assertIsDisplayed()
-        compose.onNodeWithText("4 events, latest today").assertIsDisplayed()
+        compose.onNodeWithText("Ages 5 to 6, simple").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Juniper she/her, pet they/them").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("4 events, latest today").performScrollTo().assertIsDisplayed()
         picture("stories")
-        choice("Kid", "Otis").performClick()
-        compose.onNodeWithText("Ages 3 to 4, very simple").assertIsDisplayed()
-        compose.onNodeWithText("Otis he/him, pet it/its").assertIsDisplayed()
+        choice("Kid", "Otis").performScrollTo().performClick()
+        compose.onNodeWithText("Ages 3 to 4, very simple").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Otis he/him, pet it/its").performScrollTo().assertIsDisplayed()
     }
 
     @Test

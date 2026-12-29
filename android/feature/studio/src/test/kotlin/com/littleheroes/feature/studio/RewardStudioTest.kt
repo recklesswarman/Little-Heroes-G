@@ -71,9 +71,9 @@ class RewardStudioTest {
             shadowOf(Looper.getMainLooper()).idle()
             compose.waitForIdle()
         }
-        compose.assertFits(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     private fun find(text: String) = compose.onNodeWithText(text).performScrollTo()

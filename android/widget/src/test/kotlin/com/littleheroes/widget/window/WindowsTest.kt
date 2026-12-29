@@ -29,7 +29,7 @@ import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36], qualifiers = "w360dp-h792dp-port-xhdpi")
 class WindowsTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
