@@ -258,9 +258,8 @@ export const DIGITAL_REWARDS_CATALOG = [
   },
 
   // =========================================================================
-  // 1b. BATTLE MUSIC TRACKS (Equippable AR Battle soundtrack, procedurally
-  // generated client-side via the same Web Audio drum & bass engine as the
-  // default "Cosmic Pulse" track -- no new audio files/providers)
+  // 1b. BATTLE MUSIC TRACKS (equippable battle soundtrack; each has a tune of its
+  // own in public/assets/music, made by scripts/music/make_tunes.py)
   // =========================================================================
   {
     id: 'turbo_groove_track',

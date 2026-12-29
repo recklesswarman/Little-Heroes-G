@@ -34,10 +34,6 @@ class ShopItemsTest {
             "phoenix_ember_wings", "scout_headband", "seed26_acc_compass_clip", "seed26_acc_hero_watch", "seed26_acc_sun_visor",
             "seed26_gear_explorer_cap", "seed26_gear_rocket_backpack", "seed26_gear_star_boots", "wizard_hat",
         ),
-        // The battle doesn't play it.
-        "Music" to setOf(
-            "starlight_serenade_track", "turbo_groove_track",
-        ),
         // It is kept and shows "Yours" in the shop. The shelf in Hero HQ has only trophies that were won.
         "Collect" to setOf(
             "aqua_bubble_sticker", "bedtime_bravery_badge", "cosmic_explorer_badge", "cosmic_rocket", "emerald_streak_medal", "gem_trove",
@@ -91,8 +87,9 @@ class ShopItemsTest {
             it.text("statBonusType") in setOf("coin_boost", "xp_boost", "damage_boost") && (it.number("statBonusPercent") ?: 0) > 0
         }
         ItemUse.Toy, ItemUse.Look -> true
+        ItemUse.Music -> battleWith("equippedGear" to mapOf("music" to item.id)).tune == item.id && File(public, "assets/music/${item.id}.webm").isFile
         // Nothing in the app asks for these yet. Test the effect here when something does.
-        ItemUse.Music, ItemUse.HeroWears, ItemUse.Collect -> false
+        ItemUse.HeroWears, ItemUse.Collect -> false
     }
 
     private suspend fun Setup.battleWith(vararg worn: Pair<String, Any?>): BrushingSetup {

@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.BattleTunes
 import com.littleheroes.core.contract.BrushingRules
 import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.WebData
@@ -105,6 +106,7 @@ internal class HouseholdBrushing(
             sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
             hitBonus = hitBonus(hero, household),
+            tune = hero["equippedGear"].asFields()?.text("music")?.takeIf { it in BattleTunes.rounds },
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
             hasRinsed = household.did(kid, "mouthwash"),
