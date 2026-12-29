@@ -4,3 +4,13 @@
 @reference './theme.css';
 
 @source '../views/SpellingWordsView.js';
+
+/* An icon in a word's button keeps the icon font (.kid-read * sets the reading font). */
+html .kid-read .material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  letter-spacing: normal;
+}
+
+.spelling-pet-faded {
+  mask-image: radial-gradient(closest-side, #000 66%, transparent 98%);
+}

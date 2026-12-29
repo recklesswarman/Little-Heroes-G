@@ -8,6 +8,7 @@ import { renderIcon } from '../utils/icon.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { announceStatus } from '../utils/liveAnnouncer.js';
+import { recordJourneyCompletion } from '../services/journeyCoordinator.js';
 import { speakCompanion, stopCompanionAudio } from '../services/voiceService.js';
 import { Sound } from '../audio/sfx.js';
 import { GAME_KEYS, lettersOf, makePuzzles } from '../spelling/spellingGames.js';
@@ -29,6 +30,9 @@ const CHEERS = {
   3: (name) => `Three stars, ${name}! Amazing spelling!`
 };
 const SLOW_RATE = 0.55;
+
+// The Android app's pictures of the pets without a background. Not there under plain Node.
+const CUTOUTS = import.meta.env ? import.meta.glob('../../android/core/pictures/src/main/assets/cutouts/*.webp', { eager: true, query: '?url', import: 'default' }) : {};
 
 // Drawings that aren't in the icon font (scripts/build-icon-subset.mjs).
 const DRAWN = {
@@ -96,8 +100,9 @@ function ensureWords() {
 
 /** With the parent's hint after it, which tells "their" from "there". */
 function say(word, slowly = false) {
-  if (slowly) speakCompanion(word.text, { rate: SLOW_RATE });
-  else speakCompanion(word.hint ? `${word.text}. ${word.hint}` : word.text);
+  // Only the device's own voice can speak slower.
+  if (slowly) speakCompanion(word.text, { rate: SLOW_RATE, engine: 'web-speech', isParentText: true });
+  else speakCompanion(word.hint ? `${word.text}. ${word.hint}` : word.text, { isParentText: true });
 }
 
 function petSays(game, asking) {
@@ -113,18 +118,20 @@ function petSays(game, asking) {
 function frame(title, says, content, side = '') {
   const pet = store.getActivePet?.() || {};
   const companion = getCompanionCopy(pet);
-  const picture = pet.image ? safeImageUrl(resolvePublicAssetUrl(pet.image)) : '';
+  const cutout = CUTOUTS[`../../android/core/pictures/src/main/assets/cutouts/${/assets\/pets\/([\w-]+\.webp)$/.exec(pet.image ?? '')?.[1]}`];
+  // A pet that parents made has a background of its own, which fades out.
+  const picture = cutout ?? (pet.image ? safeImageUrl(resolvePublicAssetUrl(pet.image)) : '');
   return `
-    <div class="p-3 sm:p-5 flex flex-col gap-3 sm:gap-4 max-w-6xl w-full mx-auto" data-spelling-page="${page.name}">
+    <div class="p-3 pb-28 sm:p-5 sm:pb-28 flex flex-col gap-3 sm:gap-4 max-w-6xl w-full mx-auto" data-spelling-page="${page.name}">
       <div class="flex items-center gap-3">
         <button type="button" id="spelling-back-btn" data-spelling-back aria-label="Back" class="w-12 h-12 shrink-0 rounded-full bg-[#2b3842] hover:bg-[#364651] text-white inline-flex items-center justify-center active:scale-95 cursor-pointer">${renderIcon('arrow_back', { className: 'text-2xl' })}</button>
         <h1 class="font-headline text-xl sm:text-2xl font-black text-white min-w-0 flex-1">${escapeHtml(title)}</h1>
         ${side}
       </div>
       <div class="grid grid-cols-1 lg:grid-cols-[250px_minmax(0,1fr)] gap-3 sm:gap-4">
-        <div class="rounded-3xl bg-linear-to-b from-[#24508e] from-70% to-[#227a4c] to-70% p-3 sm:p-4 flex lg:flex-col items-center lg:items-stretch justify-between gap-3 lg:min-h-[480px] overflow-hidden">
-          <p class="kid-read flex-1 lg:flex-none rounded-2xl rounded-bl-none lg:rounded-bl-2xl bg-white text-[#10202c] font-black text-base sm:text-lg leading-snug px-4 py-3" data-spelling-says>${escapeHtml(says)}</p>
-          ${picture ? `<img src="${escapeHtml(picture)}" alt="${companion.shortNameHtml}" class="w-20 h-20 lg:w-full lg:h-auto object-contain shrink-0 order-first lg:order-last" />` : ''}
+        <div class="rounded-3xl bg-linear-to-b from-[#24508e] from-70% to-[#227a4c] to-70% px-3 py-2 sm:p-4 flex lg:flex-col items-center lg:items-stretch justify-between gap-3 lg:min-h-[480px] overflow-hidden">
+          <p class="kid-read flex-1 lg:flex-none rounded-2xl rounded-bl-none lg:rounded-bl-2xl bg-white text-[#10202c] font-black text-base sm:text-lg leading-snug px-4 py-2 sm:py-3" data-spelling-says>${escapeHtml(says)}</p>
+          ${picture ? `<img src="${escapeHtml(picture)}" alt="${companion.shortNameHtml}" class="w-16 h-16 sm:w-20 sm:h-20 lg:w-full lg:h-auto object-contain shrink-0 order-first lg:order-last ${cutout ? '' : 'spelling-pet-faded'}" />` : ''}
         </div>
         <div class="flex flex-col gap-3 sm:gap-4 min-w-0">${content}</div>
       </div>
@@ -212,7 +219,7 @@ const TILE = {
 
 /** One letter of the word, or its place. `mark` is an apostrophe or hyphen that stands before it. */
 function tile({ letter, look, mark = '', takeBack = null }, count) {
-  const size = count > 14 ? 'w-7 h-9 text-lg sm:w-10 sm:h-12 sm:text-2xl' : count > 8 ? 'w-8 h-10 text-xl sm:w-12 sm:h-14 sm:text-3xl' : 'w-10 h-12 text-2xl sm:w-16 sm:h-[74px] sm:text-4xl';
+  const size = count > 14 ? 'w-7 h-9 text-lg sm:w-10 sm:h-12 sm:text-2xl' : count > 8 ? 'w-8 h-10 text-xl sm:w-12 sm:h-14 sm:text-3xl' : count > 6 ? 'w-9 h-11 text-xl sm:w-16 sm:h-[74px] sm:text-4xl' : 'w-10 h-12 text-2xl sm:w-16 sm:h-[74px] sm:text-4xl';
   const box = `${size} rounded-xl sm:rounded-2xl border-3 ${TILE[look]} kid-read font-black inline-flex items-center justify-center`;
   const before = mark ? `<span class="text-2xl font-black text-white" aria-hidden="true">${escapeHtml(mark)}</span>` : '';
   return before + (takeBack === null
@@ -233,7 +240,7 @@ const lookOf = (asking, i) => {
 
 const shownWord = (asking) => (asking.misses >= 2 && !asking.isRight ? `<p class="kid-read text-3xl sm:text-5xl font-black text-white tracking-wide text-center break-all">${escapeHtml(asking.word.text)}</p>` : '');
 
-const wordPanel = (content, heading = '') => `<section class="${PANEL} flex-1 min-h-[210px] flex flex-col items-center justify-center gap-5">${heading}${hearButtons}${content}</section>`;
+const wordPanel = (content, heading = '') => `<section class="${PANEL} flex-1 min-h-[150px] sm:min-h-[210px] flex flex-col items-center justify-center gap-3 sm:gap-5">${heading}${hearButtons}${content}</section>`;
 
 function renderTyping(asking) {
   const letters = lettersOf(asking.word.text);
@@ -310,17 +317,17 @@ function renderDone(state) {
         </li>`).join('')}</ul>`
     : `<h3 class="text-lg font-black text-white">Words to practice</h3>
       <div class="flex flex-wrap justify-center gap-2">${state.toPractice.map((word) => `<button type="button" ${sayButton(word)} class="kid-read min-h-[48px] rounded-full bg-[#3b2d1a] text-[#ffb95f] px-4 text-lg font-black inline-flex items-center gap-2 break-all cursor-pointer">${renderIcon('volume_up', { className: 'text-xl' })}${escapeHtml(word.text)}</button>`).join('')}</div>`;
-  const pay = (icon, amount, unit, color) => `<div class="rounded-3xl bg-[#17222b] py-4 flex items-center justify-center gap-2 ${color}">${renderIcon(icon, { className: 'text-2xl', filled: true })}<span class="text-xl font-black">+${amount}</span><span class="text-sm font-bold text-slate-300">${unit}</span></div>`;
+  const pay = (icon, amount, unit, color) => `<div class="rounded-3xl bg-[#17222b] py-4 flex items-center justify-center gap-2 ${color}">${icon}<span class="text-xl font-black">+${amount}</span><span class="text-sm font-bold text-slate-300">${unit}</span></div>`;
   const canPractice = isTest && state.practiceIn;
   return frame(isTest ? GAMES.test.name : 'Spelling Words', CHEERS[state.stars](name), `
     <section class="${PANEL} flex-1 min-h-[280px] flex flex-col items-center justify-center gap-3 text-center">
-      <div role="img" aria-label="${state.stars} of 3 stars" class="flex items-end gap-2">${[1, 2, 3].map((n) => renderIcon('star', { className: `${n === 2 ? 'text-7xl' : 'text-5xl'} ${n <= state.stars ? 'text-[#ffb95f]' : 'text-slate-600'}`, filled: true })).join('')}</div>
+      <div role="img" aria-label="${state.stars} of 3 stars" class="flex items-end gap-2">${[1, 2, 3].map((n) => renderIcon('star', { style: `font-size:${n === 2 ? 72 : 48}px`, className: n <= state.stars ? 'text-[#ffb95f]' : 'text-slate-600', filled: true })).join('')}</div>
       <h2 id="spelling-done-title" class="font-headline text-3xl font-black text-white">${isTest ? `You got ${state.right} of ${state.questions}!` : 'You finished it!'}</h2>
       ${isTest ? '' : `<p class="text-lg font-bold text-slate-200">Right on the first try: ${state.right} of ${state.questions}</p>`}
       ${missed}
     </section>
     ${state.earned.coins + state.earned.xp > 0 ? `<div class="grid grid-cols-2 gap-3 sm:gap-4">
-      ${pay('toll', state.earned.coins, 'coins', 'text-[#a0d2ff]')}${pay('bolt', state.earned.xp, 'hero XP', 'text-[#e0b0ff]')}
+      ${pay(renderIcon('toll', { filled: true }), state.earned.coins, 'coins', 'text-[#a0d2ff]')}${pay(renderIcon('bolt', { filled: true }), state.earned.xp, 'hero XP', 'text-[#e0b0ff]')}
     </div>` : '<p class="text-center text-base font-bold text-slate-300">You already earned all of today\'s learning coins. Playing still makes you stronger!</p>'}
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4">
       ${isTest
@@ -370,9 +377,21 @@ function play(game) {
   const kid = heroId;
   session = startSession({
     game, spelling, week, isRealWord: isRealWord ?? null, onChange: changed,
+    readKnown: () => kidSpelling(kid)?.known ?? spelling.known,
     onAnswer: (wordId, firstTry) => saveAnswer(kid, wordId, firstTry),
     onTest: (testId, answers) => saveTest(kid, week.id, testId, answers),
-    pay: (played, roundId) => payRound(kid, played, roundId)
+    pay: async (played, roundId) => {
+      const earned = await payRound(kid, played, roundId);
+      // The day's journey counts it, as it does the other learning games.
+      if (hero().id === kid) {
+        recordJourneyCompletion(store, {
+          heroId: kid, kind: 'learning', taskId: `world_quiz_spelling_${played}`, title: `Spelling: ${GAMES[played].name}`,
+          zone: 'Adventure Learning Games', boostExpedition: true
+        });
+        store.saveState(false, false, ['world_map']);
+      }
+      return earned;
+    }
   });
   changed();
 }

@@ -7,10 +7,9 @@
  */
 import { MAX_TESTS, MAX_WEEK_WORDS, MAX_WORD_LENGTH, cleanSpellingWord, readSpelling, spellingKey } from '../../shared/spelling.js';
 import { activityTxnId } from '../../shared/ledger/ids.js';
-import { ledgerClient } from '../services/ledgerClient.js';
+import { ledgerClientFacade as ledgerClient, walletFacade as walletService } from '../services/ledgerFacade.js';
 import { reportError } from '../services/telemetryService.js';
 import { recordSkillAttempt } from '../services/adaptiveMasteryEngine.js';
-import { walletService } from '../services/walletService.js';
 import { wordState } from './spellingGames.js';
 
 const mapOf = (value) => (value && typeof value === 'object' && !Array.isArray(value) ? value : {});

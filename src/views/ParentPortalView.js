@@ -237,6 +237,7 @@ const LEGACY_TAB_MAP = {
   kids: { domain: 'family', subTab: 'kids' },
   tasks: { domain: 'family', subTab: 'tasks' },
   meals: { domain: 'family', subTab: 'meals' },
+  spelling: { domain: 'family', subTab: 'spelling' },
   rewards: { domain: 'rewards', subTab: 'rewards' },
   pricing: { domain: 'rewards', subTab: 'pricing' },
   safety: { domain: 'safety', subTab: 'screentime' },
@@ -257,7 +258,7 @@ const LEGACY_TAB_MAP = {
 };
 
 let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
-let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, standards, ledger, reports, or legacy studio)
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, spelling, rewards, pricing, screentime, rex, story, security, analytics, standards, ledger, reports, or legacy studio)
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
@@ -903,6 +904,7 @@ const TRANSIENT_TAB_DIRTY_FORM_IDS = [
   'add-reward',
   'meal-add',
   'meal-school',
+  'spelling-words',
   'story-avoid',
   'story-idea',
   'steering-interest',
@@ -1014,6 +1016,7 @@ function clearAllPortalDraftsAndDeferral() {
   newPhraseDraftVersion += 1;
   editPhraseDraftVersion += 1;
   getLoadedTabModuleIfPresent('tabletInternet')?.clearTabletInternetDrafts?.();
+  getLoadedTabModuleIfPresent('spellingWords')?.resetSpellingPanel?.();
   deletingKid = null;
   isNewHouseholdModalOpen = false;
   zoomedProofPhotoUrl = null;
@@ -1419,7 +1422,8 @@ export function renderParentPortalView() {
     family: [
       { id: 'kids', label: 'Kids & Household', icon: 'diversity_1', count: heroes.length },
       { id: 'tasks', label: 'Tasks & Routines', icon: 'checklist', count: 0 },
-      { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 }
+      { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 },
+      { id: 'spelling', label: 'Spelling Words', icon: 'spellcheck', count: 0 }
     ],
     rewards: [
       { id: 'rewards', label: 'Real-Life Rewards', icon: 'card_giftcard', count: 0 },
@@ -4193,6 +4197,12 @@ export function renderParentPortalView() {
         return mod ? mod.renderMealPlannerTab() : html;
       })() : ''}
 
+      <!-- TAB: Spelling Words (each kid's words from school, SpellingWordsPanel.js) -->
+      ${activeAdminTab === 'spelling' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('spellingWords', { label: 'Spelling Words' });
+        return mod ? mod.renderSpellingWordsTab() : html;
+      })() : ''}
+
       <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
         activeAdminTab === 'rex'
@@ -5521,6 +5531,7 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') getLoadedTabModule('mealPlanner')?.bindMealPlannerTab();
+  if (activeAdminTab === 'spelling') getLoadedTabModule('spellingWords')?.bindSpellingWordsTab();
   if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
     getLoadedTabModule('settings')?.bindSettingsTab({ flashFeedback, savedLabel });
   }

@@ -20,13 +20,14 @@ function mixed(word, random) {
  * @param {object} options
  * @param {string} options.game one of GAME_KEYS
  * @param {{ settings: object, known: object }} options.spelling from kidSpelling
+ * @param {() => object} [options.readKnown] what the kid knows now, for a round that starts later
  * @param {{ id: string, words: object[] }} options.week the words to play with
  * @param {((spelling: string) => boolean) | null} options.isRealWord
  * @param {(wordId: string, firstTry: boolean) => void} options.onAnswer
  * @param {(testId: string, answers: object[]) => void} options.onTest
  * @param {(game: string, roundId: string) => Promise<{ coins: number, xp: number }>} options.pay
  */
-export function startSession({ game, spelling, week, isRealWord, onAnswer, onTest, pay, onChange, random = Math.random, later = setTimeout, newId = () => crypto.randomUUID() }) {
+export function startSession({ game, spelling, week, isRealWord, readKnown = () => spelling.known, onAnswer, onTest, pay, onChange, random = Math.random, later = setTimeout, newId = () => crypto.randomUUID() }) {
   let round;
   let puzzles;
   let roundId;
@@ -44,7 +45,7 @@ export function startSession({ game, spelling, week, isRealWord, onAnswer, onTes
     puzzles = makePuzzles(words, isRealWord);
     round = makeRound({
       game: session.game, words: words.filter((word) => puzzles.canPlay(session.game, word)),
-      known: spelling.known, size: spelling.settings.roundWords, random
+      known: readKnown(), size: spelling.settings.roundWords, random
     });
     session.extraKeys = extraKeys(words.map(({ text }) => text));
     session.words = words;
