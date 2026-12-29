@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.getBoundsInRoot
@@ -120,6 +121,14 @@ class KidFrameTest {
         tab("Quests").assertIsSelected()
         compose.runOnUiThread { otisPlays = true }
         tab("Shop").assertIsSelected()
+        compose.runOnIdle { assertNull(alert) }
+    }
+
+    @Test
+    fun theWidgetsBrushButtonOpensTheBattle() {
+        compose.runOnUiThread { alert = PushDestination.KidBrushing(compose.activity.family.kid.juniper.id) }
+        // It opens on top of the quests, and belongs to no tab.
+        tab("Quests").assertIsNotSelected()
         compose.runOnIdle { assertNull(alert) }
     }
 

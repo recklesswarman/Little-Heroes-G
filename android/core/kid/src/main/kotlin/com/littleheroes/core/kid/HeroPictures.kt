@@ -1,5 +1,10 @@
 package com.littleheroes.core.kid
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -7,9 +12,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.core.graphics.createBitmap
 import com.littleheroes.core.data.WEB_ORIGIN
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.loadWebPicture
 
 /**
  * One of the web's own hero pictures (`KID_AVATARS` in src/data/kidAvatars.js, kept in step by
@@ -50,4 +58,21 @@ fun HeroPicture(url: String, modifier: Modifier = Modifier) {
         // An emoji has no back of its own.
         Box(modifier.background(ready.back), Alignment.Center) { WebPicture(ready.inside, null, Modifier.fillMaxSize(0.76f)) }
     }
+}
+
+/** The same picture as a square of [side] points, for places without Compose. Null when it can't be read. */
+suspend fun loadHeroPicture(context: Context, url: String, side: Int): Bitmap? {
+    val ready = readyMadePicture(url)
+    val part = if (ready?.back == null) 1f else 0.76f
+    val picture = loadWebPicture(context, ready?.inside ?: url, side) ?: return null
+    val square = createBitmap(side, side)
+    val canvas = Canvas(square)
+    ready?.back?.let { canvas.drawColor(it.toArgb()) }
+    // Fills the square, or that part of it, and cuts off what sticks out.
+    val scale = side * part / minOf(picture.width, picture.height)
+    val width = picture.width * scale
+    val height = picture.height * scale
+    val place = RectF((side - width) / 2, (side - height) / 2, (side + width) / 2, (side + height) / 2)
+    canvas.drawBitmap(picture, null, place, Paint(Paint.FILTER_BITMAP_FLAG))
+    return square
 }
