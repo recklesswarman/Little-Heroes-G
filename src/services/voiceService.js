@@ -1366,7 +1366,8 @@ export const speakCompanion = async (text, petIdOrOptions = null, onEndedOrOptio
 
   const companion = getCompanionCopy(resolveUnifiedPet(petId) || store?.getActivePet?.());
   const hero = store?.getState?.()?.selectedHero;
-  const guarded = store?._guardReply?.(text, {
+  // A spelling word must be read as it is: a parent typed it, and another sentence in its place can't be spelled.
+  const guarded = opts.isParentText ? { text } : store?._guardReply?.(text, {
     petName: companion.shortName,
     childName: hero?.name || 'Little Hero',
     heroId: hero?.id || null,
