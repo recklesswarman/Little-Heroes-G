@@ -222,6 +222,26 @@ class FirebaseAuthService {
   }
 
   /**
+   * A parent signed in on a device that was signed out of the family. Only the server can let it
+   * back in: it checks that they are a listed parent and signed in after the device was signed out.
+   */
+  async _askToReturn(user, deviceId) {
+    try {
+      const links = await Promise.all([
+        persistentLink.lookupHouseholdForUser(user.uid),
+        user.email ? persistentLink.lookupHouseholdForUser(user.email) : null
+      ]);
+      const code = links.map((link) => normalizeLinkedHouseholdCode(link?.householdCode)).find(Boolean);
+      if (!code) return false;
+      const res = await ledgerClient.joinHouseholdWithInvite(code, '', deviceId || '', firestoreSync.getDeviceName());
+      return res?.joined === true;
+    } catch (err) {
+      ignoreExpectedError('auth_revoked_device_return', err);
+      return false;
+    }
+  }
+
+  /**
    * Handle authenticated user and establish persistent cross-device linking
    */
   async handleAuthUser(user) {
@@ -241,12 +261,22 @@ class FirebaseAuthService {
     const myDeviceId = firestoreSync.getDeviceId ? firestoreSync.getDeviceId() : (typeof localStorage !== 'undefined' ? localStorage.getItem('stitch_device_id') : null);
     const linkedCode = persistentLink.isLinked() ? usableHouseholdCode(persistentLink.getSession()?.householdCode) : '';
     const isSignedInParent = Boolean(user && !user.isAnonymous);
-    const readiness = resolveHouseholdReadiness(state, {
+    const readReadiness = () => resolveHouseholdReadiness(state, {
       deviceId: myDeviceId,
       persistentCode: linkedCode,
       hasConfirmedAuthSession: isSignedInParent,
       preserveUnlinkedOnboarding: true
     });
+    let readiness = readReadiness();
+
+    if (readiness.status === 'revoked' && isSignedInParent) {
+      const cameBack = await this._askToReturn(user, myDeviceId);
+      if (isStale()) return;
+      if (cameBack) {
+        store.clearDeviceRevoked(myDeviceId);
+        readiness = readReadiness();
+      }
+    }
 
     if (readiness.status === 'revoked') {
       console.warn("Firebase Auth: Device is revoked by household parent. Keeping locked to Auth Wall.");
@@ -349,8 +379,16 @@ class FirebaseAuthService {
                 firestoreSync._clearConfirmedMembership?.(targetCode, user.uid);
               }
             };
-            const runLedgerJoin = () => ledgerClient
-              .joinHouseholdOnStart(targetCode, myDeviceId || '', deviceLabel);
+            let signedOutOfFamily = false;
+            const runLedgerJoin = async () => {
+              const res = await ledgerClient.joinHouseholdOnStart(targetCode, myDeviceId || '', deviceLabel);
+              if (res?.revoked && !isStale()) {
+                // Back to the sign-in page, which says what happened and how to return.
+                signedOutOfFamily = true;
+                store.handleDeviceRevoked();
+              }
+              return res;
+            };
 
             if (hasConfirmed) {
               // Returning confirmed member fast path: refresh membership in the background
@@ -367,6 +405,11 @@ class FirebaseAuthService {
                   return null;
                 });
               joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
+              if (signedOutOfFamily) {
+                // This join cleared the mark again and started listening.
+                store.handleDeviceRevoked();
+                return;
+              }
               if (isStale()) return;
 
               const firstFailCode = String(joinResult?.code || '').toLowerCase();
@@ -382,6 +425,7 @@ class FirebaseAuthService {
                   ledgerRes = await runLedgerJoin();
                   if (isStale()) return;
                 }
+                if (signedOutOfFamily) return;
                 joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
                 if (isStale()) return;
                 if (joinResult?.success !== false && ledgerRes?.joined) {
@@ -395,6 +439,7 @@ class FirebaseAuthService {
               // so Firestore members/{uid} rules pass on the first snapshot.
               const ledgerRes = await runLedgerJoin();
               if (isStale()) return;
+              if (signedOutOfFamily) return;
               joinResult = await firestoreSync.joinHousehold(targetCode, { skipLedgerJoin: true });
               if (isStale()) return;
               if (joinResult?.success !== false && ledgerRes?.joined) {

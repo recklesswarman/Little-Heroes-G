@@ -10193,18 +10193,8 @@ class Store {
       await ledgerClient.joinHouseholdOnStart(cleanCode, myDeviceId || '', deviceLabel, inviteToken);
     }
 
-    this.lastRejoinedTimestamp = Date.now();
+    this.clearDeviceRevoked(myDeviceId);
     this.state.household.syncCode = cleanCode;
-    this.state.isDeviceRevoked = false;
-
-    if (myDeviceId) {
-      if (this.state.devices && this.state.devices[myDeviceId]) {
-        this.state.devices[myDeviceId].revoked = false;
-      }
-      if (Array.isArray(this.state.revokedDeviceIds)) {
-        this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== myDeviceId);
-      }
-    }
 
     this.clearPendingJoinRecovery();
     this.state.isPreviewMode = false;
@@ -10242,6 +10232,17 @@ class Store {
     trackViewPageViewLazy('dashboard');
     this.notify();
     return { success: true, householdName: joinRes.householdName || this.state.household.name || cleanCode };
+  }
+
+  /** This device is back in the family. A cloud snapshot from just before must not sign it out again. */
+  clearDeviceRevoked(deviceId) {
+    this.lastRejoinedTimestamp = Date.now();
+    this.state.isDeviceRevoked = false;
+    if (!deviceId) return;
+    if (this.state.devices?.[deviceId]) this.state.devices[deviceId].revoked = false;
+    if (Array.isArray(this.state.revokedDeviceIds)) {
+      this.state.revokedDeviceIds = this.state.revokedDeviceIds.filter(id => id !== deviceId);
+    }
   }
 
   /**

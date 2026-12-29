@@ -468,8 +468,10 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
     ? { deviceId, deviceLabel, inviteToken: cleanInvite }
     : { deviceId, deviceLabel };
   try {
-    return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false });
+    return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true });
   } catch (err) {
+    if (err?.details?.reason === 'device_revoked') return { joined: false, revoked: true };
+    _reportRunError('joinHousehold', err);
     // Non-fatal in legacy mode or offline start; will retry next open
     console.warn('[ledgerClient] joinHouseholdOnStart notice:', err?.code || err?.message);
     reportError(err, { service: 'ledgerClient', op: 'joinHouseholdOnStart', severity: 'warning', code: err?.code });
