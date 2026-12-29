@@ -1,0 +1,106 @@
+name: Screen checks
+
+# Pictures the Fridge Display and kid screens of every update to main (scripts/pi/screens) and
+# compares them with the last good pictures. These ran on the family Pi, which dropped offline
+# under the load; GitHub's computers do it now. The good pictures are kept as the
+# "screens-baseline" artifact of the last run on main.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: screen-checks
+  cancel-in-progress: false
+
+jobs:
+  screens:
+    if: github.repository == 'recklesswarman/Little-Heroes-G' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SCREENS_DIR: ${{ github.workspace }}/.screen-checks
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - name: Build the app
+        run: |
+          npm ci --no-audit --no-fund --loglevel=error
+          npm run build --silent
+          npx playwright install --with-deps chromium
+      - name: Get the last good pictures
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Only pictures saved by this repository's main branch count.
+          id=$(gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts?name=screens-baseline&per_page=100" \
+            -q '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main" and .workflow_run.head_repository_id == .workflow_run.repository_id)] | first | .id // empty')
+          if [ -z "$id" ]; then
+            echo "No saved pictures yet; this run saves the first ones."
+            exit 0
+          fi
+          mkdir -p "$SCREENS_DIR/baseline"
+          gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "$RUNNER_TEMP/baseline.zip"
+          unzip -q -o "$RUNNER_TEMP/baseline.zip" -d "$SCREENS_DIR/baseline"
+      - name: Check the screens
+        id: check
+        env:
+          APP_DIR: ${{ github.workspace }}
+          PI_ALERTS_URL: ""
+        run: |
+          set -euo pipefail
+          node server.js > "$RUNNER_TEMP/server.log" 2>&1 &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          if ! curl -fsS --retry 30 --retry-delay 2 --retry-connrefused -o /dev/null http://127.0.0.1:3000/healthz; then
+            cat "$RUNNER_TEMP/server.log"
+            exit 1
+          fi
+          bash scripts/pi/screens/run-screens.sh
+      - name: Save the good pictures
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screens-baseline
+          path: .screen-checks/baseline
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Upload before/after pictures
+        if: failure() || steps.check.outputs.changed != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: screen-checks
+          path: .screen-checks/pictures
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Notify changed screens via ntfy
+        if: success() && steps.check.outputs.changed != ''
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Screen check: screens changed"
+          message: "These screens look different: ${{ steps.check.outputs.changed }}. Before/after pictures are on the GitHub run."
+          priority: low
+          tags: eyes
+      - name: Notify screen check failure via ntfy
+        if: failure()
+        uses: ./.github/actions/notify-ntfy
+        with:
+          ntfy_url: ${{ secrets.NTFY_URL }}
+          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
+          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
+          title: "Screen checks failed"

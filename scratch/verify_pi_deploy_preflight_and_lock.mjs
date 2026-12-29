@@ -90,7 +90,6 @@ await test('deploy-pi.yml coalesces queued runs with cancel-in-progress: false, 
   assert.match(wf, /queue-guard:[\s\S]*?\.\/\.github\/actions\/notify-ntfy/);
   assert.match(wf, /queue-guard:[\s\S]*?actions\/runs\/\$\{RUN_ID\}\/cancel/);
   assert.match(wf, /deploy:\n\s+needs: preflight\n\s+if: github\.repository == 'recklesswarman\/Little-Heroes-G' && needs\.preflight\.outputs\.runner_online == 'true'/);
-  assert.match(wf, /screens:\n\s+needs: deploy/);
   assert.doesNotMatch(wf, /pull_request/, 'deploy-pi.yml must never trigger on pull requests');
 });
 
