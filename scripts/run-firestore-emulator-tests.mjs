@@ -28,6 +28,7 @@ export const FIRESTORE_EMULATOR_SCRIPTS = [
   'scratch/verify_parent_settings_emulator.mjs',
   'scratch/verify_spelling_emulator.mjs',
   'scratch/verify_chores_emulator.mjs',
+  'scratch/verify_habit_goals_emulator.mjs',
   'scratch/verify_push_alerts_emulator.mjs',
 ];
 
