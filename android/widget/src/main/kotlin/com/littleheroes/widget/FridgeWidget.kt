@@ -143,13 +143,18 @@ private fun ColumnScope.Chores(fridge: FridgeNews, picture: Bitmap?, isSmall: Bo
     Spacer(GlanceModifier.height(7.dp))
     LinearProgressIndicator(done / all.size.toFloat(), GlanceModifier.fillMaxWidth().height(6.dp), Look.main, Look.track)
     Spacer(GlanceModifier.height(5.dp))
-    val shown = if (isSmall) all.filter { it.state == ChoreState.ToDo } else all
+    val columns = if (isSmall || context.hasLargeText) 1 else 2
+    val shown = when {
+        isSmall -> all.filter { it.state == ChoreState.ToDo }
+        // One long list starts with what is left. Beside each other, both can be seen at once.
+        columns == 1 -> all.sortedByDescending { it.state }
+        else -> all
+    }
     if (shown.isEmpty()) {
         val isAllDone = done == all.size
         return Words(context.getString(if (isAllDone) R.string.widget_all_done else R.string.widget_rest_waits), 15.sp, Look.soft, lines = 2)
     }
-    // Two columns, each read from top to bottom. Large words need the whole width.
-    val columns = if (isSmall || context.hasLargeText) 1 else 2
+    // Two columns are each read from top to bottom. Large words need the whole width.
     val high = (shown.size + columns - 1) / columns
     LazyColumn(GlanceModifier.fillMaxWidth().defaultWeight()) {
         items((0 until high).toList()) { row ->
