@@ -15,6 +15,9 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 
+/** One of a kid's quests today, as a widget shows it. */
+data class QuestToday(val title: String, val state: QuestState)
+
 /** One kid's day in a few numbers, for a widget. */
 data class KidToday(
     val kid: KidProfile,
@@ -28,6 +31,8 @@ data class KidToday(
     val goldPoints: Long,
     /** Days of brushing in a row. */
     val brushingDays: Int,
+    /** The same quests by name, in the app's order. */
+    val list: List<QuestToday> = emptyList(),
 )
 
 /** What the widgets on the Home screen show. They work nothing out themselves. */
@@ -62,6 +67,7 @@ internal class HouseholdHomeScreen(
                     KidToday(
                         player.kid, day, clock.zone, today.size, today.count { it.state == QuestState.ToDo || it.state == QuestState.TryAgain },
                         Doc(kidId, saved).toKidWallet().goldPointsToSpend, brushing,
+                        today.map { QuestToday(it.title, it.state) },
                     )
                 }
             }

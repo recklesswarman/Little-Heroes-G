@@ -3,6 +3,8 @@ package com.littleheroes.feature.learning.read
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.littleheroes.core.voice.Ears
+import com.littleheroes.core.voice.Heard
 
 internal enum class Mark { None, Heard, Missed }
 

@@ -37,7 +37,7 @@ class NewsKeeperTest {
 
     private fun TestScope.follow(isParentDevice: Boolean = true, chosen: Map<Int, String> = mapOf(1 to "hero_1")) {
         store.change { it.copy(isParentDevice = isParentDevice) }
-        backgroundScope.launch { NewsKeeper(services, store, { hasParentWidget }, { now }).follow() }
+        backgroundScope.launch { NewsKeeper(services, store, { hasParentWidget }, now = { now }).follow() }
         runCurrent()
         // A kid is chosen after the family is known, as on the Home screen.
         store.change { it.copy(chosen = chosen) }

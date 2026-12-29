@@ -28,36 +28,52 @@ internal object HomeWidgets {
     /** When the widgets were last drawn, so a new day shows although no number changed. */
     val drawnAt = MutableStateFlow(Instant.now())
 
-    private val receivers = listOf(KidWidgetReceiver::class.java, ParentWidgetReceiver::class.java)
+    private val receivers = listOf(KidWidgetReceiver::class.java, ParentWidgetReceiver::class.java, FridgeWidgetReceiver::class.java)
 
     private fun count(context: Context, receiver: Class<*>): Int =
         AppWidgetManager.getInstance(context)?.getAppWidgetIds(ComponentName(context, receiver))?.size ?: 0
 
     fun any(context: Context): Boolean = receivers.any { count(context, it) > 0 }
     fun hasParentWidget(context: Context): Boolean = count(context, ParentWidgetReceiver::class.java) > 0
+    fun hasFridgeWidget(context: Context): Boolean = count(context, FridgeWidgetReceiver::class.java) > 0
 
     suspend fun redraw(context: Context) {
         if (!any(context)) return
         drawnAt.value = Instant.now()
         KidWidget().updateAll(context)
         ParentWidget().updateAll(context)
+        FridgeWidget().updateAll(context)
     }
 
     /** Until it is cancelled, every change in the app shows on the widgets. */
     suspend fun follow(context: Context, services: HeroServices): Unit = coroutineScope {
         val store = WidgetStore.of(context)
         launch { store.news.collectLatest { redraw(context) } }
-        NewsKeeper(services, store, { hasParentWidget(context) }).follow()
+        keeper(context, services).follow()
     }
 
+    /** The calendar, weather and meals of the fridge widget. */
+    suspend fun askForPlans(context: Context, services: HeroServices) {
+        if (hasFridgeWidget(context)) keeper(context, services).askForPlans()
+    }
+
+    private fun keeper(context: Context, services: HeroServices) =
+        NewsKeeper(services, WidgetStore.of(context), { hasParentWidget(context) }, { hasFridgeWidget(context) })
+
     /**
-     * The launcher lists the parent's widget only where a parent has signed in. One that is already on the Home
-     * screen stays when a kid gets the phone, but shows nothing: taking the widget away would delete it.
+     * The launcher lists the parent's widget only where a parent has signed in, and the fridge only on a kid's
+     * tablet. One that is already on the Home screen stays when the device changes hands, but shows nothing:
+     * taking the widget away would delete it.
      */
-    fun offerParentWidget(context: Context, isParent: Boolean) {
-        if (!isParent && hasParentWidget(context)) return
-        val widget = ComponentName(context, ParentWidgetReceiver::class.java)
-        val state = if (isParent) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DEFAULT
+    fun offer(context: Context, isParentDevice: Boolean, hasParent: Boolean) {
+        offer(context, ParentWidgetReceiver::class.java, isParentDevice && hasParent)
+        offer(context, FridgeWidgetReceiver::class.java, !isParentDevice)
+    }
+
+    private fun offer(context: Context, receiver: Class<*>, isOffered: Boolean) {
+        if (!isOffered && count(context, receiver) > 0) return
+        val widget = ComponentName(context, receiver)
+        val state = if (isOffered) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
         if (context.packageManager.getComponentEnabledSetting(widget) == state) return
         context.packageManager.setComponentEnabledSetting(widget, state, PackageManager.DONT_KILL_APP)
     }
@@ -72,8 +88,8 @@ fun WidgetsEffect(services: HeroServices, isParentDevice: Boolean) {
         WidgetStore.of(context).change { it.copy(isParentDevice = isParentDevice) }
         val signedIn = account as? Account.Ready
         when {
-            !isParentDevice -> HomeWidgets.offerParentWidget(context, isParent = false)
-            signedIn != null -> HomeWidgets.offerParentWidget(context, signedIn.isParent)
+            !isParentDevice -> HomeWidgets.offer(context, isParentDevice = false, hasParent = false)
+            signedIn != null -> HomeWidgets.offer(context, isParentDevice = true, hasParent = signedIn.isParent)
         }
     }
     val life = LocalLifecycleOwner.current.lifecycle
@@ -98,6 +114,7 @@ internal sealed class HeroWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onDisabled(context: Context) {
         super.onDisabled(context)
         if (!HomeWidgets.hasParentWidget(context)) WidgetStore.of(context).change { it.copy(parent = null) }
+        if (!HomeWidgets.hasFridgeWidget(context)) WidgetStore.of(context).change { it.copy(fridge = null) }
         if (!HomeWidgets.any(context)) WidgetWork.stop(context)
     }
 }
@@ -108,4 +125,8 @@ internal class KidWidgetReceiver : HeroWidgetReceiver() {
 
 internal class ParentWidgetReceiver : HeroWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = ParentWidget()
+}
+
+internal class FridgeWidgetReceiver : HeroWidgetReceiver() {
+    override val glanceAppWidget: GlanceAppWidget = FridgeWidget()
 }
