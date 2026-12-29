@@ -1,5 +1,8 @@
 package com.littleheroes.feature.quests
 
+import java.time.format.DateTimeFormatter
+import java.time.ZoneId
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -49,6 +52,30 @@ internal fun NewsStrip(model: QuestsViewModel) {
     when {
         moment != null -> Strip(moment.look(), model::closeMoment)
         first != null -> Strip(first.look()) { model.seen(first) }
+    }
+}
+
+/** Says that something done earlier isn't counted yet, until a grown-up answers. */
+@Composable
+internal fun MissedStrip(model: QuestsViewModel) {
+    val missed by model.missed.collectAsStateWithLifecycle(emptyList())
+    val first = missed.firstOrNull() ?: return
+    val day = first.doneAt?.let {
+        DateTimeFormatter.ofPattern("EEEE", LocalConfiguration.current.locales[0]).format(it.atZone(ZoneId.systemDefault()))
+    }
+    val title = if (day == null) stringResource(R.string.missed_title, first.title) else stringResource(R.string.missed_title_day, first.title, day)
+    val detail = stringResource(R.string.missed_detail)
+    val words = "$title. $detail"
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(14.dp),
+        Arrangement.spacedBy(14.dp),
+        Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f).readAloud(words)) {
+            Text(title, style = KidType.section)
+            Text(detail, style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        ReadAloudButton(words, label = stringResource(R.string.news_hear))
     }
 }
 

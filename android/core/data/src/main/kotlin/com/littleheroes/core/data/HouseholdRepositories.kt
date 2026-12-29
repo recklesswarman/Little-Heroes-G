@@ -196,6 +196,29 @@ internal class HouseholdInbox(
             }
     }
 
+    override val missed = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        val path = "households/${home.householdCode}"
+        combine(documents.watchAll("$path/missed_chores", "status" to "open"), streams.removedKids(home)) { docs, removed ->
+            Seen(docs.value.mapNotNull { it.toMissedChore(now()) }.filter { it.heroId !in removed.value }, docs.fromCache || removed.fromCache)
+        }.known().map { all -> all.sortedBy { it.doneAt } }
+    }
+
+    override suspend fun countMissed(chore: MissedChore) {
+        session.withParent(WaitingTask(ParentTask.Approve, chore.title)) { answerMissed(chore, "countMissedChore") }
+    }
+
+    /** Like saying no to a request: it never pays, so a parent's own account needs no PIN. */
+    override suspend fun removeMissed(chore: MissedChore) {
+        try {
+            answerMissed(chore, "removeMissedChore")
+        } catch (e: HeroException) {
+            if (!e.isSessionEnded) throw e
+            session.withParent(WaitingTask(ParentTask.Reject, chore.title)) { answerMissed(chore, "removeMissedChore") }
+        }
+    }
+
+    private suspend fun answerMissed(chore: MissedChore, action: String) = ledger.run(account.ready().householdCode, action, "key" to chore.id)
+
     override suspend fun approve(request: ApprovalRequest, more: Int) = when (request.kind) {
         RequestKind.Chore -> answer("approved") { pay(request, more, "approveTaskPoints") }
         RequestKind.Reward -> answer("captured", "approved") { pay(request, more, "approveReward") }
