@@ -193,6 +193,7 @@ interface KidServices {
     val quests: QuestRepository
     val arcade: ArcadeRepository
     val learning: LearningRepository
+    val spelling: SpellingPractice
     val island: IslandRepository
     val profile: ProfileRepository
     val online: StateFlow<Boolean>

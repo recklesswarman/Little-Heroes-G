@@ -41,6 +41,9 @@ interface ReadAloud {
     /** What is being read now, or null. */
     val speaking: String?
     fun speak(text: String)
+
+    /** For a word that a kid wants to hear bit by bit. */
+    fun speakSlowly(text: String) = speak(text)
     fun stop()
 }
 
@@ -108,6 +111,7 @@ private class TabletVoice(context: Context) : ReadAloud {
         private set
 
     private var ready = false
+    private var rate = USUAL_RATE
     private val engine: TextToSpeech = TextToSpeech(context) { status -> started(status == TextToSpeech.SUCCESS) }
 
     /** The voice takes a moment to start, so the first words wait for it. */
@@ -118,7 +122,6 @@ private class TabletVoice(context: Context) : ReadAloud {
         }
         ready = true
         engine.setLanguage(Locale.US)
-        engine.setSpeechRate(0.9f)
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(id: String) = Unit
             override fun onDone(id: String) = finished(id)
@@ -135,12 +138,18 @@ private class TabletVoice(context: Context) : ReadAloud {
         if (id == speaking?.hashCode().toString()) speaking = null
     }
 
-    override fun speak(text: String) {
+    override fun speak(text: String) = speak(text, USUAL_RATE)
+
+    override fun speakSlowly(text: String) = speak(text, SLOW_RATE)
+
+    private fun speak(text: String, rate: Float) {
         speaking = text
+        this.rate = rate
         if (ready) say(text)
     }
 
     private fun say(text: String) {
+        engine.setSpeechRate(rate)
         if (engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, text.hashCode().toString()) != TextToSpeech.SUCCESS) speaking = null
     }
 
@@ -152,5 +161,10 @@ private class TabletVoice(context: Context) : ReadAloud {
     fun close() {
         speaking = null
         engine.shutdown()
+    }
+
+    private companion object {
+        const val USUAL_RATE = 0.9f
+        const val SLOW_RATE = 0.45f
     }
 }
