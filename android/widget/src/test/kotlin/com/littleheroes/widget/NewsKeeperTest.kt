@@ -6,6 +6,7 @@ import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -25,6 +26,8 @@ import java.time.Instant
 @RunWith(RobolectricTestRunner::class)
 class NewsKeeperTest {
     private val services = FakeHeroServices()
+    private val account = services.account.account as MutableStateFlow<Account>
+    private val requests = services.inbox.requests as MutableStateFlow<List<ApprovalRequest>>
     private val saved = RuntimeEnvironment.getApplication().getSharedPreferences("widgets_test", Context.MODE_PRIVATE)
     private val store = WidgetStore(saved)
     private var hasParentWidget = true
@@ -62,7 +65,7 @@ class NewsKeeperTest {
             listOf("Tidy the playroom Juniper 20", "Make the bed Otis 10", "Movie night Otis -50"),
             news.parent!!.requests.map { "${it.title} ${it.kid} ${it.points}" },
         )
-        services.inbox.requests.value += ApprovalRequest("req_4", RequestKind.Chore, "hero_9", "Feed the cat", 5, createdAt = now)
+        requests.value += ApprovalRequest("req_4", RequestKind.Chore, "hero_9", "Feed the cat", 5, createdAt = now)
         runCurrent()
         assertNull(news.parent!!.requests.last().kid)
     }
@@ -71,7 +74,7 @@ class NewsKeeperTest {
     fun `signing out leaves nothing about the family, also not in the file`() = runTest {
         follow()
         assertTrue("Juniper" in saved.all.toString())
-        services.account.account.value = Account.SignedOut
+        account.value = Account.SignedOut
         runCurrent()
         assertEquals(WidgetNews(isParentDevice = true), news)
         val left = saved.all.toString()
@@ -82,8 +85,8 @@ class NewsKeeperTest {
     fun `another family starts from nothing`() = runTest {
         follow()
         services.homeScreen.kids.value = emptyMap()
-        services.inbox.requests.value = emptyList()
-        services.account.account.value = Account.Ready("OTHERFAM", "uid_parent", null, isParent = true)
+        requests.value = emptyList()
+        account.value = Account.Ready("OTHERFAM", "uid_parent", null, isParent = true)
         runCurrent()
         assertTrue(news.isSignedIn)
         assertEquals(emptyMap<Int, String>(), news.chosen)
@@ -104,7 +107,7 @@ class NewsKeeperTest {
 
     @Test
     fun `an account that isn't a parent's gets no requests`() = runTest {
-        services.account.account.value = Account.Ready("TESTFAM", "uid_tablet", null, isParent = false)
+        account.value = Account.Ready("TESTFAM", "uid_tablet", null, isParent = false)
         follow()
         assertNull(news.parent)
         assertEquals("Juniper", news.kids["hero_1"]?.name)

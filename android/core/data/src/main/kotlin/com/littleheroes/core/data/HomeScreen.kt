@@ -53,7 +53,8 @@ internal class HouseholdHomeScreen(
         home.player.flatMapLatest { player ->
             when (player) {
                 Player.Loading -> emptyFlow()
-                is Player.Nobody -> flowOf(null)
+                // For a moment after the kids came, this one doesn't play yet.
+                is Player.Nobody -> if (player.kids.any { it.id == kidId }) emptyFlow() else flowOf(null)
                 // An only kid plays without being picked, also when a widget was for another one.
                 is Player.Playing -> if (player.kid.id != kidId) flowOf(null) else combine(
                     quests.today, quests.day, quests.brushingDays, wallet, home.clock,
