@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.camera.PhotoCamera
 import com.littleheroes.core.camera.TabletCamera
+import com.littleheroes.core.data.Gift
 import com.littleheroes.core.data.Quest
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.design.KidEmpty
@@ -88,6 +89,8 @@ import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.softEnd
+import com.littleheroes.feature.gifts.GiftBox
+import kotlinx.coroutines.flow.catch
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
@@ -129,7 +132,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
                         NewsStrip(model)
-                        Tabs(model, Modifier.width(372.dp))
+                        TabsAndGoal(model, scope, isWide = true)
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
                     Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
@@ -151,7 +154,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                                 }
                             }
                             NewsStrip(model)
-                            Tabs(model, Modifier.fillMaxWidth())
+                            TabsAndGoal(model, scope, isWide = false)
                         }
                     }
                 }
@@ -260,6 +263,41 @@ private fun Tabs(model: QuestsViewModel, modifier: Modifier) = KidTabs(
     listOf(KidTab(false, stringResource(R.string.quests_tab_today)), KidTab(true, stringResource(R.string.quests_tab_extra))),
     model.isExtraOpen, model::openTab, modifier,
 )
+
+/** The kid's goal for days in a row stands beside the tabs, or below them on a phone. Without a goal there are only the tabs. */
+@Composable
+private fun TabsAndGoal(model: QuestsViewModel, scope: KidScope, isWide: Boolean) {
+    val goals by remember(scope) { scope.services.gifts.goals(scope.kid.id).catch { emit(emptyList()) } }.collectAsStateWithLifecycle(emptyList())
+    var areOpen by rememberSaveable(scope.kid.id) { mutableStateOf(false) }
+    // Stays while its box is open, also after the goal has left the list.
+    var gift by remember(scope) { mutableStateOf<Gift?>(null) }
+    val first = goals.firstOrNull()
+    if (first == null) {
+        Tabs(model, if (isWide) Modifier.width(372.dp) else Modifier.fillMaxWidth())
+    } else {
+        val open = { if (first.gift != null) gift = first.gift else areOpen = true }
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            if (maxWidth >= 540.dp * LocalDensity.current.fontScale) {
+                Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Tabs(model, if (this@BoxWithConstraints.maxWidth >= 720.dp) Modifier.width(372.dp) else Modifier.weight(1f))
+                    GoalCard(first, open, Modifier.weight(1f))
+                }
+            } else {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Tabs(model, Modifier.fillMaxWidth())
+                    GoalCard(first, open, Modifier.fillMaxWidth())
+                }
+            }
+        }
+        if (areOpen) {
+            MyGoals(goals, onOpenGift = {
+                areOpen = false
+                gift = it.gift
+            }) { areOpen = false }
+        }
+    }
+    gift?.let { GiftBox(scope, it) { gift = null } }
+}
 
 /** New ideas for today: when there are none yet, and again later. */
 @Composable

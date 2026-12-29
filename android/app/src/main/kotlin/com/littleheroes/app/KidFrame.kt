@@ -105,7 +105,7 @@ internal fun KidFrame(
             is PushDestination.KidShop -> KidArea.Shop to pushDestination.heroId
             is PushDestination.KidQuests -> KidArea.Quests to pushDestination.heroId
             is PushDestination.KidBrushing -> KidArea.Brushing to pushDestination.heroId
-            is PushDestination.ParentInbox, is PushDestination.ParentSpelling, null -> return@LaunchedEffect
+            is PushDestination.ParentInbox, is PushDestination.ParentSpelling, is PushDestination.ParentUpdates, null -> return@LaunchedEffect
         }
         if (heroId == null || heroId == kid.id) {
             path.open(KidPlace(area))
@@ -156,7 +156,7 @@ internal fun KidFrame(
             // A full-screen area draws up to the edges and keeps clear of them itself.
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
-                if (here.area.isTab && !fullScreen) GiftNote(scope)
+                if (here.area.isTab && !fullScreen) GiftNote(scope, withGoals = here.area != KidArea.Quests)
                 Box(Modifier.weight(1f)) {
                     val rexHeaderButton: (@Composable (KidScope) -> Unit)? =
                         if (!fullScreen && entryOf(KidArea.RexChat) === rexChatEntry) {

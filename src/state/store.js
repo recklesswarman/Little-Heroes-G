@@ -29,6 +29,7 @@ import {
 } from '../services/ledgerFacade.js';
 import { reportError, ignoreExpectedError } from '../services/telemetryService.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { countsForGoal } from '../../shared/ledger/habitGoals.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
@@ -5205,6 +5206,7 @@ class Store {
       zone: 'Task Forest',
       boostExpedition: false
     });
+    this.checkAndAwardHabitBounties(task.id, currentHero, 'task');
     Sound.coin();
     Sound.fanfare();
     this.celebrate('confetti');
@@ -5346,6 +5348,7 @@ class Store {
     this.addXP(xpAwarded, currentHero);
     this.addPetSparks(currentHero.activePetId, sparksAwarded);
     this.awardTaskCareSynergy(task.id, 'photo_chore', currentHero.activePetId);
+    this.checkAndAwardHabitBounties(task.id, currentHero, this.state.habitIslands?.some((h) => h.id === task.id) ? 'habit' : 'task');
     if (isSelectedHero) {
       Sound.coin();
       Sound.fanfare();
@@ -6239,11 +6242,13 @@ class Store {
       (!c.targetChildProfile || c.targetChildProfile === 'all' || c.targetChildProfile === id) &&
       !this.isGiftCrateOpenFor(c, id)
     );
-    if (!waiting.length || walletService.isLegacyLedger()) return waiting;
+    if (walletService.isLegacyLedger()) return waiting;
+    const goals = (walletService.goals?.crates(this, id) || []).filter((c) => !this.isGiftCrateOpenFor(c, id));
+    if (!waiting.length) return goals;
     // The parent's side gave the gift, and the box only unwraps it. A kid who hasn't got it finds no empty box.
     // Few pages load what a kid has, so a box that waits asks for it. Until then there is none.
     walletService.ensureInventory();
-    return waiting.filter((c) => walletService.heroOwnsItem(id, null, c.item?.id));
+    return [...goals, ...waiting.filter((c) => walletService.heroOwnsItem(id, null, c.item?.id))];
   }
 
   /**
@@ -6322,9 +6327,13 @@ class Store {
     return true;
   }
 
+  findGiftCrate(crateId) {
+    return (this.state.pendingGiftCrates || []).find((c) => c.id === crateId) || walletService.goals?.crate(crateId) || null;
+  }
+
   /** A kid opens a gift crate: the item lands with THAT kid only. */
   openGiftCrate(crateId, heroId) {
-    const crate = (this.state.pendingGiftCrates || []).find((c) => c.id === crateId);
+    const crate = this.findGiftCrate(crateId);
     if (!crate) return null;
     const id = heroId || this.state.selectedHero?.id || 'hero_1';
     if (!Array.isArray(crate.openedByHeroIds)) crate.openedByHeroIds = crate.unboxed ? [id] : [];
@@ -6336,6 +6345,7 @@ class Store {
         if (!Array.isArray(crate.grantedHeroIds)) crate.grantedHeroIds = [];
         crate.grantedHeroIds.push(id);
       }
+      crate.claim?.();
     }
     crate.isOpened = true;
     const everyone = (this.state.heroes || []).map((h) => h.id);
@@ -6345,23 +6355,29 @@ class Store {
     return crate;
   }
 
-  checkAndAwardHabitBounties(habitId, currentHero) {
-    if (!this.state.pendingBounties || !this.state.pendingBounties.length) return;
+  /** Days in a row, for families that aren't on the ledger. For the others the server counts. */
+  checkAndAwardHabitBounties(habitId, currentHero, activityType = 'habit') {
+    if (!walletService.isLegacyLedger() || !this.state.pendingBounties?.length) return;
     const heroId = currentHero?.id || 'hero_1';
     const dayKey = getLocalCalendarDateKey();
+    const yesterday = new Date();
+    yesterday.setDate(yesterday.getDate() - 1);
+    const yesterdayKey = getLocalCalendarDateKey(yesterday);
 
     for (let i = this.state.pendingBounties.length - 1; i >= 0; i--) {
       const b = this.state.pendingBounties[i];
       if (b.targetChildProfile && b.targetChildProfile !== 'all' && b.targetChildProfile !== heroId) continue;
-      const isHabitMatch = !b.habitId || b.habitId === 'any' || b.habitId === habitId ||
-        (b.habitId === 'brush_teeth' && (habitId === 'brush_teeth_am' || habitId === 'brush_teeth_pm' || habitId === 'toothbrush_adventure_battle' || habitId === 'morning_brush' || habitId === 'bedtime_brush')) ||
-        ((b.habitId === 'brush_teeth_am' || b.habitId === 'brush_teeth_pm') && habitId === 'brush_teeth');
-      if (!isHabitMatch) continue;
+      if (b.completedHeroIds?.includes(heroId) || !countsForGoal(b.habitId || 'any', activityType, habitId)) continue;
 
       // Progress counts once per calendar day, and per kid when the bounty is for everyone.
       if (!b.progressByHero) b.progressByHero = {};
       if (!b.lastProgressDate) b.lastProgressDate = {};
-      if (b.lastProgressDate[heroId] === dayKey) continue;
+      if (!b.rowSince) b.rowSince = {};
+      const lastDay = b.lastProgressDate[heroId];
+      if (lastDay === dayKey) continue;
+      // After a missed day it starts again. Days from before this rule are kept once.
+      if (b.rowSince[heroId] && lastDay && lastDay !== yesterdayKey) b.progressByHero[heroId] = 0;
+      b.rowSince[heroId] ||= dayKey;
       b.lastProgressDate[heroId] = dayKey;
       b.progressByHero[heroId] = (b.progressByHero[heroId] || 0) + 1;
       b.currentStreakProgress = b.progressByHero[heroId];
@@ -6411,6 +6427,29 @@ class Store {
           `Earned by completing streak goal for '${habitId}'!`
         );
       }
+    }
+  }
+
+  /** Wraps a gift, or sets it as a goal. Nothing is granted (or shown) until the chosen kid opens it. */
+  _deliverStudioItem(item, category, { habitId, targetStreakDays } = {}, anyHabit) {
+    const { deliveryMethod, targetChildProfile } = item;
+    const id = `${Date.now()}_${secureRandomHex(2)}`;
+    const createdAt = new Date().toISOString();
+    if (deliveryMethod === 'instant_gift') {
+      const crate = { id: `crate_${id}`, item, category, targetChildProfile, isOpened: false, unboxed: false, openedByHeroIds: [], createdAt };
+      this.state.pendingGiftCrates = [crate, ...(this.state.pendingGiftCrates || [])];
+    } else if (deliveryMethod === 'habit_bounty' && walletService.isLegacyLedger()) {
+      // Families on the ledger have their goals on the server (ledgerStoreBridge.js).
+      this.state.pendingBounties = [{
+        id: `bounty_${id}`,
+        item,
+        category,
+        targetChildProfile,
+        habitId: habitId || anyHabit,
+        targetStreakDays: Number(targetStreakDays) || 3,
+        currentStreakProgress: 0,
+        createdAt
+      }, ...(this.state.pendingBounties || [])];
     }
   }
 
@@ -6473,34 +6512,7 @@ class Store {
     if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, weapon);
 
     // Handle delivery channels
-    if (deliveryMethod === 'instant_gift') {
-      const crate = {
-        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
-        item: weapon,
-        category: 'weapon',
-        targetChildProfile,
-        isOpened: false,
-        unboxed: false,
-        openedByHeroIds: [],
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
-      this.state.pendingGiftCrates.unshift(crate);
-      // The crate waits for the chosen kid. Nothing is granted (or shown) until they open it.
-    } else if (deliveryMethod === 'habit_bounty') {
-      const bounty = {
-        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
-        item: weapon,
-        category: 'weapon',
-        targetChildProfile,
-        habitId: weaponItem.bountyRequirement?.habitId || 'brush_teeth',
-        targetStreakDays: Number(weaponItem.bountyRequirement?.targetStreakDays) || 3,
-        currentStreakProgress: 0,
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingBounties) this.state.pendingBounties = [];
-      this.state.pendingBounties.unshift(bounty);
-    }
+    this._deliverStudioItem(weapon, 'weapon', weaponItem.bountyRequirement, 'brush_teeth');
 
     this.logAction(
       `Parent crafted 3D Battle Weapon: '${weapon.name}' (Crafted by: ${craftedBy})`,
@@ -6576,34 +6588,7 @@ class Store {
     }
 
     // Handle delivery channels
-    if (deliveryMethod === 'instant_gift') {
-      const crate = {
-        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
-        item: gear,
-        category: 'gear',
-        targetChildProfile,
-        isOpened: false,
-        unboxed: false,
-        openedByHeroIds: [],
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
-      this.state.pendingGiftCrates.unshift(crate);
-      // The crate waits for the chosen kid. Nothing is granted (or shown) until they open it.
-    } else if (deliveryMethod === 'habit_bounty') {
-      const bounty = {
-        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
-        item: gear,
-        category: 'gear',
-        targetChildProfile,
-        habitId: gearItem.bountyRequirement?.habitId || 'any',
-        targetStreakDays: Number(gearItem.bountyRequirement?.targetStreakDays) || 3,
-        currentStreakProgress: 0,
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingBounties) this.state.pendingBounties = [];
-      this.state.pendingBounties.unshift(bounty);
-    }
+    this._deliverStudioItem(gear, 'gear', gearItem.bountyRequirement, 'any');
 
     this.logAction(
       `Parent crafted 3D ${gear.category === 'Weapons' ? 'Battle Weapon' : 'Pet Gear'}: '${gear.name}' (Crafted by: ${craftedBy})`,
@@ -6678,33 +6663,7 @@ class Store {
       _furnItems.unshift(furniture);
     }
 
-    if (deliveryMethod === 'instant_gift') {
-      const crate = {
-        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
-        item: furniture,
-        category: 'furniture',
-        targetChildProfile,
-        isOpened: false,
-        unboxed: false,
-        openedByHeroIds: [],
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
-      this.state.pendingGiftCrates.unshift(crate);
-    } else if (deliveryMethod === 'habit_bounty') {
-      const bounty = {
-        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
-        item: furniture,
-        category: 'furniture',
-        targetChildProfile,
-        habitId: item.bountyRequirement?.habitId || 'any',
-        targetStreakDays: Number(item.bountyRequirement?.targetStreakDays) || 3,
-        currentStreakProgress: 0,
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingBounties) this.state.pendingBounties = [];
-      this.state.pendingBounties.unshift(bounty);
-    }
+    this._deliverStudioItem(furniture, 'furniture', item.bountyRequirement, 'any');
 
     this.logAction(
       `Parent crafted 3D Furniture: '${furniture.name}'`,
@@ -6766,33 +6725,7 @@ class Store {
     if (!this.state.parentCustomToys) this.state.parentCustomToys = [];
     this._upsertById(this.state.parentCustomToys, toy);
 
-    if (deliveryMethod === 'instant_gift') {
-      const crate = {
-        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
-        item: toy,
-        category: 'toy',
-        targetChildProfile,
-        isOpened: false,
-        unboxed: false,
-        openedByHeroIds: [],
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
-      this.state.pendingGiftCrates.unshift(crate);
-    } else if (deliveryMethod === 'habit_bounty') {
-      const bounty = {
-        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
-        item: toy,
-        category: 'toy',
-        targetChildProfile,
-        habitId: item.bountyRequirement?.habitId || 'any',
-        targetStreakDays: Number(item.bountyRequirement?.targetStreakDays) || 3,
-        currentStreakProgress: 0,
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingBounties) this.state.pendingBounties = [];
-      this.state.pendingBounties.unshift(bounty);
-    }
+    this._deliverStudioItem(toy, 'toy', item.bountyRequirement, 'any');
 
     this.logAction(
       `Parent crafted 3D Pet Toy: '${toy.name}' (Crafted by: ${craftedBy})`,
@@ -6865,33 +6798,7 @@ class Store {
     const digitalCatalog = getCatalog('digitalRewardsCatalog')?.DIGITAL_REWARDS_CATALOG;
     if (Array.isArray(digitalCatalog)) this._upsertById(digitalCatalog, food);
 
-    if (deliveryMethod === 'instant_gift') {
-      const crate = {
-        id: `crate_${Date.now()}_${secureRandomHex(2)}`,
-        item: food,
-        category: 'food',
-        targetChildProfile,
-        isOpened: false,
-        unboxed: false,
-        openedByHeroIds: [],
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingGiftCrates) this.state.pendingGiftCrates = [];
-      this.state.pendingGiftCrates.unshift(crate);
-    } else if (deliveryMethod === 'habit_bounty') {
-      const bounty = {
-        id: `bounty_${Date.now()}_${secureRandomHex(2)}`,
-        item: food,
-        category: 'food',
-        targetChildProfile,
-        habitId: item.bountyRequirement?.habitId || 'any',
-        targetStreakDays: Number(item.bountyRequirement?.targetStreakDays) || 3,
-        currentStreakProgress: 0,
-        createdAt: new Date().toISOString()
-      };
-      if (!this.state.pendingBounties) this.state.pendingBounties = [];
-      this.state.pendingBounties.unshift(bounty);
-    }
+    this._deliverStudioItem(food, 'food', item.bountyRequirement, 'any');
 
     this.logAction(
       `Parent crafted Pet Food: '${food.name}' (Crafted by: ${craftedBy})`,

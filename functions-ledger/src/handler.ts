@@ -33,6 +33,10 @@ import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, hand
 import { handleSaveScreenMinutes } from "./screenMinutes";
 import { handleSaveSpelling } from "./spelling";
 import { handleRemoveChore, handleSaveChore, waitingRequestsFor } from "./chores";
+import {
+  answerHabit, closeClaim, countHabit, habitGoalsRef, handleRemoveHabitGoal, handleSetHabitGoal, hasGift, openGoals, planClaim, readClaim,
+  type OpenGoals
+} from "./habitGoals";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
@@ -431,7 +435,8 @@ export async function reconcileWalletIncremental(
 
 const LEDGER_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "recordActivity", "approveTaskPoints", "rejectTask", "requestReward",
-  "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust"
+  "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust",
+  "setHabitGoal", "removeHabitGoal", "claimHabitGoal"
 ]);
 
 const LEDGER_AUTH_ACTIONS = new Set([
@@ -441,7 +446,7 @@ const LEDGER_AUTH_ACTIONS = new Set([
 
 const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "approveTaskPoints", "rejectTask",
-  "approveReward", "rejectReward", "revokeItem", "adjust"
+  "approveReward", "rejectReward", "revokeItem", "adjust", "setHabitGoal", "removeHabitGoal"
 ]);
 
 // Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
@@ -1028,9 +1033,13 @@ async function dispatchLedgerActionInner(
       return isDailyBrush && redo && !String(redo.requestId || "").includes(`_${day}`) ? undefined : redo;
     };
 
+    // Habits, chores and brushing can count for a goal.
+    const goalsRef = isHabitOrTask || isBrushBattle ? habitGoalsRef(hRef) : null;
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
+        let goals: OpenGoals | null = null;
         let wSnap: FirebaseFirestore.DocumentSnapshot;
         let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
         let curvesSnap: FirebaseFirestore.DocumentSnapshot;
@@ -1099,6 +1108,7 @@ async function dispatchLedgerActionInner(
               wave1Refs.push(specificRuleRef);
             }
           }
+          if (goalsRef) wave1Refs.push(goalsRef);
           const wave1Snaps = await tx.getAll(...wave1Refs);
           wSnap = wave1Snaps[0];
           householdConfigSnap = wave1Snaps[1];
@@ -1140,12 +1150,16 @@ async function dispatchLedgerActionInner(
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
           txnRef = hRef.collection("ledger_transactions").doc(txnId);
 
-          // Wave 2: fetch dependent txnRef and optional daily claim doc together.
-          if (claimRef) {
-            [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
-          } else {
-            existing = await tx.get(txnRef);
-          }
+          // Wave 2: fetch dependent txnRef and optional daily claim doc together, and once
+          // per family what the takeover of its older goals needs.
+          const today = formatDayInTimeZone(nowMs, timeZone);
+          const [wave2Snaps, open] = await Promise.all([
+            claimRef ? tx.getAll(txnRef, claimRef) : tx.getAll(txnRef),
+            goalsRef ? openGoals(tx, hRef, wave1Snaps[wave1Snaps.length - 1], today, nowIso) : null
+          ]);
+          existing = wave2Snaps[0];
+          claimSnap = wave2Snaps[1] ?? null;
+          goals = open;
         }
 
         if (!existing.exists && claimSnap?.exists) {
@@ -1179,7 +1193,7 @@ async function dispatchLedgerActionInner(
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay, goals }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -1245,7 +1259,13 @@ async function dispatchLedgerActionInner(
           actor: { uid: auth.uid, deviceId, role: "device" }
         });
       },
-      afterWalletWrite: (tx, { txnId, ctx }) => {
+      afterWalletWrite: (tx, { txnId, ctx }, res) => {
+        if (ctx.goals) {
+          const requestId = res.extraWrites?.find((write) => write.collection === "approval_requests")?.docId ?? null;
+          countHabit(tx, hRef, ctx.goals, {
+            heroId, activityType, activityId: brushSlot || activityId, day: ctx.day, doneAtMs, requestId
+          }, nowIso);
+        }
         if (ctx.claimRef) {
           tx.set(ctx.claimRef, {
             heroId,
@@ -1274,9 +1294,9 @@ async function dispatchLedgerActionInner(
       read: async (tx) => {
         // Wave 1: fetch txn, approval request, and (for rejectTask) curves upfront.
         const wave1Refs: FirebaseFirestore.DocumentReference[] = action === "rejectTask"
-          ? [txnRef, reqRef, curvesRef]
-          : [txnRef, reqRef];
-        const [existing, reqSnap, curvesSnap] = await tx.getAll(...wave1Refs);
+          ? [txnRef, reqRef, habitGoalsRef(hRef), curvesRef]
+          : [txnRef, reqRef, habitGoalsRef(hRef)];
+        const [existing, reqSnap, goalsSnap, curvesSnap] = await tx.getAll(...wave1Refs);
 
         if (existing.exists) {
           const heroId = String(reqSnap.data()?.heroId || existing.data()?.heroId || "");
@@ -1300,7 +1320,7 @@ async function dispatchLedgerActionInner(
           wSnap = await tx.get(walletRef);
         }
 
-        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { reqData, earnTxn, curvesSnap } };
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { reqData, earnTxn, curvesSnap, goalsSnap } };
       },
       plan: ({ wSnap, ctx }) => {
         const curves = action === "rejectTask"
@@ -1316,7 +1336,34 @@ async function dispatchLedgerActionInner(
           now: nowIso,
           actor: { uid: auth.uid, deviceId, role: "parent" }
         });
+      },
+      afterWalletWrite: (tx, { ctx }) => {
+        answerHabit(tx, hRef, ctx.goalsSnap, String(ctx.reqData.heroId), requestId, action === "approveTaskPoints", nowIso);
       }
+    });
+  }
+
+  if (action === "setHabitGoal" || action === "removeHabitGoal") {
+    const handle = action === "setHabitGoal" ? handleSetHabitGoal : handleRemoveHabitGoal;
+    return handle(db, hRef, args, (config) => formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(config)), nowIso);
+  }
+
+  if (action === "claimHabitGoal") {
+    const heroId = String(args.heroId || "").trim();
+    const itemId = String(args.itemId || "").trim();
+    if (!heroId || !itemId) throw new HttpsError("invalid-argument", "heroId and itemId are required");
+
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const claim = await readClaim(tx, hRef, heroId, itemId);
+        if ("txnId" in claim && hasGift(claim)) {
+          closeClaim(tx, hRef, heroId, claim, nowIso);
+          return earlyTransactionResult({ alreadyDone: true, wallet: claim.wSnap.data(), txnId: claim.txnId });
+        }
+        return claim;
+      },
+      plan: (claim) => planClaim(claim, { uid: auth.uid, deviceId, role: "device" }, nowIso),
+      afterWalletWrite: (tx, claim) => closeClaim(tx, hRef, heroId, claim, nowIso)
     });
   }
 

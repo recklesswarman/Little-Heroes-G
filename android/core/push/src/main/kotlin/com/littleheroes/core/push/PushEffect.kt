@@ -31,7 +31,7 @@ object PushRegistry {
             if (existing != null && lastPush === push) {
                 existing
             } else {
-                PushRegistrar(FirebasePushTransport(context.applicationContext, push)).also {
+                PushRegistrar(FirebasePushTransport(context.applicationContext, push), PushNotifier.installedVersion(context)).also {
                     registrar = it
                     lastPush = push
                 }

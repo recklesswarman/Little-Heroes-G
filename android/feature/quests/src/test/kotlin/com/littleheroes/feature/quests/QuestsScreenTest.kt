@@ -29,9 +29,11 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -45,10 +47,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import com.littleheroes.core.camera.CameraState
 import com.littleheroes.core.camera.PhotoCamera
+import com.littleheroes.core.data.Gift
+import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.KidGoal
 import com.littleheroes.core.data.QuestNews
 import com.littleheroes.core.data.QuestState
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.LocalReadAloud
 import com.littleheroes.core.design.ReadAloud
@@ -259,6 +265,76 @@ class QuestsScreenTest {
         compose.onNodeWithText("You can pick a photo", substring = true).assertIsDisplayed()
         compose.onNodeWithContentDescription("Back").performClick()
         compose.onNodeWithText("Set the table").assertIsDisplayed()
+    }
+
+    private val boots = KidGoal("boots", "Rocket Jump Boots", "/assets/rewards/boots_rocket_jump.svg", GoalHabit.MakeBed, 3, 5)
+    private val belt = KidGoal("belt", "My Star Belt", "/assets/rewards/astro_belt.svg", GoalHabit.BrushTeeth, 2, 7)
+    private val wonBoots = boots.copy(days = 5, gift = Gift("goal_1", "boots", StudioKind.PetGear, "Rocket Jump Boots", "", boots.picture, "", "Mom", isForGoal = true))
+
+    private fun showGoals(vararg goals: KidGoal) {
+        services.gifts.goals.value = goals.toList()
+        show()
+    }
+
+    /** On a wide page the card stands above the list, elsewhere in it. */
+    private fun card(words: String, isInList: Boolean) = if (isInList) find(words) else compose.onNodeWithContentDescription(words)
+
+    private fun opensMyGoals(picture: String, isInList: Boolean = true) {
+        showGoals(boots, belt)
+        savePicture("goals-card-$picture")
+        card("Goal: Make the bed, 3 of 5 days in a row", isInList).assertIsDisplayed().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("My goals").assertIsDisplayed()
+        compose.onNodeWithText("Do it 2 more days in a row to get the Rocket Jump Boots.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Do it 5 more days in a row to get My Star Belt.").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("2 of 7 days").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasContentDescription("Hear about Brush teeth") and hasAnyAncestor(isDialog())).performScrollTo().performClick()
+        assertEquals(listOf("Brush teeth. Do it 5 more days in a row to get My Star Belt."), spoken)
+        compose.onNodeWithContentDescription("Close My goals").performScrollTo().performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("My goals").assertDoesNotExist()
+    }
+
+    @Test
+    fun myGoalsOnAWideTablet() = opensMyGoals("wide", isInList = false)
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun myGoalsOnATallTablet() = opensMyGoals("tall")
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-port-mdpi", fontScale = 1.5f)
+    fun myGoalsOnAPhoneWithLargeText() = opensMyGoals("phone-large-text")
+
+    @Test
+    fun withoutAGoalThereIsNoCard() {
+        show()
+        compose.onAllNodesWithContentDescription("Goal:", substring = true).assertCountEquals(0)
+    }
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun aReachedGoalOpensItsGift() {
+        showGoals(wonBoots, belt)
+        savePicture("goals-won")
+        find("You did it! Open your gift").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("My goals").assertDoesNotExist()
+        press("Open it")
+        assertTrue("open goal_1" in services.calls)
+        // The box stays open although its goal is done, and the next goal takes its place.
+        compose.onNodeWithText("Rocket Jump Boots").assertIsDisplayed()
+        press("Yay!")
+        find("Goal: Brush teeth, 2 of 7 days in a row").assertIsDisplayed()
+    }
+
+    @Test
+    fun aMissedDayIsANewStart() {
+        showGoals(boots.copy(days = 0, isNewStart = true), belt.copy(days = 0, targetDays = 1))
+        card("Goal: Make the bed, 0 of 5 days in a row", isInList = false).performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("A new start! Do it 5 days in a row to get the Rocket Jump Boots.").assertIsDisplayed()
+        compose.onNodeWithText("Do it 1 day to get My Star Belt.").assertIsDisplayed()
     }
 
     private var photoOf: String? = null

@@ -11,6 +11,7 @@ import {
   PARENT_GRANT_REASONS,
   MEMBER_GRANT_REASONS,
   MEMBER_GRANT_KINDS,
+  HABIT_GOAL_REASON,
   SPEND_REASONS,
   assertSafeInt,
   assertNonNegInt,
@@ -1054,7 +1055,9 @@ function planGrantItem(inputs) {
 
   const isParentReason = PARENT_GRANT_REASONS.has(reason);
   const isMemberReason = MEMBER_GRANT_REASONS.has(reason);
-  if (!isParentReason && !isMemberReason) {
+  // Only the server's own claimHabitGoal says so, after it has checked the days.
+  const isReachedGoal = reason === HABIT_GOAL_REASON && inputs.isGoalReached === true;
+  if (!isParentReason && !isMemberReason && !isReachedGoal) {
     return fail(`invalid grantItem reason: ${reason}`);
   }
   if (isParentReason && !isParentSession) {

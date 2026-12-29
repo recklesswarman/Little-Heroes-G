@@ -17,7 +17,10 @@ import { applyBedtime, loadCachedBedtime } from './householdBedtime.js';
 import { ledgerClient } from './ledgerClient.js';
 import { registerLedgerServices } from './ledgerFacade.js';
 import * as parentMessagesCard from '../components/parentMessagesCard.js';
+import * as habitGoalsCard from '../components/habitGoalsCard.js';
+import { goalCrate, goalCrates } from './habitGoals.js';
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { MAX_GOAL_DAYS } from '../../shared/ledger/habitGoals.js';
 import { activityTxnId, canonicalTaskId, getTaskAliasGroup, ONCE_A_DAY_CHORE_KEYS } from '../../shared/ledger/ids.js';
 import { runInShadow, isShadowOpen, profilePatchesFromState, projectHeroFromServer } from './ledgerShadow.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
@@ -405,6 +408,14 @@ export function attachLedgerBridge(store) {
       render: parentMessagesCard.renderParentMessagesForHero,
       attach: parentMessagesCard.attachParentMessageListeners,
       reset: parentMessagesCard.resetParentMessagesState
+    },
+    habitGoals: {
+      card: habitGoalsCard.renderHabitGoalCard,
+      dialog: habitGoalsCard.renderHabitGoalsDialog,
+      attach: habitGoalsCard.attachHabitGoalListeners,
+      reset: habitGoalsCard.resetHabitGoals,
+      crates: goalCrates,
+      crate: goalCrate
     }
   });
   walletService.ensureKidMessages();
@@ -1457,9 +1468,10 @@ export function attachLedgerBridge(store) {
   const heroIdsFor = (item) => (!item.targetChildProfile || item.targetChildProfile === 'all'
     ? (store.state.heroes || []).map((h) => h.id)
     : [item.targetChildProfile]);
+  const LISTS_OF_MADE = { Weapon: 'parentCustomWeapons', Gear: 'parentCustomGear', Toy: 'parentCustomToys', Food: 'parentCustomFood', Furniture: 'parentCustomFurniture' };
   for (const [name, kind] of [['Weapon', 'digital_gear'], ['Gear', 'digital_gear'], ['Toy', 'digital_gear'], ['Food', 'digital_gear'], ['Furniture', 'hq_furniture']]) {
     const publish = `publishCustomAI${name}`;
-    _wrapShadow(store, publish, (shadow) => {
+    _wrapShadow(store, publish, (shadow, published) => {
       const item = shadow.result;
       if (!item?.id) return null;
       const itemId = String(item.id);
@@ -1473,9 +1485,22 @@ export function attachLedgerBridge(store) {
         ...more
       });
       if (item.deliveryMethod === 'hero_shop') return entry({ kind, costCoins: Math.max(1, Math.trunc(Number(item.costCoins)) || 1) });
+      const giftKind = name === 'Furniture' ? kind : 'studio_item';
+      if (item.deliveryMethod === 'habit_bounty') {
+        // The server counts the days, and gives it when the kid opens the box.
+        const { habitId, targetStreakDays } = published.bountyRequirement || {};
+        return ledgerClient.run('setHabitGoal', {
+          itemId,
+          kind: giftKind,
+          title: item.name || item.title || itemId,
+          habitId: habitId || 'any',
+          targetDays: Math.min(MAX_GOAL_DAYS, Math.max(1, Math.trunc(Number(targetStreakDays)) || 3)),
+          heroId: isForAll ? null : String(item.targetChildProfile),
+          ...(name === 'Food' ? { servings: Math.min(100, Math.max(1, Math.trunc(Number(item.quantityPerPurchase)) || 1)) } : {})
+        });
+      }
       if (item.deliveryMethod !== 'instant_gift') return null;
       // The parent's session gives it now; the gift box only unwraps it.
-      const giftKind = name === 'Furniture' ? kind : 'studio_item';
       const give = () => _settleBatch(heroIdsFor(item).map((heroId) => {
         const uniqueSuffix = `gift_${heroId}_${itemId}`;
         return ledgerClient.run('grantItem', { heroId, kind: giftKind, itemId, reason: 'parent_gift', uniqueSuffix }, { idemId: uniqueSuffix });
@@ -1488,7 +1513,11 @@ export function attachLedgerBridge(store) {
     const original = store[takeBack];
     if (typeof original !== 'function') continue;
     let waiting = [];
+    let soldKinds = [];
     store[takeBack] = function (itemId) {
+      // Turn off the entry that is there: a gift, also for a goal, has another kind than an item for sale, and furniture that was given has none.
+      const way = (this.state[LISTS_OF_MADE[name]] || []).find((item) => item?.id === itemId)?.deliveryMethod;
+      soldKinds = !way || way === 'hero_shop' ? [kind] : ['instant_gift', 'habit_bounty'].includes(way) && name !== 'Furniture' ? ['studio_item'] : [];
       waiting = (this.state.heroes || []).map((h) => h.id)
         .filter((id) => this.getGiftCratesForHero?.(id).some((c) => c.item?.id === itemId) && walletService.heroOwnsItem(id, null, itemId));
       return original.call(this, itemId);
@@ -1497,7 +1526,8 @@ export function attachLedgerBridge(store) {
       if (!shadow.result) return null;
       const itemId = String(id);
       return _settleBatch([
-        ledgerClient.run('upsertCatalog', { kind, itemId, active: false }),
+        ...soldKinds.map((soldAs) => ledgerClient.run('upsertCatalog', { kind: soldAs, itemId, active: false })),
+        ...(walletService.getHabitGoals()?.goals?.[itemId] ? [ledgerClient.run('removeHabitGoal', { itemId })] : []),
         ...waiting.map((heroId) => ledgerClient.run('revokeItem', { heroId, itemId, clientUuid: `delete_${itemId}` }, { queueOnNetworkError: false }))
       ], takeBack, { allowAllFailed: true });
     }, { always: true });

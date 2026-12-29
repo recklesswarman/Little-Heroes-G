@@ -3,6 +3,7 @@ package com.littleheroes.feature.studio
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.littleheroes.core.contract.KidWords
+import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
@@ -29,6 +30,8 @@ internal data class StudioState(
     val draft: NewThing? = null,
     val idea: String = "",
     val kids: List<Kid> = emptyList(),
+    /** What a goal can be for. */
+    val habits: List<GoalHabit> = listOf(GoalHabit.BrushTeeth, GoalHabit.Any),
     val made: Int = 0,
     val isPainting: Boolean = false,
     val isBusy: Boolean = false,
@@ -48,6 +51,12 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     init {
         viewModelScope.launch { services.family.kids.catch { }.collect { kids -> _state.update { it.copy(kids = kids) } } }
         viewModelScope.launch { services.studio.things.catch { }.collect { things -> _state.update { it.copy(made = things.size) } } }
+        viewModelScope.launch {
+            services.studio.goalHabits.catch { }.collect { habits ->
+                // Never a habit that the list doesn't show any more.
+                _state.update { it.copy(habits = habits, draft = it.draft?.run { if (goalHabit in habits) this else copy(goalHabit = GoalHabit.BrushTeeth) }) }
+            }
+        }
         viewModelScope.launch { services.studio.blockedTopics.catch { }.collect { blocked = it } }
     }
 
@@ -158,7 +167,12 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         viewModelScope.launch {
             try {
                 services.studio.give(draft)
-                val words = if (draft.kind == StudioKind.Villain) R.string.studio_joined else if (draft.way == StudioWay.Shop) R.string.studio_sold else R.string.studio_given
+                val words = when {
+                    draft.kind == StudioKind.Villain -> R.string.studio_joined
+                    draft.way == StudioWay.Shop -> R.string.studio_sold
+                    draft.way == StudioWay.Goal -> R.string.studio_goal_set
+                    else -> R.string.studio_given
+                }
                 _state.update { it.copy(step = Step.Kinds, draft = null, note = Note(words, KidWords.tidy(draft.name))) }
             } catch (e: HeroException) {
                 _state.update { it.copy(note = e.toNote()) }

@@ -76,7 +76,7 @@ export function renderGiftCrateModal() {
   const crateId = state.activeUnboxingCrateId;
   if (!crateId) return '';
 
-  const crate = (state.pendingGiftCrates || []).find(c => c.id === crateId);
+  const crate = store.findGiftCrate(crateId);
   if (!crate) return '';
   const currentHeroId = state.selectedHero?.id || 'hero_1';
   const forThisKid = !crate.targetChildProfile || crate.targetChildProfile === 'all' || crate.targetChildProfile === currentHeroId;
@@ -270,7 +270,7 @@ export function renderGiftCrateModal() {
 export function attachGiftCrateListeners() {
   window.replayCrateCompanionVoice = (crateId) => {
     const targetCrateId = crateId || store.state.activeUnboxingCrateId;
-    const crate = (store.state.pendingGiftCrates || []).find(c => c.id === targetCrateId);
+    const crate = store.findGiftCrate(targetCrateId);
     const item = crate?.item || {};
     const voiceText = getCrateVoiceLine(item);
     if (voiceText && window.speakCompanionText) {
@@ -301,7 +301,7 @@ export function attachGiftCrateListeners() {
   }
 
   window.unboxGiftCrate = (crateId) => {
-    const crate = (store.state.pendingGiftCrates || []).find(c => c.id === crateId);
+    const crate = store.findGiftCrate(crateId);
     if (!crate) return;
 
     // The item goes to the kid who opened it (and only that kid).

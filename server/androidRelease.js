@@ -52,8 +52,8 @@ export function createAndroidReleaseHandlers({
     async handleInfo(req, res) {
       const opened = await openRelease(req, res);
       if (!opened) return;
-      const { versionCode, versionName, sizeBytes, sha256, builtAt } = opened.release;
-      res.json({ ok: true, release: { versionCode, versionName, sizeBytes, sha256, builtAt } });
+      const { versionCode, versionName, sizeBytes, sha256, builtAt, whatsNew } = opened.release;
+      res.json({ ok: true, release: { versionCode, versionName, sizeBytes, sha256, builtAt, whatsNew } });
     },
 
     async handleFile(req, res) {

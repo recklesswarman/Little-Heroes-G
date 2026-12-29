@@ -91,6 +91,44 @@ class StudioTest {
         assertEquals("the other kid unwrapped it", "taken_back", setup.list("parentCustomGear").single()["deliveryMethod"])
     }
 
+    private fun Setup.sold(kind: String, item: String, active: Boolean, coins: Long = 0) =
+        documents.put("$HOME/catalog/$kind:$item", "kind" to kind, "itemId" to item, "costCoins" to coins, "active" to active)
+    private fun Setup.turnedOff() = server.calls.filter { it.action == "upsertCatalog" && it.args["active"] == false }.map { it.args["kind"] }
+
+    @Test
+    fun `taking back turns off the entry that is there`() = runTest {
+        val gift = home()
+        gift.sold("studio_item", "visor", active = true)
+        gift.services.studio.takeBack(gift.thing("visor"))
+        assertEquals(listOf("studio_item"), gift.turnedOff())
+
+        val sale = home()
+        sale.sold("digital_gear", "saber", active = true, coins = 90)
+        sale.services.studio.takeBack(sale.thing("saber"))
+        assertEquals(listOf("digital_gear"), sale.turnedOff())
+
+        // Furniture that was a gift was never in the shop.
+        val bed = home()
+        bed.documents.put(HOME, SNAPSHOT to mapOf("parentCustomFurniture" to listOf(visor + ("id" to "bed"))))
+        bed.services.studio.takeBack(bed.thing("bed"))
+        assertTrue(bed.turnedOff().isEmpty())
+    }
+
+    @Test
+    fun `an item with two entries shows once, as the one that is on`() = runTest {
+        for (isGiftOn in listOf(true, false)) {
+            val setup = home()
+            setup.documents.put("$HOME/heroes/hero_1", "id" to "hero_1", "name" to "Juniper")
+            setup.documents.put("$HOME/wallets/hero_1", "TOKENS" to 0L)
+            setup.owns("hero_1", "visor")
+            setup.sold("studio_item", "visor", active = isGiftOn)
+            setup.sold("digital_gear", "visor", active = !isGiftOn)
+            runCurrent()
+            val item = setup.services.kidShop.shop("hero_1").first().items.single { it.id == "visor" }
+            assertEquals(if (isGiftOn) "studio_item" else "digital_gear", item.ledgerKind)
+        }
+    }
+
     @Test
     fun `a villain has nothing to sell`() = runTest {
         val setup = home()
@@ -137,6 +175,42 @@ class StudioTest {
         assertEquals(listOf("hero_2", "furniture", emptyList<Any>()), listOf("targetChildProfile", "category", "openedByHeroIds").map { box[it] })
         assertTrue("furniture isn't in the shop's list", setup.gear().none { it["id"] == "bed" })
         assertEquals("petLounge", setup.list("parentCustomFurniture").single()["slot"])
+    }
+
+    @Test
+    fun `a goal has no box, and the server counts its days`() = runTest {
+        val setup = home()
+        val snack = blade.copy(id = "snack", kind = StudioKind.Snack, way = StudioWay.Goal, heroId = "hero_2", goalHabit = GoalHabit.TidyToys, goalDays = 5, servings = 4)
+        setup.services.studio.give(snack)
+        val goal = setup.server.last("setHabitGoal").args
+        assertEquals(listOf("snack", "studio_item", "clean_toys", 5, "hero_2", 4), listOf("itemId", "kind", "habitId", "targetDays", "heroId", "servings").map { goal[it] })
+        assertTrue("nobody has it yet", setup.server.actions().none { it == "grantItem" || it == "upsertCatalog" })
+        assertTrue(setup.list("pendingGiftCrates").isEmpty())
+        assertEquals("habit_bounty", setup.list("parentCustomFood").single()["deliveryMethod"])
+        assertEquals(mapOf("habitId" to "clean_toys", "targetStreakDays" to 5L), setup.list("parentCustomFood").single()["bountyRequirement"])
+        setup.services.studio.give(blade.copy(id = "rug", kind = StudioKind.Furniture, way = StudioWay.Goal, heroId = "hero_1"))
+        assertEquals(listOf("hq_furniture", "brush_teeth", 3, "hero_1", null), listOf("kind", "habitId", "targetDays", "heroId", "servings").map { setup.server.last("setHabitGoal").args[it] })
+        for (days in listOf(0, 8)) assertEquals(Reason.Refused, setup.reasonFor(snack.copy(goalDays = days)))
+
+        runCurrent()
+        setup.sold("studio_item", "snack", active = true) // the server adds this entry with the goal, but none for furniture
+        setup.services.studio.takeBack(setup.thing("snack"))
+        assertEquals("snack", setup.server.last("removeHabitGoal").args["itemId"])
+        assertEquals(listOf("studio_item"), setup.turnedOff())
+        setup.services.studio.takeBack(setup.thing("rug"))
+        assertEquals("rug", setup.server.last("removeHabitGoal").args["itemId"])
+        assertEquals("nothing more to turn off", listOf("studio_item"), setup.turnedOff())
+        assertTrue(setup.list("parentCustomFood").isEmpty())
+    }
+
+    @Test
+    fun `a goal is for a habit that the family has on every day`() = runTest {
+        val setup = home()
+        val chores = listOf("wp_hydration" to false, "make_bed" to true, "snack" to false)
+        setup.documents.put(
+            HOME, "taskForest" to chores.map { (id, onlySchool) -> mapOf("id" to id, "title" to id, "schoolDaysOnly" to onlySchool) }, "habitIslands" to emptyList<Any>(),
+        )
+        assertEquals(listOf(GoalHabit.BrushTeeth, GoalHabit.DrinkWater, GoalHabit.HealthySnack, GoalHabit.Any), setup.services.studio.goalHabits.first())
     }
 
     @Test
@@ -263,7 +337,7 @@ class StudioTest {
         assertEquals(listOf("spiders"), setup.services.studio.blockedTopics.first())
         val bad = listOf(
             blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(madeBy = "A monster"), blade.copy(coins = 0),
-            blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Villain, coins = 10), blade.copy(kind = StudioKind.Villain, coins = 130),
+            blade.copy(way = StudioWay.Goal, goalDays = 0), blade.copy(kind = StudioKind.Villain, coins = 10), blade.copy(kind = StudioKind.Villain, coins = 130),
         )
         assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })
         assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" || it == "upsertRewardRules" })
@@ -343,6 +417,17 @@ class StudioTest {
         setup.services.studio.giveAgain(thing)
         assertEquals("gift_hero_2_ball", setup.server.last("grantItem").args["uniqueSuffix"])
         assertEquals("still one box", 1, setup.list("pendingGiftCrates").size)
+    }
+
+    @Test
+    fun `a villain is never called missing`() = runTest {
+        val setup = Setup(this)
+        setup.documents.put(HOME, SNAPSHOT to mapOf("parentCustomBosses" to listOf(king + ("deliveryMethod" to "instant_gift"))))
+        setup.documents.put("$HOME/heroes/hero_1", "id" to "hero_1", "name" to "Juniper")
+        setup.documents.put("$HOME/wallets/hero_1", "TOKENS" to 0L)
+        setup.unlocked()
+        runCurrent()
+        assertNull(withTimeoutOrNull(1_000) { setup.services.studio.notReceived.first { it.isNotEmpty() } })
     }
 
     @Test

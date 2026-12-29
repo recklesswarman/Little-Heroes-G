@@ -59,6 +59,14 @@
       ]
     },
     {
+      "collectionGroup": "push_devices",
+      "fieldPath": "appVersion",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
       "collectionGroup": "push_queue",
       "fieldPath": "dueAt",
       "indexes": [
