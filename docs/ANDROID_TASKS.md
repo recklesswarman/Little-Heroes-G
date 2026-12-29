@@ -19,8 +19,8 @@ Several agents build the Android app at the same time: a lead, a Claude team and
 | Owner | Area | Now |
 |---|---|---|
 | Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
-| The Claude team | Everything that is still to build, in the app, on the website and on the server | Now: the widgets (W1) and the "Family" calendar (#1024). Next, in this order: App updates (U1), rewards for a habit goal (H1), each day's screen minutes (P1), talking with Rex (R1). Done: Spelling Words on the website (#1017), the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
-| Antigravity | Trying the app on emulators (A5) | A5 again on the newest `main`, and every kid page at the phone's size |
+| The Claude team | Everything that is still to build, in the app, on the website and on the server | Now: the widgets (W1) and the "Family" calendar (#1024). Next, in this order: App updates (U1), rewards for a habit goal (H1), each day's screen minutes (P1), talking with Rex (R1), a parent's own villain picture (V1, #1033), then the AI studio and shop items (G1, #1034). Done: Spelling Words on the website (#1017), the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
+| Antigravity | Trying the app on emulators (A5), and checking every digital item (G2) | The widgets, then every shop item (#1035). A5 again on the newest `main` after each larger merge |
 
 The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
 
@@ -171,6 +171,18 @@ Kept from now on, so that Progress can show past days. Post where they are store
 ### R1. Talking with Rex (#1029)
 
 Approved on 28 December, pictures in [sketches/rex-chat](sketches/rex-chat/README.md). Same server routes, safety checks and parent's rules as on the website.
+
+### V1. A parent's own villain picture (#1033)
+
+Shown in the list where kids pick a villain and on the win screen, on the website and in the app.
+
+### G1. AI studio and shop items, made for the Android app (#1034)
+
+For version 4. Decided by the owner on 28 December: the studio makes everything from an idea or a kid's drawing, and the parent taps Publish to put it in the shop. Every item can be used and seen in use, all in the soft 3D toy look of the pets and villains. All old items are redrawn and many are added. First the research and samples, then stop for the owner's yes. The Claude team makes them.
+
+### G2. Checking every digital item (#1035)
+
+Antigravity's half of G1: a table of what works today, ways to automate the checking, and speed.
 
 ## To try on a real tablet
 
