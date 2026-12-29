@@ -1,5 +1,6 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.NewThing
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioRepository
@@ -27,6 +28,8 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     }
 
     override val blockedTopics = MutableStateFlow(listOf("spiders"))
+
+    override val goalHabits = MutableStateFlow(GoalHabit.entries - GoalHabit.DrinkWater)
 
     /** What was made, newest last. */
     val given = mutableListOf<NewThing>()

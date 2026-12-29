@@ -113,4 +113,14 @@ class GiftNoteTest {
         shown("A surprise for you!")
         assertTrue(family.gifts.waiting.value.isNotEmpty())
     }
+
+    @Test
+    fun aPageThatShowsTheGoalsSaysItOnce() {
+        family.gifts.waiting.value = listOf(visor.copy(isForGoal = true))
+        compose.setContent { LittleHeroesTheme { Column { GiftNote(KidScope(family, KidProfile("hero_1", "Juniper"), nav), withGoals = false) } } }
+        gone("A surprise for you!")
+        family.gifts.waiting.value += visor
+        compose.waitForIdle()
+        shown("A surprise for you!")
+    }
 }

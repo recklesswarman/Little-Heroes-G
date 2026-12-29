@@ -89,9 +89,9 @@ class FirebaseHeroServices internal constructor(
     override val coach: CoachRepository = HouseholdCoach(week, documents, server, household.account, signIn::idToken, session, ledger, now)
     override val settings: SettingsRepository = HouseholdSettings(documents, household.account, ledger, session, web, scope, stopTimeoutMillis)
     override val meals: MealsRepository = HouseholdMeals(documents, household.account, menus, background, now, scope, stopTimeoutMillis)
-    override val studio: StudioRepository = HouseholdStudio(documents, household.account, ledger, session, householdFamily.kids, now, server, signIn::idToken, helpers, background, scope = scope, stopTimeoutMillis = stopTimeoutMillis)
-
     override val chores: ChoresRepository = HouseholdChores(documents, household.account, ledger, session, now, scope, stopTimeoutMillis)
+    override val studio: StudioRepository = HouseholdStudio(documents, household.account, ledger, session, householdFamily.kids, chores.chores, now, server, signIn::idToken, helpers, background, scope = scope, stopTimeoutMillis = stopTimeoutMillis)
+
     override val people: PeopleRepository = HouseholdPeople(documents, household.account, streams, ledger, session, scope, stopTimeoutMillis)
     override val rex: RexRepository = HouseholdRex(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val spelling: SpellingRepository = HouseholdSpelling(documents, household.account, ledger, session, scope, stopTimeoutMillis)
@@ -100,7 +100,7 @@ class FirebaseHeroServices internal constructor(
     override val push: PushRepository = HouseholdPush(ledger)
     override val fridge: FridgeRepository = HouseholdFridge(documents, household.account, streams, meals, server, signIn::idToken, online, fridgeStore, disk, now, scope)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
-    override val gifts: GiftRepository = HouseholdGifts(documents, household.account)
+    override val gifts: GiftRepository = HouseholdGifts(documents, household.account, ledger, now)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)
     override val kidHq: KidHqRepository = HouseholdKidHq(documents, household.account, ledger, background, now, kidPets, kidShop)
 

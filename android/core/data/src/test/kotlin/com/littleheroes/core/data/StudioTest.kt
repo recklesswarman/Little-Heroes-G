@@ -140,6 +140,37 @@ class StudioTest {
     }
 
     @Test
+    fun `a goal has no box, and the server counts its days`() = runTest {
+        val setup = home()
+        val snack = blade.copy(id = "snack", kind = StudioKind.Snack, way = StudioWay.Goal, heroId = "hero_2", goalHabit = GoalHabit.TidyToys, goalDays = 5, servings = 4)
+        setup.services.studio.give(snack)
+        val goal = setup.server.last("setHabitGoal").args
+        assertEquals(listOf("snack", "studio_item", "clean_toys", 5, "hero_2", 4), listOf("itemId", "kind", "habitId", "targetDays", "heroId", "servings").map { goal[it] })
+        assertTrue("nobody has it yet", setup.server.actions().none { it == "grantItem" || it == "upsertCatalog" })
+        assertTrue(setup.list("pendingGiftCrates").isEmpty())
+        assertEquals("habit_bounty", setup.list("parentCustomFood").single()["deliveryMethod"])
+        assertEquals(mapOf("habitId" to "clean_toys", "targetStreakDays" to 5L), setup.list("parentCustomFood").single()["bountyRequirement"])
+        setup.services.studio.give(blade.copy(id = "rug", kind = StudioKind.Furniture, way = StudioWay.Goal, heroId = "hero_1"))
+        assertEquals(listOf("hq_furniture", "brush_teeth", 3, "hero_1", null), listOf("kind", "habitId", "targetDays", "heroId", "servings").map { setup.server.last("setHabitGoal").args[it] })
+        for (days in listOf(0, 8)) assertEquals(Reason.Refused, setup.reasonFor(snack.copy(goalDays = days)))
+
+        runCurrent()
+        setup.services.studio.takeBack(setup.thing("snack"))
+        assertEquals("snack", setup.server.last("removeHabitGoal").args["itemId"])
+        assertTrue(setup.list("parentCustomFood").isEmpty())
+    }
+
+    @Test
+    fun `a goal is for a habit that the family has on every day`() = runTest {
+        val setup = home()
+        val chores = listOf("wp_hydration" to false, "make_bed" to true, "snack" to false)
+        setup.documents.put(
+            HOME, "taskForest" to chores.map { (id, onlySchool) -> mapOf("id" to id, "title" to id, "schoolDaysOnly" to onlySchool) }, "habitIslands" to emptyList<Any>(),
+        )
+        assertEquals(listOf(GoalHabit.BrushTeeth, GoalHabit.DrinkWater, GoalHabit.HealthySnack, GoalHabit.Any), setup.services.studio.goalHabits.first())
+    }
+
+    @Test
     fun `a snack is sold in packs and a toy shows in the shop`() = runTest {
         val setup = home()
         for (kid in listOf("hero_1")) {
@@ -263,7 +294,7 @@ class StudioTest {
         assertEquals(listOf("spiders"), setup.services.studio.blockedTopics.first())
         val bad = listOf(
             blade.copy(name = "Monster Blade"), blade.copy(story = "Full of spiders."), blade.copy(voice = "Zap"), blade.copy(madeBy = "A monster"), blade.copy(coins = 0),
-            blade.copy(way = StudioWay.Goal), blade.copy(kind = StudioKind.Villain, coins = 10), blade.copy(kind = StudioKind.Villain, coins = 130),
+            blade.copy(way = StudioWay.Goal, goalDays = 0), blade.copy(kind = StudioKind.Villain, coins = 10), blade.copy(kind = StudioKind.Villain, coins = 130),
         )
         assertEquals(bad.map { Reason.Refused }, bad.map { setup.reasonFor(it) })
         assertTrue(setup.server.actions().none { it == "upsertCatalog" || it == "grantItem" || it == "upsertRewardRules" })

@@ -34,6 +34,7 @@ object KidIcons {
     val Coins by lazy { kidIcon(circle(12f, 12f, 8.5f), circle(12f, 12f, 4.5f)) }
     val Lock by lazy { kidIcon("M7 11h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2z", "M8 11V8a4 4 0 0 1 8 0v3") }
     val Back by lazy { kidIcon("M14.5 5.500L8 12l6.500 6.500", stroke = 2.5f) }
+    val Close by lazy { kidIcon("M6 6l12 12M18 6L6 18", stroke = 2.5f) }
     val Check by lazy { kidIcon("M5 12.5l4.5 4.5L19 7.5", stroke = 3f) }
     val Clock by lazy { kidIcon(circle(12f, 12f, 8.5f), "M12 7v5l3 2") }
     val Camera by lazy { kidIcon("M4 8h4l1.500-2.500h5L16 8h4v11H4z", circle(12f, 13f, 3.2f)) }

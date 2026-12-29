@@ -71,8 +71,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.camera.loadPhoto
 import com.littleheroes.core.camera.toJpeg
+import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
+import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HqPlace
 import com.littleheroes.core.data.NewThing
@@ -263,7 +265,13 @@ private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewMo
 
 @Composable
 private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_give), onBack, modifier, foot = {
-    MainButton(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_send_it else if (draft.way == StudioWay.Shop) R.string.studio_sell_it else R.string.studio_give_it), model::give, Modifier.weight(1f), busy = state.isBusy)
+    val words = when {
+        draft.kind == StudioKind.Villain -> R.string.studio_send_it
+        draft.way == StudioWay.Shop -> R.string.studio_sell_it
+        draft.way == StudioWay.Goal -> R.string.studio_set_goal
+        else -> R.string.studio_give_it
+    }
+    MainButton(stringResource(words), model::give, Modifier.weight(1f), busy = state.isBusy)
 }) {
     Stage(draft, false)
     Text(draft.name, Modifier.fillMaxWidth(), style = RowTitle, textAlign = TextAlign.Center)
@@ -273,7 +281,7 @@ private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel
             model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
         }
     } else {
-        Delivery(draft, model)
+        Delivery(state, draft, model)
     }
     if (state.kids.size > 1) {
         Heading(R.string.studio_for)
@@ -284,14 +292,36 @@ private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel
 }
 
 @Composable
-private fun Delivery(draft: NewThing, model: StudioViewModel) {
+private fun Delivery(state: StudioState, draft: NewThing, model: StudioViewModel) {
     Heading(R.string.studio_how)
-    // Rewards for a habit wait until the server can check them.
-    Choices(R.string.studio_how, 1, listOf(StudioWay.Gift, StudioWay.Shop), { it == draft.way }, { stringResource(if (it == StudioWay.Gift) R.string.studio_way_gift else R.string.studio_way_shop) }) { model.edit { copy(way = it) } }
+    Choices(R.string.studio_how, 1, StudioWay.entries, { it == draft.way }, { stringResource(it.words) }) { model.edit { copy(way = it) } }
     if (draft.way == StudioWay.Shop) {
         Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
     }
+    if (draft.way == StudioWay.Goal) {
+        Heading(R.string.studio_goal_for)
+        Choices(R.string.studio_goal_for, 2, state.habits, { it == draft.goalHabit }, { stringResource(it.words) }) { model.edit { copy(goalHabit = it) } }
+        Counter(R.string.studio_goal_days, draft.goalDays.toString(), draft.goalDays > 1, draft.goalDays < HabitGoals.MAX_DAYS) { up -> model.edit { copy(goalDays = goalDays + if (up) 1 else -1) } }
+        Quiet(stringResource(R.string.studio_goal_how), Modifier.padding(horizontal = 4.dp))
+    }
 }
+
+private val StudioWay.words
+    @StringRes get() = when (this) {
+        StudioWay.Gift -> R.string.studio_way_gift
+        StudioWay.Shop -> R.string.studio_way_shop
+        StudioWay.Goal -> R.string.studio_way_goal
+    }
+
+private val GoalHabit.words
+    @StringRes get() = when (this) {
+        GoalHabit.BrushTeeth -> R.string.studio_goal_brush_teeth
+        GoalHabit.DrinkWater -> R.string.studio_goal_drink_water
+        GoalHabit.TidyToys -> R.string.studio_goal_tidy_toys
+        GoalHabit.HealthySnack -> R.string.studio_goal_healthy_snack
+        GoalHabit.MakeBed -> R.string.studio_goal_make_bed
+        GoalHabit.Any -> R.string.studio_goal_any
+    }
 
 // Parts
 

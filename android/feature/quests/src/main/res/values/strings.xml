@@ -92,4 +92,33 @@
     <string name="reply_party">Answer with a party</string>
     <string name="reply_hug">Answer with a hug</string>
     <string name="reply_other">Answer with a picture</string>
+
+    <string name="goal_mine">My goals</string>
+    <string name="goal_close">Close My goals</string>
+    <string name="goal_won">You did it! Open your gift</string>
+    <string name="goal_open_gift">Open your gift</string>
+    <string name="goal_spoken">Goal: %1$s, %2$s in a row</string>
+    <string name="goal_hear">Hear about %1$s</string>
+    <plurals name="goal_days">
+        <item quantity="one">%1$d of %2$d day</item>
+        <item quantity="other">%1$d of %2$d days</item>
+    </plurals>
+    <plurals name="goal_left">
+        <item quantity="one">Do it %1$d day to get %2$s.</item>
+        <item quantity="other">Do it %1$d days in a row to get %2$s.</item>
+    </plurals>
+    <plurals name="goal_left_more">
+        <item quantity="one">Do it %1$d more day to get %2$s.</item>
+        <item quantity="other">Do it %1$d more days in a row to get %2$s.</item>
+    </plurals>
+    <string name="goal_new_start">A new start! %1$s</string>
+    <string name="goal_open">You did it! Open your gift to get %1$s.</string>
+    <string name="goal_the">the %1$s</string>
+    <string name="goal_brush_teeth">Brush teeth</string>
+    <string name="goal_drink_water">Drink water</string>
+    <string name="goal_tidy_toys">Tidy up toys</string>
+    <string name="goal_healthy_snack">Healthy snack</string>
+    <string name="goal_make_bed">Make the bed</string>
+    <string name="goal_any">Any habit</string>
+    <string name="goal_habit">Habit</string>
 </resources>
