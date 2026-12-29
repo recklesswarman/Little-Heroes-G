@@ -38,7 +38,7 @@ internal object WidgetWork {
 
     /** Just after the family's midnight, so nobody sees yesterday's quests in the morning. */
     fun onNewDay(context: Context, news: WidgetNews, now: Instant) {
-        val next = news.kids.values.map { it.dayEnds() }.filter { it > now }.minOrNull() ?: return
+        val next = news.allKids().map { it.dayEnds() }.filter { it > now }.minOrNull() ?: return
         val work = OneTimeWorkRequestBuilder<WidgetWorker>().setInitialDelay(Duration.between(now, next).plusSeconds(5)).build()
         WorkManager.getInstance(context).enqueueUniqueWork(NEW_DAY, ExistingWorkPolicy.REPLACE, work)
     }
@@ -51,6 +51,7 @@ internal class WidgetWorker(context: Context, parameters: WorkerParameters) : Co
     override suspend fun doWork(): Result {
         val app = applicationContext as? HasHeroServices ?: return Result.failure()
         withTimeoutOrNull(FOLLOW) { HomeWidgets.follow(applicationContext, app.services) }
+        withTimeoutOrNull(ASK) { HomeWidgets.askForPlans(applicationContext, app.services) }
         HomeWidgets.redraw(applicationContext)
         WidgetWork.onNewDay(applicationContext, WidgetStore.of(applicationContext).news.value, Instant.now())
         return Result.success()
@@ -58,5 +59,6 @@ internal class WidgetWorker(context: Context, parameters: WorkerParameters) : Co
 
     private companion object {
         val FOLLOW = 12.seconds
+        val ASK = 60.seconds
     }
 }
