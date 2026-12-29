@@ -30,10 +30,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.contract.RexRules
 import com.littleheroes.core.design.KidSound
@@ -52,7 +56,8 @@ val rexChatEntry = KidEntry(ready = true) { scope, _ -> RexChatScreen(scope) }
 private val MicIcon by lazy { kidIcon("M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v4M8 23h8") }
 
 /**
- * Floating Rex button shown on kid pages (boards 321-322): a tap plays a cheer and offers "Talk with Rex".
+ * Rex button shown in the header row of kid pages (boards 321-322): a tap plays a cheer and opens
+ * "Talk with Rex" in a card under the header.
  */
 @Composable
 fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
@@ -63,43 +68,50 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
     var cheerIndex by remember(scope.kid.id) { mutableIntStateOf(0) }
     val defaultCheer = stringResource(R.string.rexchat_default_cheer, scope.kid.name)
     val openLabel = stringResource(R.string.rexchat_talk_with_rex)
+    val cardOffsetPx = with(LocalDensity.current) { 60.dp.roundToPx() }
 
-    Box(modifier, contentAlignment = Alignment.TopEnd) {
-        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Surface(
-                onClick = {
-                    sounds.play(KidSound.Tap)
-                    if (!showCard) {
-                        val cheer = if (phrases.isNotEmpty()) {
-                            RexRules.spoken(phrases[cheerIndex % phrases.size].text, scope.kid.name)
-                        } else {
-                            defaultCheer
-                        }
-                        cheerIndex++
-                        voice.speak(cheer)
-                        showCard = true
+    Box(modifier) {
+        Surface(
+            onClick = {
+                sounds.play(KidSound.Tap)
+                if (!showCard) {
+                    val cheer = if (phrases.isNotEmpty()) {
+                        RexRules.spoken(phrases[cheerIndex % phrases.size].text, scope.kid.name)
                     } else {
-                        showCard = false
+                        defaultCheer
                     }
-                },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(2.dp, Color(0xFF4ADE80)),
-                modifier = Modifier.size(60.dp).semantics { contentDescription = openLabel },
-            ) {
-                PetPicture(petOf("1").picture, Modifier.padding(6.dp))
-            }
-            if (showCard) {
-                val shownIndex = (cheerIndex - 1).coerceAtLeast(0)
-                val cheer = if (phrases.isNotEmpty()) {
-                    RexRules.spoken(phrases[shownIndex % phrases.size].text, scope.kid.name)
+                    cheerIndex++
+                    voice.speak(cheer)
+                    showCard = true
                 } else {
-                    defaultCheer
+                    showCard = false
                 }
+            },
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            border = BorderStroke(2.dp, Color(0xFF4ADE80)),
+            modifier = Modifier.size(52.dp).semantics { contentDescription = openLabel },
+        ) {
+            PetPicture(petOf("1").picture, Modifier.padding(5.dp))
+        }
+        if (showCard) {
+            val shownIndex = (cheerIndex - 1).coerceAtLeast(0)
+            val cheer = if (phrases.isNotEmpty()) {
+                RexRules.spoken(phrases[shownIndex % phrases.size].text, scope.kid.name)
+            } else {
+                defaultCheer
+            }
+            Popup(
+                alignment = Alignment.TopEnd,
+                offset = IntOffset(0, cardOffsetPx),
+                onDismissRequest = { showCard = false },
+                properties = PopupProperties(focusable = true),
+            ) {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = Color.White,
                     contentColor = Color(0xFF121826),
+                    shadowElevation = 6.dp,
                     modifier = Modifier.widthIn(max = 320.dp),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {

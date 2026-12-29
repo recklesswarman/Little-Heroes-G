@@ -40,10 +40,10 @@ internal sealed interface UiRexCard {
 
 internal sealed interface RexStep {
     data class Ready(val card: UiRexCard = UiRexCard.Questions) : RexStep
-    data object Listening : RexStep
+    data class Listening(val stopping: Boolean = false, val partialWords: String = "") : RexStep
     data object Type : RexStep
     data object AskMic : RexStep
-    data object MicOff : RexStep
+    data class MicOff(val cantListen: Boolean = false) : RexStep
     data object Offline : RexStep
 }
 
@@ -100,52 +100,77 @@ internal class RexChatState(
         step = RexStep.Type
     }
 
-    fun startTalk(askMicBubble: String, micOffBubble: String) {
+    fun startTalk(askMicBubble: String, micOffBubble: String, cantListenBubble: String) {
         when {
             !ears.canListen -> {
-                bubbleText = micOffBubble
-                step = RexStep.MicOff
+                bubbleText = cantListenBubble
+                step = RexStep.MicOff(cantListen = true)
             }
             !ears.isAllowed -> {
                 bubbleText = askMicBubble
                 step = RexStep.AskMic
             }
-            else -> beginListening()
+            else -> beginListening(micOffBubble, cantListenBubble)
         }
     }
 
-    fun onPermissionResult(granted: Boolean, micOffBubble: String) {
-        if (granted && ears.canListen) {
-            beginListening()
-        } else {
-            bubbleText = micOffBubble
-            step = RexStep.MicOff
-        }
-    }
-
-    private fun beginListening() {
-        step = RexStep.Listening
-        ears.listen { heard ->
-            if (step != RexStep.Listening) return@listen
-            when (heard) {
-                is Heard.Words -> {
-                    val spoken = heard.text.trim()
-                    if (spoken.isEmpty()) {
-                        step = RexStep.Ready(UiRexCard.Questions)
-                    } else {
-                        send(spoken)
-                    }
-                }
-                Heard.NotAllowed, Heard.CantListen -> {
-                    step = RexStep.MicOff
-                }
+    fun onPermissionResult(granted: Boolean, micOffBubble: String, cantListenBubble: String) {
+        when {
+            granted && ears.canListen -> beginListening(micOffBubble, cantListenBubble)
+            granted -> {
+                bubbleText = cantListenBubble
+                step = RexStep.MicOff(cantListen = true)
+            }
+            else -> {
+                bubbleText = micOffBubble
+                step = RexStep.MicOff(cantListen = false)
             }
         }
     }
 
+    private fun beginListening(micOffBubble: String, cantListenBubble: String) {
+        voice.stop()
+        step = RexStep.Listening()
+        ears.listen(
+            onPartial = { partial ->
+                val current = step as? RexStep.Listening ?: return@listen
+                step = current.copy(partialWords = partial)
+            },
+            onHeard = { heard ->
+                if (step !is RexStep.Listening) return@listen
+                when (heard) {
+                    is Heard.Words -> {
+                        val spoken = heard.text.trim()
+                        if (spoken.isEmpty()) {
+                            step = RexStep.Ready(UiRexCard.Questions)
+                        } else {
+                            step = RexStep.Ready(UiRexCard.None)
+                            send(spoken)
+                        }
+                    }
+                    Heard.NotAllowed -> {
+                        bubbleText = micOffBubble
+                        step = RexStep.MicOff(cantListen = false)
+                    }
+                    Heard.CantListen -> {
+                        bubbleText = cantListenBubble
+                        step = RexStep.MicOff(cantListen = true)
+                    }
+                }
+            },
+        )
+    }
+
     fun stopListening() {
+        val current = step as? RexStep.Listening ?: return
+        if (current.stopping) return
+        step = current.copy(stopping = true)
         ears.stop(forget = false)
-        if (step == RexStep.Listening) {
+    }
+
+    fun stopInBackground() {
+        ears.stop(forget = true)
+        if (step is RexStep.Listening) {
             step = RexStep.Ready(UiRexCard.Questions)
         }
     }
@@ -154,17 +179,24 @@ internal class RexChatState(
         send(message, question)
     }
 
-    fun finishChore(quest: Quest, sentBubble: String) {
+    fun finishChore(quest: Quest, sentBubble: String, failedBubble: String) {
         if (quest.isBrushing || !quest.canFinish) return
         coroutineScope.launch {
             try {
-                if (rex.finish(quest.id)) {
+                val sent = rex.finish(quest.id)
+                if (disposed) return@launch
+                if (sent) {
                     bubbleText = sentBubble
                     voice.speak(sentBubble)
                     step = RexStep.Ready(UiRexCard.ChoreSent(quest.title, quest.goldPoints))
+                } else {
+                    bubbleText = failedBubble
+                    voice.speak(failedBubble)
                 }
             } catch (_: HeroException) {
-                // Already waiting, offline, or another kid took the tablet.
+                if (disposed) return@launch
+                bubbleText = failedBubble
+                voice.speak(failedBubble)
             }
         }
     }
@@ -181,17 +213,21 @@ internal class RexChatState(
         }
     }
 
-    fun confirmAskReward(card: UiRexCard.RewardEnough, askedBubble: String) {
+    fun confirmAskReward(card: UiRexCard.RewardEnough, askedBubble: String, failedBubble: String) {
         if (card.asking) return
         step = RexStep.Ready(card.copy(asking = true))
         coroutineScope.launch {
             try {
                 rex.ask(card.treat, card.tryId)
+                if (disposed) return@launch
                 bubbleText = askedBubble
                 voice.speak(askedBubble)
                 step = RexStep.Ready(UiRexCard.Questions)
             } catch (_: HeroException) {
+                if (disposed) return@launch
                 step = RexStep.Ready(card.copy(asking = false))
+                bubbleText = failedBubble
+                voice.speak(failedBubble)
             }
         }
     }

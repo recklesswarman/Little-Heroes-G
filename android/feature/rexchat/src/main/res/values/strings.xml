@@ -32,6 +32,7 @@
         <item quantity="other">%1$d points when your parent says yes</item>
     </plurals>
     <string name="rexchat_chore_sent_bubble">Great helping! I told your parent. Your points come when they say yes.</string>
+    <string name="rexchat_request_failed">That didn\'t work. You can try again!</string>
 
     <!-- Rewards -->
     <string name="rexchat_reward_none">Ask a grown-up to add a reward first!</string>
@@ -94,6 +95,9 @@
     <string name="rexchat_mic_off_bubble">I can\'t hear you right now.</string>
     <string name="rexchat_mic_off_title">The microphone is off</string>
     <string name="rexchat_mic_off_detail">Ask a grown-up to turn it on in the tablet\'s settings. You can still tap or type.</string>
+    <string name="rexchat_cant_listen_bubble">I can\'t hear on this device, but you can tap or type!</string>
+    <string name="rexchat_cant_listen_title">Rex can\'t hear on this device</string>
+    <string name="rexchat_cant_listen_detail">Tapping and typing still work!</string>
     <string name="rexchat_pick_something">Pick something to ask</string>
 
     <!-- Closed states -->

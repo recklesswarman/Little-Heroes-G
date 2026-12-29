@@ -49,7 +49,10 @@ class FakeRexTalk(private val kid: FakeKidServices, private val record: (String)
         }
     }
 
+    var finishError: HeroException? = null
+
     override suspend fun finish(questId: String): Boolean {
+        finishError?.let { throw it }
         val quest = kid.quests.today.first().find { it.id == questId && (it.state == QuestState.ToDo || it.state == QuestState.TryAgain) } ?: return false
         kid.quests.finish(quest)
         return true

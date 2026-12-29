@@ -2,9 +2,11 @@ package com.littleheroes.feature.rexchat
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithText
@@ -12,6 +14,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.Density
+import androidx.lifecycle.Lifecycle
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.Reason
@@ -20,6 +23,8 @@ import com.littleheroes.core.data.RexCard
 import com.littleheroes.core.data.RexDoor
 import com.littleheroes.core.data.RexPage
 import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.ReadAloud
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
@@ -39,16 +44,62 @@ import org.robolectric.annotation.Config
 @Config(qualifiers = "w1024dp-h700dp")
 class RexChatScreenTest {
     @get:Rule
-    val compose = createComposeRule()
+    val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private class FakeEars(override var canListen: Boolean = false, override var isAllowed: Boolean = false) : Ears {
-        override fun listen(onHeard: (Heard) -> Unit) = Unit
-        override fun stop(forget: Boolean) = Unit
+        private var onPartial: ((String) -> Unit)? = null
+        private var onHeard: ((Heard) -> Unit)? = null
+        var stopCount = 0
+            private set
+        var forgetCount = 0
+            private set
+        var onListenStart: (() -> Unit)? = null
+
+        override fun listen(onHeard: (Heard) -> Unit) = listen({}, onHeard)
+
+        override fun listen(onPartial: (String) -> Unit, onHeard: (Heard) -> Unit) {
+            onListenStart?.invoke()
+            this.onPartial = onPartial
+            this.onHeard = onHeard
+        }
+
+        override fun stop(forget: Boolean) {
+            stopCount++
+            if (forget) {
+                forgetCount++
+                onPartial = null
+                onHeard = null
+            }
+        }
+
+        fun emitPartial(text: String) {
+            onPartial?.invoke(text)
+        }
+
+        fun answer(heard: Heard) {
+            val callback = onHeard
+            onPartial = null
+            onHeard = null
+            callback?.invoke(heard)
+        }
+    }
+
+    private class FakeVoice : ReadAloud {
+        override val speaking: String? = null
+        val events = mutableListOf<String>()
+        override fun speak(text: String) {
+            events += "speak:$text"
+        }
+
+        override fun stop() {
+            events += "stop"
+        }
     }
 
     private fun openScreen(
         services: FakeHeroServices = FakeHeroServices(),
         ears: Ears = FakeEars(),
+        voice: ReadAloud = FakeVoice(),
         fontScale: Float = 1f,
         onOpen: (KidArea) -> Unit = {},
     ) {
@@ -63,6 +114,7 @@ class RexChatScreenTest {
             val base = LocalDensity.current
             CompositionLocalProvider(
                 LocalRexEars provides ears,
+                LocalReadAloud provides voice,
                 LocalDensity provides Density(base.density, fontScale = fontScale),
             ) {
                 LittleHeroesTheme {
@@ -186,14 +238,99 @@ class RexChatScreenTest {
     }
 
     @Test
-    fun `mic off shows fallback and typing still works`() {
+    fun `cant listen shows device message and typing still works`() {
         val services = FakeHeroServices()
         openScreen(services, ears = FakeEars(canListen = false))
 
         compose.onNodeWithText("Talk to Rex").performClick()
-        compose.onNodeWithText("The microphone is off").assertIsDisplayed()
+        compose.onNodeWithText("Rex can't hear on this device").assertIsDisplayed()
+        compose.onNodeWithText("Tapping and typing still work!").assertIsDisplayed()
+        compose.onAllNodesWithText("The microphone is off").assertCountEquals(0)
         compose.onNodeWithText("Type to Rex").performClick()
         compose.onNodeWithText("Send to Rex").assertIsDisplayed()
+    }
+
+    @Test
+    fun `not allowed shows microphone off message`() {
+        val services = FakeHeroServices()
+        val ears = FakeEars(canListen = true, isAllowed = true)
+        openScreen(services, ears = ears)
+
+        compose.onNodeWithText("Talk to Rex").performClick()
+        compose.runOnUiThread { ears.answer(Heard.NotAllowed) }
+        compose.onNodeWithText("The microphone is off").assertIsDisplayed()
+    }
+
+    @Test
+    fun `im done waits for speech result after stop and sends it`() {
+        val services = FakeHeroServices()
+        val sent = mutableListOf<String>()
+        services.kid.rex.answer = { msg, _ ->
+            sent += msg
+            RexAnswer.Said("I heard you!", null)
+        }
+        val voice = FakeVoice()
+        val ears = FakeEars(canListen = true, isAllowed = true)
+        ears.onListenStart = { voice.events += "listen" }
+        openScreen(services, ears = ears, voice = voice)
+
+        compose.onNodeWithText("Talk to Rex").performClick()
+        assertEquals(listOf("stop", "listen"), voice.events)
+
+        compose.runOnUiThread { ears.emitPartial("Hello") }
+        compose.onNodeWithText("Hello").assertIsDisplayed()
+
+        compose.onNodeWithText("I'm done!").performClick()
+        compose.onNodeWithText("I'm done!").assertIsNotEnabled()
+        assertEquals(1, ears.stopCount)
+        assertEquals(0, ears.forgetCount)
+
+        compose.runOnUiThread { ears.answer(Heard.Words("Hello Rex")) }
+        assertEquals(listOf("Hello Rex"), sent)
+        compose.onNodeWithText("I heard you!").assertIsDisplayed()
+    }
+
+    @Test
+    fun `backgrounding stops microphone with forget`() {
+        val services = FakeHeroServices()
+        val ears = FakeEars(canListen = true, isAllowed = true)
+        openScreen(services, ears = ears)
+
+        compose.onNodeWithText("Talk to Rex").performClick()
+        compose.onNodeWithText("I'm done!").assertIsDisplayed()
+
+        compose.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        compose.waitForIdle()
+        assertEquals(1, ears.forgetCount)
+        compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+        compose.waitForIdle()
+        compose.onNodeWithText("What's left today?").assertIsDisplayed()
+    }
+
+    @Test
+    fun `chore failure says it did not work and lets kid try again`() {
+        val services = FakeHeroServices()
+        openScreen(services)
+
+        compose.onNodeWithText("What's left today?").performClick()
+        services.kid.rex.finishError = HeroException(Reason.Offline)
+        compose.onAllNodesWithText("I did it!").onFirst().performClick()
+        compose.onNodeWithText("That didn't work. You can try again!").assertIsDisplayed()
+        compose.onNodeWithText("Set the table").assertIsDisplayed()
+        compose.onAllNodesWithText("I did it!").onFirst().assertIsDisplayed()
+    }
+
+    @Test
+    fun `reward ask failure says it did not work and keeps Yes ask enabled`() {
+        val services = FakeHeroServices()
+        openScreen(services)
+
+        compose.onNodeWithText("Can I have a reward?").performClick()
+        compose.onNodeWithText("Movie night").performClick()
+        services.kid.rex.askError = HeroException(Reason.Offline)
+        compose.onNodeWithText("Yes, ask!").performClick()
+        compose.onNodeWithText("That didn't work. You can try again!").assertIsDisplayed()
+        compose.onNodeWithText("Yes, ask!").assertIsDisplayed()
     }
 
     @Test

@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -55,6 +56,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.contract.RexPhrase
 import com.littleheroes.core.contract.RexRules
@@ -76,6 +79,7 @@ import com.littleheroes.core.design.kidIcon
 import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.LocalKidHeaderRex
 import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.groundShadow
@@ -129,6 +133,9 @@ internal fun RexChatScreen(scope: KidScope) {
     DisposableEffect(state) {
         onDispose { state.dispose() }
     }
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        state.stopInBackground()
+    }
 
     val rex = scope.services.kid.rex
     val door by remember(scope.kid.id) { rex.door }.collectAsStateWithLifecycle(RexDoor.Open)
@@ -137,10 +144,11 @@ internal fun RexChatScreen(scope: KidScope) {
         .collectAsStateWithLifecycle(RexFacts(emptyList(), emptyList(), 0L, RexWeek()))
 
     val micOffBubble = stringResource(R.string.rexchat_mic_off_bubble)
+    val cantListenBubble = stringResource(R.string.rexchat_cant_listen_bubble)
     val askMicBubble = stringResource(R.string.rexchat_mic_ask_bubble)
     val lostBubble = stringResource(R.string.rexchat_lost_bubble)
     val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        state.onPermissionResult(granted, micOffBubble)
+        state.onPermissionResult(granted, micOffBubble, cantListenBubble)
     }
 
     val effectiveDoor = state.closedOverride ?: door
@@ -151,7 +159,7 @@ internal fun RexChatScreen(scope: KidScope) {
         RexDoor.AllUsed -> stringResource(R.string.rexchat_used_bubble)
         RexDoor.Open, null -> when (state.step) {
             RexStep.Offline -> state.bubbleText.takeIf { it != greeting && it != state.lastFailedMessage } ?: lostBubble
-            RexStep.Listening -> stringResource(R.string.rexchat_listening_bubble)
+            is RexStep.Listening -> stringResource(R.string.rexchat_listening_bubble)
             else -> state.bubbleText
         }
     }
@@ -160,55 +168,20 @@ internal fun RexChatScreen(scope: KidScope) {
     val wide = window.width > window.height
     val isPhone = isPhoneWindow()
 
-    KidPage(scope, stringResource(R.string.rexchat_title)) {
-        if (wide) {
-            Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
-                RexStage(
-                    bubble = effectiveBubble,
-                    night = closed == RexDoor.Asleep || closed == RexDoor.Resting,
-                    showHearAgain = closed != null || state.step !is RexStep.Listening,
-                    wide = true,
-                    onHearAgain = {
-                        sounds.play(KidSound.Tap)
-                        voice.speak(effectiveBubble)
-                    },
-                    modifier = Modifier.weight(0.38f).fillMaxHeight(),
-                )
-                RexRightPane(
-                    scope = scope,
-                    state = state,
-                    cheers = cheers,
-                    closed = closed,
-                    facts = facts,
-                    isPhone = isPhone,
-                    onTalkTap = {
-                        sounds.play(KidSound.Tap)
-                        state.startTalk(askMicBubble, micOffBubble)
-                    },
-                    onRequestMic = {
-                        sounds.play(KidSound.Tap)
-                        permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-                    },
-                    modifier = Modifier.weight(0.62f).fillMaxHeight(),
-                )
-            }
-        } else {
-            val phoneScroll = rememberScrollState()
-            Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(phoneScroll),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
+    CompositionLocalProvider(LocalKidHeaderRex provides null) {
+        KidPage(scope, stringResource(R.string.rexchat_title)) {
+            if (wide) {
+                Row(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
                     RexStage(
                         bubble = effectiveBubble,
                         night = closed == RexDoor.Asleep || closed == RexDoor.Resting,
                         showHearAgain = closed != null || state.step !is RexStep.Listening,
-                        wide = false,
+                        wide = true,
                         onHearAgain = {
                             sounds.play(KidSound.Tap)
                             voice.speak(effectiveBubble)
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(0.38f).fillMaxHeight(),
                     )
                     RexRightPane(
                         scope = scope,
@@ -217,33 +190,70 @@ internal fun RexChatScreen(scope: KidScope) {
                         closed = closed,
                         facts = facts,
                         isPhone = isPhone,
-                        scrollable = false,
-                        showBottomBar = false,
                         onTalkTap = {
                             sounds.play(KidSound.Tap)
-                            state.startTalk(askMicBubble, micOffBubble)
+                            state.startTalk(askMicBubble, micOffBubble, cantListenBubble)
                         },
                         onRequestMic = {
                             sounds.play(KidSound.Tap)
                             permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier.weight(0.62f).fillMaxHeight(),
                     )
                 }
-                val typeBubble = stringResource(R.string.rexchat_type_bubble)
-                if (closed == null && state.step !is RexStep.Listening && state.step != RexStep.Offline && state.step != RexStep.AskMic && state.step != RexStep.MicOff) {
-                    BottomBar(
-                        hasChatted = state.kidMessage != null,
-                        showTypeButton = state.step != RexStep.Type,
-                        onType = {
-                            sounds.play(KidSound.Tap)
-                            state.openType(typeBubble)
-                        },
-                        onTalk = {
-                            sounds.play(KidSound.Tap)
-                            state.startTalk(askMicBubble, micOffBubble)
-                        },
-                    )
+            } else {
+                val phoneScroll = rememberScrollState()
+                Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                    Column(
+                        Modifier.weight(1f).fillMaxWidth().verticalScroll(phoneScroll),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        RexStage(
+                            bubble = effectiveBubble,
+                            night = closed == RexDoor.Asleep || closed == RexDoor.Resting,
+                            showHearAgain = closed != null || state.step !is RexStep.Listening,
+                            wide = false,
+                            onHearAgain = {
+                                sounds.play(KidSound.Tap)
+                                voice.speak(effectiveBubble)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        RexRightPane(
+                            scope = scope,
+                            state = state,
+                            cheers = cheers,
+                            closed = closed,
+                            facts = facts,
+                            isPhone = isPhone,
+                            scrollable = false,
+                            showBottomBar = false,
+                            onTalkTap = {
+                                sounds.play(KidSound.Tap)
+                                state.startTalk(askMicBubble, micOffBubble, cantListenBubble)
+                            },
+                            onRequestMic = {
+                                sounds.play(KidSound.Tap)
+                                permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    val typeBubble = stringResource(R.string.rexchat_type_bubble)
+                    if (closed == null && state.step !is RexStep.Listening && state.step != RexStep.Offline && state.step != RexStep.AskMic && state.step !is RexStep.MicOff) {
+                        BottomBar(
+                            hasChatted = state.kidMessage != null,
+                            showTypeButton = state.step != RexStep.Type,
+                            onType = {
+                                sounds.play(KidSound.Tap)
+                                state.openType(typeBubble)
+                            },
+                            onTalk = {
+                                sounds.play(KidSound.Tap)
+                                state.startTalk(askMicBubble, micOffBubble, cantListenBubble)
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -400,7 +410,8 @@ private fun RexRightPane(
                                 state.openType(typeBubble)
                             },
                         )
-                        RexStep.MicOff -> MicOffCard(
+                        is RexStep.MicOff -> MicOffCard(
+                            cantListen = step.cantListen,
                             onPickQuestion = {
                                 sounds.play(KidSound.Tap)
                                 state.openQuestions()
@@ -410,7 +421,9 @@ private fun RexRightPane(
                                 state.openType(typeBubble)
                             },
                         )
-                        RexStep.Listening -> ListeningCard(
+                        is RexStep.Listening -> ListeningCard(
+                            partialWords = step.partialWords,
+                            stopping = step.stopping,
                             onDone = {
                                 sounds.play(KidSound.Tap)
                                 state.stopListening()
@@ -435,7 +448,7 @@ private fun RexRightPane(
                 }
             }
 
-            if (showBottomBar && closed == null && state.step !is RexStep.Listening && state.step != RexStep.Offline && state.step != RexStep.AskMic && state.step != RexStep.MicOff) {
+            if (showBottomBar && closed == null && state.step !is RexStep.Listening && state.step != RexStep.Offline && state.step != RexStep.AskMic && state.step !is RexStep.MicOff) {
                 Spacer(Modifier.height(12.dp))
                 BottomBar(
                     hasChatted = state.kidMessage != null,
@@ -482,6 +495,7 @@ private fun ReadyContent(
     val qReward = stringResource(R.string.rexchat_q_reward)
     val qWeek = stringResource(R.string.rexchat_q_week)
     val sentBubble = stringResource(R.string.rexchat_chore_sent_bubble)
+    val failedBubble = stringResource(R.string.rexchat_request_failed)
 
     when (card) {
         UiRexCard.Questions, UiRexCard.OtherTopic -> {
@@ -522,7 +536,7 @@ private fun ReadyContent(
                             quest = quest,
                             onDone = {
                                 sounds.play(KidSound.Tap)
-                                state.finishChore(quest, sentBubble)
+                                state.finishChore(quest, sentBubble, failedBubble)
                             },
                             onPlay = {
                                 sounds.play(KidSound.Open)
@@ -635,7 +649,7 @@ private fun ReadyContent(
                     modifier = Modifier.weight(1f),
                 ) {
                     sounds.play(KidSound.Tap)
-                    state.confirmAskReward(card, doneMsg)
+                    state.confirmAskReward(card, doneMsg, failedBubble)
                 }
             }
         }
@@ -819,16 +833,36 @@ private fun WeekStat(number: String, label: String, color: Color, modifier: Modi
 }
 
 @Composable
-private fun ListeningCard(onDone: () -> Unit) {
+private fun ListeningCard(
+    partialWords: String,
+    stopping: Boolean,
+    onDone: () -> Unit,
+) {
     Box(
         Modifier.size(116.dp).clip(CircleShape).background(Color(0xFF93C5FD).copy(alpha = 0.25f)),
         contentAlignment = Alignment.Center,
     ) {
         CircleIcon(RexIcons.Mic, Color(0xFF93C5FD), size = 80.dp, iconSize = 36.dp)
     }
+    if (partialWords.isNotBlank()) {
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF93C5FD),
+            contentColor = Color(0xFF0F172A),
+        ) {
+            Text(
+                partialWords,
+                Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                style = KidType.body,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
     Spacer(Modifier.height(12.dp))
     Button(
         onClick = onDone,
+        enabled = !stopping,
         modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
         shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFF5B754), contentColor = Color(0xFF1F1600)),
@@ -874,10 +908,20 @@ private fun AskMicCard(onTurnOn: () -> Unit, onType: () -> Unit) {
 }
 
 @Composable
-private fun MicOffCard(onPickQuestion: () -> Unit, onType: () -> Unit) {
+private fun MicOffCard(cantListen: Boolean, onPickQuestion: () -> Unit, onType: () -> Unit) {
     CircleIcon(RexIcons.MicOff, Color(0xFFF5B754), size = 72.dp, iconSize = 34.dp)
-    Text(stringResource(R.string.rexchat_mic_off_title), Modifier.semantics { heading() }, style = KidType.title, textAlign = TextAlign.Center)
-    Text(stringResource(R.string.rexchat_mic_off_detail), style = KidType.body, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+    Text(
+        stringResource(if (cantListen) R.string.rexchat_cant_listen_title else R.string.rexchat_mic_off_title),
+        Modifier.semantics { heading() },
+        style = KidType.title,
+        textAlign = TextAlign.Center,
+    )
+    Text(
+        stringResource(if (cantListen) R.string.rexchat_cant_listen_detail else R.string.rexchat_mic_off_detail),
+        style = KidType.body,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+    )
     PrimaryGreenButton(stringResource(R.string.rexchat_pick_something), Modifier.fillMaxWidth().widthIn(max = 320.dp), onClick = onPickQuestion)
     SecondaryPill(stringResource(R.string.rexchat_type_to_rex), Modifier.fillMaxWidth().widthIn(max = 320.dp), icon = RexIcons.Keyboard, onClick = onType)
 }

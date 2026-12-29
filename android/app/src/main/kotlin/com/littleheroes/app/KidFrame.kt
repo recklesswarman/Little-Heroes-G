@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -47,6 +48,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
+import com.littleheroes.core.kid.LocalKidHeaderRex
 import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.gifts.GiftNote
 import com.littleheroes.feature.rexchat.RexTapOverlay
@@ -156,16 +158,21 @@ internal fun KidFrame(
                 if (!online && !fullScreen) OfflineNote()
                 if (here.area.isTab && !fullScreen) GiftNote(scope)
                 Box(Modifier.weight(1f)) {
-                    NavDisplay(
-                        entries = entries,
-                        modifier = Modifier.fillMaxSize(),
-                        transitionSpec = { quickFade() },
-                        popTransitionSpec = { quickFade() },
-                        predictivePopTransitionSpec = { quickFade() },
-                        onBack = path::back,
-                    )
-                    if (!fullScreen && here.area != KidArea.RexChat && entryOf(KidArea.RexChat) === rexChatEntry) {
-                        RexTapOverlay(currentScope, Modifier.align(androidx.compose.ui.Alignment.TopEnd).padding(16.dp))
+                    val rexHeaderButton: (@Composable (KidScope) -> Unit)? =
+                        if (!fullScreen && entryOf(KidArea.RexChat) === rexChatEntry) {
+                            { headerScope -> RexTapOverlay(headerScope) }
+                        } else {
+                            null
+                        }
+                    CompositionLocalProvider(LocalKidHeaderRex provides rexHeaderButton) {
+                        NavDisplay(
+                            entries = entries,
+                            modifier = Modifier.fillMaxSize(),
+                            transitionSpec = { quickFade() },
+                            popTransitionSpec = { quickFade() },
+                            predictivePopTransitionSpec = { quickFade() },
+                            onBack = path::back,
+                        )
                     }
                 }
             }
