@@ -78,4 +78,8 @@ class WidgetPicturesTest {
     @Test
     @Config(qualifiers = "w411dp-h914dp-port-night-xhdpi", fontScale = 1.5f)
     fun largeText() = all("large")
+
+    @Test
+    @Config(qualifiers = "w411dp-h914dp-port-night-xhdpi", fontScale = 2f)
+    fun hugeText() = all("huge")
 }

@@ -61,6 +61,9 @@ internal object Look {
 /** From here on, signs take the place of words that wouldn't fit. */
 internal val Context.hasLargeText: Boolean get() = resources.configuration.fontScale >= 1.3f
 
+/** At this size a sentence takes two lines on a phone, and then the rows below it have no room. */
+internal val Context.hasHugeText: Boolean get() = resources.configuration.fontScale >= 1.7f
+
 /** The whole widget. A tap beside its buttons is [onTap]. */
 @Composable
 internal fun Frame(onTap: Action, content: @Composable ColumnScope.() -> Unit) = Column(

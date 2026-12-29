@@ -34,6 +34,8 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import com.littleheroes.core.kid.loadHeroPicture
 import com.littleheroes.core.push.PushDestination
 import com.littleheroes.widget.window.KidPickActivity
@@ -105,7 +107,10 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
             Column(GlanceModifier.defaultWeight()) {
                 // Large words leave room for one of the two, and the picture still says whose it is.
                 if (!isWide || !large || note == null) Words(kid.name, 14.sp, Look.soft)
-                Words(context.questsLeft(kid, isWide), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2)
+                Words(
+                    context.questsLeft(kid, isWide && !context.hasHugeText), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2,
+                    modifier = GlanceModifier.semantics { contentDescription = context.questsLeft(kid, isWide = true) },
+                )
                 if (isWide) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Points(kid)
