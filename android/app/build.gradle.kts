@@ -88,6 +88,7 @@ dependencies {
     implementation(project(":feature:shop"))
     implementation(project(":feature:signin"))
     implementation(project(":feature:spelling"))
+    implementation(project(":feature:updates"))
     implementation(project(":feature:stories"))
     implementation(project(":feature:studio"))
     implementation(project(":widget"))

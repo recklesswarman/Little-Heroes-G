@@ -1457,6 +1457,7 @@ export function attachLedgerBridge(store) {
   const heroIdsFor = (item) => (!item.targetChildProfile || item.targetChildProfile === 'all'
     ? (store.state.heroes || []).map((h) => h.id)
     : [item.targetChildProfile]);
+  const LISTS_OF_MADE = { Weapon: 'parentCustomWeapons', Gear: 'parentCustomGear', Toy: 'parentCustomToys', Food: 'parentCustomFood', Furniture: 'parentCustomFurniture' };
   for (const [name, kind] of [['Weapon', 'digital_gear'], ['Gear', 'digital_gear'], ['Toy', 'digital_gear'], ['Food', 'digital_gear'], ['Furniture', 'hq_furniture']]) {
     const publish = `publishCustomAI${name}`;
     _wrapShadow(store, publish, (shadow) => {
@@ -1488,7 +1489,11 @@ export function attachLedgerBridge(store) {
     const original = store[takeBack];
     if (typeof original !== 'function') continue;
     let waiting = [];
+    let soldKinds = [];
     store[takeBack] = function (itemId) {
+      // Turn off the entry that is there: a gift has another kind than an item for sale, and furniture that was given has none.
+      const way = (this.state[LISTS_OF_MADE[name]] || []).find((item) => item?.id === itemId)?.deliveryMethod;
+      soldKinds = !way || way === 'hero_shop' ? [kind] : way === 'instant_gift' && name !== 'Furniture' ? ['studio_item'] : [];
       waiting = (this.state.heroes || []).map((h) => h.id)
         .filter((id) => this.getGiftCratesForHero?.(id).some((c) => c.item?.id === itemId) && walletService.heroOwnsItem(id, null, itemId));
       return original.call(this, itemId);
@@ -1497,7 +1502,7 @@ export function attachLedgerBridge(store) {
       if (!shadow.result) return null;
       const itemId = String(id);
       return _settleBatch([
-        ledgerClient.run('upsertCatalog', { kind, itemId, active: false }),
+        ...soldKinds.map((soldAs) => ledgerClient.run('upsertCatalog', { kind: soldAs, itemId, active: false })),
         ...waiting.map((heroId) => ledgerClient.run('revokeItem', { heroId, itemId, clientUuid: `delete_${itemId}` }, { queueOnNetworkError: false }))
       ], takeBack, { allowAllFailed: true });
     }, { always: true });

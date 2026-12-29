@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import java.util.Base64
 
@@ -50,7 +51,7 @@ internal fun shrinkPicture(bytes: ByteArray, side: Int, part: Float): String? {
     val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
     val picture = if (part < 1f) Bitmap.createBitmap(whole, 0, 0, whole.width, (whole.height * part).toInt().coerceAtLeast(1)) else whole
     val size = minOf(1f, side.toFloat() / maxOf(picture.width, picture.height))
-    val small = if (size < 1f) Bitmap.createScaledBitmap(picture, (picture.width * size).toInt().coerceAtLeast(1), (picture.height * size).toInt().coerceAtLeast(1), true) else picture
+    val small = if (size < 1f) picture.scale((picture.width * size).toInt().coerceAtLeast(1), (picture.height * size).toInt().coerceAtLeast(1)) else picture
     val out = ByteArrayOutputStream()
     small.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
     return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(out.toByteArray())

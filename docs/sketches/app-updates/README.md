@@ -15,3 +15,5 @@ The owner approved these screens on 28 December. They are boards 390 to 396 of t
 | [396](396-ParentUpdateTrouble.webp) | The download stopped | Nothing changed, and Try again. |
 
 On a tablet "On this phone" says "On this tablet".
+
+[built.jpg](built.jpg) shows the pages as built, drawn from the app's own code. The last two are not in the sketch: a child's account that doesn't allow installing, and looking without a connection.
