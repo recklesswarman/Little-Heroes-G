@@ -123,6 +123,7 @@ class HouseholdSpellingTest {
         assertEquals(op("settings", "settings" to mapOf("games" to mapOf("pick" to true))), sent { setGame(juniper, SpellingGame.Pick, true) })
         assertEquals(op("settings", "settings" to mapOf("roundWords" to 6)), sent { setRoundWords(juniper, 6) })
         assertEquals(op("settings", "settings" to mapOf("pastWeeks" to false)), sent { setPastWeeks(juniper, false) })
+        assertEquals(op("settings", "settings" to mapOf("sundayReminder" to true)), sent { setSundayReminder(juniper, true) })
         assertEquals(before, setup.documents.saved.value)
     }
 

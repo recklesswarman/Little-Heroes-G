@@ -54,6 +54,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.inbox.InboxTab
 import com.littleheroes.feature.rewards.RewardsTab
 import com.littleheroes.feature.security.SecurityTab
@@ -74,8 +75,8 @@ fun ParentTabs(
     account: Account.Ready,
     idleLock: IdleLock,
     onOpenKids: () -> Unit,
-    toInbox: Boolean = false,
-    onInboxShown: () -> Unit = {},
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
 ) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
     val kid by rememberSaveable { mutableStateOf(idleLock.takeKidToShow()) }
@@ -83,36 +84,48 @@ fun ParentTabs(
         owner = account.uid,
         securityVisit = timesLocked,
         first = if (kid == null) ParentTab.Inbox else ParentTab.More,
-        toInbox = toInbox,
-        onInboxShown = onInboxShown,
+        toTab = when (pushDestination) {
+            is PushDestination.ParentInbox -> ParentTab.Inbox
+            is PushDestination.ParentSpelling -> ParentTab.More
+            is PushDestination.KidQuests, is PushDestination.KidBrushing, is PushDestination.KidShop, null -> null
+        },
+        // For the spelling words, More still has to open the page.
+        onTabShown = { if (it == ParentTab.Inbox) onConsumePush() },
     ) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(services)
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)
-            ParentTab.More -> MoreTab(services, account.email, onOpenKids, kidId = kid)
+            ParentTab.More -> MoreTab(
+                services,
+                account.email,
+                onOpenKids,
+                kidId = kid,
+                toSpelling = pushDestination == PushDestination.ParentSpelling,
+                onSpellingShown = onConsumePush,
+            )
         }
     }
 }
 
 /**
  * Tabs that each keep their place. Back goes to Inbox first, then leaves the app.
- * [toInbox] is true when a tapped alert asks for it. A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
+ * [toTab] is the one a tapped alert asks for. A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
  */
 @Composable
 internal fun TabFrame(
     owner: String,
     securityVisit: Int,
     first: ParentTab = ParentTab.Inbox,
-    toInbox: Boolean = false,
-    onInboxShown: () -> Unit = {},
+    toTab: ParentTab? = null,
+    onTabShown: (ParentTab) -> Unit = {},
     content: @Composable (ParentTab) -> Unit,
 ) {
     var tab by rememberSaveable { mutableStateOf(first) }
-    LaunchedEffect(toInbox) {
-        if (toInbox) {
-            tab = ParentTab.Inbox
-            onInboxShown()
+    LaunchedEffect(toTab) {
+        if (toTab != null) {
+            tab = toTab
+            onTabShown(toTab)
         }
     }
     val currentContent by rememberUpdatedState(content)
