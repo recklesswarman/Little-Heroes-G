@@ -92,6 +92,28 @@ class BrushingTest {
     }
 
     @Test
+    fun `the weapon in use hits harder and pays nothing extra`() = runTest {
+        suspend fun hits(weapon: String?, vararg household: Pair<String, Any?>) =
+            setup("equippedWeapon" to weapon, household = mapOf(*household)).brushing.setup.first().hitBonus
+
+        assertEquals(0, hits(null))
+        assertEquals(0, hits("not_in_the_shop"))
+        assertEquals(20, hits("seed26_weapons_brick_saber"))
+        assertEquals(20, hits("Brick Saber"))
+        // A bubble shield makes the shield longer, not the hits harder.
+        assertEquals(0, hits("minty_frost_brush"))
+        // The parent changed it, or made the weapon.
+        assertEquals(35, hits("seed26_weapons_brick_saber", "digitalGear" to listOf(mapOf("id" to "seed26_weapons_brick_saber", "statBonusPercent" to 35L))))
+        val made = mapOf("id" to "custom_1", "name" to "Foam Fan", "statBonusType" to "damage_boost", "statBonusPercent" to 900L)
+        assertEquals(100, hits("custom_1", "parentCustomWeapons" to listOf(made)))
+
+        val plain = setup().apply { brushing.won(win()) }
+        val armed = setup("equippedWeapon" to "seed26_weapons_brick_saber").apply { brushing.won(win()) }
+        fun Setup.asked() = server.calls.mapNotNull { it.args["observedTokens"] }.also { assertEquals(1, it.size) }
+        assertEquals(plain.asked(), armed.asked())
+    }
+
+    @Test
     fun `every villain comes once before one comes back`() {
         val all = listOf("a", "b", "c", "d")
         val random = Random(7)

@@ -308,7 +308,7 @@ internal class BrushingViewModel(
             isGolden = withTimeoutOrNull(1_000) { brushing.isGolden(brush) } == true
             // The harder of two levels.
             level = maxOf(now.kid.level, now.others.find { it.id == mateId }?.level ?: now.kid.level)
-            engine.prepare(level.key, isGolden, now.shieldBonus.toDouble())
+            engine.prepare(level.key, isGolden, now.shieldBonus.toDouble(), hitBonus = now.hitBonus)
             isStarting = false
             isSongPlaying = false
             songWait = 0
