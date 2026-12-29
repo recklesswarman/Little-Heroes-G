@@ -153,9 +153,14 @@ function parseRrule(value) {
   return rule;
 }
 
-/** iCal text -> events: { uid, title, start, rrule, exdates:Set, recurrenceId, cancelled }. */
-export function parseIcs(text, { timeZone = DEFAULT_CALENDAR_TIME_ZONE, maxEvents = 2000 } = {}) {
+/**
+ * iCal text -> events: { uid, title, start, rrule, exdates:Set, recurrenceId, cancelled, isFamily }.
+ * `isFamily`: the events are the whole family's, because the caller says so or because the
+ * calendar itself is called "Family". Only that answer is kept, never the calendar's name.
+ */
+export function parseIcs(text, { timeZone = DEFAULT_CALENDAR_TIME_ZONE, maxEvents = 2000, isFamily = false } = {}) {
   const events = [];
+  let ofFamily = isFamily;
   let cur = null;
   for (const line of unfold(text).split('\n')) {
     if (line === 'BEGIN:VEVENT') { cur = { exdates: new Set() }; continue; }
@@ -174,9 +179,12 @@ export function parseIcs(text, { timeZone = DEFAULT_CALENDAR_TIME_ZONE, maxEvent
       cur = null;
       continue;
     }
-    if (!cur) continue;
     const prop = splitProp(line);
     if (!prop) continue;
+    if (!cur) {
+      if (prop.name === 'X-WR-CALNAME' && cleanTitle(prop.value).toLowerCase() === 'family') ofFamily = true;
+      continue;
+    }
     switch (prop.name) {
       case 'UID': cur.uid = prop.value.trim().slice(0, 200); break;
       case 'SUMMARY': cur.title = prop.value; break;
@@ -197,7 +205,25 @@ export function parseIcs(text, { timeZone = DEFAULT_CALENDAR_TIME_ZONE, maxEvent
       default: break;
     }
   }
-  return events;
+  return events.map((e) => ({ ...e, isFamily: ofFamily }));
+}
+
+/**
+ * The events of the first calendar and of the family's own, with an event that is in both only once.
+ * The first calendar's copy stays, so that its "get ready" chore keeps its ID, and counts as the family's.
+ */
+export function mergeFamilyEvents(events = [], familyEvents = []) {
+  const keysOf = (e) => [
+    `uid|${e.uid}|${e.recurrenceId || ''}`,
+    `same|${e.title.toLowerCase()}|${e.start.day}|${e.start.time}|${JSON.stringify(e.rrule)}|${e.recurrenceId || ''}`
+  ];
+  const active = (list) => list.filter((e) => !e.cancelled);
+  const known = new Set(active(events).flatMap(keysOf));
+  const shared = new Set(active(familyEvents).flatMap(keysOf));
+  return [
+    ...events.map((e) => (keysOf(e).some((k) => shared.has(k)) ? { ...e, isFamily: true } : e)),
+    ...familyEvents.filter((e) => !keysOf(e).some((k) => known.has(k)))
+  ];
 }
 
 /** Does a recurring event fall on `key`? Walks from the first day so COUNT is honoured. */
@@ -257,7 +283,7 @@ function recursOn(event, key) {
   return false;
 }
 
-/** Occurrences on days from..to (inclusive): { uid, title, day, time, allDay }. Sorted by day. */
+/** Occurrences on days from..to (inclusive): { uid, title, day, time, allDay, isFamily }. Sorted by day. */
 export function eventsBetween(events = [], from, to) {
   const overrides = new Map(); // uid -> Set of days replaced by a RECURRENCE-ID copy
   for (const e of events) {
@@ -269,7 +295,7 @@ export function eventsBetween(events = [], from, to) {
   const out = [];
   for (const e of events) {
     if (e.cancelled || !e.title) continue;
-    const push = (day) => out.push({ uid: e.uid, title: e.title, day, time: e.start.allDay ? '' : e.start.time, allDay: e.start.allDay });
+    const push = (day) => out.push({ uid: e.uid, title: e.title, day, time: e.start.allDay ? '' : e.start.time, allDay: e.start.allDay, isFamily: e.isFamily === true });
     if (e.recurrenceId || !e.rrule) {
       if (e.start.day >= from && e.start.day <= to) push(e.start.day);
       continue;

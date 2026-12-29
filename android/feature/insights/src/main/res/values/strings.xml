@@ -20,7 +20,11 @@
         <item quantity="one">Earned %d minute in these days.</item>
         <item quantity="other">Earned %d minutes in these days.</item>
     </plurals>
-    <string name="insight_used_only_today">Minutes used on earlier days aren\'t saved.</string>
+    <string name="insight_used_detail">Minutes played in big games each day. A dash means there is no record for that day.</string>
+    <plurals name="insight_bar_minutes">
+        <item quantity="one">%1$s %2$d minute</item>
+        <item quantity="other">%1$s %2$d minutes</item>
+    </plurals>
     <string name="insight_dash">A dash means there is no record for that day.</string>
     <string name="insight_bar_value">%1$s %2$d%%</string>
     <string name="insight_bar_none">%s no record</string>

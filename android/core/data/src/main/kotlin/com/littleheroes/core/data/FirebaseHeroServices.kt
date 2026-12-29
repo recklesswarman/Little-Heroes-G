@@ -37,6 +37,7 @@ fun createHeroServices(context: Context): HeroServices {
         scope = scope,
         outbox = OutboxFile(File(app.noBackupFilesDir, "outbox.json")),
         looks = LooksFile(File(app.noBackupFilesDir, "story_looks.json")),
+        played = PlayedFile(File(app.noBackupFilesDir, "played_minutes.json")),
         online = onlineState(app),
         disk = Dispatchers.IO,
         helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
@@ -68,6 +69,7 @@ class FirebaseHeroServices internal constructor(
     override val switches: SwitchesRepository = FixedSwitches,
     menus: PublicWeb = PlainWeb(MENU_CHARS),
     fridgeStore: FridgeStore = MemoryFridge(),
+    played: PlayedStore = MemoryPlayed(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -106,7 +108,7 @@ class FirebaseHeroServices internal constructor(
 
     // Only once a kid's screen asks for it: a parent's phone doesn't need these listeners.
     override val kid: KidServices by lazy {
-        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks, kidShop, week::weekOf)
+        HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks, played, kidShop, week::weekOf)
     }
 
     override val homeScreen: HomeScreenRepository = HouseholdHomeScreen(

@@ -737,6 +737,14 @@ export async function updateHeroProfileFields(code, heroId, fields = {}, counter
   }
 }
 
+/** Screen minutes this device couldn't send yet. The file is only loaded on a device that has counted some. */
+function _sendScreenMinutes() {
+  if (!_getStorage()?.getItem('screen_minutes_v1')) return;
+  import('./screenMinutes.js')
+    .then((mod) => mod.sendScreenMinutes())
+    .catch((err) => ignoreExpectedError('screen minutes chunk unavailable offline', err));
+}
+
 function _ensureAutoFlushListeners() {
   if (_initializedListeners) return;
   _initializedListeners = true;
@@ -744,6 +752,7 @@ function _ensureAutoFlushListeners() {
     window.addEventListener('online', () => {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.online' }));
       flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.online' }));
+      _sendScreenMinutes();
     });
   }
   if (typeof document !== 'undefined') {
@@ -758,6 +767,7 @@ function _ensureAutoFlushListeners() {
     if (evt.status === 'live') {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.walletLive' }));
       flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.walletLive' }));
+      _sendScreenMinutes();
     }
   });
 }
