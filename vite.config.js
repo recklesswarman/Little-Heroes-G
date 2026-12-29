@@ -523,8 +523,9 @@ function pwaPlugin(basePath) {
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
           // cache on first visit so visited screens reopen offline without
-          // precaching every lazy view upfront.
-          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname),
+          // precaching every lazy view upfront. The .txt file is the list of
+          // real words for Spelling Words.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && (/\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname) || /\/assets\/english-[^/]+\.txt$/i.test(url.pathname)),
           handler: 'CacheFirst',
           options: {
             cacheName: 'lh-app-chunks',

@@ -76,6 +76,7 @@ const CANONICAL_VIEW_ROUTES = {
   'bedtime-story': { path: '/bedtime-story', title: 'Bedtime Story - Little Hero Adventures' },
   storybook: { path: '/bedtime-story', title: 'Bedtime Story - Little Hero Adventures' },
   letters: { path: '/letters', title: 'Letter Sounds - Little Hero Adventures' },
+  spelling_words: { path: '/spelling', title: 'Spelling Words - Little Hero Adventures' },
   letter_sounds: { path: '/letters', title: 'Letter Sounds - Little Hero Adventures' },
   math_lab: { path: '/math-lab', title: 'Math Lab - Little Hero Adventures' },
   story_library: { path: '/story-library', title: 'Story Library - Little Hero Adventures' },
