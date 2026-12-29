@@ -184,6 +184,10 @@ For version 4. Decided by the owner on 28 December: the studio makes everything 
 
 Antigravity's half of G1: a table of what works today, ways to automate the checking, and speed.
 
+### G3. A themed series of new shop items every week (#1037)
+
+Approved on 28 December, pictures in [sketches/weekly-items](sketches/weekly-items/README.md). After G1, for version 4. Saturday the parent picks a theme, Sunday the items are made, and only what the parent approves goes into the shop.
+
 ## To try on a real tablet
 
 No automatic test covers these. Tick them off with the date.
