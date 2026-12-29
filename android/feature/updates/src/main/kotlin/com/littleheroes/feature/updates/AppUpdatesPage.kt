@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.res.painterResource
@@ -79,7 +80,7 @@ fun NewVersionCard(update: AppUpdate, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(role = Role.Button, onClick = onOpen),
-        shape = MaterialTheme.shapes.large, color = colors.tertiaryContainer, contentColor = colors.onSurface,
+        shape = MaterialTheme.shapes.large, color = colors.tertiary.copy(alpha = 0.18f).compositeOver(colors.surfaceContainer), contentColor = colors.onSurface,
     ) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Sign(R.drawable.updates_download, colors.tertiary, colors.onTertiary, small = true)
