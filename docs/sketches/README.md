@@ -59,9 +59,7 @@ The newer decision counts, not the picture. All of them are in #1057, section 9.
 
 ## The owner's own copy
 
-[The original](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) belongs to the owner and is private. The link opens **only for the owner**, so no agent has to wait for access: the pictures here are the same screens.
-
-A Claude session that runs in the owner's account can read and change it with the `claude-artifacts` tools: `list_files` with the slug `d32e14f0-2a59-45df-8c38-e46fd1fd427f`, then `read_file` with `SKILL.md` first. Each screen is a file `project/<name>.dc.html`, with the same name as the picture here. Their places and titles are in `project/canvas.json`.
+The owner has the original, and it opens only for them. No agent has to wait for access: the pictures here are the same screens. Its link doesn't belong in this repository. A session that has to change the original asks the owner for it.
 
 ## A new screen
 
