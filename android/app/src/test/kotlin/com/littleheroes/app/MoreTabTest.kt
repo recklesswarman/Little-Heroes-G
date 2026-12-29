@@ -132,9 +132,9 @@ class MoreTabTest {
         val restoring = StateRestorationTester(compose)
         restoring.setContent { LittleHeroesTheme { MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {}) } }
         for (link in listOf("Screen time and bedtime", "Rex's bedtime", "Blocked topics")) compose.onNodeWithText(link).performScrollTo().performClick()
-        compose.onNodeWithText("Bedtime stories").assertExists()
+        compose.onNodeWithText("Story controls").assertExists()
         restoring.emulateSavedInstanceStateRestore()
-        for (page in listOf("Bedtime stories", "How Rex talks", "Rex's bedtime", "Family and habits")) {
+        for (page in listOf("Story controls", "How Rex talks", "Rex's bedtime", "Family and habits")) {
             compose.onNodeWithText(page).assertExists()
             compose.onNodeWithText("Back").takeIf { page != "Family and habits" }?.performScrollTo()?.performClick()
         }
