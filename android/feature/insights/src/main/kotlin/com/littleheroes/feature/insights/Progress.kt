@@ -11,6 +11,9 @@ private const val ROUTINES_A_DAY = 4
 /** [percent] is null for a day with no record. */
 internal data class DayDone(val day: LocalDate, val percent: Int?)
 
+/** [minutes] is null for a day before the family's minutes were kept. */
+internal data class DayPlayed(val day: LocalDate, val minutes: Int?)
+
 internal data class Progress(
     val points: Long,
     val coins: Long,
@@ -19,6 +22,7 @@ internal data class Progress(
     val earnedMinutes: Long,
     val usedToday: Int,
     val dayLimit: Int,
+    val played: List<DayPlayed>,
 )
 
 /**
@@ -50,5 +54,10 @@ internal fun Records.progress(kidId: String?, length: Int): Progress {
         earnedMinutes = earned,
         usedToday = who.sumOf { it.usedToday },
         dayLimit = who.sumOf { it.dayLimit },
+        played = range.map { day ->
+            // A kid whose record starts later doesn't hide what the others played.
+            val used = who.mapNotNull { if (day == today) it.usedToday else it.usedOn(day) }
+            DayPlayed(day, used.takeIf { it.isNotEmpty() }?.sum())
+        },
     )
 }

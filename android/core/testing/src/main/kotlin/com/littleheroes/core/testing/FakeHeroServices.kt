@@ -420,8 +420,14 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     val records = MutableStateFlow(
         Records(
             kids = listOf(
-                KidNumbers(Kid("hero_1", "Juniper"), 85, 640, streak = 5, usedToday = 15, dayLimit = 60, minutesPerPoint = 2),
-                KidNumbers(Kid("hero_2", "Otis"), 40, 310, streak = 3, usedToday = 25, dayLimit = 45, minutesPerPoint = 2),
+                KidNumbers(
+                    Kid("hero_1", "Juniper"), 85, 640, streak = 5, usedToday = 15, dayLimit = 60, minutesPerPoint = 2,
+                    minutesSince = today.minusDays(4), minutesByDay = mapOf(today.minusDays(1) to 40, today.minusDays(3) to 60),
+                ),
+                KidNumbers(
+                    Kid("hero_2", "Otis"), 40, 310, streak = 3, usedToday = 25, dayLimit = 45, minutesPerPoint = 2,
+                    minutesSince = today.minusDays(3), minutesByDay = mapOf(today.minusDays(1) to 20),
+                ),
             ),
             tasks = listOf(
                 done(0, "hero_1", "Brush teeth", 10), done(0, "hero_1", "Make the bed", 5), done(0, "hero_2", "Feed the fish", 5),

@@ -3,6 +3,7 @@ package com.littleheroes.core.data
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -166,6 +167,72 @@ class HouseholdKidTest {
         runCurrent()
         assertEquals(listOf(0L, 15L), listOf("screenTimeMinutes", "screenTimeUsedToday").map(hero()::get))
         assertEquals(setOf("screenTimeUsedToday", "screenTimeUsageDate"), hero()["profileFieldStamps"].asFields()!!.keys)
+    }
+
+    private fun Setup.minutesSent() = server.calls.filter { it.action == "saveScreenMinutes" }.map { it.args }
+    private fun entry(kid: String, day: String, minutes: Int) = mapOf("heroId" to kid, "day" to day, "minutes" to minutes)
+    private val today = START.atZone(ZoneId.systemDefault()).toLocalDate()
+
+    @Test
+    fun `a day's whole count is sent now and then, and a removed kid's only once`() = runTest {
+        val setup = juniperPlays()
+        val time = setup.services.kid.playTime
+        setup.server.answer = { mapOf("saved" to 0, "refused" to listOf(mapOf("index" to 0, "reason" to "kid"))) }
+        repeat(7) {
+            time.played(1)
+            runCurrent()
+            advanceTimeBy(60_000)
+        }
+        runCurrent()
+        assertEquals(listOf(1, 6).map { listOf(entry("hero_1", "$today", it)) }, setup.minutesSent().map { it["days"] })
+        assertEquals(1, setup.minutesSent().map { it["counter"] }.distinct().size)
+        // The last minute goes out by itself, and then there is nothing left.
+        advanceTimeBy(60 * 60_000)
+        assertEquals(listOf(entry("hero_1", "$today", 7)), setup.minutesSent().last()["days"])
+        assertEquals(3, setup.minutesSent().size)
+        assertEquals(true, setup.services.kid.activities.sendWaiting())
+        assertEquals(3, setup.minutesSent().size)
+    }
+
+    @Test
+    fun `minutes played offline wait for days and count on their own day`() = runTest {
+        val online = MutableStateFlow(false)
+        val old = PlayedHere(
+            "counter_of_this_tablet",
+            listOf(PlayedDay("hero_1", "${today.minusDays(3)}", 20, sent = 5), PlayedDay("hero_1", "${today.minusDays(36)}", 9, sent = 9)),
+        )
+        val setup = Setup(
+            this, family(), device = FakeDevice().apply { kidId = "hero_1" }, online = online, played = MemoryPlayed(mapOf("TESTFAM" to old)),
+        )
+        setup.services.kid.playTime
+        runCurrent()
+        setup.server.answer = { throw offline() }
+        setup.services.kid.playTime.played(2)
+        runCurrent()
+        assertEquals(emptyList<Fields>(), setup.minutesSent())
+        assertEquals(1, setup.timesAskedLater)
+        assertEquals("Android's own try fails too", false, setup.services.kid.activities.sendWaiting())
+        setup.server.calls.clear()
+        setup.server.answer = { emptyMap<String, Any?>() }
+        online.value = true
+        runCurrent()
+        val sent = setup.minutesSent().single()
+        assertEquals("counter_of_this_tablet", sent["counter"])
+        assertEquals(listOf(entry("hero_1", "${today.minusDays(3)}", 20), entry("hero_1", "$today", 2)), sent["days"])
+        assertEquals(listOf(20 to 20, 2 to 2), setup.played.saved.getValue("TESTFAM").days.map { it.total to it.sent })
+    }
+
+    @Test
+    fun `a refused save keeps the minutes and asks again later`() = runTest {
+        val setup = juniperPlays()
+        setup.server.answer = { throw refusal(Code.PERMISSION_DENIED, "Not a member") }
+        setup.services.kid.playTime.played(1)
+        runCurrent()
+        assertEquals(1, setup.minutesSent().size)
+        setup.server.answer = { emptyMap<String, Any?>() }
+        advanceTimeBy(5 * 60_000 + 1)
+        assertEquals(2, setup.minutesSent().size)
+        assertEquals(1, setup.played.saved.getValue("TESTFAM").days.single().sent)
     }
 
     // Activities

@@ -30,6 +30,7 @@ import {
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
 import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
+import { handleSaveScreenMinutes } from "./screenMinutes";
 import { handleSaveSpelling } from "./spelling";
 import { handleRemoveChore, handleSaveChore, waitingRequestsFor } from "./chores";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
@@ -61,6 +62,8 @@ export interface DispatchOptions {
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
 }
+
+const DEFAULT_TIME_ZONE = "America/New_York";
 
 function formatDayInTimeZone(nowMs: number, timeZone: string): string {
   try {
@@ -209,7 +212,7 @@ function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): readonly
 
 function parseTimeZoneSnapshot(snap: FirebaseFirestore.DocumentSnapshot): string {
   // Same default as the app (src/services/ledgerStoreBridge.js _tz) and the plan.
-  return String(snap.data()?.timeZone || "America/New_York");
+  return String(snap.data()?.timeZone || DEFAULT_TIME_ZONE);
 }
 
 async function countOwnedPetsAndSlots(
@@ -444,7 +447,7 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
 // Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
 const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward"]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -667,6 +670,10 @@ async function dispatchLedgerActionInner(
   }
   if (action === "saveSpelling") {
     return handleSaveSpelling(db, code, auth, args, nowMs);
+  }
+  if (action === "saveScreenMinutes") {
+    return handleSaveScreenMinutes(db, code, auth, args, (timeZone) =>
+      formatDayInTimeZone(nowMs, timeZone || DEFAULT_TIME_ZONE));
   }
   if (action === "saveChore") {
     return handleSaveChore(db, code, auth, args, nowMs);
