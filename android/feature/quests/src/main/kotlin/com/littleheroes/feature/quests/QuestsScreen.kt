@@ -147,6 +147,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                 QuestGrid(quests, model, scope, place, GridCells.Fixed(columns), pictureHeight = 120) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            MissedStrip(model)
                             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
                                 if (columns > 1) PetCard(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
                                 Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
@@ -154,7 +155,6 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                                     BrushingDays(model)
                                 }
                             }
-                            MissedStrip(model)
                             NewsStrip(model)
                             TabsAndGoal(model, scope, isWide = false)
                         }
