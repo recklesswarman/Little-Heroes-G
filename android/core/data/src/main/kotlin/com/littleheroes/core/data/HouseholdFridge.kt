@@ -291,13 +291,13 @@ private fun Doc.forCalendar() = mapOf(
 
 /**
  * Null unless it is for this kid. The server lists the kids of each event. An empty list means every kid
- * on a day without school, but otherwise it is an event that names no kid, such as a parent's own
- * appointment (`requireMention` in shared/calendarPrep.js).
+ * on a day without school and in the family's shared calendar, but otherwise it is an event that names
+ * no kid, such as a parent's own appointment (`requireMention` in shared/calendarPrep.js).
  */
 private fun Fields.toEvent(kidId: String, everyone: Set<String>): SavedEvent? {
     val isNoSchool = this["school"] == true
     val kids = (this["heroIds"] as? List<*> ?: return null).toSet()
-    val isForEveryone = if (kids.isEmpty()) isNoSchool else kids.containsAll(everyone)
+    val isForEveryone = if (kids.isEmpty()) isNoSchool || this["isFamily"] == true else kids.containsAll(everyone)
     if (!isForEveryone && kidId !in kids) return null
     return SavedEvent(
         day = dayOf(text("day"))?.toString() ?: return null,
