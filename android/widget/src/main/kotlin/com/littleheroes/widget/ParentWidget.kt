@@ -92,6 +92,7 @@ internal fun ParentContent(news: WidgetNews, now: Instant) {
                 }
                 if (count > 1 && size.height >= ParentWidget.FULL.height) {
                     val all = context.getString(R.string.widget_approve_all, count)
+                    Spacer(GlanceModifier.height(6.dp))
                     RoundButton(all, all, ask(context, WidgetAsk.ApproveAll), GlanceModifier.fillMaxWidth(), isMain = true)
                 }
             }
