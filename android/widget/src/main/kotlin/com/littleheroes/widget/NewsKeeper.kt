@@ -7,6 +7,7 @@ import com.littleheroes.core.data.Player
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
@@ -14,11 +15,12 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.security.MessageDigest
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Keeps [WidgetStore] in step with the app's own data for as long as [follow] runs: while the app is open,
@@ -87,7 +89,11 @@ internal class NewsKeeper(
     private suspend fun followFridge() = services.kid.players.player.flatMapLatest<Player, Pair<KidToday?, Boolean>> { player ->
         when (player) {
             Player.Loading -> emptyFlow()
-            is Player.Nobody -> flowOf(null to services.homeScreen.online.value)
+            // Also said for a moment while the kids arrive. Only when it stays so has nobody been picked.
+            is Player.Nobody -> flow {
+                delay(NOBODY)
+                emit(null to services.homeScreen.online.value)
+            }
             is Player.Playing -> combine(services.homeScreen.kid(player.kid.id), services.homeScreen.online, ::Pair)
         }
     }
@@ -121,6 +127,8 @@ internal class NewsKeeper(
     /** A device that was logged out elsewhere is refused. The account then says so, and that is what counts. */
     private fun <T> Flow<T>.keepTrying() = catch { awaitCancellation() }
 }
+
+private val NOBODY = 1.seconds
 
 private fun nameless(text: String): String =
     MessageDigest.getInstance("SHA-256").digest(text.toByteArray()).take(8).joinToString("") { "%02x".format(it) }

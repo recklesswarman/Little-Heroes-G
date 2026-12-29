@@ -11,8 +11,10 @@ import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.Fridge
 import com.littleheroes.core.testing.FakeHeroServices
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -25,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import java.time.Instant
+import kotlin.time.Duration.Companion.seconds
 
 private val CHORES = listOf(
     ChoreNews("Brush teeth", ChoreState.Done), ChoreNews("Make the bed", ChoreState.Done), ChoreNews("Feed the cat", ChoreState.Done),
@@ -50,6 +53,7 @@ internal val FRIDGE = WidgetNews("f", fridge = FridgeNews("hero_1", JUNIPER, CHO
 class FridgeWidgetTest {
     private val context: Context = RuntimeEnvironment.getApplication()
     private val services = FakeHeroServices()
+    private val account = services.account.account as MutableStateFlow<Account>
     private val saved = context.getSharedPreferences("fridge_test", Context.MODE_PRIVATE)
     private val store = WidgetStore(saved)
     private var hasFridge = true
@@ -134,6 +138,8 @@ class FridgeWidgetTest {
         assertFalse("Juniper" in saved.all.toString())
         services.kid.players.chooseAgain()
         runCurrent()
+        assertEquals("Otis", fridge!!.kid.name) // Only once it stays so.
+        advanceTimeBy(2.seconds)
         assertNull(fridge)
     }
 
@@ -168,7 +174,7 @@ class FridgeWidgetTest {
     fun `signing out deletes it, also from the file`() = runTest {
         follow()
         assertTrue("Tacos" in saved.all.toString())
-        services.account.account.value = Account.SignedOut
+        account.value = Account.SignedOut
         runCurrent()
         assertEquals(WidgetNews(), store.news.value)
         val left = saved.all.toString()
