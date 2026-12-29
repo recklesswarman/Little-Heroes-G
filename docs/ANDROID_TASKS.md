@@ -162,7 +162,7 @@ The parent updates the app from inside it. Approved on 28 December, pictures in 
 
 ### H1. Rewards for a habit goal (#1031)
 
-Days in a row, decided by the owner on 28 December. The server counts. Post the plan for the server part for the lead's check first.
+Days in a row, decided by the owner on 28 December. The server counts, and its plan is checked. The kids' screens were approved on 29 December, pictures in [sketches/habit-goals](sketches/habit-goals/README.md).
 
 ### P1. Each day's screen minutes (#1030)
 
