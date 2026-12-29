@@ -215,6 +215,8 @@ async function family(code, { household = {}, at = on(1) } = {}) {
   const f = await family('HGMANY');
   for (let i = 0; i < 30; i += 1) await f.set(`thing_${i}`);
   await rejects(f.set('one_more'), 'failed-precondition');
+  // The refused call lets go of its locks a moment later. This write waits for that, so the next test isn't held up.
+  await f.hRef.collection('ledger_config').doc('habit_goals').update({ checked: true });
 }
 
 console.log('Habit goals on the server: all checks passed');

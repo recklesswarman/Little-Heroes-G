@@ -1032,7 +1032,7 @@ async function dispatchLedgerActionInner(
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
       read: async (tx) => {
-        let goalsSnap: FirebaseFirestore.DocumentSnapshot | null = null;
+        let goals: OpenGoals | null = null;
         let wSnap: FirebaseFirestore.DocumentSnapshot;
         let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
         let curvesSnap: FirebaseFirestore.DocumentSnapshot;
@@ -1103,7 +1103,6 @@ async function dispatchLedgerActionInner(
           }
           if (goalsRef) wave1Refs.push(goalsRef);
           const wave1Snaps = await tx.getAll(...wave1Refs);
-          if (goalsRef) goalsSnap = wave1Snaps[wave1Snaps.length - 1];
           wSnap = wave1Snaps[0];
           householdConfigSnap = wave1Snaps[1];
           curvesSnap = wave1Snaps[2];
@@ -1144,12 +1143,16 @@ async function dispatchLedgerActionInner(
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
           txnRef = hRef.collection("ledger_transactions").doc(txnId);
 
-          // Wave 2: fetch dependent txnRef and optional daily claim doc together.
-          if (claimRef) {
-            [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
-          } else {
-            existing = await tx.get(txnRef);
-          }
+          // Wave 2: fetch dependent txnRef and optional daily claim doc together, and once
+          // per family what the takeover of its older goals needs.
+          const today = formatDayInTimeZone(nowMs, timeZone);
+          const [wave2Snaps, open] = await Promise.all([
+            claimRef ? tx.getAll(txnRef, claimRef) : tx.getAll(txnRef),
+            goalsRef ? openGoals(tx, hRef, wave1Snaps[wave1Snaps.length - 1], today, nowIso) : null
+          ]);
+          existing = wave2Snaps[0];
+          claimSnap = wave2Snaps[1] ?? null;
+          goals = open;
         }
 
         if (!existing.exists && claimSnap?.exists) {
@@ -1176,10 +1179,6 @@ async function dispatchLedgerActionInner(
           // Playing on after the day's last paid round is fine: it just pays nothing.
           return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
         }
-
-        const goals: OpenGoals | null = goalsSnap && !existing.exists
-          ? await openGoals(tx, hRef, goalsSnap, formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(householdConfigSnap)), nowIso)
-          : null;
 
         return {
           txnId,
