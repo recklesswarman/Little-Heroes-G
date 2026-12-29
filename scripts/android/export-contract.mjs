@@ -53,6 +53,8 @@ export const DATASETS = Object.freeze({
   game_coins_key: ['shared/ledger/playRewards.js', 'GAME_COINS_KEY'],
   dances: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINES'],
   dance_points: ['src/data/movementRoutinesData.js', 'MOVEMENT_ROUTINE_PENDING_GOLD_POINTS'],
+  battle_tunes: ['src/data/battleTunes.js', 'BATTLE_TUNES'],
+  battle_tune_lead: ['src/data/battleTunes.js', 'TUNE_LEAD'],
   starter_songs: ['src/data/battleVideos.js', 'STARTER_BATTLE_VIDEOS'],
   weekly_challenges: ['src/data/weeklyChallengesData.js', 'WEEKLY_CHALLENGES_POOL'],
   golden_villain_coins: ['shared/ledger/goldenVillain.js', 'GOLDEN_VILLAIN_BONUS_TOKENS'],
