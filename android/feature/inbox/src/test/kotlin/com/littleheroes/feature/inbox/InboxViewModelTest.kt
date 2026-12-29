@@ -1,5 +1,7 @@
 package com.littleheroes.feature.inbox
 
+import com.littleheroes.core.data.MissedChore
+import com.littleheroes.core.data.MissedReason
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Reason
@@ -57,6 +59,36 @@ class InboxViewModelTest {
         assertEquals(listOf("approve req_1"), family.answers())
         assertNull(model.state.value.waiting)
         assertEquals(listOf("req_2", "req_3"), model.shown())
+    }
+
+    private val refusedLate = MissedChore(
+        "key-late", "hero_1", "Feed the fish", Instant.parse("2026-12-01T16:10:00Z"), MissedReason.Late, coins = 20,
+    )
+
+    @Test
+    fun aRefusedLateChoreShowsInTheParentsInboxUntilItIsCounted() = runTest {
+        family.missedList.value = listOf(refusedLate)
+        // The kids' own requests being empty doesn't hide it.
+        family.requestList.value = emptyList()
+        val model = open()
+        assertEquals(listOf(refusedLate), model.state.value.missed)
+        model.count(refusedLate)
+        model.count(refusedLate)
+        runCurrent()
+        assertEquals(listOf("countMissed key-late"), family.calls.filter { it.startsWith("countMissed") })
+        assertTrue(model.state.value.missed.isEmpty())
+    }
+
+    @Test
+    fun aCountThatDoesNotArriveStaysAndSaysWhy() = runTest {
+        family.missedList.value = listOf(refusedLate)
+        family.failing["key-late"] = Reason.Offline
+        val model = open()
+        model.count(refusedLate)
+        runCurrent()
+        assertEquals(listOf(refusedLate), model.state.value.missed)
+        assertEquals(Reason.Offline, model.state.value.missedProblem?.first)
+        assertTrue(model.state.value.answering.isEmpty())
     }
 
     @Test
