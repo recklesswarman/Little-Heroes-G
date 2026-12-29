@@ -62,6 +62,12 @@ const snack = (id, rarity, price, need, amount, name, desc) => item(`snack_${id}
   voiceLine: `Yum, ${name}! Your pet will love it, hero!`
 });
 
+// Plays in the brushing battle, one at a time. Each has a tune of its own (battleTunes.js).
+const music = (id, rarity, price, name, desc) => item(`music_${id}`, 'Music', 'music_track', rarity, price, name, desc, {
+  equipSlot: 'music',
+  voiceLine: `New tune! ${name} will play in your next battle, hero!`
+});
+
 export const TOY_ITEMS = [
   weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
   weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
@@ -104,7 +110,17 @@ export const TOY_ITEMS = [
   snack('cheese_moon', 'rare', 30, 'energy', 30, 'Cheese Moon', 'A yellow cheese shaped like a half moon.'),
   snack('little_sandwich', 'rare', 30, 'hunger', 30, 'Little Sandwich', 'A small sandwich with cheese and salad.'),
   snack('fruit_rainbow', 'epic', 40, 'joy', 35, 'Fruit Rainbow', 'Fruit pieces laid out like a rainbow.'),
-  snack('golden_pineapple', 'legendary', 50, 'energy', 40, 'Golden Pineapple', 'A shiny golden pineapple with green leaves.')
+  snack('golden_pineapple', 'legendary', 50, 'energy', 40, 'Golden Pineapple', 'A shiny golden pineapple with green leaves.'),
+  music('jungle_drums', 'common', 80, 'Jungle Drums', 'A wooden drum with a green leaf pattern.'),
+  music('marching_feet', 'common', 80, 'Marching Feet', 'Two red boots on a small drum.'),
+  music('beach_ukulele', 'common', 80, 'Beach Ukulele', 'A light wooden ukulele with a yellow sun.'),
+  music('banjo_hop', 'common', 80, 'Banjo Hop', 'A round banjo with an orange strap.'),
+  music('robot_dance', 'rare', 120, 'Robot Dance', 'A silver robot with headphones.'),
+  music('pirate_sea_song', 'rare', 120, 'Pirate Sea Song', 'A red accordion with a small anchor.'),
+  music('dino_stomp', 'rare', 120, 'Dino Stomp', 'A green dinosaur on a drum.'),
+  music('night_train', 'rare', 120, 'Night Train', 'A dark blue train with yellow windows.'),
+  music('space_synth', 'epic', 160, 'Space Synth', 'A small white keyboard with colorful keys.'),
+  music('hero_parade', 'legendary', 200, 'Hero Parade', 'A golden tuba with a red flag.')
 ];
 
 export const TOY_PET_GEAR = TOY_ITEMS.filter((i) => i.category === 'Pet Gear');

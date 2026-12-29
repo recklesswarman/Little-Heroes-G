@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import { TOY_ITEMS } from '../src/data/toyItems.js';
 import { DIGITAL_REWARDS_CATALOG, getAllRewardsByCategory } from '../src/data/digitalRewardsCatalog.js';
 import { getToyGear } from '../src/data/petGearStudioData.js';
+import { BATTLE_TUNES } from '../src/data/battleTunes.js';
 import { gearBonusLabel } from '../src/data/gearBonus.js';
 import { store } from '../src/state/store.js';
 import { getActiveCombatWeapon } from '../src/views/BattleView.js';
@@ -71,6 +72,14 @@ for (const item of byCategory('Snacks')) {
 assert.equal(byCategory('Snacks').length, 10);
 console.log('  ✅ PASS: snacks have the approved prices and bites');
 
+const approvedMusic = { common: 80, rare: 120, epic: 160, legendary: 200 };
+for (const item of byCategory('Music')) {
+  assert.equal(item.costCoins, approvedMusic[item.rarity], `${item.id} has the approved price`);
+  assert.ok(!item.statBonusType && BATTLE_TUNES[item.id], `${item.id} has a tune and no bonus`);
+}
+assert.equal(byCategory('Music').length, 10);
+console.log('  ✅ PASS: music has the approved prices and its own tunes');
+
 // Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
 const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
 const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
@@ -121,6 +130,12 @@ for (const item of byCategory('Accessories')) {
   assert.equal(store.getMintyShieldUpgradeDurationBonusSec(hero.id), seconds, `${item.id} counts`);
 }
 console.log('  ✅ PASS: accessories make the Minty Shield last longer');
+
+for (const item of byCategory('Music')) {
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  assert.equal(store.state.selectedHero.equippedGear.music, item.id);
+}
+console.log('  ✅ PASS: bought music is the one the battle plays');
 
 const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
 const earn = (worn, id) => {
