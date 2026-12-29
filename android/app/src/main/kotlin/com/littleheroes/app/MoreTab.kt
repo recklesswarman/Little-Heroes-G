@@ -24,6 +24,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -101,9 +102,20 @@ private val SECTIONS = listOf(
     ),
 )
 
-/** Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back. Starts with [kidId]'s page when there is one. */
+/**
+ * Every other section of the parent panel, the way to the kids' side, and signing out. Handles its own Back.
+ * Starts with [kidId]'s page when there is one. [toSpelling] is true when a tapped alert asks for the spelling words.
+ */
 @Composable
-fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modifier: Modifier = Modifier, kidId: String? = null) {
+fun MoreTab(
+    services: HeroServices,
+    email: String?,
+    onOpenKids: () -> Unit,
+    modifier: Modifier = Modifier,
+    kidId: String? = null,
+    toSpelling: Boolean = false,
+    onSpellingShown: () -> Unit = {},
+) {
     // The pages that are open, each from the one before it.
     var trail by rememberSaveable { mutableStateOf(if (kidId == null) emptyList() else listOf(MorePage.Kids)) }
     // Outside the pages, so the list is where the parent left it.
@@ -114,6 +126,12 @@ fun MoreTab(services: HeroServices, email: String?, onOpenKids: () -> Unit, modi
     val back = {
         trail = trail.dropLast(1)
         firstKid = null
+    }
+    LaunchedEffect(toSpelling) {
+        if (toSpelling) {
+            trail = listOf(MorePage.Spelling)
+            onSpellingShown()
+        }
     }
     BackHandler(enabled = trail.isNotEmpty(), onBack = back)
     when (trail.lastOrNull()) {

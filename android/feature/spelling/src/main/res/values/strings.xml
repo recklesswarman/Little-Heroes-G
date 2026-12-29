@@ -157,6 +157,9 @@
     <string name="spelling_settings_past">Review past weeks</string>
     <string name="spelling_settings_past_detail">Kids can open their old words.</string>
     <string name="spelling_settings_pay">A round pays 25 coins, up to 20 rounds a day, together with the other learning games.</string>
+    <string name="spelling_settings_you">For you</string>
+    <string name="spelling_settings_sunday">Remind me on Sunday</string>
+    <string name="spelling_settings_sunday_detail">To add the words for the new week.</string>
 
     <string name="spelling_day_today">today</string>
     <string name="spelling_day_yesterday">yesterday</string>

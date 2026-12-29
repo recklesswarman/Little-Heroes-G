@@ -5,6 +5,9 @@ import android.content.Intent
 enum class PushKind(val wire: String, val isParent: Boolean) {
     Request("request", isParent = true),
     Reply("reply", isParent = true),
+
+    /** Sunday: time to add spelling words. */
+    Spelling("spelling", isParent = true),
     Approved("approved", isParent = false),
     Redo("redo", isParent = false),
     RewardApproved("reward_approved", isParent = false),
@@ -26,6 +29,7 @@ data class PushAlert(
 ) {
     fun toDestination(): PushDestination = when (kind) {
         PushKind.Request, PushKind.Reply -> PushDestination.ParentInbox
+        PushKind.Spelling -> PushDestination.ParentSpelling
         PushKind.Shop -> PushDestination.KidShop(heroId)
         PushKind.Approved, PushKind.Redo, PushKind.RewardApproved, PushKind.RewardRejected, PushKind.Message ->
             PushDestination.KidQuests(heroId)
@@ -66,6 +70,10 @@ sealed interface PushDestination {
         override val isParent: Boolean = true
     }
 
+    data object ParentSpelling : PushDestination {
+        override val isParent: Boolean = true
+    }
+
     data class KidQuests(val heroId: String?) : PushDestination {
         override val isParent: Boolean = false
     }
@@ -82,6 +90,7 @@ sealed interface PushDestination {
             val heroId = intent.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
             return when (kind) {
                 PushKind.Request, PushKind.Reply -> ParentInbox
+                PushKind.Spelling -> ParentSpelling
                 PushKind.Shop -> KidShop(heroId)
                 PushKind.Approved, PushKind.Redo, PushKind.RewardApproved, PushKind.RewardRejected, PushKind.Message ->
                     KidQuests(heroId)
