@@ -16,6 +16,9 @@ Native Kotlin and Jetpack Compose, one app for kids and parents. The plan is in 
 
 ## Filling an area of the kids' side
 
+The finished app keeps the texts and pictures of all modules in one list, so a text's name may stand in only one
+module (`ResourceNamesTest` in `app` checks it). A name such as `title` belongs to nobody: say whose it is.
+
 Each area has its own module with one entry, such as `feature/shop/.../ShopEntry.kt`:
 
 ```kotlin

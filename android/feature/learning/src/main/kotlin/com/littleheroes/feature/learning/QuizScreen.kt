@@ -82,16 +82,11 @@ internal fun QuizScreen(scope: KidScope, game: LearningGame, onNext: (LearningGa
 @Composable
 internal fun QuizPage(scope: KidScope, game: LearningGame, pet: LearningPet, model: QuizViewModel, onNext: (LearningGame) -> Unit) {
     val state = model.state
-    KidPage(scope, game.titleFor(pet.name), Modifier.safeDrawingPadding(), actions = { if (state is QuizState.Asking) Steps(state) }) {
+    KidPage(scope, game.titleFor(pet.name), Modifier.safeDrawingPadding(), actions = { if (state is QuizState.Asking) Steps(state.at, state.total, state.isAnswered) }) {
         when (state) {
             QuizState.Loading -> Waiting(stringResource(R.string.learning_loading))
             QuizState.Paying -> Waiting(stringResource(R.string.learning_paying))
-            QuizState.NotPaid -> Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
-                Text(stringResource(R.string.learning_not_paid), Modifier.semantics { heading() }, style = kidTitle(32.sp), textAlign = TextAlign.Center)
-                Text(stringResource(R.string.learning_not_paid_text), style = kidText(20.sp), textAlign = TextAlign.Center)
-                KidButton(stringResource(R.string.learning_try_again), model::pay, Modifier.width(340.dp))
-                KidQuietButton(stringResource(R.string.learning_to_map), scope.nav::back, Modifier.width(340.dp))
-            }
+            QuizState.NotPaid -> NotPaid(stringResource(R.string.learning_to_map), model::pay, scope.nav::back)
             is QuizState.Asking -> if (game.readsAloud) {
                 val reading = rememberReadingTry(state.at, state.asked.question.sentence.orEmpty(), state.isAnswered, model::misread, model::readWell)
                 Page(game.scene, pet, reading.says(), Modifier.weight(1f)) { ReadOutLoud(reading, state.asked.level, pet.name, model::goOn) }
@@ -108,7 +103,16 @@ internal fun QuizPage(scope: KidScope, game: LearningGame, pet: LearningPet, mod
 private val cheers = mapOf(1 to R.string.learning_cheer_1, 2 to R.string.learning_cheer_2, 3 to R.string.learning_cheer_3)
 
 @Composable
-private fun ColumnScope.Waiting(words: String) = Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
+internal fun ColumnScope.NotPaid(back: String, onTryAgain: () -> Unit, onBack: () -> Unit) =
+    Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.spacedBy(16.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) {
+        Text(stringResource(R.string.learning_not_paid), Modifier.semantics { heading() }, style = kidTitle(32.sp), textAlign = TextAlign.Center)
+        Text(stringResource(R.string.learning_not_paid_text), style = kidText(20.sp), textAlign = TextAlign.Center)
+        KidButton(stringResource(R.string.learning_try_again), onTryAgain, Modifier.width(340.dp))
+        KidQuietButton(back, onBack, Modifier.width(340.dp))
+    }
+
+@Composable
+internal fun ColumnScope.Waiting(words: String) = Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) {
     CircularProgressIndicator(Modifier.semantics { contentDescription = words })
 }
 
@@ -122,19 +126,19 @@ private fun whatPetSays(state: QuizState.Asking, kid: String): String = when {
 
 /** One dot for each question. A long round gets smaller ones. */
 @Composable
-private fun Steps(state: QuizState.Asking) {
-    val spoken = stringResource(R.string.learning_question_spoken, state.at + 1, state.total)
-    val dot = if (state.total <= 8) 16.dp else if (isPhoneWindow()) 6.dp else 10.dp
+internal fun Steps(at: Int, total: Int, isAnswered: Boolean) {
+    val spoken = stringResource(R.string.learning_question_spoken, at + 1, total)
+    val dot = if (total <= 8) 16.dp else if (isPhoneWindow()) 6.dp else 10.dp
     val colors = MaterialTheme.colorScheme
     Row(Modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(dot / 2), Alignment.CenterVertically) {
-        repeat(state.total) { i ->
-            val isDone = i < state.at || (i == state.at && state.isAnswered)
+        repeat(total) { i ->
+            val isDone = i < at || (i == at && isAnswered)
             Box(
-                Modifier.size(if (i == state.at) dot * 2 else dot, dot)
-                    .background(if (isDone) colors.primary else if (i == state.at) colors.onSurface else Color(0xFF3B4854), CircleShape),
+                Modifier.size(if (i == at) dot * 2 else dot, dot)
+                    .background(if (isDone) colors.primary else if (i == at) colors.onSurface else Color(0xFF3B4854), CircleShape),
             )
         }
-        Text(stringResource(R.string.learning_step, state.at + 1, state.total), Modifier.padding(start = 6.dp), color = colors.onSurfaceVariant, style = kidText(18.sp), maxLines = 1)
+        Text(stringResource(R.string.learning_step, at + 1, total), Modifier.padding(start = 6.dp), color = colors.onSurfaceVariant, style = kidText(18.sp), maxLines = 1)
     }
 }
 
@@ -203,16 +207,16 @@ private fun PhonePage(scene: Int, pet: LearningPet, says: String, modifier: Modi
 internal fun Modifier.rest(page: ColumnScope): Modifier = with(page) { if (isPhoneWindow()) heightIn(min = 130.dp) else weight(1f) }.fillMaxWidth()
 
 @Composable
-private fun Scene(picture: Int, modifier: Modifier, content: @Composable BoxScope.() -> Unit) {
+internal fun Scene(picture: Int, modifier: Modifier, isDim: Boolean = true, content: @Composable BoxScope.() -> Unit) {
     Box(modifier.clip(RoundedCornerShape(28.dp))) {
         Image(painterResource(picture), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
-        Box(Modifier.matchParentSize().background(Color(0x80061420)))
+        if (isDim) Box(Modifier.matchParentSize().background(Color(0x80061420)))
         content()
     }
 }
 
 @Composable
-private fun Bubble(text: String, modifier: Modifier) = Text(
+internal fun Bubble(text: String, modifier: Modifier) = Text(
     text,
     modifier.semantics { liveRegion = LiveRegionMode.Polite }
         .background(Color.White, RoundedCornerShape(24.dp, 24.dp, 24.dp, 4.dp)).padding(horizontal = if (isPhoneWindow()) 14.dp else 20.dp, vertical = if (isPhoneWindow()) 10.dp else 18.dp),
@@ -300,17 +304,7 @@ private fun ColumnScope.Result(
     val isPhone = isPhoneWindow()
     val part = if (isPhone) 0.6f else 1f
     Panel(Modifier.rest(this), Arrangement.spacedBy(if (isPhone) 10.dp else 18.dp, Alignment.CenterVertically)) {
-        val stars = done.round.stars
-        val spoken = stringResource(R.string.learning_stars, stars)
-        Row(Modifier.height(140.dp * part).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-            for (star in 1..3) {
-                Icon(
-                    painterResource(R.drawable.learning_ic_star), null,
-                    Modifier.offset(y = (if (star == 2) (-14).dp else 10.dp) * part).size((if (star == 2) 118.dp else 92.dp) * part),
-                    tint = if (star <= stars) MaterialTheme.colorScheme.secondary else Color(0xFF3B4854),
-                )
-            }
-        }
+        Stars(done.round.stars, part)
         Text(stringResource(R.string.learning_finished), Modifier.semantics { heading() }, style = kidTitle(if (isPhone) 26.sp else 36.sp), textAlign = TextAlign.Center)
         Text(stringResource(R.string.learning_first_try, done.round.right, done.round.questions), style = kidText(21.sp), textAlign = TextAlign.Center)
         val note = if (done.earned.onItsWay) R.string.learning_on_its_way else R.string.learning_used_up.takeIf { done.earned.coins == 0 }
@@ -324,8 +318,23 @@ private fun ColumnScope.Result(
     KidButton(stringResource(R.string.learning_next, next.titleFor(pet.name)), { onNext(next) })
 }
 
+/** Three big stars. [part] makes them smaller. */
 @Composable
-private fun Earnings(earned: Earned) {
+internal fun Stars(stars: Int, part: Float) {
+    val spoken = stringResource(R.string.learning_stars, stars)
+    Row(Modifier.height(140.dp * part).clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        for (star in 1..3) {
+            Icon(
+                painterResource(R.drawable.learning_ic_star), null,
+                Modifier.offset(y = (if (star == 2) (-14).dp else 10.dp) * part).size((if (star == 2) 118.dp else 92.dp) * part),
+                tint = if (star <= stars) MaterialTheme.colorScheme.secondary else Color(0xFF3B4854),
+            )
+        }
+    }
+}
+
+@Composable
+internal fun Earnings(earned: Earned) {
     val colors = MaterialTheme.colorScheme
     Row(horizontalArrangement = Arrangement.spacedBy(18.dp)) {
         Earning(earned.coins, R.string.learning_coins, colors.tertiary, Modifier.weight(1f)) { Icon(KidIcons.Coins, null, it) }

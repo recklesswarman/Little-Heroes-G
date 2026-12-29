@@ -81,7 +81,7 @@ internal fun StoryControlsPages(
 
     val stories = state.saved.value
     if (stories == null) {
-        SettingsPage(stringResource(R.string.stories_title), onBack, modifier) { Panel { NotReady(state.saved, model::retry) } }
+        SettingsPage(stringResource(R.string.story_controls_title), onBack, modifier) { Panel { NotReady(state.saved, model::retry) } }
         return
     }
     when (page) {
@@ -108,7 +108,7 @@ private fun Hub(
     val kid = state.kid
     val family = stories.family
     val none = stringResource(R.string.stories_none)
-    SettingsPage(stringResource(R.string.stories_title), onBack, modifier) {
+    SettingsPage(stringResource(R.string.story_controls_title), onBack, modifier) {
         state.note?.let { Message(it) }
         if (kid == null) {
             Text(stringResource(R.string.stories_no_kids), style = MaterialTheme.typography.bodyLarge)

@@ -74,16 +74,7 @@ internal class HouseholdLearning(private val home: KidHome, private val activiti
 
     override suspend fun finish(round: LearningRound): Earned {
         keepStars(round)
-        // 25 coins and 20 XP a round, as on the web. The server pays at most 20 rounds a day.
-        val activity = Activity.play("world_map", round.activity, round.title, coins = 25, xp = 20, roundId = "quiz_${round.roundId}")
-        return try {
-            when (val answer = activities.record(activity)) {
-                is Recorded.Saved -> Earned(answer.coins.toInt(), answer.sparks.toInt(), answer.petXp.toInt(), answer.xp.toInt())
-                Recorded.Waiting -> Earned(onItsWay = true)
-            }
-        } catch (e: HeroException) {
-            if (e.serverMessage.orEmpty().startsWith("daily cap reached")) Earned() else throw e
-        }
+        return activities.pay(round)
     }
 
     private val starred = mutableSetOf<String>()
@@ -114,6 +105,19 @@ internal class HouseholdLearning(private val home: KidHome, private val activiti
         const val PROGRESS = "gameProgress"
         const val MET = 20L
         val LETTER_SKILLS = listOf("RF.K.1.d", "RF.K.3.a")
+    }
+}
+
+/** 25 coins and 20 XP a round, as on the web. The server pays at most 20 rounds a day, for all learning games together. */
+internal suspend fun ActivityRepository.pay(round: LearningRound): Earned {
+    val activity = Activity.play("world_map", round.activity, round.title, coins = 25, xp = 20, roundId = "quiz_${round.roundId}")
+    return try {
+        when (val answer = record(activity)) {
+            is Recorded.Saved -> Earned(answer.coins.toInt(), answer.sparks.toInt(), answer.petXp.toInt(), answer.xp.toInt())
+            Recorded.Waiting -> Earned(onItsWay = true)
+        }
+    } catch (e: HeroException) {
+        if (e.serverMessage.orEmpty().startsWith("daily cap reached")) Earned() else throw e
     }
 }
 
@@ -166,7 +170,7 @@ internal fun Skill.after(firstTry: Boolean, now: Instant): Skill {
     return next.copy(tries = tries + 1, reviewAt = now.plusMillis((next.reviewDays * DAY_MS).roundToLong()))
 }
 
-private fun Skill.toFields(now: Instant): Fields = mapOf(
+internal fun Skill.toFields(now: Instant): Fields = mapOf(
     "m" to mastery.toLong(), "a" to tries.toLong(), "c" to right.toLong(), "ms" to misses.toLong(), "s" to streak.toLong(),
     "iv" to reviewDays, "nr" to (reviewAt?.toEpochMilli() ?: 0L), "lp" to now.toEpochMilli(),
 )

@@ -5,8 +5,10 @@ import com.littleheroes.core.contract.SpellingRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import java.time.Instant
+import java.util.UUID
 
 enum class WordState { New, NeedsPractice, GettingThere, Knows }
 
@@ -89,6 +91,46 @@ interface SpellingRepository {
     suspend fun setGame(kid: Kid, game: SpellingGame, on: Boolean)
     suspend fun setRoundWords(kid: Kid, count: Int)
     suspend fun setPastWeeks(kid: Kid, on: Boolean)
+
+    /** An alert for the parents, on a Sunday when no words were added lately. */
+    suspend fun setSundayReminder(kid: Kid, on: Boolean)
+}
+
+/** The words of the kid who is playing, for the games. Results show at once and are sent when there is a connection. */
+interface SpellingPractice {
+    val mine: Flow<KidSpelling>
+
+    /** Call it once for each word of a round: [firstTry] is whether it was right without a miss. */
+    fun answered(word: SpellingWord, firstTry: Boolean)
+
+    /** Keeps a finished practice test, for the parent too, and what it says about each word. */
+    fun tested(week: SpellingWeek, words: List<SpellingWord>, wrote: List<String>)
+
+    /** Pays like the other learning games, and from the same rounds a day. Trying again can't pay twice. */
+    suspend fun finish(round: LearningRound): Earned
+}
+
+internal class PlayerSpelling(private val home: KidHome, private val activities: ActivityRepository) : SpellingPractice {
+    override val mine = home.hero.map { it.toSpelling() }.distinctUntilChanged()
+
+    override fun answered(word: SpellingWord, firstTry: Boolean) = home.updateHero(mapOf(learned(word, firstTry)))
+
+    override fun tested(week: SpellingWeek, words: List<SpellingWord>, wrote: List<String>) {
+        val answers = words.zip(wrote).map { (word, text) -> SpellingAnswer(word.text, text) to mapOf("id" to word.id, "text" to word.text, "wrote" to text) }
+        // An ID of its own for each test, so two tablets never write over each other's.
+        val test = mapOf("at" to home.now().toEpochMilli(), "weekId" to week.id, "answers" to answers.map { it.second })
+        home.updateHero(
+            words.zip(answers).associate { (word, answer) -> learned(word, answer.first.isRight) } + ("spellingTests.${UUID.randomUUID()}" to test),
+        )
+    }
+
+    /** From what is saved now: the round may have started from older results. */
+    private fun learned(word: SpellingWord, firstTry: Boolean): Pair<String, Fields> {
+        val before = home.playingKid().fields["spellingKnown"].asFields()?.get(word.id).asFields().toSkill()
+        return "spellingKnown.${word.id}" to before.after(firstTry, home.now()).toFields(home.now())
+    }
+
+    override suspend fun finish(round: LearningRound): Earned = activities.pay(round)
 }
 
 internal class HouseholdSpelling(
@@ -129,6 +171,7 @@ internal class HouseholdSpelling(
     override suspend fun setGame(kid: Kid, game: SpellingGame, on: Boolean) = set(kid, "games", mapOf(game.key to on))
     override suspend fun setRoundWords(kid: Kid, count: Int) = set(kid, "roundWords", count)
     override suspend fun setPastWeeks(kid: Kid, on: Boolean) = set(kid, "pastWeeks", on)
+    override suspend fun setSundayReminder(kid: Kid, on: Boolean) = set(kid, "sundayReminder", on)
 
     private suspend fun set(kid: Kid, name: String, value: Any) =
         save("settings", kid.name, "heroId" to kid.id, "settings" to mapOf(name to value))

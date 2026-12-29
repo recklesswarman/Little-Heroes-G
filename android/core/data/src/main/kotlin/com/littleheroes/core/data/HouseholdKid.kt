@@ -428,6 +428,7 @@ internal class HouseholdKid(
     override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
+    override val spelling: SpellingPractice = PlayerSpelling(home, activities)
     override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
     override val profile: ProfileRepository = HouseholdProfile(home)
 }

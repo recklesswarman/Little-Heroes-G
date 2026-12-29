@@ -287,7 +287,7 @@ private fun HouseholdPage(state: KidsState, model: KidsViewModel, onAdd: () -> U
             }
         }
         MainButton(stringResource(R.string.household_add), onAdd, Modifier.fillMaxWidth())
-        SideButton(stringResource(R.string.join_title), onJoin, Modifier.fillMaxWidth())
+        SideButton(stringResource(R.string.join_another_title), onJoin, Modifier.fillMaxWidth())
     }
     removing?.let { parent ->
         Question(
@@ -335,7 +335,7 @@ private fun JoinPage(state: KidsState, model: KidsViewModel, onBack: () -> Unit,
     var invite by rememberSaveable { mutableStateOf("") }
     var asking by rememberSaveable { mutableStateOf(false) }
     val before = rememberSaveable { state.done }
-    SettingsPage(stringResource(R.string.join_title), onBack, modifier) {
+    SettingsPage(stringResource(R.string.join_another_title), onBack, modifier) {
         if (state.done > before) {
             state.note?.let { Message(it) }
             MainButton(stringResource(R.string.household_done), onBack, Modifier.fillMaxWidth())

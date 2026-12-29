@@ -119,7 +119,7 @@
     <string name="spelling_test_part">%1$d of %2$d</string>
     <string name="spelling_test_detail">Kids take the test without hints. Words they miss come back sooner in the games.</string>
     <string name="spelling_test_none">No practice test yet</string>
-    <string name="spelling_test_none_detail">When %1$s takes one on the tablet, you see here what was right and what was missed.</string>
+    <string name="spelling_test_none_detail">When %1$s takes one, you see here what was right and what was missed.</string>
 
     <string name="spelling_past_title">Past weeks</string>
     <string name="spelling_past_detail">Kids find these under “Review past weeks”. Playing them pays the same as this week\'s words.</string>
@@ -157,6 +157,9 @@
     <string name="spelling_settings_past">Review past weeks</string>
     <string name="spelling_settings_past_detail">Kids can open their old words.</string>
     <string name="spelling_settings_pay">A round pays 25 coins, up to 20 rounds a day, together with the other learning games.</string>
+    <string name="spelling_settings_you">For you</string>
+    <string name="spelling_settings_sunday">Remind me on Sunday</string>
+    <string name="spelling_settings_sunday_detail">To add the words for the new week.</string>
 
     <string name="spelling_day_today">today</string>
     <string name="spelling_day_yesterday">yesterday</string>

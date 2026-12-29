@@ -99,7 +99,7 @@ internal fun KidFrame(
         val (area, heroId) = when (pushDestination) {
             is PushDestination.KidShop -> KidArea.Shop to pushDestination.heroId
             is PushDestination.KidQuests -> KidArea.Quests to pushDestination.heroId
-            is PushDestination.ParentInbox, null -> return@LaunchedEffect
+            is PushDestination.ParentInbox, is PushDestination.ParentSpelling, null -> return@LaunchedEffect
         }
         if (heroId == null || heroId == kid.id) {
             path.open(KidPlace(area))
