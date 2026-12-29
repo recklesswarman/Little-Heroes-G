@@ -791,7 +791,7 @@ export function renderDashboardView() {
       ${hasProactiveNotice ? '' : '<div id="rex-proactive-container" class="hidden"></div>'}
 
       <section data-purpose="quest-category-section" class="flex flex-col gap-3 w-full max-w-full min-w-0">
-        <div class="flex flex-col lg:flex-row gap-3 w-full min-w-0">
+        <div class="flex flex-col md:flex-row gap-3 w-full min-w-0">
         ${renderTabList({
           id: 'dashboard-quest-tabs',
           ariaLabel: 'Quest Categories',

@@ -30,7 +30,7 @@ export function goalSentence({ prize, count, targetDays, isNewStart, crateId }) 
 
 const prizePicture = ({ image, icon }, size) => {
   const url = safeImageUrl(image, '');
-  return `<span class="${size} rounded-xl bg-surface-container-high text-secondary flex items-center justify-center shrink-0 overflow-hidden" aria-hidden="true">${
+  return `<span class="${size} rounded-xl bg-surface-container-lowest text-secondary flex items-center justify-center shrink-0 overflow-hidden" aria-hidden="true">${
     url
       ? `<img src="${escapeHtml(url)}" alt="" class="w-full h-full object-contain" decoding="async" />`
       : renderIcon(icon, { className: 'text-2xl', filled: true, fallback: 'redeem' })
@@ -43,7 +43,7 @@ const blocks = ({ count, targetDays }, block) => Array.from({ length: targetDays
 export function renderHabitGoalCard(store, heroId) {
   const [goal] = goalsForKid(store, heroId);
   if (!goal) return '';
-  const look = 'btn-reset w-full lg:w-88 shrink-0 min-h-[56px] rounded-2xl border-2 px-2.5 py-2 flex items-center gap-2.5 text-left cursor-pointer card-shadow active:scale-[0.99] transition-transform focus-ring';
+  const look = 'btn-reset w-full md:w-72 lg:w-88 shrink-0 min-h-[56px] rounded-2xl border-2 px-2.5 py-2 flex items-center gap-2.5 text-left cursor-pointer card-shadow active:scale-[0.99] transition-transform focus-ring';
   if (goal.crateId) {
     return `<button type="button" id="habit-goal-card" data-goal-crate-id="${escapeHtml(goal.crateId)}" class="${look} bg-amber-400 border-amber-300 text-slate-900">
       ${prizePicture(goal, 'w-10 h-10')}
