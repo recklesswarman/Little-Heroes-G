@@ -73,7 +73,7 @@ export async function handleReportMissedChore(
   code: string,
   auth: AuthContext,
   args: Fields,
-  look: (tx: Transaction, call: Fields, lockKey: string) => Promise<{ reason: string; coins: number; points: number }>,
+  look: (tx: Transaction, call: Fields, lockKey: string) => Promise<{ reason: string; coins: number; points: number; alsoThatDay: boolean }>,
   nowMs: number
 ): Promise<Fields> {
   const key = missedChoreId(args.key);

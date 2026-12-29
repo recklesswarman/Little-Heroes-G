@@ -119,6 +119,8 @@ async function tests() {
   await run(PARENT, 'countMissedChore', { key: 'key-again-001' });
   assert.equal(await coins(), before + 3);
   assert.equal((await doc('missed_chores/key-again-001')).status, 'counted');
+  assert.equal((await doc('missed_chores/key-again-001')).alsoThatDay, true, 'the card can say so');
+  assert.equal((await doc('missed_chores/key-cap-00001')).alsoThatDay, false);
   console.log('  ✅ a chore already paid that day is not paid again');
 
   // Removing, on a parent's own account without a session.

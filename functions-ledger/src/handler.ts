@@ -621,7 +621,7 @@ async function lookAtRefused(
   call: Record<string, unknown>,
   lockKey: string,
   nowMs: number
-): Promise<{ reason: "late" | "gone" | "waiting" | "day_limit" | "error"; coins: number; points: number }> {
+): Promise<{ reason: "late" | "gone" | "waiting" | "day_limit" | "error"; coins: number; points: number; alsoThatDay: boolean }> {
   const heroId = String(call.heroId);
   const type = String(call.activityType);
   const isHabitOrTask = type === "habit" || type === "task";
@@ -635,22 +635,27 @@ async function lookAtRefused(
     hRef.collection("wallets").doc(heroId),
     hRef.collection("ledger_config").doc("household")
   );
+  const doneAtMs = Date.parse(String(call.occurredAt));
+  const day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(config));
+  // A chore that can be done several times a day may have been paid for that day already.
+  // The day is in the transaction's ID.
+  const paidBefore = await tx.get(hRef.collection("ledger_transactions")
+    .where("heroId", "==", heroId).where("refs.activityId", "==", activityId));
+  const alsoThatDay = paidBefore.docs.some((txn) => txn.id.includes(`_${day}`));
   const rule = specific.exists ? specific.data() : isHabitOrTask ? undefined : generic.data();
   const play = playRewardFor(type, activityId);
-  if (!play && (!rule || rule.active === false)) return { reason: "gone", coins: 0, points: 0 };
+  if (!play && (!rule || rule.active === false)) return { reason: "gone", coins: 0, points: 0, alsoThatDay };
   const coins = Number(rule?.tokens ?? play?.tokens) || 0;
   const points = Number(rule?.points) || 0;
-  const doneAtMs = Date.parse(String(call.occurredAt));
-  if (nowMs - doneAtMs > MAX_LATE_MS) return { reason: "late", coins, points };
-  const day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(config));
+  if (nowMs - doneAtMs > MAX_LATE_MS) return { reason: "late", coins, points, alsoThatDay };
   const needsParent = Boolean(rule?.approvalGated) || points > 0;
   // A brush waiting from an earlier day says nothing about this one, as in recordActivity.
   const oldBrush = (lockKey === "morning_brush" || lockKey === "bedtime_brush") && String(lock.data()?.cycleId || "").slice(0, 10) < day;
-  if (needsParent && lock.exists && !oldBrush) return { reason: "waiting", coins, points };
+  if (needsParent && lock.exists && !oldBrush) return { reason: "waiting", coins, points, alsoThatDay };
   const count = wallet.data()?.activityCounts?.[type];
   const cap = Number(rule?.dailyCap ?? 20);
-  if (cap > 0 && count?.day >= day && Number(count.count) >= cap) return { reason: "day_limit", coins, points };
-  return { reason: "error", coins, points };
+  if (cap > 0 && count?.day >= day && Number(count.count) >= cap) return { reason: "day_limit", coins, points, alsoThatDay };
+  return { reason: "error", coins, points, alsoThatDay };
 }
 
 /** Records a refused chore as the parent who counts it, then approves it if it needs approval. */
