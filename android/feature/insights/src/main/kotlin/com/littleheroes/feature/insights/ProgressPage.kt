@@ -35,6 +35,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.Panel
+import java.time.LocalDate
 import java.time.format.TextStyle
 
 /** What the kids did, from the family's records. A link shows only when the caller says how to open it. */
@@ -64,7 +65,9 @@ fun ProgressPage(
             Numbers(progress)
             Panel {
                 Title(stringResource(R.string.insight_tasks), stringResource(R.string.insight_tasks_detail))
-                Bars(progress.days)
+                Bars(progress.days.map { Bar(it.day, it.percent, (it.percent ?: 0) / 100f) }) { name, percent ->
+                    stringResource(R.string.insight_bar_value, name, percent)
+                }
                 Quiet(stringResource(R.string.insight_dash))
             }
             Panel {
@@ -74,7 +77,11 @@ fun ProgressPage(
                 )
                 val earned = progress.earnedMinutes.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
                 Text(pluralStringResource(R.plurals.insight_earned, earned, earned), style = MaterialTheme.typography.bodyLarge)
-                Quiet(stringResource(R.string.insight_used_only_today))
+                val full = maxOf(progress.dayLimit, progress.played.maxOf { it.minutes ?: 0 }, 1)
+                Bars(progress.played.map { Bar(it.day, it.minutes, (it.minutes ?: 0) / full.toFloat()) }) { name, minutes ->
+                    pluralStringResource(R.plurals.insight_bar_minutes, minutes, name, minutes)
+                }
+                Quiet(stringResource(R.string.insight_used_detail))
             }
             Links(onActivity, onCoaching)
         }
@@ -116,15 +123,18 @@ private fun Numbers(progress: Progress) {
     }
 }
 
-/** One bar a day. TalkBack reads the days as one list. */
+/** [value] is null for a day with no record. [share] is how much of the full height the bar takes. */
+private class Bar(val day: LocalDate, val value: Int?, val share: Float)
+
+/** One bar a day. TalkBack reads the days as one list, each as [say] puts it. */
 @Composable
-private fun Bars(days: List<DayDone>) {
+private fun Bars(days: List<Bar>, say: @Composable (name: String, value: Int) -> String) {
     val colors = MaterialTheme.colorScheme
     val locale = LocalConfiguration.current.locales[0]
     val names = days.map { it.day.dayOfWeek.getDisplayName(TextStyle.SHORT, locale) to "${it.day.monthValue}/${it.day.dayOfMonth}" }
     val spoken = days.mapIndexed { index, day ->
         val name = if (days.size > 7) names[index].second else names[index].first
-        day.percent?.let { stringResource(R.string.insight_bar_value, name, it) } ?: stringResource(R.string.insight_bar_none, name)
+        day.value?.let { say(name, it) } ?: stringResource(R.string.insight_bar_none, name)
     }.joinToString()
     // Numbers and names fit under seven bars, not under thirty.
     val labelled = days.size <= 7 && !isCramped()
@@ -135,13 +145,13 @@ private fun Bars(days: List<DayDone>) {
     ) {
         days.forEachIndexed { index, day ->
             Column(Modifier.weight(1f), Arrangement.spacedBy(4.dp, Alignment.Bottom), Alignment.CenterHorizontally) {
-                if (labelled) Text(day.percent?.toString() ?: "–", style = MaterialTheme.typography.bodyMedium)
+                if (labelled) Text(day.value?.toString() ?: "–", style = MaterialTheme.typography.bodyMedium)
                 Box(
                     Modifier.widthIn(max = 26.dp).fillMaxWidth()
-                        // A day with 0 percent keeps a sliver of green, so it differs from a day with no record.
-                        .height(day.percent?.let { (it * 1.04f).coerceAtLeast(3f).dp } ?: 3.dp)
+                        // A day with 0 keeps a sliver of green, so it differs from a day with no record.
+                        .height((day.share * 104).coerceAtLeast(3f).dp)
                         .clip(RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
-                        .background(if (day.percent == null) colors.surfaceContainerHighest else colors.primary),
+                        .background(if (day.value == null) colors.surfaceContainerHighest else colors.primary),
                 )
                 if (labelled) Quiet(names[index].first)
             }

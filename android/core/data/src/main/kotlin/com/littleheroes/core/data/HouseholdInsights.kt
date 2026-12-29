@@ -49,27 +49,32 @@ internal class HouseholdInsights(
             .list { docs -> docs.mapNotNull { it.toWalletChange() } }
         val both = documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = RECORDS).list { it }
             .combine(changes) { logs, wallet -> logs to wallet }
+        val minutes = documents.watch("$path/ledger_config/screenMinutes").map { seen -> seen.value.toMinutesRecords() }
         val history = documents.watchHousehold(path, HISTORY).map { seen -> seen.value?.get(HISTORY) as? List<*> }
         combine(
             documents.watchAll("$path/heroes").list { it },
             family.kids,
             family.wallets,
-            combine(both, history, ::Pair),
+            combine(both, history, minutes, ::Triple),
             days,
-        ) { heroes, kids, wallets, (lists, lines), today ->
+        ) { heroes, kids, wallets, (lists, lines, played), today ->
             val (logs, changed) = lists
             val profiles = heroes.associateBy { it.id }
             val numbers = kids.map { kid ->
                 val hero = profiles[kid.id]
+                val record = played[kid.id]
                 val screen = (hero ?: Doc(kid.id, emptyMap())).toScreenTime(webDate(now()))
                 KidNumbers(
                     kid = kid,
                     points = wallets[kid.id]?.goldPoints ?: 0,
                     coins = wallets[kid.id]?.coins ?: 0,
                     streak = (hero?.fields?.number("streak") ?: 0).coerceIn(0, 100_000).toInt(),
-                    usedToday = screen.usedToday,
+                    // Either can be ahead: the tablet sends them apart.
+                    usedToday = maxOf(screen.usedToday, record?.byDay?.get(today) ?: 0),
                     dayLimit = screen.rules.dayLimit,
                     minutesPerPoint = screen.rules.minutesPerPoint,
+                    minutesSince = record?.since,
+                    minutesByDay = record?.byDay.orEmpty(),
                 )
             }
             val notes = lines.orEmpty().mapNotNull { it.asFields()?.toNote() }

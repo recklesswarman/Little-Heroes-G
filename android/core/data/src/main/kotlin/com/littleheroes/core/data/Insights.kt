@@ -10,11 +10,17 @@ data class KidNumbers(
     val points: Long,
     val coins: Long,
     val streak: Int,
-    /** Minutes played today. Earlier days aren't kept. */
+    /** Minutes played today. */
     val usedToday: Int,
     val dayLimit: Int,
     val minutesPerPoint: Int,
-)
+    /** The first day whose minutes were kept, or null when none are yet. */
+    val minutesSince: LocalDate? = null,
+    val minutesByDay: Map<LocalDate, Int> = emptyMap(),
+) {
+    /** Minutes played on an earlier [day], or null when there is no record of that day. */
+    fun usedOn(day: LocalDate): Int? = if (minutesSince == null || day < minutesSince) null else minutesByDay[day] ?: 0
+}
 
 enum class TaskStatus { Done, Waiting, Refused }
 
