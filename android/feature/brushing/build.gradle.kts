@@ -26,7 +26,7 @@ android {
 // The villains and the voices are there without a connection too.
 val copyBattle = tasks.register<CopyWebPictures>("copyBattle") {
     pictures.setDir(rootProject.layout.projectDirectory.dir("../public"))
-    pictures.include("assets/battle/*.webp", "assets/battle/*.svg", "assets/battle/*.webm")
+    pictures.include("assets/battle/*.webp", "assets/battle/*.svg", "assets/battle/*.webm", "assets/music/*.webm")
 }
 
 androidComponents {
