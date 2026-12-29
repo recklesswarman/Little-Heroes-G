@@ -6,6 +6,7 @@ import { TOY_ITEMS } from '../src/data/toyItems.js';
 import { DIGITAL_REWARDS_CATALOG, getAllRewardsByCategory } from '../src/data/digitalRewardsCatalog.js';
 import { gearBonusLabel } from '../src/data/gearBonus.js';
 import { store } from '../src/state/store.js';
+import { getActiveCombatWeapon } from '../src/views/BattleView.js';
 import { buyDigitalGear } from '../src/state/workflows/shopWorkflow.js';
 
 store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
@@ -39,12 +40,21 @@ for (const item of heroGear) {
 assert.ok(others.every((i) => i.statBonusType !== 'hero_xp'), 'older hero gear gives no XP');
 console.log('  ✅ PASS: hero gear has the approved prices and XP');
 
+const weapons = TOY_ITEMS.filter((i) => i.category === 'Weapons');
+const approvedWeapons = { common: [120, 10], rare: [220, 15], epic: [340, 20], legendary: [460, 25] };
+assert.ok(weapons.length > 0);
+for (const item of weapons) {
+  assert.deepEqual([item.costCoins, item.statBonusPercent, item.statBonusType], [...approvedWeapons[item.rarity], 'damage_boost'],
+    `${item.id} has the approved price and strength`);
+}
+console.log('  ✅ PASS: weapons have the approved prices and strength');
+
 // Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
 const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
 const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
 const hero = store.state.selectedHero;
 store.state.digitalGear = [...DIGITAL_REWARDS_CATALOG];
-hero.tokens = hero.coins = 5000;
+hero.tokens = hero.coins = 9000;
 const clothes = () => JSON.stringify(store.getEquippedPetStudioGear(hero.activePetId));
 const before = clothes();
 hero.equippedPetGear = 'Wizard Hat';
@@ -60,6 +70,16 @@ assert.equal(buyDigitalGear(store, helmet.id).equipped, true);
 assert.equal(store.getHeroGearXp(), 5);
 assert.equal(clothes(), before, 'the pet keeps its own clothes');
 console.log('  ✅ PASS: the hero wears it, one at a time, and the pet keeps its clothes');
+
+// A bought weapon is the one in the battle, and it hits as hard as its card says.
+for (const item of weapons) {
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  const active = getActiveCombatWeapon();
+  assert.equal(active.weapon.id, item.id);
+  assert.equal(active.multiplier.toFixed(2), (1 + item.statBonusPercent / 100).toFixed(2));
+}
+assert.equal(store.getHeroGearXp(), 5, 'a weapon leaves the hero gear on');
+console.log('  ✅ PASS: a bought weapon hits harder in the battle');
 
 const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
 const earn = (worn, id) => {

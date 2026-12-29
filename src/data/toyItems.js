@@ -31,7 +31,19 @@ const heroGear = (id, rarity, price, percent, name, desc) => item(`gear_${id}`, 
   statBonusType: 'hero_xp', statBonusPercent: percent, statBonusLabel: `+${percent}% XP`
 });
 
+// One battle tool at a time. It hits harder in the brushing battle and pays no extra coins.
+const weapon = (id, rarity, price, percent, name, desc) => item(`weapon_${id}`, 'Weapons', 'weapon', rarity, price, name, desc, {
+  equipSlot: 'weapon',
+  statBonusType: 'damage_boost', statBonusPercent: percent, statBonusLabel: `+${percent}% Sugar Bug Damage`,
+  voiceLine: `Wow, the ${name}! Now the sugar bugs had better run, hero!`
+});
+
 export const TOY_ITEMS = [
+  weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
+  weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
+  weapon('bubble_trumpet', 'common', 120, 10, 'Bubble Trumpet', 'A brass-yellow trumpet that blows big soap bubbles.'),
+  weapon('snowball_tosser', 'rare', 220, 15, 'Snowball Tosser', 'A light blue launcher with round snowballs in a basket.'),
+  weapon('thunder_cloud_hammer', 'epic', 340, 20, 'Thunder Cloud Hammer', 'A puffy gray cloud on a handle, with a yellow lightning bolt.'),
   heroGear('firefighter_helmet', 'common', 120, 5, 'Firefighter Helmet', 'A shiny red helmet with a yellow star.'),
   heroGear('rainy_day_boots', 'common', 120, 5, 'Rainy Day Boots', 'Yellow rubber boots with a little blue wave.'),
   heroGear('dino_hoodie', 'common', 120, 5, 'Dino Hoodie', 'A green hoodie with soft orange spikes on the back.'),

@@ -104,7 +104,7 @@ class KidShopTest {
         val items = setup.shop().items
         assertEquals(builtInGear.size, items.size)
         val byGroup = items.groupingBy { it.group }.eachCount()
-        assertEquals(17, byGroup[ItemGroup.Battle])
+        assertEquals(22, byGroup[ItemGroup.Battle])
         assertEquals(14, byGroup[ItemGroup.Snacks])
         assertEquals(31, byGroup[ItemGroup.Collectibles])
         assertEquals(36, byGroup[ItemGroup.HeroAndPet])
