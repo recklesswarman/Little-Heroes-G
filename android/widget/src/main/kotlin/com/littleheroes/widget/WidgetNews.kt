@@ -62,10 +62,13 @@ internal data class WidgetNews(
     val chosen: Map<Int, String> = emptyMap(),
     val kids: Map<String, KidNews> = emptyMap(),
     val parent: ParentNews? = null,
+    val fridge: FridgeNews? = null,
     /** False without a connection. The widgets then say when they were updated. */
     val isLive: Boolean = false,
 ) {
     val isSignedIn get() = family != null
+
+    fun allKids(): List<KidNews> = kids.values + listOfNotNull(fridge?.kid)
 }
 
 /** After this long a widget says how old its numbers are, whatever the connection was. */
