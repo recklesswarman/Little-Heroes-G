@@ -1,0 +1,77 @@
+// The new Shop items (#1034): complete entries, their own picture, what they do, and that hero gear counts for XP only.
+import './setup_mock_env.js';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { TOY_ITEMS } from '../src/data/toyItems.js';
+import { DIGITAL_REWARDS_CATALOG, getAllRewardsByCategory } from '../src/data/digitalRewardsCatalog.js';
+import { gearBonusLabel } from '../src/data/gearBonus.js';
+import { store } from '../src/state/store.js';
+import { buyDigitalGear } from '../src/state/workflows/shopWorkflow.js';
+
+store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
+
+const ids = new Set();
+const pictures = new Set();
+const others = DIGITAL_REWARDS_CATALOG.filter((i) => !TOY_ITEMS.includes(i));
+for (const item of TOY_ITEMS) {
+  assert.match(item.id, /^toy3d_[a-z_]+$/);
+  assert.ok(!ids.has(item.id) && !pictures.has(item.image), `${item.id} and its picture are there once`);
+  ids.add(item.id);
+  pictures.add(item.image);
+  assert.ok(item.name && item.desc && item.price > 0 && item.price === item.costCoins, `${item.id} is complete`);
+  assert.ok(!others.some((i) => (i.title || i.name) === item.title), `${item.title} is a new name: the profile saves what is worn by its title`);
+  assert.ok(!/pink|purple|magenta|violet/i.test(`${item.name} ${item.desc}`), `${item.id} follows the palette rule`);
+  const file = fs.readFileSync(new URL(`../public${item.image}`, import.meta.url));
+  assert.equal(file.toString('latin1', 8, 12), 'WEBP', `${item.id} has a picture`);
+  assert.ok(file.length < 60_000, `${item.id} has a small picture`);
+  assert.equal(DIGITAL_REWARDS_CATALOG.filter((i) => i.id === item.id).length, 1);
+}
+console.log('  ✅ PASS: every new item is complete and has its own picture');
+
+const heroGear = TOY_ITEMS.filter((i) => i.statBonusType === 'hero_xp');
+assert.ok(heroGear.length > 0);
+const approved = { common: [120, 5], rare: [200, 8], epic: [300, 10], legendary: [400, 12] };
+for (const item of heroGear) {
+  assert.deepEqual([item.costCoins, item.statBonusPercent], approved[item.rarity], `${item.id} has the approved price and XP`);
+  assert.equal(item.statBonusLabel, gearBonusLabel(item));
+  assert.ok(getAllRewardsByCategory('avatar_gear').includes(item));
+}
+assert.ok(others.every((i) => i.statBonusType !== 'hero_xp'), 'older hero gear gives no XP');
+console.log('  ✅ PASS: hero gear has the approved prices and XP');
+
+// Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
+const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
+const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
+const hero = store.state.selectedHero;
+store.state.digitalGear = [...DIGITAL_REWARDS_CATALOG];
+hero.tokens = hero.coins = 5000;
+const clothes = () => JSON.stringify(store.getEquippedPetStudioGear(hero.activePetId));
+const before = clothes();
+hero.equippedPetGear = 'Wizard Hat';
+assert.equal(store.getHeroGearXp(), 0, 'an old item gives nothing');
+hero.equippedPetGear = null;
+assert.equal(store.getHeroGearXp(), 0);
+assert.equal(buyDigitalGear(store, helmet.id).success, true);
+assert.equal(store.state.selectedHero.equippedPetGear, helmet.title);
+assert.equal(store.getHeroGearXp(), 5);
+assert.equal(buyDigitalGear(store, wings.id).success, true);
+assert.equal(store.getHeroGearXp(), 8, 'one piece at a time');
+assert.equal(buyDigitalGear(store, helmet.id).equipped, true);
+assert.equal(store.getHeroGearXp(), 5);
+assert.equal(clothes(), before, 'the pet keeps its own clothes');
+console.log('  ✅ PASS: the hero wears it, one at a time, and the pet keeps its clothes');
+
+const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
+const earn = (worn, id) => {
+  store.state.selectedHero.equippedPetGear = worn;
+  const habit = { id, title: id, coins: 100, xp: 100, points: 5 };
+  store.state.habitIslands = [...(store.state.habitIslands || []), habit];
+  store.toggleHabitIsland(id);
+  const log = store.state.taskCompletionLogs.find((l) => l.taskId === id);
+  return [log.coinsAwarded, log.xpAwarded];
+};
+const [coins, xp] = earn(null, 'gear_test_a');
+assert.equal(xp, 100 + petXp);
+assert.deepEqual(earn(wings.title, 'gear_test_b'), [coins, 108 + petXp], 'only XP goes up, on top of the pet');
+console.log('  ✅ PASS: a habit gives the XP of the pet and the hero together, and the same coins');
+process.exit(0);

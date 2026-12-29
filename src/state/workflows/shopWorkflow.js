@@ -366,12 +366,14 @@ export function buyDigitalGear(store, gearId) {
   }
 
   // 3. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
+  // The hero wears these, so the pet keeps its own clothes.
+  const isOnlyForHero = item.statBonusType === 'hero_xp';
   const isGearOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
   if (isGearOwned) {
     hero.equippedPetGear = item.title || item.name;
     store.state.equippedPetGear = item.title || item.name;
     const socket = item.targetPetSocket || item.subcategory || item.socket || 'head';
-    store.equipPetStudioGear(activePetId, socket, item.id);
+    if (!isOnlyForHero) store.equipPetStudioGear(activePetId, socket, item.id);
 
     Sound.sparkle();
     try {
@@ -384,7 +386,9 @@ export function buyDigitalGear(store, gearId) {
     store.saveState(false, true);
     store.showReward(
       'Gear Equipped! 🛡️',
-      `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
+      isOnlyForHero
+        ? `${hero.name} is wearing the ${item.title || item.name}!`
+        : `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
       0,
       0,
       item.image
@@ -402,7 +406,7 @@ export function buyDigitalGear(store, gearId) {
   store.state.inventory = [...hero.inventory];
   store.state.equippedPetGear = item.title || item.name;
 
-  if (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted) {
+  if (!isOnlyForHero && (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted)) {
     const targetSocket = item.targetPetSocket || item.subcategory || item.socket || 'head';
     store.equipPetStudioGear(activePetId, targetSocket, item.id);
     const _petGearCat = _getPetGearCatalog();
