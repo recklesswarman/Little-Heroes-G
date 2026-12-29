@@ -98,21 +98,17 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
     val large = context.hasLargeText
     Frame(openApp(context) { PushDestination.openQuests(it, kidId) }) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-            HeroPicture(picture, if (!isWide) 44.dp else if (large) 72.dp else 92.dp)
+            HeroPicture(picture, if (!isWide) 44.dp else if (large) 72.dp else 92.dp, kid.name)
             Spacer(GlanceModifier.width(if (isWide) 12.dp else 8.dp))
             Column(GlanceModifier.defaultWeight()) {
-                Words(kid.name, 14.sp, Look.soft)
+                // Large words leave room for one of the two, and the picture still says whose it is.
+                if (!isWide || !large || note == null) Words(kid.name, 14.sp, Look.soft)
                 Words(context.questsLeft(kid, isWide), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2)
                 if (isWide) {
-                    if (large) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Points(kid)
-                        Brushing(kid, isWide = true)
-                    } else {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Points(kid)
-                            Spacer(GlanceModifier.width(12.dp))
-                            Brushing(kid, isWide = true)
-                        }
+                        Spacer(GlanceModifier.width(12.dp))
+                        Brushing(kid, isWide = !large)
                     }
                     if (note != null) Words(note, 13.sp, Look.soft)
                 }
@@ -135,8 +131,8 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
 }
 
 @Composable
-private fun HeroPicture(picture: Bitmap?, side: Dp) = Image(
-    if (picture == null) ImageProvider(R.drawable.widget_rex) else ImageProvider(picture), null,
+private fun HeroPicture(picture: Bitmap?, side: Dp, spoken: String? = null) = Image(
+    if (picture == null) ImageProvider(R.drawable.widget_rex) else ImageProvider(picture), spoken,
     GlanceModifier.size(side).cornerRadius(if (picture == null) 0.dp else side / 4), ContentScale.Fit,
 )
 

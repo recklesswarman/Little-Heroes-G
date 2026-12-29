@@ -1,6 +1,7 @@
 package com.littleheroes.widget
 
 import android.app.Activity
+import android.appwidget.AppWidgetHostView
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -35,7 +36,8 @@ class WidgetPicturesTest {
         val density = activity.resources.displayMetrics.density
         val width = (size.width.value * density).toInt()
         val height = (size.height.value * density).toInt()
-        val home = FrameLayout(activity)
+        // Lists stay empty in anything but a launcher's own view.
+        val home = AppWidgetHostView(activity)
         home.addView(views.apply(activity, home), FrameLayout.LayoutParams(width, height))
         activity.setContentView(home, FrameLayout.LayoutParams(width, height))
         shadowOf(Looper.getMainLooper()).idle()
