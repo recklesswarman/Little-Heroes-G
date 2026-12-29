@@ -6,6 +6,7 @@ import { runLedgerCallableWithTrace } from "./logging";
 import { createLedgerHealthHandler } from "./health";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createAlertSweepJob, createAlertTrigger } from "./push";
+import { createSpellingReminderJob } from "./spellingReminder";
 import { createNightlyReconcileJob } from "./reconcileNightly";
 import { createTestDataCleanupJob } from "./testDataCleanup";
 
@@ -74,6 +75,7 @@ export const ledger = onCall(
 export const ledgerMirrorWalletSummary = createMirrorWalletSummaryTrigger(getDb);
 export const ledgerSendAlert = createAlertTrigger(getDb);
 export const ledgerAlertSweep = createAlertSweepJob(getDb);
+export const ledgerSpellingReminder = createSpellingReminderJob(getDb);
 export const ledgerReconcileNightly = createNightlyReconcileJob(getDb);
 export const testDataCleanupNightly = createTestDataCleanupJob(getDb);
 export const ledgerHealth = onRequest(

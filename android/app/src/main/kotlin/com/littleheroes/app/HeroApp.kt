@@ -44,7 +44,7 @@ fun HeroApp(
         when (pushDestination) {
             null -> Unit
             // Never change device.role from an incoming Intent (other apps can start MainActivity).
-            is PushDestination.ParentInbox -> if (device.role != DeviceRole.Parent) onConsumePush()
+            is PushDestination.ParentInbox, is PushDestination.ParentSpelling -> if (device.role != DeviceRole.Parent) onConsumePush()
             is PushDestination.KidQuests -> {
                 if (device.role == DeviceRole.Kid) {
                     pushDestination.heroId?.let(services.kid.players::choose)
@@ -77,8 +77,8 @@ fun HeroApp(
                 idleLock,
                 onOpenKids = { device.role = DeviceRole.Kid },
                 onChangeRole = askAgain,
-                toInbox = pushDestination == PushDestination.ParentInbox,
-                onInboxShown = onConsumePush,
+                pushDestination = pushDestination,
+                onConsumePush = onConsumePush,
             )
         }
     }
@@ -95,8 +95,8 @@ private fun ParentApp(
     idleLock: IdleLock,
     onOpenKids: () -> Unit,
     onChangeRole: () -> Unit,
-    toInbox: Boolean,
-    onInboxShown: () -> Unit,
+    pushDestination: PushDestination?,
+    onConsumePush: () -> Unit,
 ) {
     val account by services.account.account.collectAsStateWithLifecycle()
     when (val current = account) {
@@ -108,7 +108,7 @@ private fun ParentApp(
                 ParentTabs(services, current, idleLock, onOpenKids = {
                     idleLock.endVisit()
                     onOpenKids()
-                }, toInbox = toInbox, onInboxShown = onInboxShown)
+                }, pushDestination = pushDestination, onConsumePush = onConsumePush)
             } else {
                 NotParentScreen(services, current.email)
             }

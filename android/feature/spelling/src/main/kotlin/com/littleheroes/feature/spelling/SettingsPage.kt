@@ -77,6 +77,12 @@ internal fun SettingsPage(
             model.change { setPastWeeks(kid, on) }
         }
     }
+    Heading(stringResource(R.string.spelling_settings_you))
+    Rows {
+        SwitchRow(R.drawable.spelling_bell, stringResource(R.string.spelling_settings_sunday), stringResource(R.string.spelling_settings_sunday_detail), saved.sundayReminder, enabled) { on ->
+            model.change { setSundayReminder(kid, on) }
+        }
+    }
     Hint(stringResource(R.string.spelling_settings_pay))
 }
 

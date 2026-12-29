@@ -37,7 +37,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.design.LittleHeroesTheme
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -53,7 +53,7 @@ class TabFrameTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private var visit by mutableIntStateOf(0)
-    private var alertTapped by mutableStateOf(false)
+    private var alertTapped by mutableStateOf<ParentTab?>(null)
 
     class Memory : ViewModel() {
         var opened = 0
@@ -62,7 +62,7 @@ class TabFrameTest {
     @Before
     fun show() = compose.setContent {
         LittleHeroesTheme {
-            TabFrame(owner = "uid", securityVisit = visit, toInbox = alertTapped, onInboxShown = { alertTapped = false }) { tab ->
+            TabFrame(owner = "uid", securityVisit = visit, toTab = alertTapped, onTabShown = { alertTapped = null }) { tab ->
                 var pages by rememberSaveable { mutableIntStateOf(0) }
                 val memory = viewModel { Memory() }
                 BackHandler(enabled = pages > 0) { pages-- }
@@ -100,13 +100,15 @@ class TabFrameTest {
     }
 
     @Test
-    fun aTappedAlertOpensTheInboxEachTime() {
+    fun aTappedAlertOpensItsTabEachTime() {
         repeat(2) {
             tab("Rewards").performClick()
-            compose.runOnUiThread { alertTapped = true }
+            compose.runOnUiThread { alertTapped = ParentTab.Inbox }
             tab("Inbox").assertIsSelected()
+            compose.runOnUiThread { alertTapped = ParentTab.More }
+            tab("More").assertIsSelected()
         }
-        assertFalse(alertTapped)
+        assertNull(alertTapped)
     }
 
     @Test
