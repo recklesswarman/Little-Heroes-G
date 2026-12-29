@@ -6,6 +6,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsAtLeast
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -65,6 +66,24 @@ class KidAppTest {
         compose.onNodeWithContentDescription("Talk with Rex").assertIsDisplayed().performClick()
         compose.onNodeWithText("Talk with Rex").assertIsDisplayed().performClick()
         compose.onNodeWithText("What's left today?").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi")
+    fun picturesOfRexOnAPhone() = picturesOfRex("phone")
+
+    @Test
+    @Config(sdk = [36], qualifiers = "w360dp-h792dp-port-mdpi", fontScale = 2f)
+    fun picturesOfRexOnAPhoneWithTheLargestText() = picturesOfRex("phone-large-text")
+
+    private fun picturesOfRex(name: String) {
+        compose.waitForIdle()
+        compose.onRoot().savePicture("rex-quests-$name")
+        compose.onNodeWithContentDescription("Talk with Rex").performClick()
+        compose.onAllNodes(isRoot())[1].savePicture("rex-card-$name")
+        compose.onNodeWithText("Talk with Rex").performClick()
+        compose.onNodeWithText("What's left today?").assertExists()
+        compose.onRoot().savePicture("rex-chat-$name")
     }
 
     private fun assertHome(picture: String) {

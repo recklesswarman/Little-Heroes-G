@@ -80,7 +80,6 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidPage
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.LocalKidHeaderRex
-import com.littleheroes.core.kid.petOf
 import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.voice.Ears
@@ -297,7 +296,7 @@ private fun RexStage(
                 ) {
                     SpeechBubble(bubble, showHearAgain, onHearAgain, Modifier.fillMaxWidth())
                     PetPicture(
-                        petOf("1").picture,
+                        RexPicture,
                         Modifier.fillMaxWidth(0.78f).weight(1f, fill = false).groundShadow(),
                     )
                 }
@@ -308,7 +307,7 @@ private fun RexStage(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PetPicture(
-                        petOf("1").picture,
+                        RexPicture,
                         Modifier.size(84.dp).groundShadow(),
                     )
                     SpeechBubble(bubble, showHearAgain, onHearAgain, Modifier.weight(1f))

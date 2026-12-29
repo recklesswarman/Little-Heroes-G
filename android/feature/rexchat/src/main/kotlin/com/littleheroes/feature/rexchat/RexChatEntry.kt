@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -27,16 +26,21 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.contract.RexRules
@@ -53,6 +57,11 @@ import com.littleheroes.core.pictures.PetPicture
 
 val rexChatEntry = KidEntry(ready = true) { scope, _ -> RexChatScreen(scope) }
 
+/** Rex's own picture. The slash in front makes it the one inside the app; without it none is found. */
+internal val RexPicture = "/${petOf("1").picture}"
+
+private val CardEdge = 16.dp
+private val CardWidth = 328.dp
 private val MicIcon by lazy { kidIcon("M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3z", "M19 10v2a7 7 0 0 1-14 0v-2", "M12 19v4M8 23h8") }
 
 /**
@@ -68,7 +77,10 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
     var cheerIndex by remember(scope.kid.id) { mutableIntStateOf(0) }
     val defaultCheer = stringResource(R.string.rexchat_default_cheer, scope.kid.name)
     val openLabel = stringResource(R.string.rexchat_talk_with_rex)
-    val cardOffsetPx = with(LocalDensity.current) { 60.dp.roundToPx() }
+    val density = LocalDensity.current
+    val cardPlace = remember(density) { with(density) { RexCardPlace(below = 60.dp.roundToPx(), edge = CardEdge.roundToPx()) } }
+    val windowWidth = LocalWindowInfo.current.containerDpSize.width
+    val cardWidth = min(CardWidth, windowWidth - CardEdge * 2)
 
     Box(modifier) {
         Surface(
@@ -92,7 +104,7 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
             border = BorderStroke(2.dp, Color(0xFF4ADE80)),
             modifier = Modifier.size(52.dp).semantics { contentDescription = openLabel },
         ) {
-            PetPicture(petOf("1").picture, Modifier.padding(5.dp))
+            PetPicture(RexPicture, Modifier.padding(5.dp))
         }
         if (showCard) {
             val shownIndex = (cheerIndex - 1).coerceAtLeast(0)
@@ -102,8 +114,7 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
                 defaultCheer
             }
             Popup(
-                alignment = Alignment.TopEnd,
-                offset = IntOffset(0, cardOffsetPx),
+                popupPositionProvider = cardPlace,
                 onDismissRequest = { showCard = false },
                 properties = PopupProperties(focusable = true),
             ) {
@@ -112,7 +123,7 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
                     color = Color.White,
                     contentColor = Color(0xFF121826),
                     shadowElevation = 6.dp,
-                    modifier = Modifier.widthIn(max = 320.dp),
+                    modifier = Modifier.width(cardWidth),
                 ) {
                     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(cheer, style = KidType.section)
@@ -135,5 +146,13 @@ fun RexTapOverlay(scope: KidScope, modifier: Modifier = Modifier) {
                 }
             }
         }
+    }
+}
+
+/** The card ends where Rex's button ends, and keeps [CardEdge] to both sides of the screen (board 322). */
+internal class RexCardPlace(private val below: Int, private val edge: Int) : PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: IntRect, windowSize: IntSize, layoutDirection: LayoutDirection, popupContentSize: IntSize): IntOffset {
+        val last = (windowSize.width - popupContentSize.width - edge).coerceAtLeast(edge)
+        return IntOffset((anchorBounds.right - popupContentSize.width).coerceIn(edge, last), anchorBounds.top + below)
     }
 }
