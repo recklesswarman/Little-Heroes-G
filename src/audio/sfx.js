@@ -8,6 +8,7 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 // - Springy "boings", fairy dust "sparkles", snack "crunches", and "rubber pops"
 
 import { bindSoundEngine } from './soundFacade.js';
+import { BATTLE_TUNES, TUNE_LEAD } from '../data/battleTunes.js';
 
 let audioCtx = null;
 let tactileInitialized = false;
@@ -23,29 +24,14 @@ let lullabyMasterGain = null;
 let battleBpm = 118;
 let lastBattleRhythmOnBeat = null;
 let lastBloopTime = 0;
-let activeBattleMusicTrack = 'cosmic_pulse';
+let battleTuneId = null; // The kid's battle music from the shop.
+let battleTune = null; // What plays of it: { source }.
 
-// BATTLE_MUSIC_TRACKS: selectable procedural note/instrumentation presets for
-// startBattleRhythm(), unlocked via the Unlock Shop's "Music" category and
-// equipped through hero.equippedGear.music. Each track reuses the same
-// generative drum & bass engine (no new audio provider/files) but varies the
-// bass/lead note sets and lead oscillator timbre for a genuinely distinct feel.
-const BATTLE_MUSIC_TRACKS = {
-  cosmic_pulse: {
-    bassNotes: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
-    leadNotes: [440, 523.25, 587.33, 659.25, 523.25, 587.33, 659.25, 783.99],
-    leadType: 'sine'
-  },
-  turbo_groove_track: {
-    bassNotes: [98, 98, 123.47, 110, 98, 98, 146.83, 130.81],
-    leadNotes: [392, 493.88, 523.25, 587.33, 493.88, 523.25, 587.33, 698.46],
-    leadType: 'square'
-  },
-  starlight_serenade_track: {
-    bassNotes: [130.81, 130.81, 164.81, 196, 130.81, 130.81, 174.61, 196],
-    leadNotes: [523.25, 659.25, 783.99, 880, 659.25, 783.99, 880, 987.77],
-    leadType: 'triangle'
-  }
+// The plain battle beat, for a kid without battle music and when a tune can't be loaded.
+const BATTLE_BEAT = {
+  bassNotes: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
+  leadNotes: [440, 523.25, 587.33, 659.25, 523.25, 587.33, 659.25, 783.99],
+  leadType: 'sine'
 };
 
 // Notes on a soft, muffled horn, `step` seconds apart, each `dur` seconds long.
@@ -75,7 +61,7 @@ function playBattleHorn(name, notes, step, dur) {
 }
 
 function setBattleMusicTrack(trackId) {
-  activeBattleMusicTrack = BATTLE_MUSIC_TRACKS[trackId] ? trackId : 'cosmic_pulse';
+  battleTuneId = Object.hasOwn(BATTLE_TUNES, trackId) ? trackId : null;
 }
 
 function dispatchSoundMuteChanged(muted) {
@@ -356,7 +342,7 @@ function resolveSampleUrl(file) {
 }
 
 function loadSample(ctx, name) {
-  const file = SAMPLE_FILES[name];
+  const file = SAMPLE_FILES[name] || (Object.hasOwn(BATTLE_TUNES, name) ? `../music/${name}.webm` : null);
   if (!ctx || !file || typeof fetch !== 'function' || typeof ctx.decodeAudioData !== 'function') {
     return Promise.resolve(null);
   }
@@ -405,6 +391,36 @@ function playSampleOr(name, fallback, volume, rate) {
   // Not loaded yet: use the synth sound now, and warm the cache for next time.
   loadSample(ctx, name);
   if (typeof fallback === 'function') fallback();
+}
+
+// Plays the tune round and round until stopBattleTune(). [orElse] runs when it can't be played.
+function playBattleTune(ctx, id, orElse) {
+  const mine = { source: null };
+  battleTune = mine;
+  loadSample(ctx, id).then((buffer) => {
+    if (battleTune !== mine) return;
+    if (!buffer || typeof ctx.createBufferSource !== 'function') {
+      sampleLoads.delete(id); // Next time it may work.
+      orElse();
+      return;
+    }
+    mine.source = ctx.createBufferSource();
+    mine.source.buffer = buffer;
+    mine.source.loop = true;
+    mine.source.loopStart = TUNE_LEAD;
+    mine.source.loopEnd = TUNE_LEAD + BATTLE_TUNES[id];
+    mine.source.connect(getBusDestination(ctx, 'bgmGain'));
+    mine.source.start(0, TUNE_LEAD);
+  }).catch((e) => ignoreExpectedError('Battle music skipped when it cannot be played', e));
+}
+
+function stopBattleTune() {
+  const source = battleTune?.source;
+  battleTune = null;
+  try {
+    source?.stop();
+    source?.disconnect();
+  } catch (e) { ignoreExpectedError('Battle music had already stopped', e); }
 }
 
 export const SAMPLE_SFX_FILES = { ...SAMPLE_FILES };
@@ -1429,7 +1445,7 @@ export const Sound = {
     }
   },
 
-  // Selects which Unlock Shop battle-music track preset startBattleRhythm() uses next.
+  // Selects the tune of the Unlock Shop that startBattleRhythm() plays next. An unknown one means the plain beat.
   setBattleMusicTrack(trackId) {
     setBattleMusicTrack(trackId);
   },
@@ -1444,11 +1460,16 @@ export const Sound = {
     const ctx = getAudioContext();
     if (!ctx) return;
 
+    if (battleTuneId) {
+      playBattleTune(ctx, battleTuneId, () => {
+        battleTuneId = null;
+        this.startBattleRhythm();
+      });
+      return;
+    }
+
     let step = 0;
-    const trackPreset = BATTLE_MUSIC_TRACKS[activeBattleMusicTrack] || BATTLE_MUSIC_TRACKS.cosmic_pulse;
-    const bassNotes = trackPreset.bassNotes;
-    const leadNotes = trackPreset.leadNotes;
-    const leadOscType = trackPreset.leadType || 'sine';
+    const { bassNotes, leadNotes, leadType: leadOscType } = BATTLE_BEAT;
 
     const intervalMs = Math.round(60000 / (battleBpm * 2));
 
@@ -1529,6 +1550,7 @@ export const Sound = {
   },
 
   stopBattleRhythm(resetTempoAndDucking = true) {
+    stopBattleTune();
     if (battleRhythmInterval) {
       clearInterval(battleRhythmInterval);
       battleRhythmInterval = null;
