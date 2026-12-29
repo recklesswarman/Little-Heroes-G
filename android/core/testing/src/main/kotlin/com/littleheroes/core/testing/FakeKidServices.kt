@@ -110,6 +110,7 @@ class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<
     override val spelling = FakeSpellingPractice(this, spellingLists, record)
 
     override val quests = Quests()
+    override val rex = FakeRexTalk(this, record)
 
     inner class Quests : QuestRepository {
         override val today = MutableStateFlow(
