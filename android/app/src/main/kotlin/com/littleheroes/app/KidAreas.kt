@@ -10,6 +10,7 @@ import com.littleheroes.feature.map.mapEntry
 import com.littleheroes.feature.pets.petsEntry
 import com.littleheroes.feature.profile.profileEntry
 import com.littleheroes.feature.quests.questsEntry
+import com.littleheroes.feature.rexchat.rexChatEntry
 import com.littleheroes.feature.shop.shopEntry
 import com.littleheroes.feature.stories.storiesEntry
 
@@ -25,4 +26,5 @@ internal fun kidEntry(area: KidArea): KidEntry = when (area) {
     KidArea.Profile -> profileEntry
     KidArea.HeroHq -> heroHqEntry
     KidArea.Brushing -> brushingEntry
+    KidArea.RexChat -> rexChatEntry
 }

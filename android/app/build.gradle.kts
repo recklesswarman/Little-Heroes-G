@@ -82,6 +82,7 @@ dependencies {
     implementation(project(":feature:quests"))
     implementation(project(":feature:rewards"))
     implementation(project(":feature:rex"))
+    implementation(project(":feature:rexchat"))
     implementation(project(":feature:screentime"))
     implementation(project(":feature:security"))
     implementation(project(":feature:settings"))
