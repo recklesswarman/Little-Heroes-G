@@ -26,6 +26,7 @@ import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
+import androidx.glance.layout.ColumnScope
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
@@ -128,7 +129,7 @@ private fun Context.inWords(weather: WeatherNews): String? {
 }
 
 @Composable
-private fun Chores(fridge: FridgeNews, picture: Bitmap?, isSmall: Boolean, isWide: Boolean, onTap: Action) {
+private fun ColumnScope.Chores(fridge: FridgeNews, picture: Bitmap?, isSmall: Boolean, isWide: Boolean, onTap: Action) {
     val context = LocalContext.current
     val all = fridge.chores
     val done = all.count { it.state == ChoreState.Done }
