@@ -202,7 +202,7 @@ internal class HouseholdStudio(
         val waiting = owners.filter { kid -> wrapped.any { it.waitsFor(kid) } }
         // The server first, so nothing is still for sale that the parent no longer sees. Trying again finishes it.
         session.withParent(WaitingTask(ParentTask.TakeBack, thing.name)) {
-            if (thing.kind.soldAs != null) ledger.run(code, "upsertCatalog", "kind" to thing.kind.soldAs, "itemId" to thing.id, "active" to false)
+            shopEntries(home, thing).forEach { ledger.run(code, "upsertCatalog", "kind" to it, "itemId" to thing.id, "active" to false) }
             waiting.forEach { ledger.run(code, "revokeItem", "heroId" to it, "itemId" to thing.id, "clientUuid" to "delete_${thing.id}") }
         }
         val isKept = (owners - waiting.toSet()).isNotEmpty()
@@ -213,6 +213,17 @@ internal class HouseholdStudio(
             }
             if (!isKept) documents.edit(home, DELETED) { saved -> ((saved as? List<*>).orEmpty() + thing.id).distinct() }
         }
+    }
+
+    /**
+     * The kinds that the shop has it as and that are on. A gift is there as another kind than an item for sale, and
+     * turning off the wrong one would add a second entry.
+     */
+    private suspend fun shopEntries(home: String, thing: StudioThing): List<String> {
+        val soldAs = thing.kind.soldAs ?: return emptyList()
+        val found = fromServer { documents.watchAll("$home/catalog", where = "itemId" to thing.id) }
+            .filter { it["active"] != false }.mapNotNull { it.text("kind") }.filter { it == soldAs || it == "studio_item" }
+        return if (thing.way == StudioWay.Shop) (found + soldAs).distinct() else found
     }
 
     /** The kids who have it, as the server knows. */
@@ -248,8 +259,9 @@ internal class HouseholdStudio(
             else -> "gear"
         }
 
+        /** Nobody owns a villain, so it can't be missing. */
         fun giftsIn(household: Fields): List<Fields> =
-            StudioKind.entries.flatMap { household["stateSnapshot.${it.list}"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
+            StudioKind.entries.filter { it != StudioKind.Villain }.flatMap { household["stateSnapshot.${it.list}"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
 
         fun thingsIn(household: Fields): List<StudioThing> {
             val deleted = (household[DELETED] as? List<*>).orEmpty().toSet()
