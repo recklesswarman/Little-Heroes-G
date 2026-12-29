@@ -163,6 +163,9 @@ internal interface AppInstaller {
     fun read(file: File): AppFile?
     fun permission(): InstallPermission
 
+    /** Whether [bytes] fit where [folder] is. Android may empty other apps' caches for them. */
+    fun makeRoom(folder: File, bytes: Long): Boolean
+
     /** Calls [onAsking] when Android asks the parent in a window of its own. A real update ends this app before it returns. */
     suspend fun install(file: File, onAsking: () -> Unit): InstallAnswer
 }
@@ -180,6 +183,7 @@ private object NoInstaller : AppInstaller {
     override val installed = AppFile("", 0, emptySet())
     override fun read(file: File): AppFile? = null
     override fun permission() = InstallPermission.Blocked
+    override fun makeRoom(folder: File, bytes: Long) = false
     override suspend fun install(file: File, onAsking: () -> Unit) = InstallAnswer.Failed
 }
 
@@ -330,7 +334,7 @@ internal class HouseholdUpdates(
             File(folder, "${release.version}.part")
         }
         try {
-            if (withContext(disk) { folder.usableSpace } < release.sizeBytes * ROOM) return step(UpdateStep.Stopped(UpdateProblem.NoRoom))
+            if (!withContext(disk) { installer.makeRoom(folder, release.sizeBytes * ROOM) }) return step(UpdateStep.Stopped(UpdateProblem.NoRoom))
             val answer = online {
                 withContext(disk) {
                     part.outputStream().use { to ->
