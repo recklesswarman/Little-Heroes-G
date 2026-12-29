@@ -131,6 +131,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
             if (maxWidth >= 840.dp && maxHeight >= 440.dp * LocalDensity.current.fontScale) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
+                        MissedStrip(model)
                         NewsStrip(model)
                         TabsAndGoal(model, scope, isWide = true)
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
@@ -146,6 +147,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                 QuestGrid(quests, model, scope, place, GridCells.Fixed(columns), pictureHeight = 120) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                            MissedStrip(model)
                             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
                                 if (columns > 1) PetCard(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
                                 Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {

@@ -148,7 +148,7 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
 
   const damageBonusCoins = petBuffs.damage_boost > 0 ? Math.ceil(baseCoins * (petBuffs.damage_boost / 100)) : 0;
   const coinsEarned = baseCoins + damageBonusCoins;
-  const xpBonus = petBuffs.xp_boost > 0 ? Math.ceil(baseXp * (petBuffs.xp_boost / 100)) : 0;
+  const xpBonus = Math.ceil(baseXp * ((petBuffs.xp_boost || 0) + (store.getHeroGearXp?.(currentHero) || 0)) / 100);
   const xpEarned = baseXp + xpBonus;
 
   // Laser Toothbrush Shop Gear Buff (+30% boost)
