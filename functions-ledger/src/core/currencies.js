@@ -91,7 +91,7 @@ export const SNACK_SERVINGS = Object.freeze({
 /** Servings one buy (or gift) of this item gives; 0 for things that aren't eaten. */
 export function servingsPerBuy(itemId, catalogItem) {
   return catalogItem?.servingsPerPurchase
-    ?? (Object.hasOwn(SNACK_SERVINGS, itemId) ? SNACK_SERVINGS[itemId] : String(itemId).startsWith('toy3d_snack_') ? 3 : 0);
+    ?? (Object.hasOwn(SNACK_SERVINGS, itemId) ? SNACK_SERVINGS[itemId] : String(itemId).startsWith("toy3d_snack_") ? 3 : 0);
 }
 
 export const PARENT_GRANT_REASONS = new Set([
