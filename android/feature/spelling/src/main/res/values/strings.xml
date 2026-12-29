@@ -117,7 +117,7 @@
     <string name="spelling_test_right">Right</string>
     <string name="spelling_test_earlier">Earlier tests</string>
     <string name="spelling_test_part">%1$d of %2$d</string>
-    <string name="spelling_test_detail">Kids take the test without hints. Words they miss come back sooner in the games.</string>
+    <string name="spelling_test_detail">Kids take the test without help. Words they miss come back sooner in the games.</string>
     <string name="spelling_test_none">No practice test yet</string>
     <string name="spelling_test_none_detail">When %1$s takes one, you see here what was right and what was missed.</string>
 
@@ -149,7 +149,7 @@
     <string name="spelling_game_pick">Which One Is Right?</string>
     <string name="spelling_game_pick_detail">Also shows wrong spellings.</string>
     <string name="spelling_game_test">Practice Test</string>
-    <string name="spelling_game_test_detail">All words, without hints.</string>
+    <string name="spelling_game_test_detail">All words, without help.</string>
     <string name="spelling_settings_round">A round</string>
     <string name="spelling_settings_words">Words in a round</string>
     <string name="spelling_settings_fewer">Fewer words in a round</string>
@@ -158,8 +158,8 @@
     <string name="spelling_settings_past_detail">Kids can open their old words.</string>
     <string name="spelling_settings_pay">A round pays 25 coins, up to 20 rounds a day, together with the other learning games.</string>
     <string name="spelling_settings_you">For you</string>
-    <string name="spelling_settings_sunday">Remind me on Sunday</string>
-    <string name="spelling_settings_sunday_detail">To add the words for the new week.</string>
+    <string name="spelling_settings_reminder">Remind me on Monday</string>
+    <string name="spelling_settings_reminder_detail">At 6 PM, if the new words aren\'t in yet.</string>
 
     <string name="spelling_day_today">today</string>
     <string name="spelling_day_yesterday">yesterday</string>

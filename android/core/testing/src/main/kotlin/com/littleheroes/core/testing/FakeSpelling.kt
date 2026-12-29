@@ -114,5 +114,5 @@ class FakeSpelling(private val now: Instant, private val record: suspend (String
         set("setGame ${kid.id} $game $on", kid) { copy(games = if (on) games + game else games - game) }
     override suspend fun setRoundWords(kid: Kid, count: Int) = set("setRoundWords ${kid.id} $count", kid) { copy(roundWords = count) }
     override suspend fun setPastWeeks(kid: Kid, on: Boolean) = set("setPastWeeks ${kid.id} $on", kid) { copy(pastWeeks = on) }
-    override suspend fun setSundayReminder(kid: Kid, on: Boolean) = set("setSundayReminder ${kid.id} $on", kid) { copy(sundayReminder = on) }
+    override suspend fun setNewWordsReminder(kid: Kid, on: Boolean) = set("setNewWordsReminder ${kid.id} $on", kid) { copy(newWordsReminder = on) }
 }
