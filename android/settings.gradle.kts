@@ -21,6 +21,7 @@ dependencyResolutionManagement {
 rootProject.name = "little-heroes-android"
 
 include(":app")
+include(":baselineprofile")
 include(":core:camera")
 include(":core:contract")
 include(":core:data")
