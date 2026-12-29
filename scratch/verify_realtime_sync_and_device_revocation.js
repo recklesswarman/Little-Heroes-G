@@ -357,7 +357,8 @@ pass("Google OAuth auto-login is strictly blocked from bypassing the device revo
   persistentLink.establishPersistentLink = async () => {};
   ledgerClient.joinHouseholdOnStart = async () => ({ joined: true });
 
-  ledgerClient.joinHouseholdWithInvite = async (code, _invite, deviceId) => {
+  ledgerClient.joinHouseholdWithInvite = async (code, _invite, deviceId, _label, timeoutMs) => {
+    assert.ok(timeoutMs > 0 && timeoutMs <= 20000, 'A server that never answers must not keep the page waiting');
     asked.push([code, deviceId]);
     throw Object.assign(new Error('signed out'), { code: 'permission-denied', details: { reason: 'device_revoked' } });
   };
