@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- The same words on a tablet. -->
 <resources>
-    <string name="photo_camera_off">The camera is off for this app. A parent can turn it on in the tablet\'s settings.</string>
-    <string name="photo_no_camera">This tablet\'s camera can\'t be used now.</string>
+    <string name="hero_photo_camera_off">The camera is off for this app. A parent can turn it on in the tablet\'s settings.</string>
+    <string name="hero_photo_no_camera">This tablet\'s camera can\'t be used now.</string>
 </resources>
