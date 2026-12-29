@@ -134,10 +134,10 @@ await check("the parent's tab shows each kid's words, and only text", () => {
   assert.ok(!html.includes('<img src=x>'));
 });
 
-await check('the reminder for new words starts off and is one switch in the settings', () => {
-  assert.equal(kidSpelling(kidId).settings.newWordsReminder, false);
-  change({ op: 'settings', settings: { newWordsReminder: true } });
+await check('the reminder for new words is on from the start and is one switch in the settings', () => {
   assert.equal(kidSpelling(kidId).settings.newWordsReminder, true);
+  change({ op: 'settings', settings: { newWordsReminder: false } });
+  assert.equal(kidSpelling(kidId).settings.newWordsReminder, false);
   const panel = fs.readFileSync(new URL('../src/views/SpellingWordsPanel.js', import.meta.url), 'utf8');
   assert.ok(panel.includes('data-spelling-switch="newWordsReminder"'));
 });
