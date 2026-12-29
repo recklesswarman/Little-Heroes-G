@@ -874,7 +874,10 @@ async function dispatchLedgerActionInner(
   // Items that are new in the app. An entry that is there stays exactly as it is: its price, and whether it is turned off.
   if (action === "addCatalogItems") {
     await requireParentSession(db, code, auth, nowMs);
-    const items = Array.isArray(args.items) ? args.items as Array<Record<string, unknown> | null> : [];
+    // Either `items` for the Shop or `furniture` for Hero HQ.
+    const kind = args.items === undefined && args.furniture !== undefined ? "hq_furniture" : "digital_gear";
+    const given = kind === "hq_furniture" ? args.furniture : args.items;
+    const items = Array.isArray(given) ? given as Array<Record<string, unknown> | null> : [];
     if (items.length === 0 || items.length > MAX_NEW_CATALOG_ITEMS) {
       throw new HttpsError("invalid-argument", `items must be a list of 1 to ${MAX_NEW_CATALOG_ITEMS}`);
     }
@@ -884,7 +887,7 @@ async function dispatchLedgerActionInner(
       if (!itemId || !title) throw new HttpsError("invalid-argument", "itemId and title required");
       const entry = {
         itemId,
-        kind: "digital_gear",
+        kind,
         title,
         costCoins: assertBoundedInt(item?.costCoins ?? 0, "costCoins"),
         costSparks: assertBoundedInt(item?.costSparks ?? 0, "costSparks"),
@@ -895,7 +898,7 @@ async function dispatchLedgerActionInner(
       };
       // Without a price every kid could take it for nothing.
       if (entry.costCoins + entry.costSparks === 0) throw new HttpsError("invalid-argument", "costCoins or costSparks required");
-      return [ids.catalogDocId("digital_gear", itemId), entry] as const;
+      return [ids.catalogDocId(kind, itemId), entry] as const;
     }));
     return db.runTransaction(async (tx) => {
       const found = await tx.getAll(...[...entries.keys()].map((docId) => hRef.collection("catalog").doc(docId)));

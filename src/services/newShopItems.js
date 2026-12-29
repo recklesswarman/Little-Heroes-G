@@ -7,11 +7,14 @@ import { ledgerClient } from './ledgerClient.js';
 import { walletService } from './walletService.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { TOY_FURNITURE } from '../data/toyItems.js';
 import { catalogDocId } from '../../shared/ledger/ids.js';
 
 const SAVED = 'lh_items_on_server';
 /** Firestore's limit for the ids in one question. */
 const IDS_AT_ONCE = 30;
+/** How many the server adds in one go (MAX_NEW_CATALOG_ITEMS in functions-ledger/src/handler.ts is 200). */
+const ADD_AT_ONCE = 100;
 const TRY_AGAIN_MS = 5 * 60 * 1000;
 
 /** What the server says about these entries, never an old copy: then an item could look missing that is there. */
@@ -80,9 +83,11 @@ function once(step) {
   return working || Promise.resolve();
 }
 
+const kindOf = (item) => item.ledgerKind || 'digital_gear';
+
 async function ask(items) {
   const household = ledgerClient.getActiveHouseholdCode();
-  const there = await read(items.map(({ id }) => catalogDocId('digital_gear', id)));
+  const there = await read(items.map((item) => catalogDocId(kindOf(item), item.id)));
   if (household !== ledgerClient.getActiveHouseholdCode()) return false;
   remember(there.map((entry) => [entry.itemId, entry.active !== false]));
   return true;
@@ -93,7 +98,7 @@ export function isInFamilyShop(item) {
   return !item?.waitsForServer || !hasServer() || known().get(item.id) === true;
 }
 
-/** For the kids' shop: asks the server about new items that it didn't have the last time. */
+/** For the kids' shop and Hero HQ: asks the server about new items that it didn't have the last time. */
 export function lookForNewItems(items) {
   if (!hasServer()) return Promise.resolve();
   const waiting = items.filter((item) => !isInFamilyShop(item));
@@ -112,7 +117,7 @@ function entryOf(item) {
 }
 
 /** For a parent's pages: adds the app's own items that the family's list on the server doesn't have. */
-export function addNewShopItems(builtIn = DIGITAL_REWARDS_CATALOG) {
+export function addNewShopItems(builtIn = [...DIGITAL_REWARDS_CATALOG, ...TOY_FURNITURE]) {
   if (!hasServer() || !store.isParentUnlocked()) return Promise.resolve();
   const removed = new Set(store.getState().deletedCustomItemIds || []);
   const hasPrice = ({ costCoins, costSparks }) => costCoins + costSparks > 0;
@@ -120,10 +125,16 @@ export function addNewShopItems(builtIn = DIGITAL_REWARDS_CATALOG) {
   if (!unseen().length) return Promise.resolve();
   return once(async () => {
     if (!await ask(unseen())) return;
-    const items = unseen().map(entryOf);
-    if (!items.length || !store.isParentUnlocked()) return;
-    // An older server doesn't know this action and refuses it, so it can never overwrite a price.
-    const { turnedOff = [] } = await ledgerClient.run('addCatalogItems', { items }, { queueOnNetworkError: false, silent: true });
-    remember(items.map(({ itemId }) => [itemId, !turnedOff.includes(itemId)]));
+    const isFurniture = (item) => kindOf(item) === 'hq_furniture';
+    const missing = unseen();
+    // An older server doesn't know the action, or `furniture` without `items`, and refuses it. So it can never overwrite a price.
+    for (const [list, all] of [['items', missing.filter((i) => !isFurniture(i))], ['furniture', missing.filter(isFurniture)]]) {
+      for (let i = 0; i < all.length; i += ADD_AT_ONCE) {
+        if (!store.isParentUnlocked()) return;
+        const items = all.slice(i, i + ADD_AT_ONCE).map(entryOf);
+        const { turnedOff = [] } = await ledgerClient.run('addCatalogItems', { [list]: items }, { queueOnNetworkError: false, silent: true });
+        remember(items.map(({ itemId }) => [itemId, !turnedOff.includes(itemId)]));
+      }
+    }
   });
 }

@@ -68,6 +68,13 @@ const music = (id, rarity, price, name, desc) => item(`music_${id}`, 'Music', 'm
   voiceLine: `New tune! ${name} will play in your next battle, hero!`
 });
 
+// The pet plays with it and gets joy, as often as it likes.
+const petToy = (id, rarity, price, joy, name, desc) => item(`toy_${id}`, 'Pet Toys', 'toy', rarity, price, name, desc, {
+  statRefillType: 'joy', statRefillTarget: 'joy', statRefillAmount: joy,
+  statBonusType: 'joy_boost', statBonusPercent: joy, statBonusLabel: `+${joy} Joy`,
+  voiceLine: `Wow, the ${name}! Your pet wants to play with it right away, hero!`
+});
+
 export const TOY_ITEMS = [
   weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
   weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
@@ -128,7 +135,34 @@ export const TOY_ITEMS = [
   music('dino_stomp', 'rare', 120, 'Dino Stomp', 'A green dinosaur on a drum.'),
   music('night_train', 'rare', 120, 'Night Train', 'A dark blue train with yellow windows.'),
   music('space_synth', 'epic', 160, 'Space Synth', 'A small white keyboard with colorful keys.'),
-  music('hero_parade', 'legendary', 200, 'Hero Parade', 'A golden tuba with a red flag.')
+  music('hero_parade', 'legendary', 200, 'Hero Parade', 'A golden tuba with a red flag.'),
+  petToy('star_ball', 'common', 60, 20, 'Star Ball', 'A blue ball with yellow stars and an orange stripe.'),
+  petToy('squeaky_bone', 'common', 60, 20, 'Squeaky Bone', 'A teal rubber bone.'),
+  petToy('jump_rope', 'common', 60, 20, 'Jump Rope', 'A red rope with yellow handles.'),
+  petToy('yarn_ball', 'common', 60, 20, 'Yarn Ball', 'A round ball of green yarn.'),
+  petToy('wind_up_mouse', 'rare', 90, 20, 'Wind-Up Mouse', 'A gray mouse with a golden key.'),
+  petToy('flying_disc', 'rare', 90, 20, 'Flying Disc', 'An orange disc with a smiling face.'),
+  petToy('bubble_machine', 'rare', 90, 20, 'Bubble Machine', 'A small blue box that blows bubbles.'),
+  petToy('toy_train', 'rare', 90, 20, 'Toy Train', 'A red engine with two little wagons.'),
+  petToy('remote_control_car', 'epic', 120, 25, 'Remote Control Car', 'A green car with big black wheels.'),
+  petToy('bouncy_castle', 'legendary', 160, 30, 'Bouncy Castle', 'A small yellow and blue castle to jump in.')
 ];
 
 export const TOY_PET_GEAR = TOY_ITEMS.filter((i) => i.category === 'Pet Gear');
+
+// Furniture for the room in Hero HQ. The server sells it as `hq_furniture` (src/data/heroHQData.js has the older pieces).
+export const TOY_FURNITURE = [
+  ['moon_lamp', 'decor', 80, '🌙', 'nightlight_toggle', 'Toggle Moon Light', 'Moon Lamp', 'A yellow crescent moon on a navy base.'],
+  ['cloud_rug', 'rug', 80, '☁️', 'rug', 'Roll on the Cloud', 'Cloud Rug', 'A soft white rug shaped like a cloud.'],
+  ['pillow_fort', 'petLounge', 80, '🏕️', 'pet_nap', 'Hide in the Fort', 'Pillow Fort', 'Blue and orange pillows built into a small cave.'],
+  ['crayon_desk', 'desk', 80, '🖍️', 'hologram_spin', 'Draw a Picture', 'Crayon Desk', 'A wooden desk with legs like big crayons.'],
+  ['race_car_bed', 'bed', 120, '🏎️', 'sleep', 'Take a Hero Snooze', 'Race Car Bed', 'A red bed shaped like a race car.'],
+  ['pond_rug', 'rug', 120, '🐸', 'rug', 'Hop on the Lily Pads', 'Pond Rug', 'A round blue rug with green lily pads.'],
+  ['fish_tank', 'decor', 120, '🐠', 'nightlight_toggle', 'Light Up the Tank', 'Fish Tank', 'A round tank with two orange fish.'],
+  ['hammock', 'petLounge', 120, '🏝️', 'pet_nap', 'Swing Together', 'Hammock', 'A striped green hammock between two posts.'],
+  ['explorer_desk', 'desk', 160, '🌍', 'hologram_spin', 'Plan a Trip', 'Explorer Desk', 'A desk with a globe, a map and a lamp.'],
+  ['pirate_ship_bed', 'bed', 220, '⛵', 'sleep', 'Sail to Dreamland', 'Pirate Ship Bed', 'A wooden ship with a white sail and a soft mattress.']
+].map(([id, slot, costCoins, emoji, interactiveType, actionPrompt, name, desc]) => ({
+  id: `toy3d_furniture_${id}`, name, slot, desc, icon: emoji, emoji, costCoins, interactiveType, actionPrompt,
+  themeId: 'dino_treehouse', thumbnail: `${PICTURES}/furniture_${id}.webp`, waitsForServer: true, ledgerKind: 'hq_furniture'
+}));

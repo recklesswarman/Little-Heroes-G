@@ -6,6 +6,7 @@ import { walletService } from '../src/services/walletService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { addNewShopItems, isInFamilyShop, lookForNewItems, setCatalogReaderForTest } from '../src/services/newShopItems.js';
 import { renderShopView, setShopMode } from '../src/views/ShopView.js';
+import { TOY_FURNITURE } from '../src/data/toyItems.js';
 import { DIGITAL_REWARDS_CATALOG } from '../src/data/digitalRewardsCatalog.js';
 
 const item = (id, more) => ({ id, name: `Item ${id}`, title: `Item ${id}`, category: 'Badges', costCoins: 5, ...more });
@@ -19,14 +20,16 @@ const reader = async (ids) => {
   if (!server) throw new Error('offline');
   return ids.filter((id) => server.has(id)).map((id) => server.get(id));
 };
-const put = (itemId, costCoins, active = true) => server.set(`digital_gear:${itemId}`, { itemId, costCoins, active });
+const put = (itemId, costCoins, active = true, kind = 'digital_gear') => server.set(`${kind}:${itemId}`, { itemId, costCoins, active });
 const realRun = ledgerClient.run;
 let isOldServer = false;
-ledgerClient.run = async (action, { items }) => {
-  sent.push([action, items]);
+ledgerClient.run = async (action, args) => {
+  const kind = args.items ? 'digital_gear' : 'hq_furniture';
+  const items = args.items || args.furniture;
+  sent.push([action, items, ...(args.items ? [] : ['furniture'])]);
   if (isOldServer) throw Object.assign(new Error('Unsupported ledger action'), { code: 'invalid-argument' });
-  const missing = items.filter(({ itemId }) => !server.has(`digital_gear:${itemId}`));
-  missing.forEach(({ itemId, costCoins }) => put(itemId, costCoins));
+  const missing = items.filter(({ itemId }) => !server.has(`${kind}:${itemId}`));
+  missing.forEach(({ itemId, costCoins }) => put(itemId, costCoins, true, kind));
   return { added: missing.map(({ itemId }) => itemId), turnedOff: [] };
 };
 let isUnlocked = false;
@@ -114,9 +117,21 @@ assert.ok(isInFamilyShop(boots));
 server = new Map();
 forget();
 await addNewShopItems();
-assert.equal(sent[0][1].length, DIGITAL_REWARDS_CATALOG.length);
-assert.ok(sent[0][1].every(({ itemId, title, costCoins, costSparks }) => itemId && title && Number.isInteger(costCoins) && costCoins + costSparks > 0));
-assert.ok(sent[0][1].length <= 200, 'more than the server takes at once');
+const items = sent.filter((call) => call[2] !== 'furniture').flatMap((call) => call[1]);
+const furniture = sent.filter((call) => call[2] === 'furniture').flatMap((call) => call[1]);
+assert.equal(items.length, DIGITAL_REWARDS_CATALOG.length);
+assert.deepEqual(furniture.map(({ itemId }) => itemId), TOY_FURNITURE.map(({ id }) => id));
+for (const { itemId, title, costCoins, costSparks } of [...items, ...furniture]) {
+  assert.ok(itemId && title && Number.isInteger(costCoins) && costCoins + costSparks > 0, itemId);
+}
+assert.ok(sent.every((call) => call[1].length <= 200), 'more than the server takes at once');
+assert.ok(isInFamilyShop(TOY_FURNITURE[0]));
+
+// Hero HQ sells the new furniture once the server has it, and shows its picture in the room.
+const { renderHeroHQView } = await import('../src/views/HeroHQView.js');
+const lamp = TOY_FURNITURE.find((i) => i.id === 'toy3d_furniture_moon_lamp');
+store.state.selectedHero.heroHQ.equippedFurniture.decor = lamp.id;
+assert.ok(renderHeroHQView().includes(lamp.thumbnail), 'the lamp stands in the room');
 ledgerClient.run = realRun;
 console.log('✅ New shop items reach the family\'s list on the server, and kids see them after that');
 process.exit(0);

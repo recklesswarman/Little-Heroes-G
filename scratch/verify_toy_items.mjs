@@ -2,14 +2,15 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { TOY_ITEMS } from '../src/data/toyItems.js';
+import { TOY_FURNITURE, TOY_ITEMS } from '../src/data/toyItems.js';
 import { DIGITAL_REWARDS_CATALOG, getAllRewardsByCategory } from '../src/data/digitalRewardsCatalog.js';
 import { getToyGear } from '../src/data/petGearStudioData.js';
 import { BATTLE_TUNES } from '../src/data/battleTunes.js';
+import { getFurnitureItem } from '../src/data/heroHQData.js';
 import { gearBonusLabel } from '../src/data/gearBonus.js';
 import { store } from '../src/state/store.js';
 import { getActiveCombatWeapon } from '../src/views/BattleView.js';
-import { buyDigitalGear } from '../src/state/workflows/shopWorkflow.js';
+import { buyDigitalGear, playWithPetToy } from '../src/state/workflows/shopWorkflow.js';
 
 store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
 
@@ -80,6 +81,17 @@ for (const item of byCategory('Music')) {
 assert.equal(byCategory('Music').length, 10);
 console.log('  ✅ PASS: music has the approved prices and its own tunes');
 
+const approvedToys = { common: [60, 20], rare: [90, 20], epic: [120, 25], legendary: [160, 30] };
+for (const item of byCategory('Pet Toys')) assert.deepEqual([item.costCoins, item.statRefillAmount], approvedToys[item.rarity], `${item.id} has the approved price and joy`);
+assert.equal(byCategory('Pet Toys').length, 10);
+assert.deepEqual(TOY_FURNITURE.map((i) => i.costCoins), [80, 80, 80, 80, 120, 120, 120, 120, 160, 220]);
+for (const item of TOY_FURNITURE) {
+  assert.match(item.id, /^toy3d_furniture_[a-z_]+$/);
+  assert.equal(getFurnitureItem(item.id), item);
+  assert.ok(fs.statSync(new URL(`../public${item.thumbnail}`, import.meta.url)).size < 60_000);
+}
+console.log('  ✅ PASS: pet toys and furniture have the approved prices and pictures');
+
 // Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
 const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
 const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
@@ -136,6 +148,20 @@ for (const item of byCategory('Music')) {
   assert.equal(store.state.selectedHero.equippedGear.music, item.id);
 }
 console.log('  ✅ PASS: bought music is the one the battle plays');
+
+// The pet plays with a toy the kid has, for joy only.
+const pet = String(store.getActivePet().id);
+for (const item of byCategory('Pet Toys')) {
+  assert.equal(playWithPetToy(store, item.id).success, false, 'not before it is bought');
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  const needs = store.ensurePetStats(pet);
+  Object.assign(needs, { joy: 40, hunger: 40 });
+  const xpBefore = store.state.selectedHero.xp;
+  assert.equal(playWithPetToy(store, item.id).success, true);
+  assert.deepEqual([store.ensurePetStats(pet).joy, store.ensurePetStats(pet).hunger], [40 + item.statRefillAmount, 40]);
+  assert.equal(store.state.selectedHero.xp, xpBefore, 'playing gives no XP');
+}
+console.log('  ✅ PASS: the pet plays with its new toys');
 
 const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
 const earn = (worn, id) => {

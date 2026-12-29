@@ -281,6 +281,10 @@ describe("onboarding parent session minting", () => {
     const boots = await catalogDoc("digital_gear:boots");
     assert.deepEqual([boots.kind, boots.title, boots.costCoins, boots.costSparks, boots.active], ["digital_gear", "Boots", 120, 0, true]);
     assert.deepEqual((await addItems(fresh)).added, []);
+    const furniture = await dispatchLedgerAction(db, OWNER, { action: "addCatalogItems", code: CODE, args: { furniture: [{ itemId: "lamp", title: "Lamp", costCoins: 80 }] } }, { nowMs: t });
+    assert.deepEqual(furniture, { added: ["lamp"], turnedOff: [] });
+    const lamp = await catalogDoc("hq_furniture:lamp");
+    assert.deepEqual([lamp.kind, lamp.costCoins, await catalogDoc("digital_gear:lamp")], ["hq_furniture", 80, undefined]);
     for (const bad of [undefined, [], [null], [{ itemId: "free", title: "Free" }], [{ itemId: "x", costCoins: 5 }], [{ itemId: "x", title: "X", costCoins: -5 }], Array(201).fill(fresh[2])]) {
       await assert.rejects(addItems(bad), (err) => err.code === "invalid-argument");
     }
