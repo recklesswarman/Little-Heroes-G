@@ -13,6 +13,12 @@ internal interface BattleSound {
     /** Reads this file soon, if it hasn't. */
     fun prepare(bank: String)
 
+    /** The battle music from the shop that this kid plays, or null for the plain beat. */
+    fun choose(item: String?) = Unit
+
+    /** Plays the chosen music round and round, or holds it silent at 0. False when there is none. */
+    fun tune(volume: Double): Boolean = false
+
     /** Says it with the tablet's own voice, when a recording can't be used at all. */
     fun speak(bank: String, text: String)
 }
@@ -22,6 +28,9 @@ internal interface Voice {
     val loudness: Double
     fun stop()
 }
+
+/** The music stays behind the voices. */
+private const val TUNE = 0.45
 
 /** What the engine remembers of who said what. */
 internal class Talking {
@@ -141,7 +150,10 @@ internal fun BattleEngine.talkStep() {
             if (g.t - q.at < 4) say(q.who, q.key, q.pri)
         }
     }
-    if (!state.song && state.beat && state.view == "play" && state.run && !state.opt) fx("beat", 0.4, 0.5, 1.0)
+    val hasBeat = !state.song && state.beat && state.view == "play" && state.run && !state.opt
+    // The kid's own music takes the place of the plain beat.
+    val hasTune = sound.tune(if (hasBeat) TUNE * lvl(state.loud) * (if (g.talk != null) 0.5 else 1.0) else 0.0)
+    if (hasBeat && !hasTune) fx("beat", 0.4, 0.5, 1.0)
     sound.prepare("v" + state.boss)
 }
 

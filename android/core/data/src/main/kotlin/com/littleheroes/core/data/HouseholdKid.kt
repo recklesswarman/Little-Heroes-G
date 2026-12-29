@@ -6,6 +6,8 @@ import com.littleheroes.core.contract.WebData
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -280,6 +282,29 @@ internal class HouseholdActivities(
 ) : ActivityRepository {
     override val unsent = outbox.unsent
 
+    /** What the household has, and what this tablet couldn't report yet. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    override val missed = combine(
+        home.account.map { (it as? Account.Ready)?.householdCode }.distinctUntilChanged().flatMapLatest { code ->
+            if (code == null) {
+                flowOf(emptyList())
+            } else {
+                home.documents.watchAll("households/$code/missed_chores", "status" to "open")
+                    .map { seen ->
+                        seen.value.mapNotNull { doc ->
+                            doc.toMissedChore(home.now())?.let { MissedNote(it.heroId, it.title, it.doneAt) }
+                        }
+                    }
+                    // A note is extra: the page works without it.
+                    .catch { if (it !is HeroException) throw it else emit(emptyList()) }
+            }
+        },
+        outbox.unsent,
+    ) { reported, waiting ->
+        (reported + waiting.filter { it.failed }.map { MissedNote(it.kidId, it.title, it.doneAt) })
+            .sortedBy { it.doneAt }
+    }.onStart { emit(emptyList()) }
+
     override fun dismiss(key: String) = outbox.dismiss(key)
 
     override suspend fun sendWaiting(): Boolean {
@@ -417,6 +442,8 @@ internal class HouseholdKid(
     sendLater: () -> Unit,
     looks: LookStore,
     played: PlayedStore,
+    shop: KidShopRepository,
+    weekOf: (kidId: String) -> Flow<Fields>,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -444,6 +471,7 @@ internal class HouseholdKid(
     override val spelling: SpellingPractice = PlayerSpelling(home, activities)
     override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
     override val profile: ProfileRepository = HouseholdProfile(home)
+    override val rex: RexTalkRepository = HouseholdRexTalk(home, daily, pets, shop, wallet, weekOf, server, helpers, idToken, online)
 }
 
 /** The level and the way to the next one, for the header and the profile. */

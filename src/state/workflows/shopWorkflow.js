@@ -366,12 +366,14 @@ export function buyDigitalGear(store, gearId) {
   }
 
   // 3. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
+  // The hero wears these, so the pet keeps its own clothes.
+  const isOnlyForHero = item.statBonusType === 'hero_xp';
   const isGearOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
   if (isGearOwned) {
     hero.equippedPetGear = item.title || item.name;
     store.state.equippedPetGear = item.title || item.name;
     const socket = item.targetPetSocket || item.subcategory || item.socket || 'head';
-    store.equipPetStudioGear(activePetId, socket, item.id);
+    if (!isOnlyForHero) store.equipPetStudioGear(activePetId, socket, item.id);
 
     Sound.sparkle();
     try {
@@ -384,7 +386,9 @@ export function buyDigitalGear(store, gearId) {
     store.saveState(false, true);
     store.showReward(
       'Gear Equipped! 🛡️',
-      `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
+      isOnlyForHero
+        ? `${hero.name} is wearing the ${item.title || item.name}!`
+        : `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
       0,
       0,
       item.image
@@ -402,7 +406,7 @@ export function buyDigitalGear(store, gearId) {
   store.state.inventory = [...hero.inventory];
   store.state.equippedPetGear = item.title || item.name;
 
-  if (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted) {
+  if (!isOnlyForHero && (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted)) {
     const targetSocket = item.targetPetSocket || item.subcategory || item.socket || 'head';
     store.equipPetStudioGear(activePetId, targetSocket, item.id);
     const _petGearCat = _getPetGearCatalog();
@@ -436,6 +440,19 @@ export function buyDigitalGear(store, gearId) {
     xpEarned: 25
   });
   return { success: true, item, isNew: true };
+}
+
+const SNACK_NEEDS = { hunger_boost: 'hunger', joy_boost: 'joy', energy_boost: 'energy', hygiene_boost: 'hygiene' };
+
+/**
+ * What one bite gives a pet: the same for every snack, and the bonus on its card on top.
+ * The Android app does the same in HouseholdKidShop.kt.
+ */
+export function snackGives(item) {
+  const gives = { hunger: 35, hygiene: 0, joy: 20, energy: 15 };
+  const need = SNACK_NEEDS[item?.statBonusType];
+  if (need) gives[need] += Math.min(100, Math.max(0, Math.trunc(Number(item.statBonusPercent)) || 0));
+  return gives;
 }
 
 // Feed a consumable snack from kid profile's inventory to the active pet
@@ -497,9 +514,11 @@ export function feedPetConsumableSnack(store, snackId) {
   const activePet = store.getActivePet() || { id: '1', name: 'Rex the T-Rex' };
   const pId = String(activePet.id);
   const stats = store.ensurePetStats(pId);
-  stats.hunger = Math.min(100, (stats.hunger || 50) + 35);
-  stats.joy = Math.min(100, (stats.joy || 50) + 20);
-  stats.energy = Math.min(100, (stats.energy || 50) + 15);
+  const gives = snackGives(item);
+  stats.hunger = Math.min(100, (stats.hunger || 50) + gives.hunger);
+  stats.joy = Math.min(100, (stats.joy || 50) + gives.joy);
+  stats.energy = Math.min(100, (stats.energy || 50) + gives.energy);
+  if (gives.hygiene) stats.hygiene = Math.min(100, (stats.hygiene || 50) + gives.hygiene);
 
   const sanct = store.getPetSanctuaryState();
   if (sanct) {
@@ -508,9 +527,10 @@ export function feedPetConsumableSnack(store, snackId) {
       sanct.petNeedsMap[pId] = { hunger: 70, hygiene: 80, joy: 80, energy: 80 };
     }
     const needs = sanct.petNeedsMap[pId];
-    needs.hunger = Math.min(100, (needs.hunger ?? 50) + 35);
-    needs.joy = Math.min(100, (needs.joy ?? 50) + 20);
-    needs.energy = Math.min(100, (needs.energy ?? 50) + 15);
+    needs.hunger = Math.min(100, (needs.hunger ?? 50) + gives.hunger);
+    needs.joy = Math.min(100, (needs.joy ?? 50) + gives.joy);
+    needs.energy = Math.min(100, (needs.energy ?? 50) + gives.energy);
+    if (gives.hygiene) needs.hygiene = Math.min(100, (needs.hygiene ?? 50) + gives.hygiene);
     store.touchPetNeeds(sanct, pId);
   }
 
@@ -532,7 +552,7 @@ export function feedPetConsumableSnack(store, snackId) {
 
   store.showReward(
     'Yum! Snack Time! 🍎',
-    `Fed ${item?.title || item?.name || 'treat'} to ${activePet.name}! (+35 Hunger, +20 Joy, +15 Energy)\n${newRemaining} servings remaining.`,
+    `Fed ${item?.title || item?.name || 'treat'} to ${activePet.name}! (+${gives.hunger} Hunger, +${gives.joy} Joy, +${gives.energy} Energy${gives.hygiene ? `, +${gives.hygiene} Hygiene` : ''})\n${newRemaining} servings remaining.`,
     0,
     0,
     item?.image || null,

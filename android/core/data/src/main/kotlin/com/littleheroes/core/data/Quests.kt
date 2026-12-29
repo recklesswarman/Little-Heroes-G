@@ -339,7 +339,8 @@ internal class HouseholdQuests(
     override suspend fun finish(quest: Quest): Recorded = record(quest, null)
 
     private suspend fun record(quest: Quest, photo: PhotoProof?): Recorded {
-        val kid = home.playingKid().id
+        val hero = home.playingKid()
+        val kid = hero.id
         val code = home.account.ready().householdCode
         val activity = when {
             quest.isExtra -> {
@@ -347,8 +348,8 @@ internal class HouseholdQuests(
                 // The web counts an extra quest once a day too.
                 Activity(EXTRA, quest.id, quest.title, cycleId = today.toString(), taskId = quest.id, goldPoints = quest.goldPoints)
             }
-            quest.isHabit -> Activity.habit(quest.id, quest.title, photo, quest.goldPoints).copy(petBonus = bonusFor(quest, kid))
-            else -> Activity.chore(quest.id, quest.title, photo, quest.goldPoints).copy(petBonus = bonusFor(quest, kid))
+            quest.isHabit -> Activity.habit(quest.id, quest.title, photo, quest.goldPoints).copy(petBonus = bonusFor(quest, hero))
+            else -> Activity.chore(quest.id, quest.title, photo, quest.goldPoints).copy(petBonus = bonusFor(quest, hero))
         }
         // Someone else took the tablet meanwhile. Their account must not get this quest.
         if (home.playingKid().id != kid) throw HeroException(Reason.NotAllowed)
@@ -367,14 +368,15 @@ internal class HouseholdQuests(
         return all + (kid to all[kid].entries().map { if (it.text("id") == quest) it + ("completed" to true) else it })
     }
 
-    /** What the pet's clothes add, and the habit that a pet from a parent helps with. */
-    private suspend fun bonusFor(quest: Quest, kid: String): PetBonus = withTimeoutOrNull(BONUS_MS) {
-        val mine = pets.pets(kid).first()
+    /** What the hero's gear and the pet's clothes add, and the habit that a pet from a parent helps with. */
+    private suspend fun bonusFor(quest: Quest, hero: Doc): PetBonus = withTimeoutOrNull(BONUS_MS) {
+        val mine = pets.pets(hero.id).first()
         val worn = mine.gear.filter { it.isWorn }.groupBy({ it.bonusKind }, { it.bonusPercent })
         val path = "households/${home.account.ready().householdCode}"
-        val made = byId(homemadePetsIn(home.documents.watchHousehold(path, *HOMEMADE_PETS).mapNotNull { it.value }.first()))[mine.buddy.id]
+        val household = home.documents.watchHousehold(path, "digitalGear", *HOMEMADE_PETS).mapNotNull { it.value }.first()
+        val made = byId(homemadePetsIn(household))[mine.buddy.id]
         val helps = PetHabits.bonusPercent(made?.text("assignedHabit"), made?.text("habitBonus"), quest.id, quest.title)
-        PetBonus(coins = worn["coin_boost"].orEmpty().sum() + helps, xp = worn["xp_boost"].orEmpty().sum())
+        PetBonus(coins = worn["coin_boost"].orEmpty().sum() + helps, xp = worn["xp_boost"].orEmpty().sum() + heroGearXp(hero.fields, household))
     } ?: PetBonus.None
 
     override suspend fun finishWithPhoto(quest: Quest, jpeg: ByteArray): Recorded {

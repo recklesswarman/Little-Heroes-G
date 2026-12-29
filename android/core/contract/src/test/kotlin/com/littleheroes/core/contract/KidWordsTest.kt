@@ -9,11 +9,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class KidWordsTest {
-    private val reasons = mapOf(
-        KidWords.Problem.Empty to "empty", KidWords.Problem.Blocked to "blocked-term", KidWords.Problem.Topic to "avoid-topic",
-        KidWords.Problem.Link to "link", KidWords.Problem.Instruction to "instruction-text", KidWords.Problem.Unfinished to "too-short",
-    )
-
     @Test
     fun `lets through what the web lets through`() = assertMatchesWeb("kid_words") { _, args ->
         val options = args[1].jsonObject
@@ -21,8 +16,17 @@ class KidWordsTest {
             args[0].jsonPrimitive.content, options["avoidTopics"]?.jsonArray.orEmpty().map { it.jsonPrimitive.content },
             isSpoken = options["allowShort"]?.jsonPrimitive?.content != "true",
         )
-        problem?.let { JsonPrimitive(reasons.getValue(it)) } ?: JsonNull
+        problem?.let { JsonPrimitive(it.reason) } ?: JsonNull
     }
+
+    @Test
+    fun `stops the kid's words where the web stops them`() = assertMatchesWeb("kid_messages") { _, args ->
+        val problem = KidWords.messageProblem(args[0].jsonPrimitive.content, args[1].jsonObject.getValue("avoidTopics").jsonArray.map { it.jsonPrimitive.content })
+        JsonPrimitive(problem?.reason.orEmpty())
+    }
+
+    @Test
+    fun `a long answer ends like on the web`() = assertMatchesWeb("long_answers") { _, args -> JsonPrimitive(KidWords.shortened(args[0].jsonPrimitive.content)) }
 
     @Test
     fun `names the word`() = assertEquals("Monster", KidWords.blockedWord("The Plaque Monster and his gun"))

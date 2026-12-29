@@ -270,6 +270,14 @@ internal class FakeHelpers : QuestHelpers {
         asked = about
         return ideas()
     }
+
+    var chatted: Fields? = null
+    var chat: suspend () -> Fields? = { throw IOException() }
+
+    override suspend fun chat(message: Fields): Fields? {
+        chatted = message
+        return chat.invoke()
+    }
 }
 
 internal class Setup(

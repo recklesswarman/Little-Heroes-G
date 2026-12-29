@@ -80,6 +80,9 @@ object PushNotifier {
             PushKind.Reply -> context.getString(R.string.push_reply_title) to
                 (text ?: context.getString(R.string.push_reply_body))
 
+            PushKind.Missed -> context.resources.getQuantityString(R.plurals.push_missed_title, alert.count, alert.count) to
+                context.getString(R.string.push_missed_body)
+
             // Says nothing about a kid or a word, whatever the server sent.
             PushKind.Spelling -> context.getString(R.string.push_spelling_title) to context.getString(R.string.push_spelling_body)
 

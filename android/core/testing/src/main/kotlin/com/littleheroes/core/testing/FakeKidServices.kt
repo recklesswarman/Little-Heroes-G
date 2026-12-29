@@ -3,6 +3,7 @@ package com.littleheroes.core.testing
 import com.littleheroes.core.contract.DayPart
 import com.littleheroes.core.data.Activity
 import com.littleheroes.core.data.ActivityRepository
+import com.littleheroes.core.data.MissedNote
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.KidProfile
@@ -67,6 +68,7 @@ class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<
 
     inner class Activities : ActivityRepository {
         override val unsent = MutableStateFlow(emptyList<UnsentActivity>())
+        override val missed = MutableStateFlow(emptyList<MissedNote>())
 
         /** What the server will say to the next ones. Offline they wait, whatever this is. */
         var answer: Recorded = Recorded.Saved(coins = 5, xp = 10)
@@ -108,6 +110,7 @@ class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<
     override val spelling = FakeSpellingPractice(this, spellingLists, record)
 
     override val quests = Quests()
+    override val rex = FakeRexTalk(this, record)
 
     inner class Quests : QuestRepository {
         override val today = MutableStateFlow(

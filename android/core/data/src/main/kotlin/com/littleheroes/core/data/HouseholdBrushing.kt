@@ -1,5 +1,6 @@
 package com.littleheroes.core.data
 
+import com.littleheroes.core.contract.BattleTunes
 import com.littleheroes.core.contract.BrushingRules
 import com.littleheroes.core.contract.LedgerIds
 import com.littleheroes.core.contract.WebData
@@ -87,7 +88,7 @@ internal class HouseholdBrushing(
     private val random: Random = Random.Default,
 ) : BrushingRepository {
     private val household: Flow<Fields> = home.forPlayer { path, _ ->
-        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
+        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "parentCustomWeapons", "hygieneReminders")
             .filterNot { it.value == null && it.fromCache }.map { it.value.orEmpty() }
     }
 
@@ -104,6 +105,8 @@ internal class HouseholdBrushing(
             songs = settings.toSongSettings(),
             sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
+            hitBonus = hitBonus(hero, household),
+            tune = hero["equippedGear"].asFields()?.text("music")?.takeIf { it in BattleTunes.rounds },
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
             hasRinsed = household.did(kid, "mouthwash"),
@@ -251,7 +254,7 @@ internal class HouseholdBrushing(
         private fun asked(base: Long, percent: Long) = ((base + ceil(base * percent / 100.0)) * times).roundToLong()
         private val coins = asked(boss.number("rewardCoins") ?: 50, clothes["damage_boost"] ?: 0) + streakCoins +
             (if (winsWeek) week.coins else 0) + (if (isGolden) BrushingRules.goldenCoins else 0)
-        private val xp = asked(boss.number("rewardXP") ?: 75, clothes["xp_boost"] ?: 0) + if (winsWeek) week.xp else 0
+        private val xp = asked(boss.number("rewardXP") ?: 75, (clothes["xp_boost"] ?: 0) + heroGearXp(hero, household)) + if (winsWeek) week.xp else 0
 
         val activity = Activity(
             TOOTHBRUSH_BATTLE, win.villain.id, if (isMorning) "Morning Toothbrush Battle" else "Evening Toothbrush Battle",
@@ -392,6 +395,26 @@ private fun shieldBonus(hero: Fields, owned: Set<String>, household: Fields): In
         .filter { (it.number("shieldDurationBonusSec") ?: 0) > 0 }.distinctBy { it.text("id") }
         .filter { it.text("id") in owned || it.text("id") in worn }
         .sumOf { it.number("shieldDurationBonusSec") ?: 0 }.coerceIn(0, 60).toInt()
+}
+
+/** getActiveCombatWeapon in src/views/BattleView.js. The profile has the weapon's id, or its title from older versions. */
+private fun hitBonus(hero: Fields, household: Fields): Int {
+    val weapon = hero.text("equippedWeapon") ?: return 0
+    fun List<Fields>.mine() = find { it.text("id") == weapon } ?: find { weapon in setOf(it.text("title"), it.text("name")) }
+    val changed = listOf("digitalGear", "parentCustomWeapons").flatMap { (household[it] as? List<*>).orEmpty() }.mapNotNull { it.asFields() }.mine()
+    val known = shopGear.mine() ?: shopGear.find { it.text("id") == changed?.text("id") }
+    val both = known.orEmpty() + changed.orEmpty().filterValues { it != null }
+    if (both.text("statBonusType") != "damage_boost") return 0
+    return (both.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt()
+}
+
+/** getHeroGearXp in src/state/store.js: the XP percent of what the hero wears. The profile has its title, as the web saves it. */
+internal fun heroGearXp(hero: Fields, household: Fields): Int {
+    val worn = hero.text("equippedPetGear") ?: return 0
+    val known = shopGear.find { worn == it.text("id") || worn == it.text("title") } ?: return 0
+    // A parent can change the percent.
+    val gear = known + byId(household["digitalGear"])[known.text("id")].orEmpty().filterValues { it != null }
+    return if (gear.text("statBonusType") == "hero_xp") (gear.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt() else 0
 }
 
 /** calculateActiveGearBuffs in src/data/petGearStudioData.js: percent by kind. */

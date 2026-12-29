@@ -92,6 +92,28 @@ class BrushingTest {
     }
 
     @Test
+    fun `the weapon in use hits harder and pays nothing extra`() = runTest {
+        suspend fun hits(weapon: String?, vararg household: Pair<String, Any?>) =
+            setup("equippedWeapon" to weapon, household = mapOf(*household)).brushing.setup.first().hitBonus
+
+        assertEquals(0, hits(null))
+        assertEquals(0, hits("not_in_the_shop"))
+        assertEquals(20, hits("seed26_weapons_brick_saber"))
+        assertEquals(20, hits("Brick Saber"))
+        // A bubble shield makes the shield longer, not the hits harder.
+        assertEquals(0, hits("minty_frost_brush"))
+        // The parent changed it, or made the weapon.
+        assertEquals(35, hits("seed26_weapons_brick_saber", "digitalGear" to listOf(mapOf("id" to "seed26_weapons_brick_saber", "statBonusPercent" to 35L))))
+        val made = mapOf("id" to "custom_1", "name" to "Foam Fan", "statBonusType" to "damage_boost", "statBonusPercent" to 900L)
+        assertEquals(100, hits("custom_1", "parentCustomWeapons" to listOf(made)))
+
+        val plain = setup().apply { brushing.won(win()) }
+        val armed = setup("equippedWeapon" to "seed26_weapons_brick_saber").apply { brushing.won(win()) }
+        fun Setup.asked() = server.calls.mapNotNull { it.args["observedTokens"] }.also { assertEquals(1, it.size) }
+        assertEquals(plain.asked(), armed.asked())
+    }
+
+    @Test
     fun `every villain comes once before one comes back`() {
         val all = listOf("a", "b", "c", "d")
         val random = Random(7)
@@ -149,6 +171,22 @@ class BrushingTest {
         assertEquals(100L, hero["petSanctuary"].asFields()!!["petNeedsMap"].asFields()!!["2"].asFields()!!["hygiene"])
         assertEquals(1L, hero["cleanseAlbum"].asFields()!!["sugar_bandit"].asFields()!!["cleansedCount"])
         assertEquals("sugar_bandit", (hero["dentalBattleHistory"] as List<*>).single().asFields()!!["bossId"])
+    }
+
+    @Test
+    fun `hero gear asks for more XP, and the same coins`() = runTest {
+        suspend fun asked(worn: String?) = setup("equippedPetGear" to worn, "equippedPetGearMap" to mapOf("2" to emptyMap<String, Any?>())).let {
+            it.brushing.won(win())
+            runCurrent()
+            val sent = it.server.last("recordActivity").args
+            (sent["observedTokens"] as Number).toLong() to (sent["observedXp"] as Number).toLong()
+        }
+        val (coins, xp) = asked(null)
+        val (sameCoins, more) = asked("Butterfly Wings")
+        assertEquals(coins, sameCoins)
+        // 8 percent of the villain's 75 is 6, and the kid's streak and brush raise it a little.
+        assertTrue("$xp to $more", more - xp in 6..9)
+        assertEquals("an old one gives nothing", coins to xp, asked("Wizard Hat"))
     }
 
     @Test

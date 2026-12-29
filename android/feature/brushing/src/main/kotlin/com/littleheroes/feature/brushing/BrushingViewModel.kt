@@ -172,6 +172,7 @@ internal class BrushingViewModel(
                 val isFirst = setup == null
                 setup = now
                 engine.state.hero = now.kid.name
+                engine.sound.choose(now.tune)
                 if (isFirst) {
                     val picked = now.villains.find { it.id == detail } ?: SUGAR_BOSS.takeIf { it.id == detail }
                     isOnPurpose = picked != null
@@ -308,7 +309,7 @@ internal class BrushingViewModel(
             isGolden = withTimeoutOrNull(1_000) { brushing.isGolden(brush) } == true
             // The harder of two levels.
             level = maxOf(now.kid.level, now.others.find { it.id == mateId }?.level ?: now.kid.level)
-            engine.prepare(level.key, isGolden, now.shieldBonus.toDouble())
+            engine.prepare(level.key, isGolden, now.shieldBonus.toDouble(), hitBonus = now.hitBonus)
             isStarting = false
             isSongPlaying = false
             songWait = 0

@@ -5,6 +5,7 @@ package com.littleheroes.feature.brushing.battle
 import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal fun BattleEngine.bonk(x: Double, y: Double, auto: Boolean = false) {
@@ -156,7 +157,7 @@ internal fun BattleEngine.hurt(x: Double, y: Double, big: Boolean = false) {
     pop(x, y, listOf(0xFFFFFFFF, 0xFFBFEFFF, 0xFF7FD8FF), if (big) 16 else 7)
     b.kx = ((if (x < b.x) 9 else -9) * (if (big) 2 else 1)).toDouble()
     if (g.combo % 2 != 0 || big) {
-        word(d.toString(), x + (random() - 0.5) * 60, y - 30, if (big) 0xFFFFD76A else 0xFFFFFFFF, if (big) 62.0 else 38.0)
+        word((d * power).roundToInt().toString(), x + (random() - 0.5) * 60, y - 30, if (big) 0xFFFFD76A else 0xFFFFFFFF, if (big) 62.0 else 38.0)
     }
     if (random() < 0.5) {
         g.stick.add(Foam(x = (x - b.x) / BS, y = (y - b.y) / BS, r = 12 + random() * 16, a = 0.0))
