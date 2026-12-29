@@ -989,17 +989,17 @@ private fun BottomBar(
     onTalk: () -> Unit,
 ) {
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        // As wide as its word, so that it stays whole with large text. The talk button takes the rest.
         if (showTypeButton) {
             SecondaryPill(
                 text = stringResource(R.string.rexchat_type),
-                modifier = Modifier.weight(0.35f),
                 icon = RexIcons.Keyboard,
                 onClick = onType,
             )
         }
         PrimaryGreenButton(
             text = stringResource(if (hasChatted) R.string.rexchat_talk_again else R.string.rexchat_talk_to_rex),
-            modifier = Modifier.weight(if (showTypeButton) 0.65f else 1f),
+            modifier = Modifier.weight(1f),
             icon = RexIcons.Mic,
             onClick = onTalk,
         )
