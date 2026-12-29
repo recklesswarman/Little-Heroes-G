@@ -439,6 +439,9 @@ const LEDGER_MONEY_ACTIONS = new Set([
   "setHabitGoal", "removeHabitGoal", "claimHabitGoal"
 ]);
 
+/** At most this many items in one addCatalogItems call. */
+const MAX_NEW_CATALOG_ITEMS = 200;
+
 const LEDGER_AUTH_ACTIONS = new Set([
   "joinHousehold", "addParent", "removeParent", "revokeDevice", "getParentPinStatus", "verifyParentPin", "setParentPin",
   "passkeyRegisterBegin", "passkeyRegisterFinish", "passkeyAuthBegin", "passkeyAuthFinish", "removePasskey"
@@ -458,7 +461,7 @@ function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
   if (LEDGER_AUTH_ACTIONS.has(action)) return "auth";
   if (LEDGER_FAMILY_ACTIONS.has(action)) return "family";
-  if (action === "createHousehold" || action === "upsertCatalog" || action === "upsertRewardRules") return "admin";
+  if (action === "createHousehold" || action === "upsertCatalog" || action === "addCatalogItems" || action === "upsertRewardRules") return "admin";
   return "unknown";
 }
 
@@ -866,6 +869,43 @@ async function dispatchLedgerActionInner(
       }
     });
     return { saved: true, docId, entry };
+  }
+
+  // Items that are new in the app. An entry that is there stays exactly as it is: its price, and whether it is turned off.
+  if (action === "addCatalogItems") {
+    await requireParentSession(db, code, auth, nowMs);
+    const items = Array.isArray(args.items) ? args.items as Array<Record<string, unknown> | null> : [];
+    if (items.length === 0 || items.length > MAX_NEW_CATALOG_ITEMS) {
+      throw new HttpsError("invalid-argument", `items must be a list of 1 to ${MAX_NEW_CATALOG_ITEMS}`);
+    }
+    const entries = new Map(items.map((item) => {
+      const itemId = String(item?.itemId || "").trim();
+      const title = String(item?.title || "").trim().slice(0, 120);
+      if (!itemId || !title) throw new HttpsError("invalid-argument", "itemId and title required");
+      const entry = {
+        itemId,
+        kind: "digital_gear",
+        title,
+        costCoins: assertBoundedInt(item?.costCoins ?? 0, "costCoins"),
+        costSparks: assertBoundedInt(item?.costSparks ?? 0, "costSparks"),
+        costPoints: 0,
+        active: true,
+        source: "new_item",
+        updatedAt: nowIso
+      };
+      // Without a price every kid could take it for nothing.
+      if (entry.costCoins + entry.costSparks === 0) throw new HttpsError("invalid-argument", "costCoins or costSparks required");
+      return [ids.catalogDocId("digital_gear", itemId), entry] as const;
+    }));
+    return db.runTransaction(async (tx) => {
+      const found = await tx.getAll(...[...entries.keys()].map((docId) => hRef.collection("catalog").doc(docId)));
+      const missing = found.filter((snap) => !snap.exists);
+      for (const snap of missing) tx.create(snap.ref, entries.get(snap.id)!);
+      return {
+        added: missing.map((snap) => entries.get(snap.id)!.itemId),
+        turnedOff: found.filter((snap) => snap.data()?.active === false).map((snap) => entries.get(snap.id)!.itemId)
+      };
+    });
   }
 
   if (action === "upsertRewardRules") {

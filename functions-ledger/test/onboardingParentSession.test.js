@@ -270,6 +270,21 @@ describe("onboarding parent session minting", () => {
     await save({ costSparks: 0 });
     assert.equal((await db.collection("households").doc(CODE).collection("catalog").doc(docId).get()).data().costSparks, 0);
 
+    // New items of the app: only what is missing, and nothing that is there changes.
+    const addItems = (items, nowMs = t) => dispatchLedgerAction(db, OWNER, { action: "addCatalogItems", code: CODE, args: { items } }, { nowMs });
+    const catalogDoc = async (id) => (await db.collection("households").doc(CODE).collection("catalog").doc(id).get()).data();
+    await dispatchLedgerAction(db, OWNER, { action: "upsertCatalog", code: CODE, args: { kind: "digital_gear", itemId: "cape", title: "Cape", costCoins: 30, active: false } }, { nowMs: t });
+    const before = [await catalogDoc(docId), await catalogDoc("digital_gear:cape")];
+    const fresh = [{ itemId: "helm", title: "Helm", costCoins: 99 }, { itemId: "cape", title: "Cape", costCoins: 99 }, { itemId: "boots", title: "Boots", costCoins: 120 }];
+    assert.deepEqual(await addItems(fresh), { added: ["boots"], turnedOff: ["cape"] });
+    assert.deepEqual([await catalogDoc(docId), await catalogDoc("digital_gear:cape")], before);
+    const boots = await catalogDoc("digital_gear:boots");
+    assert.deepEqual([boots.kind, boots.title, boots.costCoins, boots.costSparks, boots.active], ["digital_gear", "Boots", 120, 0, true]);
+    assert.deepEqual((await addItems(fresh)).added, []);
+    for (const bad of [undefined, [], [null], [{ itemId: "free", title: "Free" }], [{ itemId: "x", costCoins: 5 }], [{ itemId: "x", title: "X", costCoins: -5 }], Array(201).fill(fresh[2])]) {
+      await assert.rejects(addItems(bad), (err) => err.code === "invalid-argument");
+    }
+
     // 5. upsertRewardRules
     const ruleRes = await dispatchLedgerAction(
       db,

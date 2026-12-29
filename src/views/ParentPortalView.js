@@ -57,6 +57,7 @@ import {
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
+import { addNewShopItems } from '../services/newShopItems.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
@@ -8659,6 +8660,7 @@ export function mount(root, { setMainContent } = {}) {
   }
   attachParentPortalListeners();
   addMissingRewardRules();
+  addNewShopItems();
 }
 
 export function update(_state, changedSlices, root, ctx) {
