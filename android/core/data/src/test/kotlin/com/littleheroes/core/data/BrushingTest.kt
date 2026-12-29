@@ -64,7 +64,9 @@ class BrushingTest {
                 SNAPSHOT to mapOf(
                     "hygieneReminders" to mapOf("hero_1" to mapOf("mouthwashAckDate" to today)),
                     "parentCustomBosses" to listOf(
-                        mapOf("id" to "ai_boss_1", "name" to "The Crumb Goblin", "targetChildProfile" to "hero_1", "battleDurationSec" to 90L),
+                        mapOf("id" to "ai_boss_1", "name" to "The Crumb Goblin", "targetChildProfile" to "hero_1", "battleDurationSec" to 90L, "image" to "https://example.com/goblin.png"),
+                        mapOf("id" to "ai_boss_3", "name" to "No Picture"),
+                        mapOf("id" to "ai_boss_4", "name" to "Bad Picture", "image" to "javascript:alert(1)"),
                         mapOf("id" to "ai_boss_2", "name" to "Not for Juniper", "targetChildProfile" to "hero_2"),
                     ),
                 ),
@@ -76,8 +78,10 @@ class BrushingTest {
         assertEquals(60, now.seconds)
         assertEquals("high", now.sensitivity)
         assertFalse(now.songs.showVideo)
-        assertEquals(WebData.load("bosses").jsonArray.size + 1, now.villains.size)
-        val own = now.villains.last()
+        assertEquals(WebData.load("bosses").jsonArray.size + 3, now.villains.size)
+        val own = now.villains.first { it.id == "ai_boss_1" }
+        assertEquals(listOf(own), now.villains.filter { it.picture != null })
+        assertEquals("https://example.com/goblin.png", own.picture)
         assertEquals("Crumb Goblin" to 90, own.name to own.seconds)
         assertTrue(own.isOwn)
         assertEquals(listOf(true, true, true), listOf(now.floss, now.rinse, now.hasRinsed))
