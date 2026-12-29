@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { TOY_ITEMS } from '../src/data/toyItems.js';
 import { DIGITAL_REWARDS_CATALOG, getAllRewardsByCategory } from '../src/data/digitalRewardsCatalog.js';
+import { getToyGear } from '../src/data/petGearStudioData.js';
 import { gearBonusLabel } from '../src/data/gearBonus.js';
 import { store } from '../src/state/store.js';
+import { getActiveCombatWeapon } from '../src/views/BattleView.js';
 import { buyDigitalGear } from '../src/state/workflows/shopWorkflow.js';
 
 store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
@@ -39,12 +41,35 @@ for (const item of heroGear) {
 assert.ok(others.every((i) => i.statBonusType !== 'hero_xp'), 'older hero gear gives no XP');
 console.log('  ✅ PASS: hero gear has the approved prices and XP');
 
+const weapons = TOY_ITEMS.filter((i) => i.category === 'Weapons');
+const approvedWeapons = { common: [120, 10], rare: [220, 15], epic: [340, 20], legendary: [460, 25] };
+assert.ok(weapons.length > 0);
+for (const item of weapons) {
+  assert.deepEqual([item.costCoins, item.statBonusPercent, item.statBonusType], [...approvedWeapons[item.rarity], 'damage_boost'],
+    `${item.id} has the approved price and strength`);
+}
+console.log('  ✅ PASS: weapons have the approved prices and strength');
+
+const byCategory = (category) => TOY_ITEMS.filter((i) => i.category === category);
+const approvedPetGear = { common: [180, 5], rare: [220, 10], epic: [300, 15], legendary: [380, 20] };
+for (const item of byCategory('Pet Gear')) {
+  assert.deepEqual([item.costCoins, item.statBonusPercent], approvedPetGear[item.rarity], `${item.id} has the approved price and bonus`);
+  assert.ok(['coin_boost', 'xp_boost'].includes(item.statBonusType));
+  assert.equal(item.statBonusLabel, gearBonusLabel(item));
+}
+const approvedAccessories = { common: [90, 1], rare: [160, 1], epic: [260, 2], legendary: [360, 3] };
+for (const item of byCategory('Accessories')) {
+  assert.deepEqual([item.costCoins, item.shieldDurationBonusSec], approvedAccessories[item.rarity], `${item.id} has the approved price and seconds`);
+}
+assert.deepEqual([byCategory('Pet Gear').length, byCategory('Accessories').length], [10, 10]);
+console.log('  ✅ PASS: pet gear and accessories have the approved prices and bonuses');
+
 // Buying and wearing it leaves the pet's clothes alone, and the XP counts for habits.
 const helmet = heroGear.find((i) => i.id === 'toy3d_gear_firefighter_helmet');
 const wings = heroGear.find((i) => i.id === 'toy3d_gear_butterfly_wings');
 const hero = store.state.selectedHero;
 store.state.digitalGear = [...DIGITAL_REWARDS_CATALOG];
-hero.tokens = hero.coins = 5000;
+hero.tokens = hero.coins = 9000;
 const clothes = () => JSON.stringify(store.getEquippedPetStudioGear(hero.activePetId));
 const before = clothes();
 hero.equippedPetGear = 'Wizard Hat';
@@ -60,6 +85,35 @@ assert.equal(buyDigitalGear(store, helmet.id).equipped, true);
 assert.equal(store.getHeroGearXp(), 5);
 assert.equal(clothes(), before, 'the pet keeps its own clothes');
 console.log('  ✅ PASS: the hero wears it, one at a time, and the pet keeps its clothes');
+
+// A bought weapon is the one in the battle, and it hits as hard as its card says.
+for (const item of weapons) {
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  const active = getActiveCombatWeapon();
+  assert.equal(active.weapon.id, item.id);
+  assert.equal(active.multiplier.toFixed(2), (1 + item.statBonusPercent / 100).toFixed(2));
+}
+assert.equal(store.getHeroGearXp(), 5, 'a weapon leaves the hero gear on');
+console.log('  ✅ PASS: a bought weapon hits harder in the battle');
+
+// The pet wears what was bought, the wardrobe shows it, and its bonus counts.
+for (const item of byCategory('Pet Gear')) {
+  assert.ok(getToyGear(item.socket).includes(item));
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  const worn = store.getActivePetGearBuffs(hero.activePetId).summary.find((s) => s.gearId === item.id);
+  assert.deepEqual([worn?.type, worn?.percent], [item.statBonusType, item.statBonusPercent], `${item.id} counts while the pet wears it`);
+  assert.ok(store.isGearOwned(item), 'the wardrobe shows it');
+}
+console.log('  ✅ PASS: the pet wears its new clothes and their bonus counts');
+
+// Every accessory makes the shield last longer, all together.
+let seconds = store.getMintyShieldUpgradeDurationBonusSec(hero.id);
+for (const item of byCategory('Accessories')) {
+  assert.equal(buyDigitalGear(store, item.id).success, true);
+  seconds += item.shieldDurationBonusSec;
+  assert.equal(store.getMintyShieldUpgradeDurationBonusSec(hero.id), seconds, `${item.id} counts`);
+}
+console.log('  ✅ PASS: accessories make the Minty Shield last longer');
 
 const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
 const earn = (worn, id) => {
