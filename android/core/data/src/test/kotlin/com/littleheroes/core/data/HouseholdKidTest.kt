@@ -383,6 +383,31 @@ class HouseholdKidTest {
     }
 
     @Test
+    fun `a refused late chore is told to the household, and only then dropped here`() = runTest {
+        val setup = juniperPlays()
+        setup.server.answer = { throw offline() }
+        setup.services.kid.activities.record(Activity.habit("make_bed", "Bed"))
+        // A server without the action yet.
+        setup.server.answer = {
+            if (it.action == "recordActivity") throw refusal(Code.INVALID_ARGUMENT, "occurredAt is too long ago")
+            throw refusal(Code.INVALID_ARGUMENT, "Unknown action")
+        }
+        setup.services.kid.activities.sendWaiting()
+        runCurrent()
+        assertTrue(setup.outbox.saved.single().failed)
+        assertEquals(listOf("Bed"), setup.services.kid.activities.missed.first().map { it.title })
+
+        // The app starts again, against a server that knows it.
+        val next = juniperPlays(outbox = MemoryOutbox(setup.outbox.saved))
+        next.server.answer = { mapOf("reported" to true) }
+        next.services.kid.activities.sendWaiting()
+        runCurrent()
+        val report = next.server.calls.first { it.action == "reportMissedChore" }.args
+        assertEquals("make_bed", report["call"].asFields()?.get("activityId"))
+        assertTrue(next.outbox.saved.isEmpty())
+    }
+
+    @Test
     fun `a server error is tried a few times, behind the others' backs`() = runTest {
         val setup = juniperPlays()
         val activities = setup.services.kid.activities

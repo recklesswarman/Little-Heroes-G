@@ -131,6 +131,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
             if (maxWidth >= 840.dp && maxHeight >= 440.dp * LocalDensity.current.fontScale) {
                 Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     Column(Modifier.weight(1f), Arrangement.spacedBy(14.dp)) {
+                        MissedStrip(model)
                         NewsStrip(model)
                         TabsAndGoal(model, scope, isWide = true)
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
@@ -153,6 +154,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                                     BrushingDays(model)
                                 }
                             }
+                            MissedStrip(model)
                             NewsStrip(model)
                             TabsAndGoal(model, scope, isWide = false)
                         }

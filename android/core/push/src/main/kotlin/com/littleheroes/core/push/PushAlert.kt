@@ -5,6 +5,7 @@ import android.content.Intent
 enum class PushKind(val wire: String, val isParent: Boolean) {
     Request("request", isParent = true),
     Reply("reply", isParent = true),
+    Missed("missed", isParent = true),
 
     /** Monday: time to add spelling words. */
     Spelling("spelling", isParent = true),
@@ -31,7 +32,7 @@ data class PushAlert(
     val heroId: String?,
 ) {
     fun toDestination(): PushDestination = when (kind) {
-        PushKind.Request, PushKind.Reply -> PushDestination.ParentInbox
+        PushKind.Request, PushKind.Reply, PushKind.Missed -> PushDestination.ParentInbox
         PushKind.Spelling -> PushDestination.ParentSpelling
         PushKind.AppUpdate -> PushDestination.ParentUpdates
         PushKind.Shop -> PushDestination.KidShop(heroId)
@@ -111,7 +112,7 @@ sealed interface PushDestination {
             val kind = PushKind.fromWire(intent.getStringExtra(PushAlert.EXTRA_KIND)) ?: return null
             val heroId = intent.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
             return when (kind) {
-                PushKind.Request, PushKind.Reply -> ParentInbox
+                PushKind.Request, PushKind.Reply, PushKind.Missed -> ParentInbox
                 PushKind.Spelling -> ParentSpelling
                 PushKind.AppUpdate -> ParentUpdates
                 PushKind.Shop -> KidShop(heroId)
