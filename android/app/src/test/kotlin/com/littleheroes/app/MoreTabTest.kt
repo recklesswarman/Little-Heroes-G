@@ -4,6 +4,9 @@ import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.SemanticsMatcher
@@ -18,6 +21,7 @@ import androidx.compose.ui.test.performScrollTo
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +96,24 @@ class MoreTabTest {
         compose.onNodeWithText("Write it").assertExists()
         back()
         compose.onNodeWithText("Tasks and habits done").assertExists()
+    }
+
+    @Test
+    fun aTappedReminderOpensTheSpellingWordsEachTime() {
+        var tapped by mutableStateOf(false)
+        compose.setContent {
+            LittleHeroesTheme {
+                MoreTab(FakeHeroServices(), "parent@example.com", onOpenKids = {}, toSpelling = tapped, onSpellingShown = { tapped = false })
+            }
+        }
+        compose.onNodeWithText("Screen time and bedtime").performScrollTo().performClick()
+        repeat(2) {
+            compose.runOnUiThread { tapped = true }
+            compose.onNodeWithText("This week").assertExists()
+            compose.runOnIdle { assertFalse(tapped) }
+            compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+            compose.onNodeWithText("Family and habits").assertExists()
+        }
     }
 
     @Test

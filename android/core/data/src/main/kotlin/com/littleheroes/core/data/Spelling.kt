@@ -89,6 +89,9 @@ interface SpellingRepository {
     suspend fun setGame(kid: Kid, game: SpellingGame, on: Boolean)
     suspend fun setRoundWords(kid: Kid, count: Int)
     suspend fun setPastWeeks(kid: Kid, on: Boolean)
+
+    /** An alert for the parents, on a Sunday when no words were added lately. */
+    suspend fun setSundayReminder(kid: Kid, on: Boolean)
 }
 
 internal class HouseholdSpelling(
@@ -129,6 +132,7 @@ internal class HouseholdSpelling(
     override suspend fun setGame(kid: Kid, game: SpellingGame, on: Boolean) = set(kid, "games", mapOf(game.key to on))
     override suspend fun setRoundWords(kid: Kid, count: Int) = set(kid, "roundWords", count)
     override suspend fun setPastWeeks(kid: Kid, on: Boolean) = set(kid, "pastWeeks", on)
+    override suspend fun setSundayReminder(kid: Kid, on: Boolean) = set(kid, "sundayReminder", on)
 
     private suspend fun set(kid: Kid, name: String, value: Any) =
         save("settings", kid.name, "heroId" to kid.id, "settings" to mapOf(name to value))

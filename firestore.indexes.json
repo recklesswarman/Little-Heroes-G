@@ -51,6 +51,14 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "heroes",
+      "fieldPath": "spelling.settings.sundayReminder",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
       "collectionGroup": "push_queue",
       "fieldPath": "dueAt",
       "indexes": [

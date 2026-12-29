@@ -6,6 +6,7 @@
  *
  * On a kid's profile, households/{code}/heroes/{heroId}:
  *   spelling       the parent's part: { settings, week, past }. Only saveSpelling writes it.
+ *                  A week has { id, startedAt, addedAt?, words }: `addedAt` is when words last came in.
  *   spellingKnown  { [wordId]: record }, how well the kid knows a word. The kid's device writes it,
  *                  in the shape of a skill record (src/services/adaptiveMasteryEngine.js).
  *   spellingTests  { [testId]: { at, weekId, answers: [{ id, text, wrote }] } }, by the kid's device too.
@@ -20,6 +21,8 @@ export const MAX_HINT_LENGTH = 80;
 export const MAX_WEEK_WORDS = 20;
 export const MAX_PAST_WEEKS = 40;
 export const MAX_TESTS = 20;
+/** Words from this long before the Sunday reminder are for the new week, older ones were for the week that ends. */
+const FRESH_MS = 3 * 86_400_000;
 export const ROUND_WORDS = Object.freeze({ min: 3, max: 10, default: 5 });
 
 /** What a parent can switch on and off, and how each starts. */
@@ -109,7 +112,8 @@ function readWords(raw) {
 
 function readWeek(raw) {
   if (!isMap(raw) || !isId(raw.id)) return null;
-  return { id: raw.id, startedAt: timeOf(raw.startedAt), words: readWords(raw.words) };
+  const addedAt = timeOf(raw.addedAt);
+  return { id: raw.id, startedAt: timeOf(raw.startedAt), ...(addedAt ? { addedAt } : {}), words: readWords(raw.words) };
 }
 
 function readSettings(raw) {
@@ -142,6 +146,15 @@ export function readSpelling(raw) {
     if (past.length === MAX_PAST_WEEKS) break;
   }
   return { settings: readSettings(saved.settings), week, past };
+}
+
+/** When words last came into a week. A week from before this was saved counts from its start. */
+const wordsAddedAt = (week) => week.addedAt ?? (week.words.length > 0 ? week.startedAt : 0);
+
+/** True when a parent asked for the Sunday reminder and added no words in the last three days. */
+export function needsNewWords(raw, nowMs) {
+  const { settings, week } = readSpelling(raw);
+  return settings.on && settings.sundayReminder && (!week || nowMs - wordsAddedAt(week) >= FRESH_MS);
 }
 
 /** True when a word went wrong and isn't known yet, as `needsWork` for a skill. */
@@ -189,7 +202,7 @@ function withWords(week, words, nowMs, newId) {
     throw new SpellingError(`A week has at most ${MAX_WEEK_WORDS} words`, 'failed-precondition');
   }
   // A week begins with its first word, not when the one before it was closed.
-  return { ...now, startedAt: now.words.length === 0 ? nowMs : now.startedAt, words: [...now.words, ...added] };
+  return { ...now, startedAt: now.words.length === 0 ? nowMs : now.startedAt, addedAt: nowMs, words: [...now.words, ...added] };
 }
 
 /** The past weeks with the current one in front. The oldest goes when there are too many. */
@@ -279,7 +292,9 @@ export function changeSpelling(profile, change, { nowMs, newId }) {
       // The parent closes the week they see. When it is closed already, there is nothing to do.
       if (checkedId(change.weekId, 'weekId') !== week?.id || week.words.length === 0) return now;
       const tricky = change.keepTricky === true ? week.words.filter((word) => needsPractice(own(known, word.id))) : [];
-      return { ...now, past: closeWeek(now, nowMs), week: { id: newId(), startedAt: nowMs, words: tricky } };
+      // Kept words aren't new ones: the time of the last new word goes along.
+      const addedAt = wordsAddedAt(week);
+      return { ...now, past: closeWeek(now, nowMs), week: { id: newId(), startedAt: nowMs, ...(addedAt ? { addedAt } : {}), words: tricky } };
     }
 
     case 'restoreWeek': {
@@ -288,7 +303,7 @@ export function changeSpelling(profile, change, { nowMs, newId }) {
       const old = past.find((each) => each.id === id);
       if (!old) throw new SpellingError('No such week', 'not-found');
       const others = past.filter((each) => each !== old);
-      return { ...now, past: closeWeek({ week, past: others }, nowMs), week: { id, startedAt: nowMs, words: old.words } };
+      return { ...now, past: closeWeek({ week, past: others }, nowMs), week: { id, startedAt: nowMs, addedAt: nowMs, words: old.words } };
     }
 
     case 'deleteWeek': {
