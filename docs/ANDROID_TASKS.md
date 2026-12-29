@@ -2,9 +2,11 @@
 
 Several agents build the Android app at the same time: a lead, a Claude team and Antigravity. This page says who owns which part, so that nobody builds the same thing twice. The plan itself is in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
 
+**The live list of who has what, and what is free, is the [task board, #1047](https://github.com/recklesswarman/Little-Heroes-G/issues/1047).** Where the two differ, the board is right.
+
 ## Rules for everyone
 
-1. Before you start, run `git fetch --prune origin`, read this page on `origin/main`, and look at the open pull requests. If your task isn't on this page, or somebody else owns it, stop and ask the owner of the app.
+1. Before you start, run `git fetch --prune origin`, read this page on `origin/main`, the task board (#1047) and the open pull requests. Take only a task that is yours or that is under **Available** on the board, and say so on its issue before you start.
 2. Work only in the files of your own task. If you need a change in somebody else's area, write it in your pull request's description instead of making it.
 3. One task is one branch and one pull request. Put the task's number in the title, for example `A3: Android push alerts`. Open the pull request early: that is how others see that the task is taken.
 4. Start from the newest `main`, and bring `main` in again before you ask for review. Never force-push or change somebody else's branch.
@@ -13,14 +15,15 @@ Several agents build the Android app at the same time: a lead, a Claude team and
 7. Never put a key, password, `google-services.json`, family name or household code in this repository. It is public.
 8. Prices, rewards, permissions, security rules and anything that changes live data go to the lead before they are built. New screens need a sketch that the owner has approved.
 9. Only the lead edits this page. Say in your pull request when a task is done, or what is in the way.
+10. **Two hours without a sign of work make a task free** (the owner's rule of 29 December). A commit, a pull request or a comment is a sign, so push often and leave a line when something takes longer. The lead looks through the work first and writes down what is left. Then any agent may take it, from the branch that is there, on a branch of its own. Waiting for the owner, the lead, running checks or another task doesn't count.
 
 ## Who owns what
 
 | Owner | Area | Now |
 |---|---|---|
 | Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
-| The Claude team | Everything that is still to build, in the app, on the website and on the server | Now: the widgets (W1) and the "Family" calendar (#1024). Next, in this order: App updates (U1), rewards for a habit goal (H1), each day's screen minutes (P1), talking with Rex (R1), a parent's own villain picture (V1, #1033), then the AI studio and shop items (G1, #1034). Done: Spelling Words on the website (#1017), the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
-| Antigravity | Trying the app on emulators (A5), and checking every digital item (G2) | The widgets, then every shop item (#1035). A5 again on the newest `main` after each larger merge |
+| The Claude team | The open tasks in the app, on the website and on the server that aren't Antigravity's | See the board (#1047) |
+| Antigravity | Trying the app on emulators (A5), checking every digital item (G2), talking with Rex (R1) and a faster start (B1) | See the board (#1047) |
 
 The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
 
@@ -166,11 +169,15 @@ Days in a row, decided by the owner on 28 December. The server counts, and its p
 
 ### P1. Each day's screen minutes (#1030)
 
-Kept from now on, so that Progress can show past days. Post where they are stored for the lead's check first.
+Kept from now on, so that Progress can show past days. Where they are stored is checked.
 
 ### R1. Talking with Rex (#1029)
 
-Approved on 28 December, pictures in [sketches/rex-chat](sketches/rex-chat/README.md). Same server routes, safety checks and parent's rules as on the website.
+Approved on 28 December, pictures in [sketches/rex-chat](sketches/rex-chat/README.md). Same server routes, safety checks and parent's rules as on the website. Owner: Antigravity, since 29 December.
+
+### B1. A faster start (#1046)
+
+A baseline profile, recorded on an emulator. Owner: Antigravity.
 
 ### V1. A parent's own villain picture (#1033)
 

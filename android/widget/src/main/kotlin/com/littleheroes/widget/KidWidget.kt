@@ -34,6 +34,8 @@ import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
 import androidx.glance.layout.size
 import androidx.glance.layout.width
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
 import com.littleheroes.core.kid.loadHeroPicture
 import com.littleheroes.core.push.PushDestination
 import com.littleheroes.widget.window.KidPickActivity
@@ -80,15 +82,17 @@ internal fun KidContent(news: WidgetNews, widget: Int, picture: Bitmap?, now: In
         !news.isSignedIn -> OpenTheApp()
         kidId == null -> PlainWidget(context.getString(R.string.widget_choose_kid), null, chooseKid(context, widget))
         kid == null -> OpenTheApp()
-        !kid.isToday(now) -> {
-            val isMorning = now.atZone(ZoneId.of(kid.zone)).hour < 12
-            PlainWidget(
-                context.getString(if (isMorning) R.string.widget_good_morning else R.string.widget_hello, kid.name),
-                context.getString(R.string.widget_new_day), openApp(context) { PushDestination.openQuests(it, kidId) },
-            )
-        }
+        !kid.isToday(now) -> NewDay(kid, now, openApp(context) { PushDestination.openQuests(it, kidId) })
         else -> KidDay(kid, kidId, picture, if (news.isOld(kid.seenAt, now)) context.updatedAt(kid.seenAt, now) else null)
     }
+}
+
+/** Today's quests aren't here yet, and yesterday's are over. */
+@Composable
+internal fun NewDay(kid: KidNews, now: Instant, onTap: Action) {
+    val context = LocalContext.current
+    val isMorning = now.atZone(ZoneId.of(kid.zone)).hour < 12
+    PlainWidget(context.getString(if (isMorning) R.string.widget_good_morning else R.string.widget_hello, kid.name), context.getString(R.string.widget_new_day), onTap)
 }
 
 @Composable
@@ -96,14 +100,18 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
     val context = LocalContext.current
     val isWide = LocalSize.current.width >= KidWidget.WIDE.width
     val large = context.hasLargeText
+    val huge = context.hasHugeText
     Frame(openApp(context) { PushDestination.openQuests(it, kidId) }) {
         Row(GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
             HeroPicture(picture, if (!isWide) 44.dp else if (large) 72.dp else 92.dp, kid.name)
             Spacer(GlanceModifier.width(if (isWide) 12.dp else 8.dp))
             Column(GlanceModifier.defaultWeight()) {
                 // Large words leave room for one of the two, and the picture still says whose it is.
-                if (!isWide || !large || note == null) Words(kid.name, 14.sp, Look.soft)
-                Words(context.questsLeft(kid, isWide), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2)
+                if (!isWide || !large || note == null && !huge) Words(kid.name, 14.sp, Look.soft)
+                Words(
+                    context.questsLeft(kid, isWide && !huge, huge), if (isWide) 19.sp else 15.sp, isBold = true, lines = 2,
+                    modifier = GlanceModifier.semantics { contentDescription = context.questsLeft(kid, isWide = true) },
+                )
                 if (isWide) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Points(kid)
@@ -131,7 +139,7 @@ private fun KidDay(kid: KidNews, kidId: String, picture: Bitmap?, note: String?)
 }
 
 @Composable
-private fun HeroPicture(picture: Bitmap?, side: Dp, spoken: String? = null) = Image(
+internal fun HeroPicture(picture: Bitmap?, side: Dp, spoken: String? = null) = Image(
     if (picture == null) ImageProvider(R.drawable.widget_rex) else ImageProvider(picture), spoken,
     GlanceModifier.size(side).cornerRadius(if (picture == null) 0.dp else side / 4), ContentScale.Fit,
 )
@@ -152,8 +160,8 @@ private fun Brushing(kid: KidNews, isWide: Boolean) {
     )
 }
 
-private fun Context.questsLeft(kid: KidNews, isWide: Boolean): String = when {
-    kid.quests == 0 -> getString(R.string.widget_no_quests)
+private fun Context.questsLeft(kid: KidNews, isWide: Boolean, huge: Boolean = false): String = when {
+    kid.quests == 0 -> getString(if (huge) R.string.widget_no_quests_short else R.string.widget_no_quests)
     kid.questsLeft == 0 -> getString(if (isWide) R.string.widget_all_done else R.string.widget_all_done_short)
     else -> resources.getQuantityString(if (isWide) R.plurals.widget_quests_left else R.plurals.widget_quests_left_short, kid.questsLeft, kid.questsLeft)
 }
