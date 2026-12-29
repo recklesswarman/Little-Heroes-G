@@ -27,7 +27,7 @@ jobs:
             android/gradle/wrapper/gradle-wrapper.properties
       - name: Test
         working-directory: android
-        run: ./gradlew :widget:testDebugUnitTest :widget:lintDebug --continue
+        run: ./gradlew :widget:testDebugUnitTest :core:data:testDebugUnitTest :core:push:testDebugUnitTest :widget:lintDebug --continue
       - name: Failures
         if: always()
         working-directory: android
