@@ -51,6 +51,16 @@ class PushAlertTest {
     }
 
     @Test
+    fun `a widget opens the quests, the battle or the inbox, once`() {
+        assertEquals(PushDestination.KidQuests("hero_1"), PushDestination.fromIntent(PushDestination.openQuests(Intent(), "hero_1")))
+        assertEquals(PushDestination.ParentInbox, PushDestination.fromIntent(PushDestination.openInbox(Intent())))
+        val brush = PushDestination.openBrushing(Intent(), "hero_1")
+        assertEquals(PushDestination.KidBrushing("hero_1"), PushDestination.fromIntent(brush))
+        PushAlert.clearFromIntent(brush)
+        assertNull(PushDestination.fromIntent(brush))
+    }
+
+    @Test
     fun `fromIntent ignores intents launched from recent apps history`() {
         val alert = PushAlert.fromData(mapOf("kind" to "request", "refId" to "ref_1"))!!
         val intent = alert.writeToIntent(Intent()).addFlags(Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY)

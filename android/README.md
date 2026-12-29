@@ -13,6 +13,7 @@ Native Kotlin and Jetpack Compose, one app for kids and parents. The plan is in 
 | `:core:kid` | How an area plugs into the kids' side, and its page headers |
 | `:core:testing` | A made-up family, `FakeHeroServices` |
 | `:feature:*` | One module for each group of screens |
+| `:widget` | The widgets on the Home screen and their small windows. The widgets only read `WidgetStore`, which `NewsKeeper` fills from `HomeScreenRepository` and the inbox |
 
 ## Filling an area of the kids' side
 

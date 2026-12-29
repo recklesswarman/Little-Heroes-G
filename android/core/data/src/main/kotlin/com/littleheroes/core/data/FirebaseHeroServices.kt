@@ -108,6 +108,13 @@ class FirebaseHeroServices internal constructor(
     override val kid: KidServices by lazy {
         HouseholdKid(KidHome(documents, household.account, streams, ledger, device, scope, now), helpers, kidPets, outbox, online, disk, server, signIn::idToken, sendLater, looks)
     }
+
+    override val homeScreen: HomeScreenRepository = HouseholdHomeScreen(
+        documents, online,
+        homeOf = { kidId, itsScope -> KidHome(documents, household.account, streams, ledger, OnlyKid(device, kidId), itsScope, now) },
+        // The app's own list of what is still on this device, so a quest counts as done before it is sent.
+        questsOf = { home -> HouseholdQuests(home, kid.activities, helpers, kidPets) },
+    )
 }
 
 /** The same public values the web app ships in src/config/firebase.js. */
