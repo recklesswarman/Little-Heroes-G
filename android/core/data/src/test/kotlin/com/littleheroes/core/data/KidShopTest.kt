@@ -107,7 +107,7 @@ class KidShopTest {
         assertEquals(17, byGroup[ItemGroup.Battle])
         assertEquals(14, byGroup[ItemGroup.Snacks])
         assertEquals(31, byGroup[ItemGroup.Collectibles])
-        assertEquals(29, byGroup[ItemGroup.HeroAndPet])
+        assertEquals(36, byGroup[ItemGroup.HeroAndPet])
         assertTrue(items.all { it.picture!!.startsWith("$WEB_ORIGIN/assets/") })
         assertEquals(10, items.count { it.use == ItemUse.PetWears })
         assertEquals(ItemUse.Music, items.single { it.id == "turbo_groove_track" }.use)

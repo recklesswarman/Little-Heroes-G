@@ -581,6 +581,22 @@ async function run() {
     }, { nowMs: BASE_NOW + 180_000 });
     assert.equal(afterRedo.alreadyDone, true, 'no further payout the same day after the redo');
 
+    // The pet's clothes and the hero's gear are added together in the app. Whatever comes, the server
+    // pays its own amount and at most the rule's maxBuffPercent on top (#1034).
+    await adminDb.doc(`households/${CODE}/reward_rules/habit:gear_limit`).set({
+      ruleId: 'habit:gear_limit', activityType: 'habit', activityId: 'gear_limit', tokens: 0, xp: 100, sparks: 0, points: 0, maxBuffPercent: 50, active: true
+    });
+    for (const [day, percent, paid] of [[1, 12, 112], [2, 50, 150], [3, 62, 150], [4, 5000, 150]]) {
+      const worn = await dispatchLedgerAction(adminDb, KID_AUTH, {
+        action: 'recordActivity',
+        code: CODE,
+        args: { heroId: 'hero_b', activityType: 'habit', activityId: 'gear_limit', cycleId: `gear_${day}`, petId: '1', buffPercentXp: percent }
+      }, { nowMs: BASE_NOW + day * 86_400_000 });
+      const txn = (await adminDb.doc(`households/${CODE}/ledger_transactions/${worn.txnId}`).get()).data();
+      assert.equal(txn.delta.HERO_XP, paid, `${percent}% from clothes and gear pays ${paid} XP`);
+    }
+    console.log("  ✅ Clothes and hero gear together stay within the rule's limit");
+
     // Pajamas and bedtime stories open again after "one more try" too, as often as a parent says so
     await adminDb.doc(`households/${CODE}/reward_rules/pajamas_tidy`).set({
       ruleId: 'pajamas_tidy', activityType: 'pajamas_tidy', tokens: 15, xp: 10, sparks: 0, points: 8, approvalGated: true, active: true
