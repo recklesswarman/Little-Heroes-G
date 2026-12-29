@@ -148,7 +148,7 @@ internal class HouseholdWeeklyReport(
     }
 }
 
-private fun zoneOf(name: String?): ZoneId = try {
+internal fun zoneOf(name: String?): ZoneId = try {
     name?.let(ZoneId::of)
 } catch (_: DateTimeException) {
     null
@@ -162,4 +162,4 @@ private fun Any?.plain(): Any? = when (this) {
     else -> this
 }
 
-private fun Map<String, Any?>.asJson() = toJson(plain()) as JsonObject
+internal fun Map<String, Any?>.asJson() = toJson(plain()) as JsonObject

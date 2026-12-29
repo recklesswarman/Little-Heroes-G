@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rexchat_title">Rex</string>
+    <string name="rexchat_talk_with_rex">Talk with Rex</string>
+    <string name="rexchat_talk_to_rex">Talk to Rex</string>
+    <string name="rexchat_talk_again">Talk again</string>
+    <string name="rexchat_type">Type</string>
+    <string name="rexchat_hear_again">Hear it again</string>
+    <string name="rexchat_greeting">Hi, %1$s! What do you want to talk about?</string>
+    <string name="rexchat_thinking">Thinking…</string>
+    <string name="rexchat_listening_bubble">I\'m listening!</string>
+    <string name="rexchat_im_done">I\'m done!</string>
+
+    <!-- Ready questions -->
+    <string name="rexchat_q_left">What\'s left today?</string>
+    <string name="rexchat_q_finished">I finished something!</string>
+    <string name="rexchat_q_reward">Can I have a reward?</string>
+    <string name="rexchat_q_week">How is my week?</string>
+
+    <!-- Chores left / sent -->
+    <string name="rexchat_chores_done_all">You finished everything for today!</string>
+    <string name="rexchat_chore_points">%1$d points</string>
+    <string name="rexchat_chore_brushing">Done by playing the battle</string>
+    <string name="rexchat_chore_i_did_it">I did it!</string>
+    <string name="rexchat_chore_play">Play</string>
+    <string name="rexchat_chore_waiting">Waiting</string>
+    <string name="rexchat_chore_sent_points">%1$d points when your parent says yes</string>
+    <string name="rexchat_chore_sent_bubble">Great helping! I told your parent. Your points come when they say yes.</string>
+
+    <!-- Rewards -->
+    <string name="rexchat_reward_none">Ask a grown-up to add a reward first!</string>
+    <string name="rexchat_reward_have">%1$d points. You have %2$d.</string>
+    <string name="rexchat_reward_enough_bubble">You have %1$d points, so you can get %2$s. Should I ask your parent?</string>
+    <string name="rexchat_reward_not_now">Not now</string>
+    <string name="rexchat_reward_yes_ask">Yes, ask!</string>
+    <string name="rexchat_reward_asked_bubble">I asked your parent for %1$s!</string>
+    <string name="rexchat_reward_short_bubble">%1$s is %2$d points. You need %3$d more. One chore could do it!</string>
+    <string name="rexchat_reward_of">%1$d of %2$d points</string>
+    <string name="rexchat_reward_see_chores">See my chores</string>
+
+    <!-- Open page -->
+    <string name="rexchat_stay_here">Stay here</string>
+    <string name="rexchat_go_quests">See my quests</string>
+    <string name="rexchat_go_map">Explore the map</string>
+    <string name="rexchat_go_pets">Play with my pets</string>
+    <string name="rexchat_go_shop">Open the shop</string>
+    <string name="rexchat_go_stories">Pick a bedtime story</string>
+    <string name="rexchat_go_brushing">Let\'s go brush!</string>
+
+    <!-- Week -->
+    <string name="rexchat_week_chores">chores done</string>
+    <string name="rexchat_week_streak">days in a row</string>
+    <string name="rexchat_week_reading">times reading</string>
+    <string name="rexchat_week_workouts">workouts</string>
+    <string name="rexchat_week_bubble">You did %1$d chores and read %2$d times this week. That\'s a %3$d-day streak!</string>
+
+    <!-- Type -->
+    <string name="rexchat_type_bubble">You can type to me too!</string>
+    <string name="rexchat_write_to_rex">Write to Rex</string>
+    <string name="rexchat_write_hint">Hi Rex!</string>
+    <string name="rexchat_send_to_rex">Send to Rex</string>
+
+    <!-- Other topic -->
+    <string name="rexchat_other_topic_note">Some things are better to talk about with a grown-up you trust.</string>
+
+    <!-- Microphone -->
+    <string name="rexchat_mic_ask_bubble">I want to hear you!</string>
+    <string name="rexchat_mic_ask_title">Let Rex hear you!</string>
+    <string name="rexchat_mic_ask_detail">Rex uses the tablet\'s microphone only while you talk. Your voice is not saved.</string>
+    <string name="rexchat_mic_turn_on">Turn on the microphone</string>
+    <string name="rexchat_type_to_rex">Type to Rex</string>
+
+    <string name="rexchat_mic_off_bubble">I can\'t hear you right now.</string>
+    <string name="rexchat_mic_off_title">The microphone is off</string>
+    <string name="rexchat_mic_off_detail">Ask a grown-up to turn it on in the tablet\'s settings. You can still tap or type.</string>
+    <string name="rexchat_pick_something">Pick something to ask</string>
+
+    <!-- Closed states -->
+    <string name="rexchat_asleep_bubble">Yawn! I\'m asleep. See you in the morning, %1$s!</string>
+    <string name="rexchat_asleep_title">Rex sleeps until %1$d in the morning</string>
+    <string name="rexchat_asleep_detail">You can still brush your teeth or hear a story.</string>
+    <string name="rexchat_brush_teeth">Brush your teeth</string>
+
+    <string name="rexchat_resting_bubble">Shhh! I\'m resting. Ask a grown-up to wake me up!</string>
+    <string name="rexchat_resting_title">Rex is resting</string>
+    <string name="rexchat_resting_detail">A grown-up turned off talking with Rex. Everything else still works.</string>
+
+    <string name="rexchat_used_bubble">We had so much fun talking today! Let\'s talk again tomorrow.</string>
+    <string name="rexchat_used_title">All done talking for today</string>
+    <string name="rexchat_used_detail">You used all your talks. New ones come tomorrow.</string>
+
+    <!-- Offline -->
+    <string name="rexchat_lost_bubble">I can\'t think that far without the internet. But I can still cheer for you!</string>
+    <string name="rexchat_lost_title">Rex can\'t talk right now</string>
+    <string name="rexchat_lost_detail">Ask a grown-up to check the internet.</string>
+    <string name="rexchat_try_again">Try again</string>
+    <string name="rexchat_hear_cheer">Hear a cheer</string>
+    <string name="rexchat_default_cheer">Rawr! You are doing an amazing job today, %1$s!</string>
+</resources>

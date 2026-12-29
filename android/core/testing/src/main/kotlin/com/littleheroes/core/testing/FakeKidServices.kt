@@ -178,4 +178,5 @@ class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<
     override val storybook = FakeStorybook(activities, record)
     override val storyMaker = FakeStoryMaker(online, record)
     override val words = FakeWordHelp(record)
+    override val rexTalk = FakeRexTalk(this, record)
 }

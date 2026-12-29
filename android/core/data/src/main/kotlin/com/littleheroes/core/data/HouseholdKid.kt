@@ -398,6 +398,7 @@ internal class HouseholdKid(
     home: KidHome,
     helpers: QuestHelpers,
     pets: KidPetsRepository,
+    shop: KidShopRepository,
     outbox: OutboxStore,
     override val online: StateFlow<Boolean>,
     disk: CoroutineContext,
@@ -426,6 +427,7 @@ internal class HouseholdKid(
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)
     override val words: WordHelpRepository = ServerWordHelp(home, server, idToken)
+    override val rexTalk: RexTalk = HouseholdRexTalk(home, daily, shop, helpers, server, idToken, StorySafetyLog(home), online)
     override val arcade: ArcadeRepository = HouseholdArcade(home, activities)
     override val learning: LearningRepository = HouseholdLearning(home, activities)
     override val spelling: SpellingPractice = PlayerSpelling(home, activities)

@@ -1,5 +1,6 @@
 package com.littleheroes.app
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -48,6 +49,8 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.gifts.GiftNote
+import com.littleheroes.feature.rexchat.RexTapOverlay
+import com.littleheroes.feature.rexchat.rexChatEntry
 
 /** Where a kid is. The daily screen is always at the bottom, so Back ends there and then leaves the app. */
 @Stable
@@ -152,14 +155,19 @@ internal fun KidFrame(
             Column(Modifier.weight(1f).then(if (fullScreen) Modifier else Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(sides)))) {
                 if (!online && !fullScreen) OfflineNote()
                 if (here.area.isTab && !fullScreen) GiftNote(scope)
-                NavDisplay(
-                    entries = entries,
-                    modifier = Modifier.weight(1f),
-                    transitionSpec = { quickFade() },
-                    popTransitionSpec = { quickFade() },
-                    predictivePopTransitionSpec = { quickFade() },
-                    onBack = path::back,
-                )
+                Box(Modifier.weight(1f)) {
+                    NavDisplay(
+                        entries = entries,
+                        modifier = Modifier.fillMaxSize(),
+                        transitionSpec = { quickFade() },
+                        popTransitionSpec = { quickFade() },
+                        predictivePopTransitionSpec = { quickFade() },
+                        onBack = path::back,
+                    )
+                    if (!fullScreen && here.area != KidArea.RexChat && entryOf(KidArea.RexChat) === rexChatEntry) {
+                        RexTapOverlay(currentScope, Modifier.align(androidx.compose.ui.Alignment.BottomEnd).padding(16.dp))
+                    }
+                }
             }
             if (!wide && !fullScreen) BottomNavigation(here.area.tab, path::open)
         }
