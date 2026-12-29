@@ -11,6 +11,8 @@ import com.littleheroes.core.contract.StoryProfile
 import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.AccountRepository
+import com.littleheroes.core.data.AppRelease
+import com.littleheroes.core.data.AppUpdate
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.ChangeKind
@@ -37,6 +39,7 @@ import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
 import com.littleheroes.core.data.InsightsRepository
+import com.littleheroes.core.data.InstallPermission
 import com.littleheroes.core.data.InternetAnswer
 import com.littleheroes.core.data.InternetReason
 import com.littleheroes.core.data.InternetSettings
@@ -80,6 +83,8 @@ import com.littleheroes.core.data.TabletInternet
 import com.littleheroes.core.data.TabletInternetRepository
 import com.littleheroes.core.data.TaskRecord
 import com.littleheroes.core.data.TaskStatus
+import com.littleheroes.core.data.UpdateStep
+import com.littleheroes.core.data.UpdatesRepository
 import com.littleheroes.core.data.WaitingTask
 import com.littleheroes.core.data.Wallet
 import com.littleheroes.core.data.WalletChange
@@ -366,6 +371,36 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             ),
         ),
     )
+
+    /** What the server offers. */
+    var newestRelease: AppRelease? = null
+    var installPermission = InstallPermission.Given
+    val appUpdate = MutableStateFlow(AppUpdate(installed = 2))
+
+    override val updates = object : UpdatesRepository {
+        override val update = appUpdate
+        private fun found() = appUpdate.update { it.copy(newest = newestRelease, checkedAt = now) }
+        override suspend fun look() {
+            record("lookForUpdate")
+            found()
+        }
+        override suspend fun lookIfUnlocked() {
+            if (failWith == null) found()
+        }
+        override fun download() {
+            calls += "downloadUpdate"
+            appUpdate.update { it.copy(step = UpdateStep.Downloading(0)) }
+        }
+        override fun cancel() {
+            calls += "cancelUpdate"
+            appUpdate.update { it.copy(step = UpdateStep.None) }
+        }
+        override fun permission() = installPermission
+        override fun install() {
+            calls += "installUpdate"
+            appUpdate.update { it.copy(step = UpdateStep.Installing) }
+        }
+    }
 
     override val tabletInternet = object : TabletInternetRepository {
         private fun change(to: (TabletInternet) -> TabletInternet): InternetAnswer {

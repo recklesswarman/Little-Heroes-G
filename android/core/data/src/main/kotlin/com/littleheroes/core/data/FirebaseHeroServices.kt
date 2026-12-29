@@ -43,6 +43,7 @@ fun createHeroServices(context: Context): HeroServices {
         sendLater = { sendOutboxLater(app) },
         switches = FirebaseSwitches(firebase, scope),
         fridgeStore = FridgeFile(File(app.noBackupFilesDir, "fridge.json")),
+        updateParts = UpdateParts(File(app.cacheDir, "updates"), AndroidInstaller(app)),
     )
 }
 
@@ -68,6 +69,7 @@ class FirebaseHeroServices internal constructor(
     override val switches: SwitchesRepository = FixedSwitches,
     menus: PublicWeb = PlainWeb(MENU_CHARS),
     fridgeStore: FridgeStore = MemoryFridge(),
+    updateParts: UpdateParts = UpdateParts(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -99,6 +101,7 @@ class FirebaseHeroServices internal constructor(
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val push: PushRepository = HouseholdPush(ledger)
     override val fridge: FridgeRepository = HouseholdFridge(documents, household.account, streams, meals, server, signIn::idToken, online, fridgeStore, disk, now, scope)
+    override val updates: UpdatesRepository = HouseholdUpdates(server, updateParts, household.account, signIn::idToken, session, disk, now, scope)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
     override val gifts: GiftRepository = HouseholdGifts(documents, household.account)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)

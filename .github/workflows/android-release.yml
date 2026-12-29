@@ -7,6 +7,10 @@ on:
         description: "Offer this build on the parents' download page"
         type: boolean
         default: false
+      whats_new:
+        description: "What's new for parents: up to 6 short lines, with | between them"
+        type: string
+        default: ''
   schedule:
     - cron: '23 7 * * 0'
 
@@ -100,6 +104,8 @@ jobs:
       # Private storage only: anyone can download what is attached to a run of a public repository.
       - name: Prepare the download
         if: inputs.publish
+        env:
+          WHATS_NEW: ${{ inputs.whats_new }}
         run: node scripts/android/prepare-release.mjs android/app/build/outputs/apk/release "${RUNNER_TEMP}/android-release"
       - name: Authenticate to Google Cloud
         if: inputs.publish

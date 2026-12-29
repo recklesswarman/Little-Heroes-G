@@ -10,7 +10,7 @@ import { Readable } from 'node:stream';
 import express from 'express';
 import { rateLimit } from 'express-rate-limit';
 import { createAndroidReleaseHandlers } from '../server/androidRelease.js';
-import { ANDROID_RELEASE_FOLDER, readRelease } from '../shared/androidRelease.js';
+import { ANDROID_RELEASE_FOLDER, readNews, readRelease } from '../shared/androidRelease.js';
 import { fetchAndroidApp, findAndroidApp, renderAndroidAppCard, resetAndroidAppCard } from '../src/views/AndroidAppCard.js';
 
 const NOW = 1_800_000_000_000;
@@ -131,6 +131,20 @@ try {
   await raw.arrayBuffer();
 
   await failsWith(findAndroidApp(site.as('kid')), /PIN/);
+
+  // --- A kid's tablet after a parent entered the PIN there: verifyParentPin opens a session for that member ---
+  docs['households/FAM1/parent_sessions/kid'] = { expiresAt: NOW + 60_000 };
+  assert.equal((await findAndroidApp(site.as('kid'))).versionCode, 7);
+  assert.equal((await site.post('/api/android/release/file', { ...parentHeaders, Authorization: 'Bearer token-kid' })).status, 200);
+  delete docs['households/FAM1/parent_sessions/kid'];
+
+  // --- "What's new" is there when the build has it, and is kept short ---
+  put({ ...good, whatsNew: ['  Widgets for\nyou ', '', 7, 'x'.repeat(121), 'Spelling Words'] });
+  const told = await (await site.post('/api/android/release', parentHeaders)).json();
+  assert.deepEqual(told.release.whatsNew, ['Widgets for you', 'Spelling Words']);
+  put({ ...good, whatsNew: 'not a list' });
+  assert.equal('whatsNew' in (await (await site.post('/api/android/release', parentHeaders)).json()).release, false);
+  assert.equal(readNews(Array(9).fill('One')).length, 6);
   await failsWith(findAndroidApp(site.as(null)), /PIN/);
 
   // --- A damaged, missing, empty or odd build is never offered as a good one ---
@@ -166,10 +180,10 @@ for (const path of ['release', 'release/file']) {
 // --- What the release workflow uploads is what the page can offer ---
 const work = mkdtempSync(path.join(tmpdir(), 'android-release-'));
 try {
-  const prepare = (outputFile, to) => {
+  const prepare = (outputFile, to, whatsNew = '') => {
     writeFileSync(path.join(work, 'output-metadata.json'), JSON.stringify({ elements: [{ versionCode: 57, versionName: '0.1.0', outputFile }] }));
     writeFileSync(path.join(work, outputFile), apk);
-    execFileSync(process.execPath, ['scripts/android/prepare-release.mjs', work, path.join(work, to)], { stdio: 'pipe' });
+    execFileSync(process.execPath, ['scripts/android/prepare-release.mjs', work, path.join(work, to)], { stdio: 'pipe', env: { ...process.env, WHATS_NEW: whatsNew } });
     return path.join(work, to);
   };
   const out = prepare('app-release.apk', 'out');
@@ -177,12 +191,17 @@ try {
   const latest = readRelease(JSON.parse(readFileSync(path.join(out, 'latest.json'), 'utf8')));
   assert.equal(latest.sha256, good.sha256);
   assert.equal(latest.versionCode, 57);
+  assert.equal('whatsNew' in latest, false, 'left out when nothing was written');
+  const news = prepare('app-release.apk', 'news', 'Widgets for you and the kids | "$(id)" stays text |');
+  assert.deepEqual(readRelease(JSON.parse(readFileSync(path.join(news, 'latest.json'), 'utf8'))).whatsNew, ['Widgets for you and the kids', '"$(id)" stays text']);
+  assert.throws(() => prepare('app-release.apk', 'long', 'x'.repeat(121)), /Too much/);
   assert.throws(() => prepare('app-release-unsigned.apk', 'unsigned'), /not a signed build/);
 } finally {
   rmSync(work, { recursive: true, force: true });
 }
 const workflow = readFileSync(new URL('../.github/workflows/android-release.yml', import.meta.url), 'utf8');
 assert.ok(workflow.includes(`gs://little-heroes-quest-8842.firebasestorage.app/${ANDROID_RELEASE_FOLDER}\n`), 'the workflow fills the folder that the server reads');
+assert.match(workflow, /WHATS_NEW: \$\{\{ inputs\.whats_new \}\}/, 'the text reaches the script as a value, not as part of a command');
 assert.ok(!/upload-artifact|gh release/.test(workflow), 'a build is never public');
 
 // --- The card, and the private folder ---
