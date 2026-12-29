@@ -38,6 +38,7 @@ import {
   type OpenGoals
 } from "./habitGoals";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
+import { handleRemoveMissedChore, handleReportMissedChore, missedChoreId, readLogLine } from "./missedChores";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -65,6 +66,11 @@ export interface DispatchOptions {
   callerIp?: string | null;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
+  /**
+   * Set only by countMissedChore, never from a request: the refused chore a parent is counting.
+   * It may be older than MAX_LATE_MS and go past the day's limit.
+   */
+  parentCount?: { key: string };
 }
 
 const DEFAULT_TIME_ZONE = "America/New_York";
@@ -94,13 +100,13 @@ function assertBoundedInt(val: unknown, label: string, min = 0, max = MAX_BOUND)
  * When a chore was really done, for one sent later from an offline queue. Null means now.
  * A clock that runs fast is treated as now, so a chore is never credited to a future day.
  */
-function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
+function parseOccurredAtMs(raw: unknown, nowMs: number, maxLateMs: number = MAX_LATE_MS): number | null {
   if (raw === undefined || raw === null) return null;
   const ms = typeof raw === "string" ? Date.parse(raw) : NaN;
   if (!Number.isFinite(ms)) {
     throw new HttpsError("invalid-argument", "occurredAt must be an ISO date and time");
   }
-  if (nowMs - ms > MAX_LATE_MS) {
+  if (nowMs - ms > maxLateMs) {
     throw new HttpsError("invalid-argument", "occurredAt is too long ago");
   }
   return ms >= nowMs ? null : ms;
@@ -109,7 +115,7 @@ function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
 async function applyExtraWrites(
   tx: Transaction,
   hRef: FirebaseFirestore.DocumentReference,
-  extraWrites: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>
+  extraWrites: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown>; quiet?: boolean }>
 ) {
   for (const w of extraWrites) {
     const ref = hRef.collection(w.collection).doc(w.docId);
@@ -117,7 +123,7 @@ async function applyExtraWrites(
       tx.delete(ref);
     } else {
       tx.set(ref, w.data || {}, { merge: false });
-      const alert = w.collection === "approval_requests" ? approvalAlert(w.data || {}) : null;
+      const alert = w.collection === "approval_requests" && !w.quiet ? approvalAlert(w.data || {}) : null;
       if (alert) queueAlert(tx, hRef, alert, Date.parse(String(w.data?.resolvedAt ?? w.data?.createdAt)));
     }
   }
@@ -127,7 +133,7 @@ interface LedgerPlanSuccess {
   error?: undefined;
   txnDoc: Record<string, unknown>;
   walletAfter: Record<string, unknown>;
-  extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>;
+  extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown>; quiet?: boolean }>;
 }
 
 type LedgerPlanResult =
@@ -156,6 +162,8 @@ interface RunIdempotentLedgerTransactionOptions<TCtx> {
   includeTxnDoc?: boolean;
   read: (tx: Transaction) => Promise<ReadLedgerTransactionResult<TCtx>>;
   plan: (prepared: PreparedLedgerTransaction<TCtx>) => LedgerPlanResult;
+  /** Writes to make when the transaction turns out to be there already. */
+  onAlreadyDone?: (tx: Transaction, prepared: PreparedLedgerTransaction<TCtx>) => void;
   afterWalletWrite?: (
     tx: Transaction,
     prepared: PreparedLedgerTransaction<TCtx>,
@@ -177,6 +185,7 @@ async function runIdempotentLedgerTransaction<TCtx>(
 
     const { txnId, txnRef, walletRef, existing, wSnap } = readRes;
     if (existing.exists) {
+      options.onAlreadyDone?.(tx, readRes);
       return { alreadyDone: true, wallet: wSnap.data(), txnId };
     }
     if (requireWallet && !wSnap.exists) {
@@ -436,7 +445,8 @@ export async function reconcileWalletIncremental(
 const LEDGER_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "recordActivity", "approveTaskPoints", "rejectTask", "requestReward",
   "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust",
-  "setHabitGoal", "removeHabitGoal", "claimHabitGoal"
+  "setHabitGoal", "removeHabitGoal", "claimHabitGoal",
+  "reportMissedChore", "countMissedChore", "removeMissedChore"
 ]);
 
 const LEDGER_AUTH_ACTIONS = new Set([
@@ -446,11 +456,12 @@ const LEDGER_AUTH_ACTIONS = new Set([
 
 const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "approveTaskPoints", "rejectTask",
-  "approveReward", "rejectReward", "revokeItem", "adjust", "setHabitGoal", "removeHabitGoal"
+  "approveReward", "rejectReward", "revokeItem", "adjust", "setHabitGoal", "removeHabitGoal",
+  "countMissedChore", "removeMissedChore"
 ]);
 
 // Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
-const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward"]);
+const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward", "removeMissedChore"]);
 
 const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
@@ -601,6 +612,89 @@ async function executeLedgerAction(
     }
     throw err;
   }
+}
+
+/** Why a chore sent late was refused, and what it pays, going by the household's own documents. */
+async function lookAtRefused(
+  tx: Transaction,
+  hRef: FirebaseFirestore.DocumentReference,
+  call: Record<string, unknown>,
+  lockKey: string,
+  nowMs: number
+): Promise<{ reason: "late" | "gone" | "waiting" | "day_limit" | "error"; coins: number; points: number; alsoThatDay: boolean }> {
+  const heroId = String(call.heroId);
+  const type = String(call.activityType);
+  const isHabitOrTask = type === "habit" || type === "task";
+  const rawId = String(call.activityId || call.taskId || type);
+  const activityId = isHabitOrTask ? ids.canonicalTaskId(rawId) : rawId;
+  const rules = hRef.collection("reward_rules");
+  const [specific, generic, lock, wallet, config] = await tx.getAll(
+    rules.doc(isHabitOrTask ? ids.rewardRuleDocId(type, activityId) : ids.rewardRuleItemDocId(type, activityId)),
+    rules.doc(ids.sanitizeIdSegment(type, "activityType")),
+    hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey)),
+    hRef.collection("wallets").doc(heroId),
+    hRef.collection("ledger_config").doc("household")
+  );
+  const doneAtMs = Date.parse(String(call.occurredAt));
+  const day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(config));
+  // A chore that can be done several times a day may have been paid for that day already.
+  // The day is in the transaction's ID.
+  const paidBefore = await tx.get(hRef.collection("ledger_transactions")
+    .where("heroId", "==", heroId).where("refs.activityId", "==", activityId));
+  const alsoThatDay = paidBefore.docs.some((txn) => txn.id.includes(`_${day}`));
+  const rule = specific.exists ? specific.data() : isHabitOrTask ? undefined : generic.data();
+  const play = playRewardFor(type, activityId);
+  if (!play && (!rule || rule.active === false)) return { reason: "gone", coins: 0, points: 0, alsoThatDay };
+  const coins = Number(rule?.tokens ?? play?.tokens) || 0;
+  const points = Number(rule?.points) || 0;
+  if (nowMs - doneAtMs > MAX_LATE_MS) return { reason: "late", coins, points, alsoThatDay };
+  const needsParent = Boolean(rule?.approvalGated) || points > 0;
+  // A brush waiting from an earlier day says nothing about this one, as in recordActivity.
+  const oldBrush = (lockKey === "morning_brush" || lockKey === "bedtime_brush") && String(lock.data()?.cycleId || "").slice(0, 10) < day;
+  if (needsParent && lock.exists && !oldBrush) return { reason: "waiting", coins, points, alsoThatDay };
+  const count = wallet.data()?.activityCounts?.[type];
+  const cap = Number(rule?.dailyCap ?? 20);
+  if (cap > 0 && count?.day >= day && Number(count.count) >= cap) return { reason: "day_limit", coins, points, alsoThatDay };
+  return { reason: "error", coins, points, alsoThatDay };
+}
+
+/** Records a refused chore as the parent who counts it, then approves it if it needs approval. */
+async function countMissedChore(
+  db: Firestore,
+  auth: AuthContext,
+  code: string,
+  args: Record<string, unknown>,
+  deviceId: string,
+  nowMs: number,
+  opts: DispatchOptions
+): Promise<Record<string, unknown>> {
+  const key = missedChoreId(args.key);
+  const hRef = householdRef(db, code);
+  const ref = hRef.collection("missed_chores").doc(key);
+  const report = (await ref.get()).data();
+  if (!report) throw new HttpsError("not-found", "That chore is no longer waiting");
+  if (report.status === "removed") throw new HttpsError("failed-precondition", "That chore was removed");
+  let result: Record<string, unknown> = { alreadyDone: true };
+  if (report.status === "open") {
+    if (report.expiresAt.toMillis() <= nowMs) throw new HttpsError("not-found", "That chore is no longer waiting");
+    result = await dispatchLedgerActionInner(
+      db, auth, "recordActivity", code, report.call, deviceId, nowMs, { ...opts, parentCount: { key } }
+    );
+  }
+  const answered = (await ref.get()).data();
+  if (answered?.status !== "counted") throw new HttpsError("failed-precondition", "That chore was removed");
+  // A second tap after a lost connection finishes the approval, which is its own transaction.
+  const requestId = answered.requestId;
+  if (requestId) {
+    const request = await hRef.collection("approval_requests").doc(String(requestId)).get();
+    if (request.data()?.status === "pending") {
+      await dispatchLedgerActionInner(db, auth, "approveTaskPoints", code, { requestId }, deviceId, nowMs, opts);
+      await hRef.collection("task_logs").doc(`compl_${key}`).get().then((log) => log.exists
+        ? log.ref.update({ status: "approved", approvedAt: new Date(nowMs).toISOString(), _domainUpdatedAt: new Date(nowMs).toISOString() })
+        : null);
+    }
+  }
+  return { ...result, counted: true, key };
 }
 
 async function dispatchLedgerActionInner(
@@ -976,6 +1070,17 @@ async function dispatchLedgerActionInner(
     });
   }
 
+  // --- Chores refused after being done offline ---
+  if (action === "reportMissedChore") {
+    return handleReportMissedChore(db, code, auth, args, (tx, call, lockKey) => lookAtRefused(tx, hRef, call, lockKey, nowMs), nowMs);
+  }
+  if (action === "removeMissedChore") {
+    return handleRemoveMissedChore(db, code, args, nowMs);
+  }
+  if (action === "countMissedChore") {
+    return countMissedChore(db, auth, code, args, deviceId, nowMs, opts);
+  }
+
   // --- Member earn/spend/hold/grant/consume actions ---
   if (action === "recordActivity") {
     const heroId = String(args.heroId || "").trim();
@@ -989,7 +1094,8 @@ async function dispatchLedgerActionInner(
     if (!heroId || !activityType || (!isHabitOrTask && !clientCycleId)) {
       throw new HttpsError("invalid-argument", "heroId, activityType, and cycleId are required");
     }
-    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs);
+    const parentCount = opts.parentCount;
+    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs, parentCount ? Infinity : MAX_LATE_MS);
     const doneAtMs = occurredAtMs ?? nowMs;
 
     const walletRef = hRef.collection("wallets").doc(heroId);
@@ -1036,9 +1142,37 @@ async function dispatchLedgerActionInner(
     // Habits, chores and brushing can count for a goal.
     const goalsRef = isHabitOrTask || isBrushBattle ? habitGoalsRef(hRef) : null;
 
+    // Marked as counted in the same transaction that pays it.
+    const reportRef = parentCount ? hRef.collection("missed_chores").doc(parentCount.key) : null;
+    const answerReport = (
+      tx: Transaction,
+      logRef: FirebaseFirestore.DocumentSnapshot | null,
+      paid: { coins: number; xp: number; sparks: number; requestId: string | null }
+    ) => {
+      if (!reportRef) return;
+      tx.update(reportRef, { status: "counted", answeredAt: nowIso, requestId: paid.requestId, call: FieldValue.delete() });
+      if (logRef?.exists) {
+        tx.update(logRef.ref, {
+          coinsAwarded: paid.coins,
+          xpAwarded: paid.xp,
+          sparksAwarded: paid.sparks,
+          approvalRequestId: paid.requestId,
+          _domainUpdatedAt: nowIso
+        });
+      }
+    };
+    const nothingPaid = { coins: 0, xp: 0, sparks: 0, requestId: null };
+    let logLine: FirebaseFirestore.DocumentSnapshot | null = null;
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
+      onAlreadyDone: (tx) => answerReport(tx, null, nothingPaid),
       read: async (tx) => {
+        if (reportRef) {
+          const report = await tx.get(reportRef);
+          if (report.data()?.status !== "open") return earlyTransactionResult({ alreadyDone: true });
+          logLine = await readLogLine(tx, hRef, reportRef.id);
+        }
         let goals: OpenGoals | null = null;
         let wSnap: FirebaseFirestore.DocumentSnapshot;
         let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
@@ -1167,6 +1301,7 @@ async function dispatchLedgerActionInner(
           const redo = todaysRedo(wSnap, day);
           const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
           if (!reopenedByRedo) {
+            answerReport(tx, null, nothingPaid);
             return earlyTransactionResult({
               alreadyDone: true,
               alreadyPaidToday: true,
@@ -1184,6 +1319,7 @@ async function dispatchLedgerActionInner(
         };
         if (paidPlay && !existing.exists && playIsSpent(paidPlay, activityType, today)) {
           // Playing on after the day's last paid round is fine: it just pays nothing.
+          answerReport(tx, null, nothingPaid);
           return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
         }
 
@@ -1253,15 +1389,25 @@ async function dispatchLedgerActionInner(
           lockTaskId: brushSlot,
           photoProof,
           occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),
+          ignoreDailyCap: Boolean(parentCount),
           curves,
           txnId,
           now: nowIso,
-          actor: { uid: auth.uid, deviceId, role: "device" }
+          actor: { uid: auth.uid, deviceId, role: parentCount ? "parent" : "device" }
         });
       },
       afterWalletWrite: (tx, { txnId, ctx }, res) => {
+        const requestId = res.extraWrites?.find((write) => write.collection === "approval_requests")?.docId ?? null;
+        const added = (res.txnDoc.delta ?? {}) as Record<string, number>;
+        answerReport(tx, logLine, {
+          coins: added.HABIT_TOKENS ?? 0, xp: added.HERO_XP ?? 0, sparks: added.PET_SPARKS ?? 0, requestId
+        });
+        // The parent counting it is the one the request would ask.
+        if (parentCount) {
+          res.extraWrites = res.extraWrites?.map((write) =>
+            write.collection === "approval_requests" ? { ...write, quiet: true } : write);
+        }
         if (ctx.goals) {
-          const requestId = res.extraWrites?.find((write) => write.collection === "approval_requests")?.docId ?? null;
           countHabit(tx, hRef, ctx.goals, {
             heroId, activityType, activityId: brushSlot || activityId, day: ctx.day, doneAtMs, requestId
           }, nowIso);

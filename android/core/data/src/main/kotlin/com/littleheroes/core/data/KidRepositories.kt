@@ -1,5 +1,7 @@
 package com.littleheroes.core.data
 
+import kotlinx.coroutines.flow.flowOf
+import java.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import java.time.LocalTime
@@ -159,12 +161,19 @@ data class UnsentActivity(
     val failed: Boolean = false,
     /** The chore this counts as, such as a brushing battle's morning or bedtime brush. */
     val taskId: String? = null,
+    val doneAt: Instant? = null,
 )
+
+/** Something a kid did that isn't counted until a grown-up answers. */
+data class MissedNote(val kidId: String, val title: String, val doneAt: Instant?)
 
 /** The one way anything a kid did reaches the server. */
 interface ActivityRepository {
     /** Of every kid on this tablet, oldest first. */
     val unsent: Flow<List<UnsentActivity>>
+
+    /** Refused and not answered yet, the longest ago first. */
+    val missed: Flow<List<MissedNote>> get() = flowOf(emptyList())
 
     /**
      * Saves [activity] on the tablet first and then sends it, so closing the app loses nothing and
