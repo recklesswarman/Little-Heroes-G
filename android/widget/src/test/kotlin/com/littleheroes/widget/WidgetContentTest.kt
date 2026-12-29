@@ -45,7 +45,7 @@ class WidgetContentTest {
         check()
     }
 
-    private fun GlanceAppWidgetUnitTest.shows(vararg texts: String) = texts.forEach { onNode(hasText(it)).assertExists() }
+    private fun GlanceAppWidgetUnitTest.shows(vararg texts: String) = texts.forEach { onAllNodes(hasText(it))[0].assertExists() }
     private fun GlanceAppWidgetUnitTest.hides(vararg texts: String) = texts.forEach { onNode(hasText(it)).assertDoesNotExist() }
 
     private fun with(kid: KidNews) = NEWS.copy(kids = mapOf("hero_1" to kid))

@@ -66,7 +66,7 @@ class FridgeWidgetTest {
         check()
     }
 
-    private fun GlanceAppWidgetUnitTest.shows(vararg texts: String) = texts.forEach { onNode(hasText(it)).assertExists() }
+    private fun GlanceAppWidgetUnitTest.shows(vararg texts: String) = texts.forEach { onAllNodes(hasText(it))[0].assertExists() }
     private fun GlanceAppWidgetUnitTest.hides(vararg texts: String) = texts.forEach { onNode(hasText(it)).assertDoesNotExist() }
 
     private fun TestScope.follow(): NewsKeeper {

@@ -98,7 +98,7 @@ internal fun FridgeContent(news: WidgetNews, picture: Bitmap?, now: Instant) {
         Column(GlanceModifier.fillMaxWidth().defaultWeight().background(Look.card).cornerRadius(18.dp).padding(horizontal = 12.dp, vertical = 8.dp)) {
             Chores(fridge, picture, isSmall, isWide = size.width >= FridgeWidget.WIDE.width, onTap = quests)
         }
-        if (size.height >= FridgeWidget.LARGE.height) {
+        if (size.width >= FridgeWidget.LARGE.width && size.height >= FridgeWidget.LARGE.height) {
             Spacer(GlanceModifier.height(10.dp))
             Plans(fridge, now)
         }
