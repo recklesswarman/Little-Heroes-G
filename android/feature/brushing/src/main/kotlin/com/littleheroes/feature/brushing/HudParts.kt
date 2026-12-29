@@ -1,5 +1,6 @@
 package com.littleheroes.feature.brushing
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -47,7 +48,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
@@ -252,6 +255,8 @@ internal fun PowerButton(icon: ImageVector, text: String, spoken: String, part: 
     }
 }
 
+internal const val OWN_PICTURE = "own picture"
+
 /** One of the drawn villains: the first of its four pictures, close to the face. */
 @Composable
 internal fun VillainFace(file: String, modifier: Modifier = Modifier) {
@@ -269,8 +274,19 @@ internal fun VillainFace(file: String, modifier: Modifier = Modifier) {
     )
 }
 
+/** A parent's own picture of a villain. Null without one, and until it has loaded, which may be never. */
 @Composable
-internal fun RowScope.VillainButton(file: String, name: String, isOn: Boolean, onClick: () -> Unit) {
+internal fun rememberOwnPicture(url: String?): ImageBitmap? {
+    val context = LocalContext.current
+    val picture by produceState<ImageBitmap?>(null, url) {
+        value = null // Never the one of the villain that was here before.
+        value = url?.let { loadWebPicture(context, it, 640) }?.asImageBitmap()
+    }
+    return picture
+}
+
+@Composable
+internal fun RowScope.VillainButton(file: String, own: String?, name: String, isOn: Boolean, onClick: () -> Unit) {
     val u = LocalUnits.current
     val shape = RoundedCornerShape(u.of(22, 14))
     Column(
@@ -278,7 +294,10 @@ internal fun RowScope.VillainButton(file: String, name: String, isOn: Boolean, o
             .selectable(isOn, role = Role.RadioButton, onClick = onClick).padding(bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        VillainFace(file, Modifier.fillMaxWidth().height(if (u.isWide) u.of(62, 44) else u.of(100, 60)))
+        val face = Modifier.fillMaxWidth().height(if (u.isWide) u.of(62, 44) else u.of(100, 60))
+        val picture = rememberOwnPicture(own)
+        // It can have any shape, so all of it shows.
+        if (picture == null) VillainFace(file, face) else Image(picture, null, face.testTag(OWN_PICTURE), contentScale = ContentScale.Fit)
         Text(name, Modifier.padding(horizontal = 6.dp, vertical = 4.dp), Color.White, style = title(14, 12), textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }

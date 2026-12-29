@@ -2,6 +2,7 @@ package com.littleheroes.feature.brushing
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
@@ -129,7 +132,7 @@ private fun Villains(model: BrushingViewModel) {
         val across = if (LocalUnits.current.isPhone) 3 else 4 // So that no name is broken.
         for (row in model.setup?.villains.orEmpty().chunked(across)) {
             Row(horizontalArrangement = Arrangement.spacedBy(gap)) {
-                for (one in row) VillainButton(BattleData.villains[one.index].pic, one.name, one.id == model.villain?.id) { model.pick(one) }
+                for (one in row) VillainButton(BattleData.villains[one.index].pic, one.picture, one.name, one.id == model.villain?.id) { model.pick(one) }
                 repeat(across - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
@@ -403,6 +406,10 @@ internal fun BoxScope.WinPage(model: BrushingViewModel, ways: Ways) {
             }
         },
     ) {
+        // The battle behind this panel shows the drawn one, also when there is no picture of its own.
+        rememberOwnPicture(model.villain?.picture)?.let {
+            Image(it, null, Modifier.align(Alignment.CenterHorizontally).height(u.of(170, 96)).clip(RoundedCornerShape(u.of(22, 14))).testTag(OWN_PICTURE), contentScale = ContentScale.Fit)
+        }
         Words(stringResource(R.string.brushing_clean, model.villain?.name.orEmpty()))
         val rewards = model.rewards
         val mine = rewards?.firstOrNull()
