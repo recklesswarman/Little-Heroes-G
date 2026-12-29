@@ -352,6 +352,38 @@ await check('failed quota alerts retry after cooldown in both Durable Object and
   }
 });
 
+await check('the firm daily cap: each try is booked before it runs, big models cost more, and nothing runs without room', async () => {
+  const makeEnv = (cap, models, log) => {
+    const store = new Map();
+    const counter = new DailyImageCounter({ storage: { get: async (k) => store.get(k), put: async (k, v) => { store.set(k, v); } } }, {});
+    return {
+      AI: fakeAI(models, log),
+      DAILY_SPEND_CAP: String(cap),
+      DAILY_IMAGE_COUNTER: { idFromName: (name) => name, get: () => ({ fetch: (url, init) => counter.fetch(new Request(url, init)) }) }
+    };
+  };
+  const draws = () => ({ image: b64(jpeg()) });
+  const log = [];
+  const env = makeEnv(2, { [FLUX]: draws, [PHOENIX]: draws }, log);
+  assert.strictEqual((await call(env, { prompt: 'p', model: FLUX })).status, 200);
+  const big = await call(env, { prompt: 'p', model: PHOENIX });
+  assert.strictEqual(big.status, 429, 'one unit left is not enough for Phoenix');
+  assert.ok(Number(big.headers.get('Retry-After')) > 0);
+  assert.strictEqual((await call(env, { prompt: 'p', model: FLUX })).status, 200);
+  assert.strictEqual((await call(env, { prompt: 'p', model: FLUX })).status, 429);
+  assert.strictEqual((await call(env, { mode: 'edit', prompt: 'p', image: `data:image/jpeg;base64,${b64(jpeg())}` })).status, 429, 'edits too');
+  assert.strictEqual(log.length, 2, 'no model runs once the cap is reached, and no other model steps in');
+
+  const failing = [];
+  assert.strictEqual((await call(makeEnv(1, {}, failing), { prompt: 'p', model: FLUX })).status, 429, 'a failed try counts');
+  assert.strictEqual(failing.length, 1);
+
+  const never = [];
+  const broken = { AI: fakeAI({ [FLUX]: draws }, never), DAILY_IMAGE_COUNTER: { idFromName: (n) => n, get: () => ({ fetch: async () => { throw new Error('down'); } }) } };
+  assert.strictEqual((await call(broken, { prompt: 'p', model: FLUX })).status, 429, 'no counter, no picture');
+  assert.strictEqual(never.length, 0);
+});
+
 await check('worker.fetch propagates trace fields to quota_alert_failed and marks alerted only after successful delivery', async () => {
   const store = new Map();
   const today = new Date().toISOString().slice(0, 10);
