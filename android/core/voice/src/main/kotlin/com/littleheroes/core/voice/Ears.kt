@@ -1,4 +1,4 @@
-package com.littleheroes.feature.learning.read
+package com.littleheroes.core.voice
 
 import android.Manifest
 import android.content.Context
@@ -8,7 +8,6 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import androidx.compose.runtime.staticCompositionLocalOf
 
 /** What the tablet heard. */
 sealed interface Heard {
@@ -22,7 +21,7 @@ sealed interface Heard {
     data object CantListen : Heard
 }
 
-/** Listens to a kid who reads out loud. */
+/** Listens to a kid on-device without sending audio to a server. */
 interface Ears {
     val canListen: Boolean
     val isAllowed: Boolean
@@ -34,14 +33,11 @@ interface Ears {
     fun stop(forget: Boolean = false)
 }
 
-/** Null: the tablet's own. Tests give their own ears. */
-internal val LocalEars = staticCompositionLocalOf<Ears?> { null }
-
 /**
  * Only the recognizer that works on the tablet itself, so a kid's voice never leaves it. The
  * ordinary one may send it to a server.
  */
-internal class TabletEars(private val context: Context) : Ears {
+class TabletEars(private val context: Context) : Ears {
     private var recognizer: SpeechRecognizer? = null
 
     override val canListen get() = SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
