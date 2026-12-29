@@ -55,6 +55,18 @@ class KidAppTest {
         tab("Arcade").assertIsDisplayed()
     }
 
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun aPhoneCanTapBothRexAndParents() {
+        compose.onNodeWithContentDescription("Parents").assertIsDisplayed().performClick()
+        compose.onNodeWithText("This opens the parent side.").assertIsDisplayed()
+        compose.onNodeWithText("Close").performClick()
+
+        compose.onNodeWithContentDescription("Talk with Rex").assertIsDisplayed().performClick()
+        compose.onNodeWithText("Talk with Rex").assertIsDisplayed().performClick()
+        compose.onNodeWithText("What's left today?").assertIsDisplayed()
+    }
+
     private fun assertHome(picture: String) {
         compose.onNodeWithText("Juniper").assertIsDisplayed()
         compose.onNodeWithText("40 minutes of play left", substring = true).assertIsDisplayed()

@@ -104,6 +104,9 @@ internal class HouseholdWeeklyReport(
 
     private val counted: Flow<List<Counted>> = combine(inputs, minutes) { saved, _ -> saved.count(now()) }
 
+    /** One kid's week, for Rex. */
+    fun weekOf(kidId: String): Flow<Fields> = counted.mapNotNull { all -> all.find { it.kid.id == kidId }?.let { fromJson(it.summary).asFields() } }.distinctUntilChanged()
+
     override val weeks = counted.map { all -> all.map { it.toKidWeek() } }
 
     override suspend fun send() {
