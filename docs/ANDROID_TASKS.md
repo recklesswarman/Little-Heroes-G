@@ -19,7 +19,7 @@ Several agents build the Android app at the same time: a lead, a Claude team and
 | Owner | Area | Now |
 |---|---|---|
 | Lead | Coordinates, reviews every pull request, and keeps this page | Checks finished work, app versions |
-| The Claude team | Everything that is still to build, in the app, on the website and on the server | Next: Spelling Words' Sunday reminder, the kids' games and the website (S1), and the widgets (W1). Done: the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and the parent's spelling pages in the app (#1008) |
+| The Claude team | Everything that is still to build, in the app, on the website and on the server | Next: Spelling Words on the website (S1), and the widgets (W1). Done: the kid pages on a phone and the slimmer bottom menu (#1005), the small tablet (#1000, #1001, #1002, #1004), the battle's drawing (#1011), and Spelling Words in the app: the parent's pages (#1008), the reminder (#1015) and the kids' games (#1020) |
 | Antigravity | Trying the app on emulators (A5) | A5 again on the newest `main`, and every kid page at the phone's size |
 
 The four earlier Claude teams (Team 1 to 4) are paused. Where a task below names one of them, the Claude team has it now.
@@ -89,7 +89,7 @@ No Claude team can do this. Use a test household, never the family's own.
 
 ### S1. Spelling Words
 
-**Asked for by the owner on 28 December.** Status: the sketch is approved (pictures in [docs/sketches/spelling-words](sketches/spelling-words/README.md)). Merged: storage and pay (#998), and the parent's pages in the app (#1008). Next: the Sunday reminder, the kids' games, then the website.
+**Asked for by the owner on 28 December.** Status: the sketch is approved (pictures in [docs/sketches/spelling-words](sketches/spelling-words/README.md)). Merged: storage and pay (#998), the parent's pages in the app (#1008), the reminder (#1015) and the kids' games (#1020). New words come home on Mondays, so the reminder comes on Monday at 6 PM. It is on from the start. Next: the website.
 
 A tool that helps kids practise their spelling words of the week. The parent types the words, and the games use exactly those.
 

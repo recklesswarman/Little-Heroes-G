@@ -52,7 +52,7 @@
   "fieldOverrides": [
     {
       "collectionGroup": "heroes",
-      "fieldPath": "spelling.settings.sundayReminder",
+      "fieldPath": "spelling.settings.newWordsReminder",
       "indexes": [
         { "order": "ASCENDING", "queryScope": "COLLECTION" },
         { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
