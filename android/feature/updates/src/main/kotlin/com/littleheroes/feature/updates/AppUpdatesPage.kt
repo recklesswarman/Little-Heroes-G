@@ -80,7 +80,7 @@ fun NewVersionCard(update: AppUpdate, onOpen: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).clickable(role = Role.Button, onClick = onOpen),
-        shape = MaterialTheme.shapes.large, color = colors.tertiary.copy(alpha = 0.18f).compositeOver(colors.surfaceContainer), contentColor = colors.onSurface,
+        shape = MaterialTheme.shapes.large, color = colors.onTertiary.copy(alpha = 0.75f).compositeOver(colors.surfaceContainer), contentColor = colors.onSurface,
     ) {
         Row(Modifier.padding(16.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
             Sign(R.drawable.updates_download, colors.tertiary, colors.onTertiary, small = true)
