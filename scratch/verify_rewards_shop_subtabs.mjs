@@ -61,18 +61,18 @@ await test('Digital Shop & Themes renders search bar, All + 10 gear categories +
   const state = store.getState();
   const gearCount = state.digitalGear.length;
   const themeCount = state.profileThemes.length;
-  assert.equal(gearCount, 91, 'catalog has 91 digital gear items');
+  assert.equal(gearCount, 98, 'catalog has 98 digital gear items');
   assert.equal(themeCount, 10, 'catalog has 10 profile themes');
 
   const html = renderParentPortalView();
   assert.ok(html.includes('id="pricing-catalog-search"'), 'search input rendered');
-  assert.ok(html.includes(`All (${gearCount + themeCount})`), 'All pill shows total count (101)');
+  assert.ok(html.includes(`All (${gearCount + themeCount})`), 'All pill shows total count (108)');
   for (const [cat, expectedCount] of [
     ['Weapons', 15],
     ['Snacks', 14],
     ['Pet Gear', 10],
     ['Accessories', 10],
-    ['Avatar Gear', 9],
+    ['Avatar Gear', 16],
     ['Trophies', 9],
     ['Badges', 8],
     ['Stickers', 7],
@@ -83,9 +83,9 @@ await test('Digital Shop & Themes renders search bar, All + 10 gear categories +
   }
   assert.ok(html.includes(`Profile Themes (${themeCount})`), 'Profile Themes pill shows count (10)');
 
-  // Focused default view should NOT render all 91 gear cards (273 controls) at once
+  // Focused default view should NOT render all 98 gear cards (273 controls) at once
   const renderedGearInputs = html.match(/data-pricing-digital-id="/g) || [];
-  assert.equal(renderedGearInputs.length, 15, 'default Weapons view renders only 15 Weapons items instead of all 91');
+  assert.equal(renderedGearInputs.length, 15, 'default Weapons view renders only 15 Weapons items instead of all 98');
 });
 
 await test('targeted store single-item pricing methods persist quietly without showReward modal and enforce bounds', () => {
