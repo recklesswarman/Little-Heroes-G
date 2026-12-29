@@ -10817,37 +10817,6 @@ class Store {
     }
   }
 
-  triggerColosseumDeflect(skipNotify = false) {
-    const col = this.getBossColosseumState();
-    col.isDeflecting = true;
-
-    const hero = this.state.selectedHero;
-    const activePet = this.getActivePet();
-    const equipped = (hero && activePet && hero.equippedPetGearMap) ? (hero.equippedPetGearMap[activePet.id] || {}) : {};
-    const buffs = calculateActiveGearBuffs(equipped);
-
-    // Deflect damage bounced back to boss (capped & phase-floored so boss never dies early)
-    const dur = Math.max(30, col.totalDuration || 120);
-    const secs = col.secondsRemaining !== undefined ? col.secondsRemaining : dur;
-    const deflectDamage = Math.min(12, Math.round(6 * Math.min(1.5, buffs.defenseMultiplier || 1.0)));
-    const minHp = this.getColosseumPhaseHpFloor(col.maxHp || 100, secs, dur);
-    col.currentHp = Math.max(minHp, Number((col.currentHp - deflectDamage).toFixed(2)));
-    col.comboCount = (col.comboCount || 0) + 2;
-    col.choreSupernovaCharge = Math.min(100, (col.choreSupernovaCharge || 0) + 12);
-    col.enamelCleanPercent = Math.min(100, Math.round(((col.maxHp - col.currentHp) / (col.maxHp || 100)) * 100));
-
-    if (typeof Sound?.hit === 'function') Sound.hit();
-    else if (typeof Sound?.click === 'function') Sound.click();
-
-    setTimeout(() => {
-      col.isDeflecting = false;
-      if (!skipNotify) this.notify(['battle']);
-    }, 800);
-
-    if (!skipNotify) this.notify(['battle']);
-    return { deflected: true, damage: deflectDamage };
-  }
-
   unleashChoreSupernova(skipNotify = false) {
     const col = this.getBossColosseumState();
     if ((col.choreSupernovaCharge || 0) < 40) return { success: false, message: 'Supernova charging!' };

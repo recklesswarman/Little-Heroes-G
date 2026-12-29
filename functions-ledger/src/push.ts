@@ -30,7 +30,7 @@ export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
-  | "request" | "reply" | "spelling" | "app_update" // to parents
+  | "request" | "reply" | "spelling" | "app_update" | "missed" // to parents
   | "approved" | "redo" | "reward_approved" | "reward_rejected" | "shop" | "message"; // to kids
 
 export interface Alert {

@@ -92,6 +92,8 @@ data class KidItem(
     val ledgerKind: String,
     /** Where the pet wears it: `masks`, `capes`, `armor` or `boots`. */
     val petSlot: String? = null,
+    /** What one bite of a snack gives the pet. */
+    val snackGives: PetNeeds? = null,
 ) {
     /** Snacks can be bought again. Everything else is bought once. */
     val canBuy: Boolean get() = perBuy > 0 || !isOwned

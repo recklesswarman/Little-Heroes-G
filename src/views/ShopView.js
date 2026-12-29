@@ -19,6 +19,7 @@ import {
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
 import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
 import {
   attachTwoTapConfirm,
@@ -229,9 +230,9 @@ export function renderShopView() {
   const recentlyUnlocked = Array.isArray(hero.recentlyUnlocked)
     ? hero.recentlyUnlocked
     : (state.recentlyUnlocked || []);
-  const digitalGear = typeof store.getShopCatalog === 'function'
+  const digitalGear = (typeof store.getShopCatalog === 'function'
     ? store.getShopCatalog({ hero, visibleOnly: true })
-    : [...(state.digitalGear || [])];
+    : [...(state.digitalGear || [])]).filter(isInFamilyShop);
 
   const currentShopSeason = store.getEffectiveSeason();
   const profileThemes = (state.profileThemes || []).filter((t) => !t.seasonId || t.seasonId === currentShopSeason);
@@ -1028,6 +1029,7 @@ function renderShopItemInspectModal(item, hero, state) {
 }
 
 export function attachShopListeners() {
+  lookForNewItems(store.getState().digitalGear || []);
   bindTabList('shop-mode-switcher', {
     tabSelector: '.shop-mode-tab',
     onSelect: (tabEl) => {

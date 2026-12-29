@@ -127,6 +127,11 @@ async function run() {
     await assertFails(updateDoc(doc(kidDb, `households/${CODE}/wallets/hero_a`), { version: 999 }));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/ledger_transactions/fake_txn`), { txnId: 'fake_txn' }));
     await assertFails(getDoc(doc(kidDb, `households/${CODE}/private/parentAuth`)));
+    // Refused offline chores (#1059): members read, only the server writes.
+    await assertSucceeds(getDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(outsiderDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(unauthDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(setDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`), { status: 'counted' }));
 
     // heroes/{heroId}: member can update profile fields and valid profileFieldStamps,
     // cannot create/delete, cannot write LEDGER_HERO_FIELDS (including fieldStamps)
@@ -376,6 +381,29 @@ async function run() {
       code: CODE,
       args: { kind: 'digital_gear', itemId: 'spark_helm', title: 'Spark Helm', costSparks: 10 }
     }, { nowMs: BASE_NOW });
+
+    // New items of the app are added once, and never change what a parent chose.
+    const catalogRow = async (id) => (await adminDb.doc(`households/${CODE}/catalog/digital_gear:${id}`).get()).data();
+    const newItems = (auth, items) => dispatchLedgerAction(adminDb, auth, { action: 'addCatalogItems', code: CODE, args: { items } }, { nowMs: BASE_NOW });
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'upsertCatalog', code: CODE, args: { kind: 'digital_gear', itemId: 'old_cape', title: 'Old Cape', costCoins: 30, active: false }
+    }, { nowMs: BASE_NOW });
+    const asked = [['spark_helm', 77], ['old_cape', 77], ['new_boots', 120]].map(([itemId, costCoins]) => ({ itemId, title: itemId, costCoins }));
+    const kept = [await catalogRow('spark_helm'), await catalogRow('old_cape')];
+    // A parent unlocked this tablet earlier in this test. Without that, it is a kid's.
+    const session = adminDb.doc(`households/${CODE}/parent_sessions/${KID_AUTH.uid}`);
+    const unlockedBefore = (await session.get()).data();
+    await session.delete();
+    await assert.rejects(newItems(KID_AUTH, asked), (err) => err.code === 'permission-denied', 'a kid cannot add items to the shop');
+    if (unlockedBefore) await session.set(unlockedBefore);
+    assert.equal(await catalogRow('new_boots'), undefined);
+    // Two parents at once: the item is made by one of them.
+    const twice = await Promise.all([newItems(PARENT_AUTH, asked), newItems(PARENT_AUTH, asked)]);
+    assert.deepEqual(twice.flatMap(({ added }) => added), ['new_boots']);
+    assert.deepEqual(twice.map(({ turnedOff }) => turnedOff), [['old_cape'], ['old_cape']]);
+    assert.deepEqual([await catalogRow('spark_helm'), await catalogRow('old_cape')], kept);
+    assert.equal((await catalogRow('new_boots')).costCoins, 120);
+    console.log('  ✅ New shop items are added once, and changed or turned-off ones stay');
 
     // 6. Concurrency: 20 parallel recordActivity calls with same cycleId produce exactly 1 transaction
     const settledActs = await settleRacingCalls(
