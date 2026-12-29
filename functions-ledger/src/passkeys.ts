@@ -164,8 +164,10 @@ export async function handlePasskeyRegisterBegin(
 
   const passkeysSnap = await householdRef(db, code).collection("private").doc("passkeys").get();
   const credentialsMap: Record<string, StoredCredential> = passkeysSnap.data()?.credentials || {};
+  // Only the caller's own: another sign-in's passkey can't be listed or removed by them, so it must
+  // not keep them from making one on the same phone.
   const excludeCredentials = Object.values(credentialsMap)
-    .filter((c) => c.rpId === rpId)
+    .filter((c) => c.rpId === rpId && c.ownerUid === auth.uid)
     .map((c) => ({ id: c.id, transports: c.transports }));
 
   const options = await generateRegistrationOptions({

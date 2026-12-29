@@ -21,7 +21,7 @@ internal data class SecurityState(
     val pinIsSet: Boolean = true,
     /** The signed-in parent's passkeys, on any device. */
     val passkeys: Load<List<Passkey>> = Load.Loading,
-    /** Which of them was made on this phone. */
+    /** Which of them this phone uses. */
     val madeHere: String? = null,
     val fingerprintBusy: Boolean = false,
     /** Waiting for a yes. */
@@ -39,7 +39,7 @@ internal sealed interface Question {
     data class RemovePasskey(val passkey: Passkey) : Question
 }
 
-internal class SecurityViewModel(services: HeroServices, private val phone: PhonePasskeys) : ViewModel() {
+internal class SecurityViewModel(private val services: HeroServices, private val phone: PhonePasskeys) : ViewModel() {
     private val security = services.security
     private val tries = MutableStateFlow(0)
     private val _state = MutableStateFlow(SecurityState())
@@ -79,7 +79,12 @@ internal class SecurityViewModel(services: HeroServices, private val phone: Phon
     }
 
     fun turnFingerprintOn(activity: Context) = fingerprint {
-        val made = phone.create(activity, security.passkeyCreationJson()) ?: return@fingerprint
+        val made = try {
+            phone.create(activity, security.passkeyCreationJson()) ?: return@fingerprint
+        } catch (e: PasskeyException) {
+            if (e.problem != PasskeyProblem.AlreadyHere || !useTheOneHere(activity)) throw e
+            return@fingerprint
+        }
         val label = _state.value.devices.value?.firstOrNull { it.isThisDevice }?.label?.ifBlank { null } ?: phone.phoneName
         security.addPasskey(made.responseJson, label)
         phone.rememberMadeHere(made.id)
@@ -87,6 +92,18 @@ internal class SecurityViewModel(services: HeroServices, private val phone: Phon
             val all = it.passkeys.value.orEmpty().filterNot { old -> old.id == made.id } + Passkey(made.id, label, null)
             it.copy(passkeys = Load.Ready(all), madeHere = made.id)
         }
+    }
+
+    /** From before the app was installed again, or made on the website. True once the server accepted it. */
+    private suspend fun useTheOneHere(activity: Context): Boolean {
+        val all = security.passkeys()
+        _state.update { it.copy(passkeys = Load.Ready(all)) }
+        val used = phone.use(activity, services.unlock.passkeyRequestJson()) ?: return false
+        if (all.none { it.id == used.id }) return false
+        services.unlock.unlockWithPasskey(used.responseJson)
+        phone.rememberMadeHere(used.id)
+        _state.update { it.copy(madeHere = used.id) }
+        return true
     }
 
     fun turnFingerprintOff() = fingerprint {

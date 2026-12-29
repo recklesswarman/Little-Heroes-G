@@ -59,7 +59,8 @@ export const ledger = onCall(
           uid: request.auth.uid,
           email: request.auth.token?.email ?? null,
           emailVerified: Boolean(request.auth.token?.email_verified),
-          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
+          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null,
+          signedInAtMs: Number(request.auth.token?.auth_time) * 1000 || null
         }
       : null;
     const callerIp = extractCallerIp(request.rawRequest);

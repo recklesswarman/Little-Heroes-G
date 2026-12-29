@@ -2564,6 +2564,10 @@ class FirestoreSyncService {
           if (uid) this._markConfirmedMembership(code, uid);
           return true;
         }
+        if (res?.revoked && this._ledgerBootGen === bootGen && this.currentCode === code) {
+          // Signed out of the family while it was away. This also stops the retries.
+          store.handleDeviceRevoked();
+        }
       } catch (err) {
         console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);
       }
