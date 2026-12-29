@@ -438,7 +438,6 @@ export function buyDigitalGear(store, gearId) {
   return { success: true, item, isNew: true };
 }
 
-// Feed a consumable snack from kid profile's inventory to the active pet
 const SNACK_NEEDS = { hunger_boost: 'hunger', joy_boost: 'joy', energy_boost: 'energy', hygiene_boost: 'hygiene' };
 
 /**
@@ -452,6 +451,7 @@ export function snackGives(item) {
   return gives;
 }
 
+// Feed a consumable snack from kid profile's inventory to the active pet
 export function feedPetConsumableSnack(store, snackId) {
   const hero = store.state.selectedHero;
   if (!hero) return { success: false, reason: 'No active hero' };
