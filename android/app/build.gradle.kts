@@ -64,6 +64,10 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }
 }
 
+baselineProfile {
+    saveInSrc = true
+}
+
 dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
