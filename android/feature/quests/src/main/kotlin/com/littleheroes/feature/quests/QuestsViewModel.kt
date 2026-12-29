@@ -1,5 +1,7 @@
 package com.littleheroes.feature.quests
 
+import kotlinx.coroutines.flow.combine
+import com.littleheroes.core.data.Player
 import android.graphics.Bitmap
 import androidx.annotation.StringRes
 import androidx.compose.runtime.getValue
@@ -66,6 +68,12 @@ internal class QuestsViewModel(private val kid: KidServices) : ViewModel() {
         }
     }
     val messages = kid.quests.messages
+
+    /** What the kid who is playing did and isn't counted yet. */
+    val missed = combine(kid.activities.missed, kid.players.player) { all, player ->
+        val id = (player as? Player.Playing)?.kid?.id
+        all.filter { it.kidId == id }
+    }
     val brushingDays = kid.quests.brushingDays
 
     /** Tapped, and the list doesn't show it yet. */

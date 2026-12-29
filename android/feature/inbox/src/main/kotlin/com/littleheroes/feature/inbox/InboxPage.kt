@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
@@ -34,6 +35,8 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.Kid
+import com.littleheroes.core.data.MissedChore
+import com.littleheroes.core.data.MissedReason
 import com.littleheroes.core.data.RequestKind
 import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.Notice
@@ -61,6 +64,29 @@ internal fun InboxPage(
     BoxWithConstraints(modifier.fillMaxSize()) {
         // Large text makes a screen as good as lower: a fixed bar would cover what is under it.
         val short = isShort(maxHeight / LocalDensity.current.fontScale.coerceAtLeast(1f))
+        val wide = !short && maxWidth / LocalDensity.current.fontScale.coerceAtLeast(1f) >= 840.dp &&
+            requests.isNotEmpty() && state.missed.isNotEmpty()
+        val requestCard: @Composable (ApprovalRequest, Modifier) -> Unit = { request, width ->
+            RequestCard(
+                request = request,
+                kids = state.kids,
+                onOpen = { onOpenRequest(request) },
+                onDecide = { approve -> viewModel.decide(listOf(request), approve, undoMillis) },
+                modifier = width,
+            )
+        }
+        val missedCard: @Composable (MissedChore, Modifier) -> Unit = { chore, width ->
+            MissedCard(
+                chore = chore,
+                kids = state.kids,
+                blocked = chore.reason == MissedReason.Waiting &&
+                    requests.any { it.heroId == chore.heroId && it.title == chore.title },
+                busy = chore.id in state.answering,
+                onCount = { viewModel.count(chore) },
+                onRemove = { viewModel.remove(chore) },
+                modifier = width,
+            )
+        }
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             val width = Modifier.widthIn(max = PageWidth).fillMaxWidth()
             val rowWidth = width.padding(horizontal = 16.dp)
@@ -75,22 +101,42 @@ internal fun InboxPage(
                 if (!online && requests.isNotEmpty()) {
                     item(key = "offline") { Notice(stringResource(R.string.inbox_offline_banner), rowWidth) }
                 }
-                items(requests, key = { "request ${it.id}" }) { request ->
-                    RequestCard(
-                        request = request,
-                        kids = state.kids,
-                        onOpen = { onOpenRequest(request) },
-                        onDecide = { approve -> viewModel.decide(listOf(request), approve, undoMillis) },
-                        modifier = rowWidth,
-                    )
+                // A wide screen puts the two lists side by side.
+                if (wide) {
+                    item(key = "columns") {
+                        Row(
+                            Modifier.widthIn(max = PageWidth * 2).fillMaxWidth().padding(horizontal = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ListTitle(stringResource(R.string.inbox_waiting_title))
+                                requests.forEach { key(it.id) { requestCard(it, Modifier.fillMaxWidth()) } }
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                ListTitle(stringResource(R.string.inbox_missed_title))
+                                state.missed.forEach { key(it.id) { missedCard(it, Modifier.fillMaxWidth()) } }
+                            }
+                        }
+                    }
+                } else {
+                    items(requests, key = { "request ${it.id}" }) { requestCard(it, rowWidth) }
+                    if (state.missed.isNotEmpty()) {
+                        item(key = "missed") { ListTitle(stringResource(R.string.inbox_missed_title), rowWidth.padding(top = 8.dp)) }
+                    }
+                    items(state.missed, key = { "missed ${it.id}" }) { missedCard(it, rowWidth) }
                 }
-                if (requests.isEmpty()) item(key = "nothing") { NothingToShow(state, online, width) }
+                if (requests.isEmpty() && state.missed.isEmpty()) item(key = "nothing") { NothingToShow(state, online, width) }
                 if (short && requests.size > 1) item(key = "all") { approveAll(rowWidth) }
             }
             Notices(state, viewModel, rowWidth.padding(bottom = if (!short && requests.size > 1) 8.dp else 16.dp))
             if (!short && requests.size > 1) approveAll(rowWidth.padding(top = 4.dp, bottom = 16.dp))
         }
     }
+}
+
+@Composable
+private fun ListTitle(text: String, modifier: Modifier = Modifier) {
+    Text(text, modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.secondary)
 }
 
 @Composable
@@ -209,6 +255,13 @@ private fun NothingToShow(state: InboxState, online: Boolean, modifier: Modifier
 
 @Composable
 private fun Notices(state: InboxState, viewModel: InboxViewModel, modifier: Modifier) {
+    state.missedProblem?.let { (reason, message) ->
+        Notice(
+            text = stringResource(R.string.inbox_missed_not_sent, whyText(reason, message)),
+            modifier = modifier,
+            isError = true,
+        ) { NoticeAction(stringResource(R.string.inbox_ok), viewModel::dismissMissedProblem, MaterialTheme.colorScheme.onErrorContainer) }
+    }
     state.problem?.let { problem ->
         val why = whyText(problem.reason, problem.serverMessage)
         val count = problem.requests.size
