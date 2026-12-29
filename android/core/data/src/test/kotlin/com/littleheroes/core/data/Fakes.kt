@@ -284,13 +284,14 @@ internal class Setup(
     val outbox: MemoryOutbox = MemoryOutbox(),
     val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
     val helpers: FakeHelpers = FakeHelpers(),
+    val fridge: MemoryFridge = MemoryFridge(),
 ) {
     var timesAskedLater = 0
 
     val services = FirebaseHeroServices(
         signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, helpers,
         EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
-        sendLater = { timesAskedLater++ }, menus = web,
+        sendLater = { timesAskedLater++ }, menus = web, fridgeStore = fridge,
     )
 
     init {

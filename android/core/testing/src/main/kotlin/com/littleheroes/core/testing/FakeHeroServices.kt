@@ -520,6 +520,7 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
     }
 
     override val meals = FakeMeals(now, ::record)
+    override val fridge = FakeFridge(now) { calls += it }
     override val studio = FakeStudio(::record)
     override val rex = FakeRex(::record)
     override val spelling = FakeSpelling(now, ::record)

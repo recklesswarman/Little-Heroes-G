@@ -42,6 +42,7 @@ fun createHeroServices(context: Context): HeroServices {
         helpers = CloudQuestHelpers(FirebaseStorage.getInstance(firebase), functions),
         sendLater = { sendOutboxLater(app) },
         switches = FirebaseSwitches(firebase, scope),
+        fridgeStore = FridgeFile(File(app.noBackupFilesDir, "fridge.json")),
     )
 }
 
@@ -66,6 +67,7 @@ class FirebaseHeroServices internal constructor(
     looks: LookStore = MemoryLooks(),
     override val switches: SwitchesRepository = FixedSwitches,
     menus: PublicWeb = PlainWeb(MENU_CHARS),
+    fridgeStore: FridgeStore = MemoryFridge(),
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -96,6 +98,7 @@ class FirebaseHeroServices internal constructor(
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val push: PushRepository = HouseholdPush(ledger)
+    override val fridge: FridgeRepository = HouseholdFridge(documents, household.account, streams, meals, server, signIn::idToken, online, fridgeStore, disk, now, scope)
     override val kidShop: KidShopRepository = HouseholdKidShop(documents, household.account, ledger, background, now)
     override val gifts: GiftRepository = HouseholdGifts(documents, household.account)
     override val kidPets: KidPetsRepository = HouseholdKidPets(documents, household.account, ledger, background, now)

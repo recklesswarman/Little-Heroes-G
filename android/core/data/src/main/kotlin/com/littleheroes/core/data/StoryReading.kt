@@ -39,7 +39,7 @@ internal class HostedServer(private val io: CoroutineDispatcher = Dispatchers.IO
             connection.readTimeout = when (path) {
                 STORY_PATH -> STORY_TIMEOUT_MS
                 PAINT_PATH -> PAINT_TIMEOUT_MS
-                NETGUARD_PATH -> RELAY_TIMEOUT_MS
+                NETGUARD_PATH, CALENDAR_PATH -> RELAY_TIMEOUT_MS
                 // Writing takes a while: the web app's server waits up to 45 seconds for the report.
                 "/api/rex/parent-report", "/api/gemini/chat" -> AI_TIMEOUT_MS
                 else -> TIMEOUT_MS
