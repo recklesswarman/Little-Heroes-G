@@ -17,6 +17,7 @@ import org.junit.Test
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * Plays the same battles as the web's engine, with the same luck and the same fingers, and compares
@@ -43,6 +44,22 @@ class BattleParityTest {
         compare(Scenario(seed = 8, boss = 4, isAway = true))
         compare(Scenario(seed = 9, boss = 2, name = "Captain Goo", every = 90))
         compare(Scenario(seed = 10, boss = 11, isCalm = true, every = 90))
+    }
+
+    @Test
+    fun aStrongerWeaponHitsHarderButTheBattleIsAsLong() {
+        fun fight(hitBonus: Int) = BattleEngine(RecordingArt { }, Silent, chance = Seeded(3)::next).apply {
+            fit(1280.0, 800.0)
+            prepare("medium", golden = false, shieldBonus = 0.0, hitBonus = hitBonus)
+            hurt(g.boss.x, g.boss.y, big = true)
+        }
+        val plain = fight(0)
+        val strong = fight(20)
+        val hit = plain.g.words.last().t.toInt()
+        assertEquals((hit * 1.2).roundToInt(), strong.g.words.last().t.toInt())
+        assertTrue(strong.g.words.last().t.toInt() > hit)
+        assertEquals(plain.g.boss.hp, strong.g.boss.hp, 0.0)
+        assertEquals(plain.clock, strong.clock, 0.0)
     }
 
     private data class Scenario(

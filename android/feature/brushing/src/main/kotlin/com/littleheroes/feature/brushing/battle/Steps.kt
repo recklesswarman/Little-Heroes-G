@@ -319,7 +319,7 @@ internal fun BattleEngine.step(dt: Double) {
         }
         if (!o.dead && g.shell > 0 && hypot(o.x - b.x, o.y - b.y) < BS * 0.47) {
             o.dead = true
-            g.shell = max(0.0, g.shell - (if (g.aim != null) 0.45 else if (o.big) 0.3 else 0.1))
+            g.shell = max(0.0, g.shell - (if (g.aim != null) 0.45 else if (o.big) 0.3 else 0.1) * power)
             g.shellHit = 1.0
             fx("jelly", 0.4, 0.1)
             pop(o.x, o.y, listOf(0xFF8FF0B0, 0xFFFFFFFF), 6)

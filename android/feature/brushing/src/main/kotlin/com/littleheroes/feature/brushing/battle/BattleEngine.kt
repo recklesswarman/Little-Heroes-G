@@ -37,6 +37,10 @@ internal class BattleEngine(
     var shieldBonus = shieldBonus
         private set
 
+    /** How hard the kid's weapon hits: 1.2 is 20 percent harder. The battle still lasts as long as the brushing. */
+    var power = 1.0
+        private set
+
     /** A villain a parent made keeps its own name on one of the drawn villains. */
     private var renamed: Pair<Int, String>? = null
 
@@ -94,10 +98,11 @@ internal class BattleEngine(
     private fun newGame() = Game(state.sec.toDouble(), Foe(if (state.phase == "brush") state.sec.toDouble() / state.total else 1.0))
 
     /** Settle what depends on who is brushing, just before the song or the battle starts. */
-    fun prepare(level: String, golden: Boolean, shieldBonus: Double, night: Boolean? = null) {
+    fun prepare(level: String, golden: Boolean, shieldBonus: Double, night: Boolean? = null, hitBonus: Int = 0) {
         BattleData.levels[level]?.let { DF = it }
         this.golden = golden
         this.shieldBonus = shieldBonus
+        power = 1 + hitBonus / 100.0
         this.night = night
         roll()
     }

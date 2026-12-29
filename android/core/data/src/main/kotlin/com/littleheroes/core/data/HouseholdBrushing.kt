@@ -87,7 +87,7 @@ internal class HouseholdBrushing(
     private val random: Random = Random.Default,
 ) : BrushingRepository {
     private val household: Flow<Fields> = home.forPlayer { path, _ ->
-        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "hygieneReminders")
+        home.documents.watchHousehold(path, "parentSettings", "parentCustomBosses", "digitalGear", "parentCustomWeapons", "hygieneReminders")
             .filterNot { it.value == null && it.fromCache }.map { it.value.orEmpty() }
     }
 
@@ -104,6 +104,7 @@ internal class HouseholdBrushing(
             songs = settings.toSongSettings(),
             sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
+            hitBonus = hitBonus(hero, household),
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
             hasRinsed = household.did(kid, "mouthwash"),
@@ -392,6 +393,17 @@ private fun shieldBonus(hero: Fields, owned: Set<String>, household: Fields): In
         .filter { (it.number("shieldDurationBonusSec") ?: 0) > 0 }.distinctBy { it.text("id") }
         .filter { it.text("id") in owned || it.text("id") in worn }
         .sumOf { it.number("shieldDurationBonusSec") ?: 0 }.coerceIn(0, 60).toInt()
+}
+
+/** getActiveCombatWeapon in src/views/BattleView.js. The profile has the weapon's id, or its title from older versions. */
+private fun hitBonus(hero: Fields, household: Fields): Int {
+    val weapon = hero.text("equippedWeapon") ?: return 0
+    fun List<Fields>.mine() = find { it.text("id") == weapon } ?: find { weapon in setOf(it.text("title"), it.text("name")) }
+    val changed = listOf("digitalGear", "parentCustomWeapons").flatMap { (household[it] as? List<*>).orEmpty() }.mapNotNull { it.asFields() }.mine()
+    val known = shopGear.mine() ?: shopGear.find { it.text("id") == changed?.text("id") }
+    val both = known.orEmpty() + changed.orEmpty().filterValues { it != null }
+    if (both.text("statBonusType") != "damage_boost") return 0
+    return (both.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt()
 }
 
 /** calculateActiveGearBuffs in src/data/petGearStudioData.js: percent by kind. */
