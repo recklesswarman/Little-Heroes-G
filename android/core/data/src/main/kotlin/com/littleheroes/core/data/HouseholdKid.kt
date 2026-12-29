@@ -442,6 +442,8 @@ internal class HouseholdKid(
     sendLater: () -> Unit,
     looks: LookStore,
     played: PlayedStore,
+    shop: KidShopRepository,
+    weekOf: (kidId: String) -> Flow<Fields>,
 ) : KidServices {
     /** Null while another kid's wallet loads, so nobody sees someone else's coins. */
     private val anyWallet: Flow<Doc?> = home.forPlayer { path, kid ->
@@ -469,6 +471,7 @@ internal class HouseholdKid(
     override val spelling: SpellingPractice = PlayerSpelling(home, activities)
     override val island: IslandRepository = HouseholdIsland(home, activities, walletDoc)
     override val profile: ProfileRepository = HouseholdProfile(home)
+    override val rex: RexTalkRepository = HouseholdRexTalk(home, daily, pets, shop, wallet, weekOf, server, helpers, idToken, online)
 }
 
 /** The level and the way to the next one, for the header and the profile. */
