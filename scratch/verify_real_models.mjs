@@ -56,12 +56,10 @@ await check('animated pets and bosses name animations that exist in the file', (
   }
 });
 
-await check('Shop seeds with models carry a picture, a credit and an existing model', () => {
-  const withModel = DIGITAL_REWARDS_CATALOG.filter((i) => i.isSeeded && i.modelUrl);
-  assert.ok(withModel.length >= 8, `expected 8+ seeded model items, got ${withModel.length}`);
-  for (const i of withModel) {
-    assert.ok(i.image && i.credit, `${i.id}: needs image and credit`);
-    assert.ok(fs.existsSync(local(i.modelUrl)), `${i.id}: missing model`);
+await check('built-in Shop items show their drawn picture, not a model that looks different', () => {
+  for (const i of DIGITAL_REWARDS_CATALOG) {
+    assert.ok(i.image && !i.modelUrl, `${i.id}: a picture and no model`);
+    assert.ok(fs.existsSync(local(i.image)), `${i.id}: missing picture`);
   }
 });
 
