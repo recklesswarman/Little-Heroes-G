@@ -193,10 +193,13 @@ class FirebaseAuthService {
         });
         store.clearAuthError();
         Sound.fanfare();
-        await this.handleAuthUser(result.user);
+        await this._handleNewSignIn(result.user);
         return result.user;
       }
       if (wasRedirectPending) {
+        if (!auth.currentUser || auth.currentUser.isAnonymous) {
+          store.setAuthError("Google sign-in didn't finish. Try again, or open this page in Chrome.");
+        }
         store.notify();
       }
       return null;
@@ -224,6 +227,7 @@ class FirebaseAuthService {
   /**
    * A parent signed in on a device that was signed out of the family. Only the server can let it
    * back in: it checks that they are a listed parent and signed in after the device was signed out.
+   * Returns '' when the device is back, or else what to tell the parent.
    */
   async _askToReturn(user, deviceId) {
     try {
@@ -232,13 +236,23 @@ class FirebaseAuthService {
         user.email ? persistentLink.lookupHouseholdForUser(user.email) : null
       ]);
       const code = links.map((link) => normalizeLinkedHouseholdCode(link?.householdCode)).find(Boolean);
-      if (!code) return false;
-      const res = await ledgerClient.joinHouseholdWithInvite(code, '', deviceId || '', firestoreSync.getDeviceName());
-      return res?.joined === true;
+      if (!code) return `We found no family for ${user.email || 'this account'}. Sign in with the account you use in the app.`;
+      const res = await ledgerClient.joinHouseholdWithInvite(code, '', deviceId || '', firestoreSync.getDeviceName(), 15000);
+      if (res?.joined === true) return '';
     } catch (err) {
       ignoreExpectedError('auth_revoked_device_return', err);
-      return false;
+      if (err?.details?.reason === 'device_revoked') {
+        return `${user.email || 'This account'} can't bring this device back. Sign in with a parent's account of this family.`;
+      }
     }
+    return "You're signed in, but this device couldn't rejoin your family. Check the internet and try again.";
+  }
+
+  /** Someone signed in just now. If this device stays signed out of the family, the page says why. */
+  async _handleNewSignIn(user) {
+    this._returnProblem = '';
+    await this.handleAuthUser(user);
+    if (this._returnProblem && store.getState().isDeviceRevoked) store.setAuthError(this._returnProblem);
   }
 
   /**
@@ -270,9 +284,10 @@ class FirebaseAuthService {
     let readiness = readReadiness();
 
     if (readiness.status === 'revoked' && isSignedInParent) {
-      const cameBack = await this._askToReturn(user, myDeviceId);
+      const problem = await this._askToReturn(user, myDeviceId);
       if (isStale()) return;
-      if (cameBack) {
+      this._returnProblem = problem;
+      if (!problem) {
         store.clearDeviceRevoked(myDeviceId);
         readiness = readReadiness();
       }
@@ -712,7 +727,7 @@ class FirebaseAuthService {
     try {
       const result = await this.authApi.signInWithPopup(auth, googleProvider);
       Sound.fanfare();
-      await this.handleAuthUser(result.user);
+      await this._handleNewSignIn(result.user);
       trackEvent('auth_google_signin_outcome', {
         step: store.getState().householdSetupStep || 'choice',
         method: 'google_popup',
@@ -807,7 +822,7 @@ class FirebaseAuthService {
     try {
       const result = await this.authApi.signInWithEmailAndPassword(auth, cleanEmail, rawPassword);
       Sound.fanfare();
-      await this.handleAuthUser(result.user);
+      await this._handleNewSignIn(result.user);
       return result.user;
     } catch (error) {
       console.warn("Email sign in error:", error?.code || error?.message);
@@ -846,7 +861,7 @@ class FirebaseAuthService {
         console.warn("Verification email dispatch notice:", verifyErr?.code || verifyErr?.message);
       }
       Sound.fanfare();
-      await this.handleAuthUser(result.user);
+      await this._handleNewSignIn(result.user);
       return result.user;
     } catch (error) {
       console.warn("Email sign up error:", error?.code || error?.message);
@@ -1027,7 +1042,7 @@ class FirebaseAuthService {
     if (!isFirebaseAvailable || !auth) return;
     try {
       const result = await this.authApi.signInAnonymously(auth);
-      await this.handleAuthUser(result.user);
+      await this._handleNewSignIn(result.user);
       return result.user;
     } catch (error) {
       console.warn("Anonymous sign in error:", error.message);
