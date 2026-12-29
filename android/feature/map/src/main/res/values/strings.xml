@@ -105,6 +105,9 @@
     <string name="learn_math_lab">Math Lab</string>
     <string name="learn_math_lab_text">Play with blocks and numbers.</string>
     <string name="learn_math_lab_open">Open the lab</string>
+    <string name="learn_spelling">Spelling Words</string>
+    <string name="learn_spelling_text">Practice the spelling words of this week.</string>
+    <string name="learn_spelling_open">Open the words</string>
     <string name="learn_letters">Letter Sounds</string>
     <string name="learn_letters_first">Tap a letter and hear its sound.</string>
     <string name="learn_letters_text">You have heard %d of 26 letters. Try a new one!</string>
