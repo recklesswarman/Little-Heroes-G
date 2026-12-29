@@ -26,6 +26,7 @@ android {
 dependencies {
     api(project(":core:contract"))
     api(libs.kotlinx.coroutines.core)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.work.runtime)
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth)

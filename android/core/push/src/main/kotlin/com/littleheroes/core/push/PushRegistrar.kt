@@ -12,7 +12,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 interface PushTransport {
     suspend fun installationId(): String?
-    suspend fun register(code: String, role: String, heroId: String?, installationId: String)
+    suspend fun register(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?)
     suspend fun unregister(code: String, installationId: String)
 }
 
@@ -35,10 +35,10 @@ internal class FirebasePushTransport(
         null
     }
 
-    override suspend fun register(code: String, role: String, heroId: String?, installationId: String) {
+    override suspend fun register(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?) {
         app() ?: return
         FirebaseMessaging.getInstance().register().await()
-        push.registerPush(code, role, heroId, installationId)
+        push.registerPush(code, role, heroId, installationId, appVersion)
     }
 
     override suspend fun unregister(code: String, installationId: String) {
@@ -54,7 +54,8 @@ data class RegistrationKey(
     val heroId: String?,
 )
 
-class PushRegistrar(private val transport: PushTransport) {
+/** [appVersion] is the version of this app. After an update the app starts afresh, so it signs up again with the new one. */
+class PushRegistrar(private val transport: PushTransport, private val appVersion: Long) {
     @Volatile
     private var lastKey: RegistrationKey? = null
 
@@ -85,7 +86,7 @@ class PushRegistrar(private val transport: PushTransport) {
         if (desired == lastKey) return
         val fid = transport.installationId() ?: return
         try {
-            transport.register(desired.code, desired.role, desired.heroId, fid)
+            signUp(desired, fid)
             lastId = fid
             lastKey = desired
         } catch (e: CancellationException) {
@@ -100,7 +101,7 @@ class PushRegistrar(private val transport: PushTransport) {
         val key = lastKey ?: return // Not signed up yet, or not since the app started: the next [sync] does it.
         if (installationId == lastId) return
         try {
-            transport.register(key.code, key.role, key.heroId, installationId)
+            signUp(key, installationId)
             lastId = installationId
         } catch (e: CancellationException) {
             throw e
@@ -109,6 +110,10 @@ class PushRegistrar(private val transport: PushTransport) {
             lastKey = null
         }
     }
+
+    /** Only a parent's phone says its version, because only parents hear of a new one. */
+    private suspend fun signUp(key: RegistrationKey, installationId: String) =
+        transport.register(key.code, key.role, key.heroId, installationId, appVersion.takeIf { key.role == "parent" })
 
     suspend fun unregister(account: Account) {
         val ready = account as? Account.Ready
