@@ -79,8 +79,8 @@ internal fun SettingsPage(
     }
     Heading(stringResource(R.string.spelling_settings_you))
     Rows {
-        SwitchRow(R.drawable.spelling_bell, stringResource(R.string.spelling_settings_sunday), stringResource(R.string.spelling_settings_sunday_detail), saved.sundayReminder, enabled) { on ->
-            model.change { setSundayReminder(kid, on) }
+        SwitchRow(R.drawable.spelling_bell, stringResource(R.string.spelling_settings_reminder), stringResource(R.string.spelling_settings_reminder_detail), saved.newWordsReminder, enabled) { on ->
+            model.change { setNewWordsReminder(kid, on) }
         }
     }
     Hint(stringResource(R.string.spelling_settings_pay))
