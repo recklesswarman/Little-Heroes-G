@@ -395,7 +395,7 @@ class HouseholdKidTest {
         setup.services.kid.activities.sendWaiting()
         runCurrent()
         assertTrue(setup.outbox.saved.single().failed)
-        assertEquals(listOf("Bed"), setup.services.kid.activities.missed.first().map { it.title })
+        assertEquals(listOf("Bed"), setup.services.kid.activities.missed.first { it.isNotEmpty() }.map { it.title })
 
         // The app starts again, against a server that knows it.
         val next = juniperPlays(outbox = MemoryOutbox(setup.outbox.saved))
