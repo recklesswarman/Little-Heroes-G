@@ -490,6 +490,25 @@ async function run() {
     }, { nowMs: BASE_NOW });
     assert.equal(afterVoid.wallet.balances.GOLD_POINTS, 40);
     assert.equal(afterVoid.wallet.held.GOLD_POINTS, 0);
+    // A parent's own account says no without an open session. Saying yes still needs one, and a kid's device may do neither.
+    // (The kid's device was unlocked with the PIN above, so both sessions are put aside.)
+    const sessionRefs = [PARENT_AUTH, KID_AUTH].map(({ uid }) => adminDb.doc(`households/${CODE}/parent_sessions/${uid}`));
+    const openSessions = await adminDb.getAll(...sessionRefs);
+    await Promise.all(sessionRefs.map((ref) => ref.delete()));
+    await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'requestReward',
+      code: CODE,
+      args: { heroId: 'hero_b', rewardId: 'ice_cream', requestId: 'rew_no_pin' }
+    }, { nowMs: BASE_NOW });
+    const answerReward = (auth, action) => dispatchLedgerAction(adminDb, auth, { action, code: CODE, args: { requestId: 'rew_no_pin' } }, { nowMs: BASE_NOW });
+    await expectHttpsError(answerReward(PARENT_AUTH, 'approveReward'), 'approving without a session must be refused');
+    await expectHttpsError(answerReward(KID_AUTH, 'rejectReward'), 'a kid device must not reject');
+    await expectHttpsError(answerReward({ ...PARENT_AUTH, signInProvider: 'anonymous' }, 'rejectReward'), 'an anonymous sign-in must not reject');
+    const noPin = await answerReward(PARENT_AUTH, 'rejectReward');
+    assert.equal(noPin.wallet.balances.GOLD_POINTS, 40);
+    assert.equal(noPin.wallet.held.GOLD_POINTS, 0);
+    assert.equal((await answerReward(PARENT_AUTH, 'rejectReward')).alreadyDone, true, 'a second no changes nothing');
+    await Promise.all(openSessions.filter((s) => s.exists).map((s) => s.ref.set(s.data())));
     console.log('  ✅ Reward holds (capture & void) verified');
 
     // 9. Per-kid HQ furniture + Pet Sparks requires petId + clamped-at-0 denial + needsRedo cleared on next earn

@@ -32,7 +32,7 @@ const CHROME_PATH = process.env.CHROME_PATH || '/usr/bin/google-chrome';
 
 const ADMIN_DOMAINS = [
   { domainId: 'inbox', subTabs: [] },
-  { domainId: 'family', subTabs: ['kids', 'tasks', 'meals'] },
+  { domainId: 'family', subTabs: ['kids', 'tasks', 'meals', 'spelling'] },
   { domainId: 'rewards', subTabs: [] },
   { domainId: 'safety', subTabs: ['screentime', 'rex', 'story', 'security'] },
   { domainId: 'insights', subTabs: ['analytics', 'reports'] }
@@ -384,13 +384,13 @@ async function runViewportSuite(browser, baseUrl, vp) {
       }
     }
   }
-  assert.equal(checkedPanels, 11, `[${vp.name} Parent Portal] Expected to verify all 11 domain panels, checked ${checkedPanels}`);
+  assert.equal(checkedPanels, 12, `[${vp.name} Parent Portal] Expected to verify all 12 domain panels, checked ${checkedPanels}`);
   if (SAVE_SCREENSHOTS) {
     await page.evaluate(() => window.scrollTo(0, 0));
     await page.waitForTimeout(100);
     await page.screenshot({ path: `/tmp/reflow-${vp.width}-parent-portal.png`, fullPage: false });
   }
-  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 5 domains / 11 panels, Live Rex hidden`);
+  console.log(`  ✅ Parent Portal (${vp.name}): 0px overflow across all 5 domains / 12 panels, Live Rex hidden`);
 
   await context.close();
 }

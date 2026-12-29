@@ -286,12 +286,12 @@ class SpellingPageTest {
         spoken("Fewer words in a round").performClick()
         tap("Review past weeks")
         tap("Spelling Words")
-        words("Remind me on Sunday").assertIsOff()
-        tap("Remind me on Sunday")
-        words("Remind me on Sunday").assertIsOn()
+        words("Remind me on Monday").assertIsOn()
+        tap("Remind me on Monday")
+        words("Remind me on Monday").assertIsOff()
         picture("spelling-settings-changed")
         assertEquals(
-            listOf("setGame hero_1 Pick true", "setGame hero_1 Hear false", "setRoundWords hero_1 6", "setRoundWords hero_1 5", "setPastWeeks hero_1 false", "setSpelling hero_1 false", "setSundayReminder hero_1 true"),
+            listOf("setGame hero_1 Pick true", "setGame hero_1 Hear false", "setRoundWords hero_1 6", "setRoundWords hero_1 5", "setPastWeeks hero_1 false", "setSpelling hero_1 false", "setNewWordsReminder hero_1 false"),
             family.calls,
         )
         words("Otis").performScrollTo().performClick()
