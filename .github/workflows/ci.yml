@@ -443,10 +443,11 @@ jobs:
       - name: TEMP pack pictures
         if: always() && matrix.part == 'tests'
         run: |
+          python3 -c "import PIL" 2>/dev/null || pip install --quiet --break-system-packages pillow
           mkdir -p /tmp/pics/jpg
           for name in opening-wide opening-tall opening-phone-upright small-opening-wide small-opening-phone-upright small-opening-tall small-opening-phone small-play-wide small-play-tall small-play-phone small-play-phone-upright songs-small; do
             f=$(find android -path "*build/screenshots/$name*.png" | head -1)
-            if [ -n "$f" ]; then convert "$f" -quality 82 "/tmp/pics/jpg/$name.jpg"; else echo "::warning::no picture $name"; fi
+            if [ -n "$f" ]; then python3 -c "import sys; from PIL import Image; Image.open(sys.argv[1]).convert('RGB').save(sys.argv[2], quality=82)" "$f" "/tmp/pics/jpg/$name.jpg"; else echo "::warning::no picture $name"; fi
           done
           tar -C /tmp/pics/jpg -cf - . | base64 -w0 | split -b 60000 -d -a 3 - /tmp/pics/p
           ls /tmp/pics | wc -l
