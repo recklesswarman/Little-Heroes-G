@@ -129,7 +129,6 @@ await test('deploy-pi.yml executes update-little-heroes.sh from DEPLOY_SHA via g
   assert.doesNotMatch(wf, /~\/bin\/update-little-heroes\.sh/, 'must not rely on stale ~/bin/update-little-heroes.sh');
   assert.match(wf, /SKIP_INSTALL_EXTRAS:\s*["']?1["']?/, 'must pass SKIP_INSTALL_EXTRAS=1 in deploy step');
   assert.match(wf, /bash ~\/apps\/little-heroes\/current\/scripts\/pi\/install-extras\.sh/, 'install-extras step must point to current/');
-  assert.match(wf, /bash ~\/apps\/little-heroes\/current\/scripts\/pi\/screens\/run-screens\.sh/, 'screens step must point to current/');
 });
 
 await test('all four systemd units, drop-in, run-screens.sh, and set-calendar.sh point to ~/apps/little-heroes/current', () => {

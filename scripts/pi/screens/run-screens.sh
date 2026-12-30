@@ -12,9 +12,10 @@
 set -uo pipefail
 APP_DIR="${APP_DIR:-$HOME/apps/little-heroes/current}"
 export SCREENS_DIR="${SCREENS_DIR:-$HOME/apps/screen-checks}"
-NTFY=http://192.168.1.163:8090/pi-alerts
+# PI_ALERTS_URL set but empty (GitHub's computers, screen-checks.yml): no push from here.
+NTFY="${PI_ALERTS_URL-http://192.168.1.163:8090/pi-alerts}"
 NTFY_AUTH="Authorization: Bearer $(cat "$HOME/.config/ntfy/pi-scripts-token" 2>/dev/null)"
-notify(){ curl -s -m 10 -H "$NTFY_AUTH" -H "Title: $1" -H "Tags: $2" -d "$3" "$NTFY" >/dev/null || true; }
+notify(){ [ -n "$NTFY" ] || return 0; curl -s -m 10 -H "$NTFY_AUTH" -H "Title: $1" -H "Tags: $2" -d "$3" "$NTFY" >/dev/null || true; }
 
 cd "$APP_DIR" || exit 1
 mkdir -p "$SCREENS_DIR"
@@ -56,7 +57,10 @@ if [ "$first_run" = 1 ]; then
   exit 0
 fi
 if [ -n "$changed" ]; then
+  [ -z "${GITHUB_OUTPUT:-}" ] || echo "changed=$changed" >> "$GITHUB_OUTPUT"
   # Keep the changed pictures as the new good ones (the before/after stay in pictures/).
+  # The app's server allows 600 files a minute from one address; a second pass right away hits it.
+  sleep 60
   npx playwright test -c "$CONFIG" --update-snapshots=changed >/dev/null 2>&1 || true
   notify "Screen check: screens changed" eyes "After $commit these screens look different: $changed. Before/after pictures are on the GitHub run."
   echo "::warning::Screens changed: $changed"
