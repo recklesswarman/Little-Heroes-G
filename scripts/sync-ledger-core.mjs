@@ -20,6 +20,8 @@ export const WEB_RULES = [
   'shared/heroPersonalization.js',
   'shared/heroPersonalizationPresets.js',
   'shared/spelling.js',
+  // The chores and habits a new family starts with.
+  'src/constants/routines.js',
   // Which build latest.json offers, for the alert about a new version of the Android app.
   'shared/androidRelease.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
