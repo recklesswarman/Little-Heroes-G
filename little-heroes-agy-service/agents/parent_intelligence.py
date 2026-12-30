@@ -70,41 +70,48 @@ _HABIT_FALLBACK_POOL: tuple[str, ...] = (
 )
 
 
-def _expand_avoid_topic_variants(avoid_topics: list[str] | None) -> list[str]:
-    if not avoid_topics:
-        return []
-    expanded: list[str] = []
-    seen: set[str] = set()
+_ES_ENDING = re.compile(r"(s|x|z|ch|sh|o)$")
+_CONSONANT_Y = re.compile(r"[^aeiou]y$")
 
-    def _add(term: str) -> None:
-        t = term.strip().lower()
-        if len(t) > 1 and t not in seen:
-            seen.add(t)
-            expanded.append(t)
 
-    for raw in avoid_topics:
-        if not isinstance(raw, str):
-            continue
-        t = raw.strip().lower()
-        if len(t) <= 1:
-            continue
-        _add(t)
-        if t.endswith("ies") and len(t) >= 5:
-            _add(f"{t[:-3]}y")
-        if t.endswith("es") and len(t) >= 5:
-            _add(t[:-2])
-        if t.endswith("s") and not t.endswith("ss") and len(t) >= 4:
-            _add(t[:-1])
-        if t.endswith("ing") and len(t) >= 6:
-            _add(t[:-3])
-    return expanded
+def _word_forms(word: str) -> set[str]:
+    """A word with its simple singular and plural forms: spider(s), box(es), puppy/puppies."""
+    stems = {word}
+    if len(word) > 3 and word.endswith("ies"):
+        stems.add(f"{word[:-3]}y")
+    if len(word) > 4 and word.endswith("es") and _ES_ENDING.search(word[:-2]):
+        stems.add(word[:-2])
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        stems.add(word[:-1])
+    forms: set[str] = set()
+    for stem in stems:
+        forms.update((stem, f"{stem}s"))
+        if _ES_ENDING.search(stem):
+            forms.add(f"{stem}es")
+        if _CONSONANT_Y.search(stem):
+            forms.add(f"{stem[:-1]}ies")
+    return forms
+
+
+def _topic_pattern(topic: str) -> re.Pattern[str] | None:
+    """topicPattern in shared/storyEngine/safety.js: whole words, any case, singular or plural."""
+    words = [w for w in re.split(r"[\s-]+", topic.strip().lower()) if w]
+    if len(" ".join(words)) < 2:
+        return None
+    last = "|".join(re.escape(f) for f in sorted(_word_forms(words[-1])))
+    phrase = r"[\s-]+".join([re.escape(w) for w in words[:-1]] + [f"(?:{last})"])
+    return re.compile(rf"(?<![^\W_]){phrase}(?![^\W_])", re.IGNORECASE)
 
 
 def _matches_avoid_topic(text: str | None, avoid_topics: list[str] | None) -> bool:
     if not text or not avoid_topics:
         return False
+    topics = [t.strip().lower() for t in avoid_topics if isinstance(t, str)]
+    if any(p is not None and p.search(text) for p in map(_topic_pattern, topics)):
+        return True
+    # A report is stricter than a chat: "camping" also stops "campout".
     haystack = text.lower()
-    return any(term in haystack for term in _expand_avoid_topic_variants(avoid_topics))
+    return any(len(t) >= 6 and t.endswith("ing") and t[:-3] in haystack for t in topics)
 
 
 def _pick_safe_text(

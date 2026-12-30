@@ -70,11 +70,37 @@ export function cleanField(raw, max = 120, { avoidTopics = [] } = {}) {
 }
 
 export function matchesAvoidTopic(text, avoidTopics = []) {
-  const haystack = String(text || '').toLowerCase();
-  return avoidTopics.some(topic => {
-    const t = String(topic || '').trim().toLowerCase();
-    return t.length > 1 && haystack.includes(t);
-  });
+  const haystack = String(text || '');
+  return avoidTopics.some((topic) => topicPattern(topic)?.test(haystack));
+}
+
+/** A word with its simple singular and plural forms: spider(s), box(es), puppy/puppies. */
+function wordForms(word) {
+  const takesEs = (stem) => /(s|x|z|ch|sh|o)$/.test(stem);
+  const stems = new Set([word]);
+  if (word.length > 3 && word.endsWith('ies')) stems.add(`${word.slice(0, -3)}y`);
+  if (word.endsWith('es') && word.length > 4 && takesEs(word.slice(0, -2))) stems.add(word.slice(0, -2));
+  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) stems.add(word.slice(0, -1));
+  const forms = new Set();
+  for (const stem of stems) {
+    forms.add(stem).add(`${stem}s`);
+    if (takesEs(stem)) forms.add(`${stem}es`);
+    if (/[^aeiou]y$/.test(stem)) forms.add(`${stem.slice(0, -1)}ies`);
+  }
+  return [...forms];
+}
+
+/**
+ * A parent's topic as whole words, in any letter case: "spiders" stops "Spider" and the other way round, and "ants"
+ * does not stop "pants". Null for a topic too short to mean anything. The app (KidWords.kt) and the Rex service do
+ * the same.
+ */
+export function topicPattern(topic) {
+  const words = String(topic || '').trim().toLowerCase().split(/[\s-]+/).filter(Boolean);
+  if (words.join(' ').length < 2) return null;
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const last = wordForms(words.pop()).map(escape).join('|');
+  return new RegExp(`(?<![\\p{L}\\p{N}])${[...words.map(escape), `(?:${last})`].join('[\\s-]+')}(?![\\p{L}\\p{N}])`, 'iu');
 }
 
 /** Layer 1: lexicon + parent avoid-topics + "no questions" bedtime rule. */

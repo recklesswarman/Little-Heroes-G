@@ -55,7 +55,34 @@ object KidWords {
         else -> null
     }
 
-    private fun isAbout(text: String, topics: List<String>) = topics.any { it.trim().length > 1 && text.contains(it.trim(), ignoreCase = true) }
+    private fun isAbout(text: String, topics: List<String>) = topics.any { topicPattern(it)?.containsMatchIn(text) == true }
+
+    private val esEnding = Regex("(s|x|z|ch|sh|o)$")
+    private val consonantY = Regex("[^aeiou]y$")
+
+    /** A word with its simple singular and plural forms: spider(s), box(es), puppy/puppies. */
+    private fun forms(word: String): Set<String> {
+        val stems = mutableSetOf(word)
+        if (word.length > 3 && word.endsWith("ies")) stems += word.dropLast(3) + "y"
+        if (word.length > 4 && word.endsWith("es") && esEnding.containsMatchIn(word.dropLast(2))) stems += word.dropLast(2)
+        if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) stems += word.dropLast(1)
+        return stems.flatMapTo(mutableSetOf()) { stem ->
+            listOfNotNull(
+                stem, stem + "s",
+                (stem + "es").takeIf { esEnding.containsMatchIn(stem) },
+                (stem.dropLast(1) + "ies").takeIf { consonantY.containsMatchIn(stem) },
+            )
+        }
+    }
+
+    /** `topicPattern` in shared/storyEngine/safety.js: whole words, any letter case, singular or plural. */
+    private fun topicPattern(topic: String): Regex? {
+        val words = topic.trim().lowercase().split(Regex("[\\s-]+")).filter(String::isNotEmpty)
+        if (words.joinToString(" ").length < 2) return null
+        val last = forms(words.last()).joinToString("|", "(?:", ")", transform = Regex::escape)
+        val phrase = (words.dropLast(1).map(Regex::escape) + last).joinToString("[\\s-]+")
+        return Regex("(?<![\\p{L}\\p{N}])$phrase(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    }
 
     /** A long answer ends after a whole sentence, if there is one. */
     fun shortened(text: String): String {
