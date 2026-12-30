@@ -108,6 +108,21 @@ private val tall = Plan(
     glow = Place(462, 494, 370, 286), bubble = Place(146, 386, 460, 80),
 )
 
+/** One new piece in its place in a plain room, with [pet] beside it, to show it before the kids get it. */
+@Composable
+fun FurnitureInRoom(spot: HqSpot, picture: String, pet: String?, modifier: Modifier = Modifier) {
+    val plan = tall
+    BoxWithConstraints(modifier.aspectRatio(plan.width.toFloat() / plan.height), Alignment.BottomCenter) {
+        WebPicture(drawing("room_dino_treehouse${plan.name}"), null, Modifier.matchParentSize(), ContentScale.Crop)
+        val scale = minOf(maxWidth / plan.width, maxHeight / plan.height)
+        Box(Modifier.size(scale * plan.width, scale * plan.height)) {
+            // The pet first, so that the new piece is in front of it.
+            if (pet != null) DressedPet(pet, emptyMap(), Modifier.at(plan.pet, scale))
+            WebPicture(picture, null, Modifier.at(plan.things.getValue(spot), scale))
+        }
+    }
+}
+
 /** The room as the kid furnished it. Without [model] it is only a picture. */
 @Composable
 internal fun Room(state: HqUiState.Open, model: HqViewModel?, isWide: Boolean, modifier: Modifier) {

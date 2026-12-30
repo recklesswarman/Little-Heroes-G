@@ -65,6 +65,7 @@ import com.littleheroes.core.data.PetSnack
 import com.littleheroes.core.data.PetToy
 import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.readAloud
+import com.littleheroes.core.pictures.NightField
 import com.littleheroes.core.pictures.KidBar
 import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.KidColors

@@ -57,6 +57,7 @@ import com.littleheroes.core.data.PetMoves
 import com.littleheroes.core.data.TripLand
 import com.littleheroes.core.design.EmptyState
 import com.littleheroes.core.design.isPhoneWindow
+import com.littleheroes.core.pictures.NightField
 import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidPill
