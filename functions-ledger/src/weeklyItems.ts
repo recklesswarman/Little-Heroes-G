@@ -418,7 +418,7 @@ async function makeSeries(db: Firestore, code: string, week: string, tools: Tool
     const unplanned = wanted.filter((part) => !series.items[part]);
     if (unplanned.length > 0) {
       const shapes = unplanned.map((part) => ({ part, ...shapeOf(part, `${code}/${week}`, settings.maxPrice) }));
-      const taken = [...listOf(before.data()?.names), ...itemsOf(series).map((item) => item.name)] as string[];
+      const taken = [...new Set([...listOf(before.data()?.names), ...itemsOf(series).map((item) => item.name)])] as string[];
       const ideas = await findIdeas(theme, shapes, topics, taken, ai);
       await changeSeries(db, hRef, week, (now) => {
         for (const shape of shapes) {

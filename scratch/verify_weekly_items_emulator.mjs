@@ -51,7 +51,7 @@ const ai = () => ({ models: { generateContent: async (request) => {
   if (say) return { text: say(request) };
   if (/"theme"/.test(request.config.systemInstruction)) return { text: '{"theme":"Snow day"}' };
   const parts = [...String(request.contents).matchAll(/^- (\w+):/gm)].map((m) => m[1]);
-  return { text: JSON.stringify({ items: Object.fromEntries(parts.map((p) => [p, { name: `Moon ${p.replace('_', ' ')}`, look: 'A round blue thing with a star.', story: 'It shines at night.' }])) }) };
+  return { text: JSON.stringify({ items: Object.fromEntries(parts.map((p) => [p, { name: `Moon ${p === 'weapon' ? 'sprayer' : p.replace('_', ' ')}`, look: 'A round blue thing with a star.', story: 'It shines at night.' }])) }) };
 } } });
 const weekly = { draw, ai, files, now: () => clock };
 const run = (at) => { clock = at; drawings = []; asked = []; return runWeeklyItems(db, weekly); };
