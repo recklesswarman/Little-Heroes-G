@@ -22,7 +22,7 @@ import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal enum class Step { Kinds, Idea, Look, Details, Give, Things }
+internal enum class Step { Kinds, Idea, Making, Item, Change, Give, Done, Things }
 
 /** The words of a thing that a kid sees or hears. */
 internal enum class Words { Idea, Name, Story, Voice, By }
@@ -35,14 +35,12 @@ internal data class StudioState(
     /** What a goal can be for. */
     val habits: List<GoalHabit> = listOf(GoalHabit.BrushTeeth, GoalHabit.Any),
     val made: Int = 0,
-    val isPainting: Boolean = false,
+    /** The picture was drawn from words, so another one can be asked for. */
+    val isDrawn: Boolean = false,
     val isBusy: Boolean = false,
     val problems: Map<Words, Note> = emptyMap(),
     val note: Note? = null,
-) {
-    /** Only pet gear and furniture have more to pick than the picture. */
-    val hasLook get() = draft?.kind == StudioKind.PetGear || draft?.kind == StudioKind.Furniture
-}
+)
 
 internal class StudioViewModel(private val services: HeroServices, private val now: () -> Long) : ViewModel() {
     private val _state = MutableStateFlow(StudioState())
@@ -67,7 +65,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         // The same when giving it is tried again.
         val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
         val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look.coins, heroId = null)
-        _state.update { it.copy(step = Step.Idea, draft = draft.from(look).suggested(), idea = "", problems = emptyMap(), note = null) }
+        _state.update { it.copy(step = Step.Idea, draft = draft.from(look).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(
@@ -75,10 +73,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         place = look.place, help = look.help, hqPlace = look.hqPlace, need = look.need, shape = look.shape, lookId = look.id,
     )
 
-    fun pick(look: StudioLook) {
-        painting?.cancel()
-        _state.update { it.copy(draft = it.draft?.from(look)?.suggested(), isPainting = false, note = null) }
-    }
+    fun pick(look: StudioLook) = _state.update { it.copy(step = Step.Item, draft = it.draft?.from(look)?.suggested(), isDrawn = false, problems = emptyMap(), note = null) }
 
     /** The shop's price and bonus for its kind, which the parent can still change. */
     private fun NewThing.suggested(): NewThing {
@@ -90,21 +85,38 @@ internal class StudioViewModel(private val services: HeroServices, private val n
 
     fun typeIdea(text: String) = _state.update { it.copy(idea = text, problems = it.problems - Words.Idea, note = null) }
 
-    /** Only when the parent taps Make. */
+    /** Only when the parent taps Make it. */
     fun make() {
         val draft = _state.value.draft ?: return
         val idea = KidWords.tidy(_state.value.idea)
-        if (_state.value.isPainting) return
+        if (_state.value.step != Step.Idea) return
         val problem = problem(idea)
         if (problem != null) return _state.update { it.copy(problems = it.problems + (Words.Idea to problem)) }
-        _state.update { it.copy(isPainting = true, note = null) }
+        paint(draft.kind, idea, from = Step.Idea) { withOwn(it, idea) }
+    }
+
+    /** The same idea, drawn once more. The words stay as the parent left them. */
+    fun newPicture() {
+        val draft = _state.value.draft ?: return
+        if (_state.value.step != Step.Item) return
+        paint(draft.kind, KidWords.tidy(_state.value.idea), from = Step.Item) { copy(picture = it) }
+    }
+
+    private fun paint(kind: StudioKind, idea: String, from: Step, place: NewThing.(String) -> NewThing) {
+        _state.update { it.copy(step = Step.Making, note = null) }
         painting = viewModelScope.launch {
-            val painting = services.studio.paint(draft.kind, idea)
+            val answer = services.studio.paint(kind, idea)
             _state.update {
-                if (painting is Painting.Made) it.copy(isPainting = false, draft = it.draft?.withOwn(painting.picture, idea))
-                else it.copy(isPainting = false, note = Note(painting.words, isError = true))
+                if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer.picture), isDrawn = true)
+                else it.copy(step = from, note = Note(answer.words, isError = true))
             }
         }
+    }
+
+    /** Stops the drawing, and keeps the idea. */
+    fun cancel() {
+        painting?.cancel()
+        _state.update { it.copy(step = if (it.isDrawn) Step.Item else Step.Idea, note = null) }
     }
 
     fun usePhoto(photo: ByteArray?) {
@@ -112,8 +124,8 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         painting = viewModelScope.launch {
             val picture = photo?.let { services.studio.pictureOf(it) }
             _state.update {
-                if (picture == null) it.copy(isPainting = false, note = Note(R.string.studio_make_failed, isError = true))
-                else it.copy(isPainting = false, note = null, draft = it.draft?.withOwn(picture, KidWords.tidy(it.idea)))
+                if (picture == null) it.copy(note = Note(R.string.studio_make_failed, isError = true))
+                else it.copy(step = Step.Item, isDrawn = false, note = null, draft = it.draft?.withOwn(picture, KidWords.tidy(it.idea).ifEmpty { "My drawing" }))
             }
         }
     }
@@ -122,11 +134,35 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         it.copy(draft = it.draft?.change(), problems = if (words == null) it.problems else it.problems - words, note = null)
     }
 
-    fun next() {
-        val step = _state.value.step
-        if (_state.value.isPainting) return
-        if (step == Step.Details && !checkWords()) return
-        _state.update { it.copy(step = if (step == Step.Idea && !it.hasLook) Step.Details else Step.entries[step.ordinal + 1], note = null) }
+    fun change() = _state.update { it.copy(step = Step.Change, note = null) }
+
+    fun changed() {
+        if (checkWords()) _state.update { it.copy(step = Step.Item) }
+    }
+
+    fun gift() {
+        if (checkWords()) _state.update { it.copy(step = Step.Give, draft = it.draft?.copy(way = StudioWay.Gift), note = null) }
+    }
+
+    fun publish() {
+        if (!checkWords()) return _state.update { it.copy(step = Step.Change) }
+        edit { copy(way = StudioWay.Shop) }
+        give()
+    }
+
+    /** A villain goes straight to the battle. */
+    fun send() {
+        if (!checkWords()) return _state.update { it.copy(step = Step.Change) }
+        give()
+    }
+
+    /** Something would be lost by leaving. */
+    val wouldLose get() = _state.value.run { step == Step.Item || step == Step.Making || (step == Step.Idea && idea.isNotBlank()) }
+
+    /** To the first page, without the new thing. */
+    fun leave() {
+        painting?.cancel()
+        _state.update { it.copy(step = Step.Kinds, draft = null, note = null) }
     }
 
     /** False on the first page, which the whole studio closes from. */
@@ -134,19 +170,15 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         val step = _state.value.step
         if (step == Step.Kinds) return false
         if (_state.value.isBusy) return true
-        painting?.cancel()
-        _state.update {
-            val before = when {
-                step == Step.Things || step == Step.Idea -> Step.Kinds
-                step == Step.Details && !it.hasLook -> Step.Idea
-                else -> Step.entries[step.ordinal - 1]
-            }
-            it.copy(step = before, isPainting = false, note = null)
+        when (step) {
+            Step.Change -> changed()
+            Step.Give -> _state.update { it.copy(step = Step.Item, note = null) }
+            else -> leave()
         }
         return true
     }
 
-    fun openThings() = _state.update { it.copy(step = Step.Things, note = null) }
+    fun openThings() = _state.update { it.copy(step = Step.Things, draft = null, note = null) }
 
     private fun checkWords(): Boolean {
         val draft = _state.value.draft ?: return false
@@ -177,13 +209,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         viewModelScope.launch {
             try {
                 services.studio.give(draft)
-                val words = when {
-                    draft.kind == StudioKind.Villain -> R.string.studio_joined
-                    draft.way == StudioWay.Shop -> R.string.studio_sold
-                    draft.way == StudioWay.Goal -> R.string.studio_goal_set
-                    else -> R.string.studio_given
-                }
-                _state.update { it.copy(step = Step.Kinds, draft = null, note = Note(words, KidWords.tidy(draft.name))) }
+                _state.update { it.copy(step = Step.Done) }
             } catch (e: HeroException) {
                 _state.update { it.copy(note = e.toNote()) }
             } finally {

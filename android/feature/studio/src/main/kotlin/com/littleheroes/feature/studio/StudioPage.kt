@@ -8,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -53,7 +52,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
-import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -72,6 +70,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.camera.loadPhoto
 import com.littleheroes.core.camera.toJpeg
+import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
@@ -100,7 +99,7 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
     val model = viewModel { StudioViewModel(services, System::currentTimeMillis) }
     val state by model.state.collectAsStateWithLifecycle()
     var isAsking by remember { mutableStateOf(false) }
-    val back = { if (state.step == Step.Idea) isAsking = true else if (!model.back()) onBack() }
+    val back = { if (model.wouldLose) isAsking = true else if (!model.back()) onBack() }
     BackHandler(enabled = state.step != Step.Kinds, onBack = back)
     val draft = state.draft
     // A new page starts at its top.
@@ -109,9 +108,11 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
             state.step == Step.Things -> ThingsPage(services, back, modifier)
             state.step == Step.Kinds || draft == null -> KindsPage(state, model, onBack, modifier)
             state.step == Step.Idea -> IdeaPage(state, draft, model, back, modifier)
-            state.step == Step.Look -> LookPage(state, draft, model, back, modifier)
-            state.step == Step.Details -> DetailsPage(state, draft, model, back, modifier)
-            else -> GivePage(state, draft, model, back, modifier)
+            state.step == Step.Making -> MakingPage(draft, model, back, modifier)
+            state.step == Step.Item -> ItemPage(state, draft, model, back, modifier)
+            state.step == Step.Change -> ChangePage(state, draft, model, back, modifier)
+            state.step == Step.Give -> GivePage(state, draft, model, back, modifier)
+            else -> DonePage(state, draft, model, modifier)
         }
     }
     if (isAsking) {
@@ -119,7 +120,7 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
             onDismissRequest = { isAsking = false },
             title = { Text(stringResource(R.string.studio_leave_question)) },
             text = { Text(stringResource(R.string.studio_leave_detail), style = MaterialTheme.typography.bodyLarge) },
-            confirmButton = { TextButton({ isAsking = false; model.back() }) { Text(stringResource(R.string.studio_leave_yes)) } },
+            confirmButton = { TextButton({ isAsking = false; model.leave() }) { Text(stringResource(R.string.studio_leave_yes)) } },
             dismissButton = { TextButton({ isAsking = false }) { Text(stringResource(R.string.studio_leave_no)) } },
         )
     }
@@ -150,15 +151,7 @@ private fun KindsPage(state: StudioState, model: StudioViewModel, onBack: () -> 
             }
         }
     }
-    Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
-        Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = model::openThings).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(stringResource(R.string.studio_things), style = RowTitle)
-                Quiet(pluralStringResource(R.plurals.studio_made, state.made, state.made))
-            }
-            Icon(painterResource(R.drawable.studio_next), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
+    ThingsRow(state.made, model::openThings)
 }
 
 @Composable
@@ -175,73 +168,99 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
             model.usePhoto(photo)
         }
     }
-    Frame(stringResource(R.string.studio_idea), onBack, modifier, foot = {
-        MainButton(stringResource(if (state.hasLook) R.string.studio_next_look else R.string.studio_next_details), model::next, Modifier.weight(1f), enabled = !state.isPainting)
+    Frame(stringResource(R.string.studio_new, stringResource(draft.kind.words).lowercase()), onBack, modifier, foot = {
+        SideButton(stringResource(R.string.studio_photo), { pick.launch(PickVisualMediaRequest(ImageOnly)) }, Modifier.weight(1f), icon = R.drawable.studio_photo)
+        MainButton(stringResource(R.string.studio_make), model::make, Modifier.weight(1f), enabled = state.idea.isNotBlank())
     }) {
-        Stage(draft, state.isPainting)
-        Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            SideButton(stringResource(R.string.studio_photo), { pick.launch(PickVisualMediaRequest(ImageOnly)) }, Modifier.weight(1f), icon = R.drawable.studio_photo)
-            MainButton(stringResource(R.string.studio_make), model::make, Modifier.weight(1f), enabled = state.idea.isNotBlank(), busy = state.isPainting)
-        }
-        if (state.isPainting) Quiet(stringResource(R.string.studio_making), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
         Said(state.note)
+        Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
         Quiet(stringResource(R.string.studio_make_how), Modifier.padding(horizontal = 4.dp))
         Heading(R.string.studio_ready)
-        Choices(R.string.studio_ready, 2, StudioLook.all.filter { it.kind == draft.kind }, { it.id == draft.lookId }, { it.name }, model::pick)
+        Choices(R.string.studio_ready, 2, StudioLook.all.filter { it.kind == draft.kind }, { false }, { it.name }, model::pick)
     }
 }
 
-private val COLORS = listOf("#ef4444", "#10b981", "#06b6d4", "#3b82f6", "#f59e0b", "#f97316", "#fbbf24", "#334155")
-private val GLOWS = listOf("none", "electric", "fire", "stardust", "cosmic", "wind")
-
 @Composable
-private fun LookPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_look), onBack, modifier, foot = {
-    MainButton(stringResource(R.string.studio_next_details), model::next, Modifier.weight(1f))
+private fun MakingPage(draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_making_title), onBack, modifier, foot = {
+    SideButton(stringResource(R.string.studio_cancel), model::cancel, Modifier.weight(1f))
 }) {
-    Stage(draft, false)
-    if (draft.kind == StudioKind.PetGear) {
-        Heading(R.string.studio_worn)
-        Choices(R.string.studio_worn, 4, GearPlace.entries, { it == draft.place }, { stringResource(it.words) }) { model.edit { copy(place = it) } }
-        Heading(R.string.studio_color)
-        val names = stringArrayResource(R.array.studio_colors)
-        val title = stringResource(R.string.studio_color)
-        Column(Modifier.selectableGroup().semantics { contentDescription = title }, Arrangement.spacedBy(8.dp)) {
-            COLORS.indices.chunked(4).forEach { row ->
-                Row(Modifier.fillMaxWidth(), Arrangement.SpaceAround) {
-                    row.forEach { i ->
-                        val isOn = COLORS[i] == draft.color
-                        Box(
-                            Modifier.size(52.dp).clip(CircleShape).border(4.dp, if (isOn) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
-                                .selectable(isOn, role = Role.RadioButton) { model.edit { copy(color = COLORS[i]) } }.semantics { contentDescription = names[i] }
-                                .padding(8.dp).background(Color(COLORS[i].toColorInt()), CircleShape),
-                        )
-                    }
-                }
-            }
-        }
-        Heading(R.string.studio_glow)
-        val glows = stringArrayResource(R.array.studio_glows)
-        Choices(R.string.studio_glow, 3, GLOWS, { it == draft.glow }, { glows[GLOWS.indexOf(it)] }) { model.edit { copy(glow = it) } }
+    Stage(draft.copy(picture = ""), isPainting = true)
+    Panel {
+        Text(stringResource(R.string.studio_step_picture), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
+        Quiet(stringResource(R.string.studio_step_time))
+        Quiet(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_step_coins else R.string.studio_step_price))
+        Quiet(stringResource(R.string.studio_step_place))
     }
-    if (draft.kind == StudioKind.Furniture) {
-        Heading(R.string.studio_goes)
-        Choices(R.string.studio_goes, 2, HqPlace.entries, { it == draft.hqPlace }, { stringResource(it.words) }) { model.edit { copy(hqPlace = it) } }
-    }
-    Said(state.note)
 }
 
 @Composable
-private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_details), onBack, modifier, foot = {
-    MainButton(stringResource(R.string.studio_next_give), model::next, Modifier.weight(1f))
+private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) {
+    val isVillain = draft.kind == StudioKind.Villain
+    Frame(stringResource(if (isVillain) R.string.studio_item_villain else R.string.studio_item_title), onBack, modifier, foot = {
+        if (isVillain) {
+            MainButton(stringResource(R.string.studio_send_it), model::send, Modifier.weight(1f), busy = state.isBusy)
+        } else {
+            SideButton(stringResource(R.string.studio_gift_button), model::gift, Modifier.weight(1f), enabled = !state.isBusy)
+            MainButton(stringResource(R.string.studio_sell_it), model::publish, Modifier.weight(1.6f), busy = state.isBusy)
+        }
+    }) {
+        Stage(draft, false)
+        Said(state.note)
+        Panel {
+            Text(draft.name, style = RowTitle)
+            Quiet(stringResource(draft.kind.words))
+            if (draft.story.isNotBlank()) Text(draft.story, style = MaterialTheme.typography.bodyLarge)
+            if (draft.voice.isNotBlank()) Quiet(stringResource(if (isVillain) R.string.studio_taunts else R.string.studio_says, draft.voice))
+            val bonus = when (draft.kind) {
+                StudioKind.Weapon, StudioKind.PetGear -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.help.words))
+                StudioKind.Toy -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.need.words))
+                StudioKind.Snack -> stringResource(R.string.studio_bonus, draft.tummy, stringResource(R.string.studio_tummy))
+                else -> null
+            }
+            if (bonus != null) Text(bonus, color = MaterialTheme.colorScheme.tertiary, style = RowTitle.copy(fontSize = 15.sp))
+        }
+        if (isVillain) {
+            Counter(R.string.studio_reward, draft.coins.toString(), draft.coins > VILLAIN_COINS.first, draft.coins < VILLAIN_COINS.last) { up ->
+                model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
+            }
+            Quiet(stringResource(R.string.studio_villain_how), Modifier.padding(horizontal = 4.dp))
+        } else {
+            Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SideButton(stringResource(R.string.studio_change), model::change, Modifier.weight(1f), enabled = !state.isBusy)
+            if (state.isDrawn) SideButton(stringResource(R.string.studio_new_picture), model::newPicture, Modifier.weight(1f), enabled = !state.isBusy)
+        }
+    }
+}
+
+@Composable
+private fun ChangePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_change_title), onBack, modifier, foot = {
+    MainButton(stringResource(R.string.studio_done), model::changed, Modifier.weight(1f))
 }) {
     Field(R.string.studio_name, draft.name, 80, state.problems[Words.Name]) { model.edit(Words.Name) { copy(name = it) } }
     Field(R.string.studio_by, draft.madeBy, 40, state.problems[Words.By], R.string.studio_by_example) { model.edit(Words.By) { copy(madeBy = it) } }
-    if (draft.kind == StudioKind.PetGear) {
-        Heading(R.string.studio_helps)
-        Choices(R.string.studio_helps, 3, GearHelp.entries, { it == draft.help }, { stringResource(it.words) }) { model.edit { copy(help = it) } }
-    }
+    Field(R.string.studio_story, draft.story, 260, state.problems[Words.Story]) { model.edit(Words.Story) { copy(story = it) } }
+    Field(if (draft.kind == StudioKind.Villain) R.string.studio_taunt else R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice], isLast = true) { model.edit(Words.Voice) { copy(voice = it) } }
     when (draft.kind) {
+        StudioKind.PetGear -> {
+            Heading(R.string.studio_worn)
+            Choices(R.string.studio_worn, 4, GearPlace.entries, { it == draft.place }, { stringResource(it.words) }) { model.edit { copy(place = it) } }
+            Heading(R.string.studio_helps)
+            Choices(R.string.studio_helps, 3, GearHelp.entries, { it == draft.help }, { stringResource(it.words) }) { model.edit { copy(help = it) } }
+            Percent(R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
+        }
+        StudioKind.Weapon -> Percent(R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
+        StudioKind.Furniture -> {
+            Heading(R.string.studio_goes)
+            Choices(R.string.studio_goes, 2, HqPlace.entries, { it == draft.hqPlace }, { stringResource(it.words) }) { model.edit { copy(hqPlace = it) } }
+            Percent(R.string.studio_comfort, draft.percent, 5..50) { model.edit { copy(percent = it) } }
+        }
+        StudioKind.Toy -> {
+            Heading(R.string.studio_need)
+            Choices(R.string.studio_need, 2, PetNeed.entries, { it == draft.need }, { stringResource(it.words) }) { model.edit { copy(need = it) } }
+            Percent(R.string.studio_amount, draft.percent, 10..50) { model.edit { copy(percent = it) } }
+        }
         StudioKind.Snack -> {
             Heading(R.string.studio_bite)
             Percent(R.string.studio_tummy, draft.tummy, 10..60) { model.edit { copy(tummy = it) } }
@@ -253,65 +272,82 @@ private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewMo
             Heading(R.string.studio_battle)
             Choices(R.string.studio_battle, 3, listOf(60, 120, 180), { it == draft.seconds }, { pluralStringResource(R.plurals.studio_minutes, it / 60, it / 60) }) { model.edit { copy(seconds = it) } }
         }
-        StudioKind.Toy -> {
-            Heading(R.string.studio_need)
-            Choices(R.string.studio_need, 2, PetNeed.entries, { it == draft.need }, { stringResource(it.words) }) { model.edit { copy(need = it) } }
-            Percent(R.string.studio_amount, draft.percent, 10..50) { model.edit { copy(percent = it) } }
-        }
-        else -> Percent(if (draft.kind == StudioKind.Furniture) R.string.studio_comfort else R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
     }
-    Field(R.string.studio_story, draft.story, 260, state.problems[Words.Story]) { model.edit(Words.Story) { copy(story = it) } }
-    Field(if (draft.kind == StudioKind.Villain) R.string.studio_taunt else R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice], isLast = true) { model.edit(Words.Voice) { copy(voice = it) } }
+    if (draft.kind != StudioKind.Villain) ForWhom(state, draft, model)
+}
+
+@Composable
+private fun ForWhom(state: StudioState, draft: NewThing, model: StudioViewModel) {
+    if (state.kids.size < 2) return
+    Heading(R.string.studio_for)
+    val everyone = stringResource(R.string.studio_everyone)
+    Choices(R.string.studio_for, 2, listOf(null) + state.kids, { it?.id == draft.heroId }, { it?.name ?: everyone }) { model.edit { copy(heroId = it?.id) } }
 }
 
 @Composable
 private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_give), onBack, modifier, foot = {
-    val words = when {
-        draft.kind == StudioKind.Villain -> R.string.studio_send_it
-        draft.way == StudioWay.Shop -> R.string.studio_sell_it
-        draft.way == StudioWay.Goal -> R.string.studio_set_goal
-        else -> R.string.studio_give_it
-    }
-    MainButton(stringResource(words), model::give, Modifier.weight(1f), busy = state.isBusy)
+    SideButton(stringResource(R.string.studio_back_button), onBack, Modifier.weight(1f), enabled = !state.isBusy)
+    MainButton(stringResource(if (draft.way == StudioWay.Goal) R.string.studio_set_goal else R.string.studio_give_it), model::give, Modifier.weight(1.6f), busy = state.isBusy)
 }) {
     Stage(draft, false)
     Text(draft.name, Modifier.fillMaxWidth(), style = RowTitle, textAlign = TextAlign.Center)
-    if (draft.kind == StudioKind.Villain) {
-        Quiet(stringResource(R.string.studio_villain_how), Modifier.padding(horizontal = 4.dp))
-        Counter(R.string.studio_reward, draft.coins.toString(), draft.coins > VILLAIN_COINS.first, draft.coins < VILLAIN_COINS.last) { up ->
-            model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
-        }
-    } else {
-        Delivery(state, draft, model)
-    }
-    if (state.kids.size > 1) {
-        Heading(R.string.studio_for)
-        val everyone = stringResource(R.string.studio_everyone)
-        Choices(R.string.studio_for, 2, listOf(null) + state.kids, { it?.id == draft.heroId }, { it?.name ?: everyone }) { model.edit { copy(heroId = it?.id) } }
-    }
-    Said(state.note)
-}
-
-@Composable
-private fun Delivery(state: StudioState, draft: NewThing, model: StudioViewModel) {
-    Heading(R.string.studio_how)
-    Choices(R.string.studio_how, 1, StudioWay.entries, { it == draft.way }, { stringResource(it.words) }) { model.edit { copy(way = it) } }
-    if (draft.way == StudioWay.Shop) {
-        Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
-    }
+    Choices(R.string.studio_give, 2, listOf(StudioWay.Gift, StudioWay.Goal), { it == draft.way }, { stringResource(it.words) }) { model.edit { copy(way = it) } }
     if (draft.way == StudioWay.Goal) {
         Heading(R.string.studio_goal_for)
         Choices(R.string.studio_goal_for, 2, state.habits, { it == draft.goalHabit }, { stringResource(it.words) }) { model.edit { copy(goalHabit = it) } }
         Counter(R.string.studio_goal_days, draft.goalDays.toString(), draft.goalDays > 1, draft.goalDays < HabitGoals.MAX_DAYS) { up -> model.edit { copy(goalDays = goalDays + if (up) 1 else -1) } }
         Quiet(stringResource(R.string.studio_goal_how), Modifier.padding(horizontal = 4.dp))
+    } else {
+        Quiet(stringResource(R.string.studio_gift_how), Modifier.padding(horizontal = 4.dp))
+    }
+    ForWhom(state, draft, model)
+    Said(state.note)
+}
+
+@Composable
+private fun DonePage(state: StudioState, draft: NewThing, model: StudioViewModel, modifier: Modifier) {
+    val isVillain = draft.kind == StudioKind.Villain
+    val title = when {
+        isVillain -> R.string.studio_in_battle
+        draft.way == StudioWay.Shop -> R.string.studio_in_shop
+        draft.way == StudioWay.Goal -> R.string.studio_a_goal
+        else -> R.string.studio_on_its_way
+    }
+    val words = when {
+        isVillain -> R.string.studio_joined
+        draft.way == StudioWay.Shop -> R.string.studio_sold
+        draft.way == StudioWay.Goal -> R.string.studio_goal_set
+        else -> R.string.studio_given
+    }
+    Frame(stringResource(title), null, modifier, foot = {
+        SideButton(stringResource(R.string.studio_done), model::leave, Modifier.weight(1f))
+        MainButton(stringResource(R.string.studio_make_another), { model.start(draft.kind) }, Modifier.weight(1.4f))
+    }) {
+        Stage(draft, false)
+        Text(
+            stringResource(words, KidWords.tidy(draft.name)),
+            Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle, textAlign = TextAlign.Center,
+        )
+        ThingsRow(state.made, model::openThings)
+    }
+}
+
+@Composable
+private fun ThingsRow(made: Int, onClick: () -> Unit) = Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
+    Row(Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onClick).padding(16.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(stringResource(R.string.studio_things), style = RowTitle)
+            Quiet(pluralStringResource(R.plurals.studio_made, made, made))
+        }
+        Icon(painterResource(R.drawable.studio_next), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 private val StudioWay.words
     @StringRes get() = when (this) {
-        StudioWay.Gift -> R.string.studio_way_gift
+        StudioWay.Gift -> R.string.studio_way_now
         StudioWay.Shop -> R.string.studio_way_shop
-        StudioWay.Goal -> R.string.studio_way_goal
+        StudioWay.Goal -> R.string.studio_way_habit
     }
 
 private val GoalHabit.words
@@ -327,7 +363,7 @@ private val GoalHabit.words
 // Parts
 
 @Composable
-private fun Frame(title: String, onBack: () -> Unit, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
+private fun Frame(title: String, onBack: (() -> Unit)?, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(modifier.fillMaxSize().imePadding()) {
         ScrollingPage(Modifier.weight(1f)) {
             PageHeader(title, onBack = onBack)

@@ -85,39 +85,41 @@ class RewardStudioTest {
         compose.waitForIdle()
     }
 
+    private fun draw(idea: String) {
+        type("What should it be?", idea)
+        press("Make it")
+    }
+
     private fun makesGearForTheShop(shape: String) {
         open()
         savePicture("studio-$shape-1-kinds")
         press("Pet gear")
-        type("What should it be?", "a glowing visor for fast heroes")
-        pick("Make")
+        draw("a glowing visor for fast heroes")
         assertTrue("paint a glowing visor for fast heroes" in family.calls)
-        savePicture("studio-$shape-2-idea")
-        press("Next: how it looks")
-        pick("Feet")
-        compose.onNodeWithContentDescription("Gold").performScrollTo().performClick()
-        pick("Stardust")
-        savePicture("studio-$shape-3-look")
-        press("Next: details")
+        savePicture("studio-$shape-2-item")
+        pick("Change")
         type("Name", "Speedy Visor")
         type("Made by", "Grandma")
+        pick("Feet")
         pick("Speed")
-        savePicture("studio-$shape-4-details")
-        press("Next: give it")
-        pick("In the shop, for coins")
         pick("Juniper")
+        savePicture("studio-$shape-3-change")
+        press("Done")
         compose.onNodeWithContentDescription("More: Price").performScrollTo().performClick()
-        savePicture("studio-$shape-5-give")
-        press("Put it in the shop")
+        savePicture("studio-$shape-4-price")
+        press("Publish to the shop")
         find("Speedy Visor is in the shop.")
+        savePicture("studio-$shape-5-done")
         val made = family.studio.given.single()
         assertEquals(listOf(StudioKind.PetGear, "Speedy Visor", "A glowing visor for fast heroes.", StudioWay.Shop, "hero_1"), listOf(made.kind, made.name, made.story, made.way, made.heroId))
-        assertEquals(listOf(GearPlace.Feet, "#fbbf24", "stardust", GearHelp.Speed), listOf(made.place, made.color, made.glow, made.help))
+        assertEquals(listOf(GearPlace.Feet, GearHelp.Speed), listOf(made.place, made.help))
         assertEquals("Woohoo! Rex loves this! Super hero power!", made.voice)
         assertEquals("Grandma", made.madeBy)
         assertNull("it has its own picture", made.lookId)
         assertEquals("the shop's price for pet gear, and one step more", 230L, made.coins)
         assertEquals(10, made.percent)
+        press("Make another")
+        find("New pet gear")
     }
 
     @Test
@@ -133,15 +135,15 @@ class RewardStudioTest {
         open()
         press("Furniture")
         pick(look.name)
-        press("Next: how it looks")
+        pick("Change")
         pick("Rug")
-        press("Next: details")
-        press("Next: give it")
+        press("Done")
+        press("Gift")
         family.failWith = Reason.Offline
-        press("Give it")
+        press("Send the gift")
         assertTrue(family.studio.given.isEmpty())
         family.failWith = null
-        press("Give it")
+        press("Send the gift")
         find("${look.name} is on its way to the kids.")
         val made = family.studio.given.single()
         assertEquals(listOf(look.id, look.picture, HqPlace.Rug, StudioWay.Gift, null), listOf(made.lookId, made.picture, made.hqPlace, made.way, made.heroId))
@@ -152,10 +154,10 @@ class RewardStudioTest {
     fun setsAGoalForDaysInARow() {
         open()
         press("Weapon")
-        press("Next: details")
-        press("Next: give it")
+        pick(StudioLook.all.first { it.kind == StudioKind.Weapon }.name)
+        press("Gift")
         gone("Which habit?")
-        pick("For a habit, days in a row")
+        pick("For a habit")
         gone("Drink water") // Not one of this family's habits.
         pick("Make the bed")
         repeat(6) { compose.onNodeWithContentDescription("More: Days in a row").performScrollTo().performClick() }
@@ -172,11 +174,12 @@ class RewardStudioTest {
     fun saysWhichWordsKidsCantSee() {
         open()
         press("Weapon")
-        press("Next: details")
+        pick(StudioLook.all.first { it.kind == StudioKind.Weapon }.name)
+        pick("Change")
         type("Name", "Monster Sword")
         type("Rex says", "Zap")
         type("Its story", "It scares spiders away.")
-        press("Next: give it")
+        press("Done")
         find("Kids can't see the word “Monster”. Try another one.")
         find("This is about something you blocked for your kids. Try other words.")
         find("Rex says this out loud, so make it a whole sentence, such as “Ready for an adventure!”")
@@ -185,18 +188,32 @@ class RewardStudioTest {
     }
 
     @Test
-    fun aPictureThatCantBeMadeLeavesTheReadyMadeOne() {
-        family.studio.painting = Painting.Failed
+    fun saysWhyAPictureWasNotMadeAndKeepsTheIdea() {
         open()
         press("Weapon")
-        type("What should it be?", "a moon sword")
-        pick("Make")
+        family.studio.painting = Painting.Failed
+        draw("a moon sword")
         find("The picture couldn't be made. Try again, or pick something ready-made.")
-        press("Next: details")
+        family.studio.painting = Painting.Limit
+        press("Make it")
+        find("No more pictures for now. Try again later or tomorrow, or pick something ready-made.")
+        family.studio.painting = Painting.Offline
+        press("Make it")
+        find("Couldn't reach the server. Check your connection and try again.")
+        find("a moon sword")
+    }
+
+    @Test
+    fun asksBeforeSomethingIsLost() {
+        open()
+        press("Weapon")
         back()
-        find("Make")
+        find("What do you want to make?")
+        press("Weapon")
+        draw("a moon sword")
         back()
         press("Keep going")
+        find("New picture")
         back()
         press("Stop")
         find("What do you want to make?")
@@ -206,28 +223,17 @@ class RewardStudioTest {
     }
 
     @Test
-    fun saysWhenThereAreNoMorePicturesOrNoServer() {
-        open()
-        press("Weapon")
-        type("What should it be?", "a moon sword")
-        family.studio.painting = Painting.Limit
-        pick("Make")
-        find("No more pictures for now. Try again later or tomorrow, or pick something ready-made.")
-        family.studio.painting = Painting.Offline
-        pick("Make")
-        find("Couldn't reach the server. Check your connection and try again.")
-    }
-
-    @Test
     fun makesASnack() {
         open()
         press("Pet snack")
-        press("Next: details")
+        draw("a crunchy apple")
+        pick("Change")
         compose.onNodeWithContentDescription("More: Bites in a pack").performScrollTo().performClick()
         compose.onNodeWithContentDescription("Less: Full tummy").performScrollTo().performClick()
         savePicture("studio-snack")
-        press("Next: give it")
-        press("Give it")
+        press("Done")
+        press("Gift")
+        press("Send the gift")
         val made = family.studio.given.single()
         assertEquals(listOf(4, 25, 0, 0), listOf(made.servings, made.tummy, made.energy, made.happy))
         assertEquals("the shop's price for a snack", 30L, made.coins)
@@ -238,11 +244,13 @@ class RewardStudioTest {
     fun makesAToy() {
         open()
         press("Pet toy")
-        press("Next: details")
+        draw("a bouncy star")
+        pick("Change")
         pick("A bit of everything")
         savePicture("studio-toy")
-        press("Next: give it")
-        press("Give it")
+        press("Done")
+        press("Gift")
+        press("Send the gift")
         assertEquals(PetNeed.All, family.studio.given.single().need)
     }
 
@@ -250,11 +258,12 @@ class RewardStudioTest {
     fun sendsAVillainToTheBattle() {
         open()
         press("Villain")
-        press("Next: details")
+        draw("a grumpy sock")
+        pick("Change")
         pick("3 minutes")
         savePicture("studio-villain-1")
-        press("Next: give it")
-        compose.onNodeWithText("In a gift box", substring = true, ignoreCase = true).assertDoesNotExist()
+        press("Done")
+        compose.onNodeWithText("Gift").assertDoesNotExist()
         repeat(12) { compose.onNodeWithContentDescription("More: Coins for winning").performScrollTo().performClick() }
         savePicture("studio-villain-2")
         press("Send it to the battle")
