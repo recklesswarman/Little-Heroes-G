@@ -47,6 +47,8 @@ internal class SongsViewModel(private val services: HeroServices) : ViewModel() 
 
     fun showVideo(show: Boolean) = save(null, { copy(showVideo = show) }) { setSongVideo(show) }
 
+    fun showSmall(small: Boolean) = save(null, { copy(isSmall = small) }) { setSmallSongVideo(small) }
+
     fun setIntro(seconds: Int) = save(null, { copy(introSeconds = seconds) }) { setSongIntro(seconds) }
 
     fun remove(song: Song) =

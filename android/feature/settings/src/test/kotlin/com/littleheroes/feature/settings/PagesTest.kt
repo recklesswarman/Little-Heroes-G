@@ -256,9 +256,15 @@ class PagesTest {
         showSongs()
         picture("songs")
         compose.onNodeWithContentDescription("15 seconds").assertIsSelected()
+        compose.onNodeWithText("Small song video").assertIsOff().performClick()
+        compose.onNodeWithText("Small song video").assertIsOn()
+        compose.onNodeWithContentDescription("15 seconds").assertDoesNotExist()
+        picture("songs-small")
+        compose.onNodeWithText("Small song video").performClick()
         compose.onNodeWithText("Show a song video").assertIsOn().performClick()
         compose.onNodeWithText("Show a song video").assertIsOff()
         compose.onNodeWithContentDescription("15 seconds").assertDoesNotExist()
+        compose.onNodeWithText("Small song video").assertDoesNotExist()
         picture("songs-off")
     }
 

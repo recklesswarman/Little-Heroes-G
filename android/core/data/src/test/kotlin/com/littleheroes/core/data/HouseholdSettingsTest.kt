@@ -41,7 +41,7 @@ class HouseholdSettingsTest {
     @Test
     fun `settings nobody changed have the web's defaults`() = runTest {
         val setup = Setup(this).settingsAre()
-        assertEquals(SongSettings(true, 15, BrushingSongs.starters), setup.services.settings.songs.first())
+        assertEquals(SongSettings(showVideo = true, isSmall = false, introSeconds = 15, songs = BrushingSongs.starters), setup.services.settings.songs.first())
     }
 
     @Test
@@ -53,7 +53,13 @@ class HouseholdSettingsTest {
     @Test
     fun `saved songs are read, also an emptied list`() = runTest {
         val setup = Setup(this).settingsAre("battleVideoEnabled" to false, "battleVideoIntroDelaySec" to 5L, "battleVideos" to listOf(saved(song), 3))
-        assertEquals(SongSettings(false, 5, listOf(song)), setup.services.settings.songs.first())
+        assertEquals("a small video was never asked for", SongSettings(showVideo = false, introSeconds = 5, songs = listOf(song)), setup.services.settings.songs.first())
+        setup.settingsAre("battleSmallSongVideo" to true)
+        runCurrent()
+        assertTrue(setup.services.settings.songs.first().isSmall)
+        setup.settingsAre("battleVideos" to listOf(saved(song)))
+        runCurrent()
+        assertEquals(false, setup.services.settings.songs.first().isSmall)
         setup.settingsAre("battleVideos" to emptyList<Any>())
         runCurrent()
         assertEquals(emptyList<Song>(), setup.services.settings.songs.first().songs)

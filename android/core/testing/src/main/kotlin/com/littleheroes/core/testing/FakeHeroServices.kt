@@ -546,6 +546,10 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
             record("setSongVideo $show")
             songs.update { it.copy(showVideo = show) }
         }
+        override suspend fun setSmallSongVideo(small: Boolean) {
+            record("setSmallSongVideo $small")
+            songs.update { it.copy(isSmall = small) }
+        }
         override suspend fun setSongIntro(seconds: Int) {
             record("setSongIntro $seconds")
             songs.update { it.copy(introSeconds = seconds) }

@@ -24,6 +24,7 @@ import com.littleheroes.feature.brushing.battle.setBrushing
 import com.littleheroes.feature.brushing.battle.setClock
 import com.littleheroes.feature.brushing.battle.startFloss
 import com.littleheroes.feature.brushing.battle.stopVoice
+import com.littleheroes.feature.brushing.battle.taunt
 import com.littleheroes.feature.brushing.battle.useBlast
 import com.littleheroes.feature.brushing.battle.useShield
 import kotlinx.coroutines.launch
@@ -31,7 +32,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.ceil
 import kotlin.random.Random
 
-internal enum class Screen { Ready, Song, Play, Ending, Win, Away }
+/** [Opening] is the villain taunting the teeth warriors, before a battle with no big video. */
+internal enum class Screen { Ready, Song, Opening, Play, Ending, Win, Away }
 
 /** Someone without a profile, such as a parent or a friend. */
 internal const val GUEST = "guest"
@@ -159,9 +161,16 @@ internal class BrushingViewModel(
     private var songs = emptyList<String>()
     private var songWait = 0
 
-    val isSongWanted get() = isSongOn && !isPaused
+    /** The video stays in the corner, never hidden while it plays. */
+    val isSongSmall get() = setup?.songs?.let { it.showVideo && it.isSmall } == true
+
+    /** With no big video first, the villain opens the battle. */
+    private val hasOpening get() = setup?.songs?.let { !it.showVideo || it.isSmall } == true
+    private var openingLeft = 0
+
+    val isSongWanted get() = isSongOn && !isPaused && !(isSongSmall && isOptionsOpen)
     val hasSongs get() = setup?.songs?.let { it.showVideo && it.songs.isNotEmpty() } == true
-    val isBusy get() = screen == Screen.Song || screen == Screen.Play || screen == Screen.Ending
+    val isBusy get() = screen == Screen.Song || screen == Screen.Opening || screen == Screen.Play || screen == Screen.Ending
 
     /** From a quest, a villain or nothing in particular. */
     val isForVillain get() = isOnPurpose && detail != null && villain?.id == detail
@@ -319,6 +328,7 @@ internal class BrushingViewModel(
             songs = if (hasSongs && services.online.value) now.songs.songs.map { it.id } else emptyList()
             songId = nextSong()
             introTotal = now.songs.introSeconds
+            if (hasOpening) return@launch openBattle()
             if (songId == null || introTotal <= 0) return@launch startBattle()
             introLeft = introTotal
             engine.state.vid = introLeft
@@ -327,8 +337,19 @@ internal class BrushingViewModel(
         }
     }
 
+    /** Before the clock starts, so it costs no brushing time. */
+    private fun openBattle() {
+        openingLeft = OPENING_SECONDS
+        engine.taunt()
+        screen = Screen.Opening
+        look()
+    }
+
     fun startBattle() {
-        if (screen != Screen.Ready && screen != Screen.Song) return
+        if (screen != Screen.Ready && screen != Screen.Song && screen != Screen.Opening) return
+        // The villain is on stage already, so it doesn't drop in again.
+        val isThere = screen == Screen.Opening
+        if (isThere) engine.g.bub = null
         resetClock()
         shields = 0
         isPaused = false
@@ -337,7 +358,7 @@ internal class BrushingViewModel(
         screen = Screen.Play
         isWatching = false
         watch.start(level)
-        if (isFlossing) engine.startFloss(total) else engine.begin(total)
+        if (isFlossing) engine.startFloss(total) else engine.begin(total, entrance = !isThere)
         look()
     }
 
@@ -364,6 +385,7 @@ internal class BrushingViewModel(
             } else {
                 startBattle()
             }
+            Screen.Opening -> if (--openingLeft <= 0) startBattle()
             Screen.Play -> if (!isPaused && !isOptionsOpen) playSecond()
             Screen.Ending -> if (--endingLeft <= 0) finishEnding()
             else -> Unit
@@ -578,6 +600,7 @@ internal class BrushingViewModel(
 
     private companion object {
         const val FLOSS_SECONDS = 120
+        const val OPENING_SECONDS = 5
 
         /** For a tablet that can't draw the ending. */
         const val ENDING_SECONDS = 16

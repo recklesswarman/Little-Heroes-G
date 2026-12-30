@@ -42,6 +42,8 @@ internal class HouseholdSettings(
 
     override suspend fun setSongVideo(show: Boolean) = save("patch" to mapOf("battleVideoEnabled" to show))
 
+    override suspend fun setSmallSongVideo(small: Boolean) = save("patch" to mapOf("battleSmallSongVideo" to small))
+
     override suspend fun setSongIntro(seconds: Int) = save("patch" to mapOf("battleVideoIntroDelaySec" to seconds))
 
     override suspend fun checkSong(videoId: String): SongCheck = web.checkSong(videoId)
@@ -87,6 +89,7 @@ internal fun Fields?.toSongSettings(): SongSettings {
     return SongSettings(
         // Older data saved switches as "anything but false is on".
         showVideo = saved["battleVideoEnabled"] != false,
+        isSmall = saved["battleSmallSongVideo"] == true,
         introSeconds = saved.number("battleVideoIntroDelaySec")?.takeIf { it in 0..30 }?.toInt() ?: 15,
         songs = BrushingSongs.resolve(
             (saved["battleVideos"] as? List<*>)?.map { entry ->
