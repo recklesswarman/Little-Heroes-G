@@ -55,7 +55,44 @@ object KidWords {
         else -> null
     }
 
-    private fun isAbout(text: String, topics: List<String>) = topics.any { it.trim().length > 1 && text.contains(it.trim(), ignoreCase = true) }
+    private fun isAbout(text: String, topics: List<String>) = topics.any { topicPattern(it)?.containsMatchIn(text) == true }
+
+    private val esEnding = Regex("(s|x|z|ch|sh|o)$")
+    private val consonantY = Regex("[^aeiou]y$")
+
+    /**
+     * What a topic's last word stops: its simple singular and plural forms, and longer words made from it, more of them
+     * the longer the word is.
+     */
+    private fun patterns(word: String): Set<String> {
+        val stems = mutableSetOf(word)
+        if (word.length > 3 && word.endsWith("ies")) stems += word.dropLast(3) + "y"
+        if (word.length > 4 && word.endsWith("es") && esEnding.containsMatchIn(word.dropLast(2))) stems += word.dropLast(2)
+        if (word.length > 3 && word.endsWith("s") && !word.endsWith("ss")) stems += word.dropLast(1)
+        val all = mutableSetOf<String>()
+        for (stem in stems) {
+            val whole = mutableListOf(stem, stem + "s")
+            if (esEnding.containsMatchIn(stem)) whole += stem + "es"
+            if (consonantY.containsMatchIn(stem)) whole += stem.dropLast(1) + "ies"
+            // "die" also stops "died".
+            if (stem.length >= 3 && stem.endsWith("e")) whole += stem + "d"
+            // "kill" also stops "killing" and "killer".
+            if (stem.length == 4) whole += listOf("ing", "ed", "er", "ers").map { stem + it }
+            whole.mapTo(all, Regex::escape)
+            // From five letters, every word that starts with it: "spider" stops "Spiderman".
+            if (stem.length >= 5) all += Regex.escape(stem) + "[\\p{L}\\p{N}]*"
+        }
+        return all
+    }
+
+    /** `topicPattern` in shared/storyEngine/safety.js, in any letter case. */
+    private fun topicPattern(topic: String): Regex? {
+        val words = topic.trim().lowercase().split(Regex("[\\s-]+")).filter(String::isNotEmpty)
+        if (words.joinToString(" ").length < 2) return null
+        val last = patterns(words.last()).joinToString("|", "(?:", ")")
+        val phrase = (words.dropLast(1).map(Regex::escape) + last).joinToString("[\\s-]+")
+        return Regex("(?<![\\p{L}\\p{N}])$phrase(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    }
 
     /** A long answer ends after a whole sentence, if there is one. */
     fun shortened(text: String): String {

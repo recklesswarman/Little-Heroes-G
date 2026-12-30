@@ -31,6 +31,7 @@ import { reportError, ignoreExpectedError } from '../services/telemetryService.j
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
 import { countsForGoal } from '../../shared/ledger/habitGoals.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
+import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
 import { mergeCustomPets, buildPetList, findCustomPet, resolvePet, isKnownPetId } from './customPets.js';
 import {
   registerCustomPetsProvider,
@@ -5392,7 +5393,7 @@ class Store {
             .map((t) => String(t || '').trim().toLowerCase())
             .filter(Boolean);
           const lowerFeedback = kidFeedback.toLowerCase();
-          const hitsAvoid = avoidList.some((topic) => lowerFeedback.includes(topic));
+          const hitsAvoid = matchesAvoidTopic(lowerFeedback, avoidList);
           safeKidFeedback = hitsAvoid ? fallbackKidFeedback : kidFeedback.trim();
         }
       }

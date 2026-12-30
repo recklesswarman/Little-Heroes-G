@@ -41,31 +41,15 @@ const NEUTRAL_HABIT_FALLBACK_SLUGS = [
   'daily_check_in'
 ];
 
-function expandAvoidTopicVariants(avoidTopics = []) {
-  const expanded = [];
-  const seen = new Set();
-  const add = (term) => {
-    const t = String(term || '').trim().toLowerCase();
-    if (t.length > 1 && !seen.has(t)) {
-      seen.add(t);
-      expanded.push(t);
-    }
-  };
-  for (const raw of (Array.isArray(avoidTopics) ? avoidTopics : [])) {
-    const t = String(raw || '').trim().toLowerCase();
-    if (t.length <= 1) continue;
-    add(t);
-    if (t.endsWith('ies') && t.length >= 5) add(`${t.slice(0, -3)}y`);
-    if (t.endsWith('es') && t.length >= 5) add(t.slice(0, -2));
-    if (t.endsWith('s') && !t.endsWith('ss') && t.length >= 4) add(t.slice(0, -1));
-    if (t.endsWith('ing') && t.length >= 6) add(t.slice(0, -3));
-  }
-  return expanded;
-}
-
+// A report is stricter than a chat: "camping" also stops "campout".
 function textMatchesAvoidTopics(text, avoidTopics = []) {
   if (!text || !Array.isArray(avoidTopics) || avoidTopics.length === 0) return false;
-  return matchesAvoidTopic(text, expandAvoidTopicVariants(avoidTopics));
+  if (matchesAvoidTopic(text, avoidTopics)) return true;
+  const lower = String(text).toLowerCase();
+  return avoidTopics.some((topic) => {
+    const t = String(topic || '').trim().toLowerCase();
+    return t.length >= 6 && t.endsWith('ing') && lower.includes(t.slice(0, -3));
+  });
 }
 
 function pickSafePoolEntry(pool, avoidTopics = [], ultimateFallback = 'Special Family Celebration Together') {
