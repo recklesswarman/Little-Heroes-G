@@ -66,6 +66,11 @@ internal class BattleEngine(
 
     /** How high the villain's words are during the battle, where the web's place is taken. */
     var bubbleTop: Double? = null
+    /** Where the villain's words have to end, when the small song video is beside them. */
+    var bubbleRight: Double? = null
+
+    /** How far the villain steps out of the small song video's way. */
+    var aside = Spot(0.0, 0.0)
 
     /** Seconds left, as the page says. */
     var clock = state.sec.toDouble()

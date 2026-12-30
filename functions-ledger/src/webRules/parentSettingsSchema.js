@@ -141,6 +141,13 @@ export const PARENT_SETTINGS_SCHEMA = Object.freeze([
     ui: { id: 'admin-battle-video-enabled-toggle', on: '✓ On', off: 'Off' }
   },
   {
+    // The Android app only: its song in the corner, after the villain has opened the battle.
+    key: 'battleSmallSongVideo', section: 'routines', type: 'toggle', default: false,
+    label: 'Small song video',
+    hint: 'The video stays in the corner, and the villain opens the battle.',
+    ui: { id: 'admin-battle-small-video-toggle', on: '✓ On', off: 'Off' }
+  },
+  {
     key: 'battleVideoIntroDelaySec', section: 'routines', type: 'choice', default: 15,
     range: { min: 0, max: 30 },
     label: 'Song Intro Delay',

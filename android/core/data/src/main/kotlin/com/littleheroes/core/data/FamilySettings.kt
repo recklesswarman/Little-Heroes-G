@@ -8,6 +8,8 @@ import kotlinx.coroutines.flow.Flow
 data class SongSettings(
     /** False plays the built-in beat instead of a video. */
     val showVideo: Boolean = true,
+    /** The video stays small in the corner, and the villain opens the battle. */
+    val isSmall: Boolean = false,
     /** How long the song plays before the battle starts. */
     val introSeconds: Int = 15,
     val songs: List<BrushingSongs.Song> = BrushingSongs.starters,
@@ -35,6 +37,7 @@ interface SettingsRepository {
 
     suspend fun setLevel(kid: Kid, level: LearningLevel)
     suspend fun setSongVideo(show: Boolean)
+    suspend fun setSmallSongVideo(small: Boolean)
     suspend fun setSongIntro(seconds: Int)
 
     /** Needs no PIN: it only asks YouTube, and sends nothing but the video's ID. Never throws [HeroException]. */
