@@ -24,7 +24,6 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
@@ -34,13 +33,11 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -194,12 +191,12 @@ private fun ThemePage(state: WeeklyState, onBack: () -> Unit, modifier: Modifier
     }
 }
 
-/** A pill to pick. [action] makes it pressable. */
+/** A pill to pick. [modifier] makes it pressable. */
 @Composable
-internal fun Choice(text: String, isOn: Boolean, action: Modifier) {
+internal fun Choice(text: String, isOn: Boolean, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        Modifier.clip(CircleShape).then(action),
+        Modifier.clip(CircleShape).then(modifier),
         shape = CircleShape,
         color = if (isOn) colors.primaryContainer else colors.surfaceContainer,
         contentColor = if (isOn) colors.onPrimaryContainer else colors.onSurface,
@@ -393,7 +390,13 @@ private fun ItemPage(item: WeeklyItem, state: WeeklyState, model: WeeklyViewMode
         model.answer(listOf(item), approve)
         onAnswered()
     }
-    BoxWithConstraints(modifier.fillMaxSize()) {
+    val change = {
+        model.closeProblem()
+        isChanging = true
+    }
+    val stopChanging = { isChanging = false }
+    BackHandler(isChanging, stopChanging)
+    BoxWithConstraints(modifier.fillMaxSize().imePadding()) {
         val short = isShort(maxHeight / LocalDensity.current.fontScale.coerceAtLeast(1f))
         val answers = @Composable {
             SideBySide(
@@ -403,38 +406,41 @@ private fun ItemPage(item: WeeklyItem, state: WeeklyState, model: WeeklyViewMode
         }
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             ScrollingPage(Modifier.weight(1f)) {
-                PageHeader(item.name, onBack = onBack)
+                PageHeader(item.name, onBack = if (isChanging) stopChanging else onBack)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
                     Panel {
                         BigPicture(item, state.remaking == item.part)
                         Quiet(partName(item.part))
-                        Text(item.story, style = MaterialTheme.typography.bodyLarge)
-                        item.bonus?.let { bonus ->
-                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Surface(color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.primary) { Picture(R.drawable.inbox_spark, Modifier.size(20.dp)) }
-                                Text(bonusWords(bonus), style = MaterialTheme.typography.bodyLarge)
+                        if (isChanging) {
+                            ChangeWords(item, busy, stopChanging) { name, story -> model.setWords(item, name, story, stopChanging) }
+                        } else {
+                            Text(item.story, style = MaterialTheme.typography.bodyLarge)
+                            item.bonus?.let { bonus ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Surface(color = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.primary) { Picture(R.drawable.inbox_spark, Modifier.size(20.dp)) }
+                                    Text(bonusWords(bonus), style = MaterialTheme.typography.bodyLarge)
+                                }
                             }
+                            Stepper(
+                                stringResource(R.string.weekly_price),
+                                canLess = !busy && item.price > PRICE_STEP,
+                                canMore = !busy && item.price < WeeklyItemsRepository.MAX_PRICE,
+                                onTurn = { up -> model.setPrice(item, item.price + if (up) PRICE_STEP else -PRICE_STEP) },
+                            ) { Coins(item.price, RowTitle, it) }
+                            SideBySide(
+                                { SideButton(stringResource(R.string.weekly_change), change, it.heightIn(min = 56.dp), enabled = !busy, icon = R.drawable.inbox_pencil) },
+                                { SideButton(stringResource(R.string.weekly_make_again), { model.makeAgain(item) }, it.heightIn(min = 56.dp), enabled = !busy && state.remaking == null && item.remakesLeft > 0, icon = R.drawable.inbox_again) },
+                            )
+                            if (item.remakesLeft == 0) Quiet(stringResource(R.string.weekly_no_more_tries))
                         }
-                        Stepper(
-                            stringResource(R.string.weekly_price),
-                            canLess = !busy && item.price > PRICE_STEP,
-                            canMore = !busy && item.price < WeeklyItemsRepository.MAX_PRICE,
-                            onTurn = { up -> model.setPrice(item, item.price + if (up) PRICE_STEP else -PRICE_STEP) },
-                        ) { Coins(item.price, RowTitle, it) }
-                        SideBySide(
-                            { SideButton(stringResource(R.string.weekly_change), { isChanging = true }, it.heightIn(min = 56.dp), enabled = !busy, icon = R.drawable.inbox_pencil) },
-                            { SideButton(stringResource(R.string.weekly_make_again), { model.makeAgain(item) }, it.heightIn(min = 56.dp), enabled = !busy && state.remaking == null && item.remakesLeft > 0, icon = R.drawable.inbox_again) },
-                        )
-                        if (item.remakesLeft == 0) Quiet(stringResource(R.string.weekly_no_more_tries))
                     }
-                    if (!isChanging) Problem(state.problem)
-                    if (short) answers()
+                    Problem(state.problem)
+                    if (short && !isChanging) answers()
                 }
             }
-            if (!short) Box(Modifier.widthIn(max = PageWidth).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) { answers() }
+            if (!short && !isChanging) Box(Modifier.widthIn(max = PageWidth).padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 16.dp)) { answers() }
         }
     }
-    if (isChanging) ChangeWords(item, state, { isChanging = false }) { name, story -> model.setWords(item, name, story) { isChanging = false } }
 }
 
 @Composable
@@ -454,34 +460,17 @@ private fun BigPicture(item: WeeklyItem, isRemaking: Boolean) {
     }
 }
 
+/** The words can be changed on the page itself, with room for the keyboard. */
 @Composable
-private fun ChangeWords(item: WeeklyItem, state: WeeklyState, onClose: () -> Unit, onSave: (String, String) -> Unit) {
+private fun ChangeWords(item: WeeklyItem, busy: Boolean, onCancel: () -> Unit, onSave: (String, String) -> Unit) {
     var name by rememberSaveable { mutableStateOf(item.name) }
     var story by rememberSaveable { mutableStateOf(item.story) }
-    // A problem from before this was opened isn't about it.
-    var hasSent by remember { mutableStateOf(false) }
-    val busy = item.part in state.busy
-    AlertDialog(
-        onDismissRequest = onClose,
-        title = { Text(stringResource(R.string.weekly_change)) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                Text(stringResource(R.string.weekly_name), style = RowTitle)
-                Field(stringResource(R.string.weekly_name), name, WeeklyItemsRepository.MAX_NAME) { name = it }
-                Text(stringResource(R.string.weekly_story), style = RowTitle)
-                Field(stringResource(R.string.weekly_story), story, WeeklyItemsRepository.MAX_STORY, minLines = 2) { story = it }
-                if (hasSent && !busy) Problem(state.problem)
-            }
-        },
-        confirmButton = {
-            TextButton(
-                {
-                    hasSent = true
-                    onSave(name, story)
-                },
-                enabled = !busy && name.isNotBlank() && story.isNotBlank(),
-            ) { Text(stringResource(R.string.weekly_save)) }
-        },
-        dismissButton = { TextButton(onClose) { Text(stringResource(R.string.weekly_cancel)) } },
+    Text(stringResource(R.string.weekly_name), style = RowTitle)
+    Field(stringResource(R.string.weekly_name), name, WeeklyItemsRepository.MAX_NAME) { name = it }
+    Text(stringResource(R.string.weekly_story), style = RowTitle)
+    Field(stringResource(R.string.weekly_story), story, WeeklyItemsRepository.MAX_STORY, minLines = 2) { story = it }
+    SideBySide(
+        { SideButton(stringResource(R.string.weekly_cancel), onCancel, it.heightIn(min = 56.dp), enabled = !busy) },
+        { MainButton(stringResource(R.string.weekly_save), { onSave(name, story) }, it, enabled = name.isNotBlank() && story.isNotBlank(), busy = busy) },
     )
 }

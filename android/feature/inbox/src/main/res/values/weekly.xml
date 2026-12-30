@@ -84,9 +84,9 @@
         <item quantity="one">The Minty Shield lasts %d second longer</item>
         <item quantity="other">The Minty Shield lasts %d seconds longer</item>
     </plurals>
-    <string name="weekly_bonus_joy">Gives a pet %d more joy</string>
+    <string name="weekly_bonus_joy">Raises a pet\'s joy by %d</string>
     <string name="weekly_bonus_hunger">Fills a pet\'s tummy by %d</string>
-    <string name="weekly_bonus_energy">Gives a pet %d more energy</string>
+    <string name="weekly_bonus_energy">Raises a pet\'s energy by %d</string>
 
     <string name="weekly_price">Price</string>
     <string name="weekly_less">Lower: %s</string>
