@@ -117,7 +117,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 - After signing out or leaving the household it shows no family data, only "Open Little Heroes".
 - Home screen only, not the lock screen, because it shows children's names.
 - Apart from Reject, a tapped widget never gets past the parents' PIN. It never gets past bedtime or the screen time. Brush follows the same rules as the battle in the app.
-- It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
+- It fits small and large sizes on the OnePlus 13, the Galaxy Tab A9+ and the Tab S10 Lite, in light and dark, with large text and TalkBack. Pictures are small and made to size, because widgets have a memory limit.
 - Tests for the summary, a new day, signing out, each size, a wrong PIN, Reject without a PIN, Reject from a kid's device, two taps on Approve, and Approve all while a new request arrives.
 
 **Order:** the sketch of all three, with the PIN window and the message window, after the phone and tablet layout fixes; the build now: **the owner said yes to all three on 28 December** (pictures in #1013). It must not hold up Spelling Words. Build the kid and parent widgets first, then the fridge.

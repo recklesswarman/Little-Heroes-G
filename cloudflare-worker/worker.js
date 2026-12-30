@@ -255,7 +255,7 @@ const DAILY_IMAGE_LIMIT = 100;
 const DAILY_QUOTA_WARN_THRESHOLDS = [70, 90];
 
 // The firm daily cap. On the Workers Paid plan Cloudflare no longer stops at the free allowance, and an Origin header
-// can be forged, so this is what keeps a bill small: 500 klein-4B pictures a day are about $0.50 above the free part.
+// can be forged, so this is what keeps a bill small: 500 klein-4B pictures a day are at most about $0.75 above the free part.
 // One unit is one picture of about 100 neurons; the bigger models cost many times more.
 // https://developers.cloudflare.com/workers-ai/platform/pricing/
 const DAILY_SPEND_CAP = 500;

@@ -53,12 +53,13 @@ would be public. Instead:
   CORS is only granted to those origins (never `*`).
 - **Daily cap:** 500 pictures per UTC day (`DAILY_SPEND_CAP`), booked before a model runs. Phoenix counts as 24 pictures
   and klein 9B as 14, because they cost that much more. After that the Worker answers 429 until midnight UTC. On the
-  Workers Paid plan this keeps a day under about $0.50 above the free allowance.
+  Workers Paid plan this keeps a day under about $0.75 above the free allowance (a klein 4B picture
+  with two reference pictures is the dearest, at up to 147 units).
 - **Rate limit:** 30 requests per 60 seconds per IP via the `RATE_LIMITER` binding in `wrangler.toml`.
 - **Guards:** only the four listed models are accepted and prompts are capped at 4000 characters.
 
 An `Origin` header can be forged by non-browser clients, so this limits casual abuse only; the
-real ceiling is the daily cap below, and on the Workers Free plan also the free Workers AI quota. For a stronger second layer, add a Cloudflare WAF
+real ceiling is the daily cap above, and on the Workers Free plan also the free Workers AI quota. For a stronger second layer, add a Cloudflare WAF
 rate-limiting rule for this Worker's route in the dashboard.
 
 If you previously deployed a version that used an `API_KEY` secret, remove it after deploying:
