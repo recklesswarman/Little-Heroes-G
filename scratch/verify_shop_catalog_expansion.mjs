@@ -29,7 +29,7 @@ const SEASONAL_THEME_BY_SEASON = {
 
 console.log('\n--- 1. Digital rewards catalog expanded with full data shape ---');
 assert(DIGITAL_REWARDS_CATALOG.length >= 26, `Catalog expanded to at least 26 items (has ${DIGITAL_REWARDS_CATALOG.length})`);
-const REQUIRED_DIGITAL_FIELDS = ['name', 'desc', 'category', 'costCoins', 'statBonusType', 'statBonusLabel', 'image'];
+const REQUIRED_DIGITAL_FIELDS = ['name', 'desc', 'category', 'costCoins', 'image'];
 for (const id of NEW_DIGITAL_IDS) {
   const item = DIGITAL_REWARDS_CATALOG.find(i => i.id === id);
   assert(Boolean(item), `New catalog item "${id}" exists`);

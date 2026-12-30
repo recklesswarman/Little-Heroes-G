@@ -1,7 +1,7 @@
 name: Refresh story seeds
 
 # Weekly: gather a few new abstract story sparks and open a pull request for a person to review.
-# Never pushes to main. Needs the repository secret GEMINI_API_KEY and, under
+# Never pushes to main. Needs the repository secret TEXT_API_SECRET (the image Worker's) and, under
 # Settings > Actions > General, "Allow GitHub Actions to create and approve pull requests".
 on:
   schedule:
@@ -24,7 +24,7 @@ jobs:
     outputs:
       changed: ${{ steps.diff.outputs.changed }}
     env:
-      # No secrets at job level: only the "Gather seeds" step below gets the API key, so dependency installs,
+      # No secrets at job level: only the "Gather seeds" step below gets the secret, so dependency installs,
       # tests and the build never see it.
       # Fixed path: the `runner` context is not available in job-level env (that made GitHub reject this file).
       SEED_REPORT_FILE: /tmp/seed-report.md
@@ -38,7 +38,7 @@ jobs:
       - run: npm ci
       - name: Gather seeds
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          TEXT_API_SECRET: ${{ secrets.TEXT_API_SECRET }}
         run: node scripts/refresh-story-seeds.mjs
       - name: Check for changes
         id: diff

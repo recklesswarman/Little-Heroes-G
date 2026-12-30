@@ -21,14 +21,12 @@ import java.io.File
 class ShopItemsTest {
     private val hero = "$HOME/heroes/hero_1"
 
-    /** The shop has a use for it, but nothing in the app is different afterwards. */
-    private val withoutEffect = mapOf(
-        // Only coins, XP and hits count. Speed, defense, joy, energy and cleanliness are words.
+    /** Only for looks: a kid can wear it, and it promises nothing (the owner's decision: only the new gear has a bonus). */
+    private val forLooks = mapOf(
         "PetWears" to setOf(
             "armor_obsidian_plate", "boots_rocket_jump", "cape_meteor_blaze", "cape_shadow_wing", "seed26_petgear_brick_jetpack",
             "seed26_petgear_leaf_crown", "seed26_petgear_ocean_scarf",
         ),
-        // The older hero gear: the profile shows what is worn, but its bonus is only words.
         "HeroWears" to setOf(
             "astro_belt", "cosmic_compass", "cowl_hero", "ember_ridge_helm", "golden_dragon_armor", "hero_cape", "neon_stride_boots",
             "phoenix_ember_wings", "scout_headband", "seed26_acc_compass_clip", "seed26_acc_hero_watch", "seed26_acc_sun_visor",
@@ -64,8 +62,27 @@ class ShopItemsTest {
         val setup = shop()
         val items = setup.services.kidShop.shop("hero_1").first().items
         val idle = items.filterNot { setup.works(it) }.groupBy({ it.use.name }, { it.id }).mapValues { it.value.toSet() }
-        assertEquals(withoutEffect, idle)
+        assertEquals(forLooks, idle)
         assertTrue("some do", items.size > idle.values.sumOf { it.size })
+    }
+
+    @Test
+    fun `an item without an effect promises nothing`() = runTest {
+        val setup = shop()
+        // What a family saved while the older gear still had its promises.
+        val old = mapOf("statBonusType" to "speed_boost", "statBonusPercent" to 20L, "statBonusLabel" to "+20% Hero Speed")
+        val looks = forLooks.values.flatten()
+        for (saved in listOf(emptyList(), (looks + "seed26_badges_brick_builder").map { mapOf("id" to it) + old })) {
+            setup.documents.put(HOME, "realLifeRewards" to null, "digitalGear" to saved)
+            val promises = setup.services.kidShop.shop("hero_1").first().items.filter { it.bonus.isNotEmpty() }
+            assertEquals(emptyList<String>(), promises.filter { it.id in looks || it.use == ItemUse.Collect }.map { it.id })
+            assertTrue("the others keep theirs", promises.size > 50)
+            val forParents = setup.services.rewards.shopItems.first().associateBy { it.id }
+            assertEquals(emptyList<String>(), looks.filter { forParents.getValue(it).bonus != null })
+        }
+        // A bonus that works stays, also when a parent chose it.
+        setup.documents.put(HOME, "digitalGear" to listOf(mapOf("id" to "cape_shadow_wing", "statBonusType" to "coin_boost", "statBonusPercent" to 20L, "statBonusLabel" to "+20% Habit Coins")))
+        assertEquals("+20% Habit Coins", setup.services.kidShop.shop("hero_1").first().items.first { it.id == "cape_shadow_wing" }.bonus)
     }
 
     private suspend fun Setup.works(item: KidItem): Boolean = when (item.use) {

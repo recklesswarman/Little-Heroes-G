@@ -406,6 +406,7 @@ function buildPricingCategoryMeta(digitalGear, profileThemes) {
 function renderDigitalGearCard(g) {
   const bonusPercent = g.statBonusPercent !== undefined ? g.statBonusPercent : 15;
   const bonusType = g.statBonusType || 'coin_boost';
+  const hasBonus = Boolean(g.statBonusType);
   const status = pricingCardStatus.get(getPricingFeedbackKey('digital', g.id));
   const feedbackId = getPricingFeedbackId('digital', g.id);
   const invalidCoins = status?.state === 'error' && status?.field === 'costCoins';
@@ -434,16 +435,16 @@ function renderDigitalGearCard(g) {
           </div>`
         })}
 
-        ${renderFormField({
+        ${hasBonus ? renderFormField({
           id: `statbonus-digital-${g.id}`,
           label: 'Stat Bonus %',
           labelClass: 'text-[11px] font-bold text-on-surface-variant',
           wrapperClass: 'flex flex-col gap-1',
           controlHtml: `<input id="statbonus-digital-${escapeHtml(g.id)}" type="number" data-statbonus-digital-id="${escapeHtml(g.id)}" value="${escapeHtml(bonusPercent)}" min="0" max="200" step="5"${invalidBonus ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-input w-full min-h-[44px] bg-surface-container-lowest border ${invalidBonus ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-2.5 py-2 text-sm font-black text-tertiary text-center focus:border-primary" />`
-        })}
+        }) : ''}
       </div>
 
-      ${renderFormField({
+      ${hasBonus ? renderFormField({
         id: `statbonus-type-${g.id}`,
         label: 'Bonus Benefit',
         labelClass: 'text-[11px] font-bold text-on-surface-variant',
@@ -459,7 +460,7 @@ function renderDigitalGearCard(g) {
           <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
           <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
         </select>`
-      })}
+      }) : ''}
 
       ${renderPricingStatusFooter('digital', g.id)}
     </article>`;

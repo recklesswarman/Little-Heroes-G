@@ -227,7 +227,7 @@ internal fun itemsIn(household: Fields, catalog: List<Doc>, stuff: Stuff, season
         if (price["active"] == false && !stuff.has(id)) return@mapNotNull null
         when (val kind = price.text("kind")) {
             "digital_gear", "studio_item" -> {
-                val known = builtInGear[id].orEmpty() + changedGear[id].orEmpty()
+                val known = gearWith(id, changedGear[id])
                 if (known.isEmpty()) null else gearItem(id, kind, known, price, stuff)
             }
             "theme" -> {
