@@ -10,6 +10,7 @@ import { householdAvoidTopics } from './companionSafety.js';
 import { guardStudioField, sanitizeStudioItem } from './studioSafety.js';
 import { resolveUnifiedPet } from '../state/petProfileResolver.js';
 import { getCompanionCopy } from '../utils/userCopy.js';
+import { formatStatBonusName, petBonus } from '../data/gearBonus.js';
 
 const READING_LEVEL_GUIDANCE = {
   pre_reader: 'Pre-reader (ages 3-5): use very short, simple, playful words and upbeat 5-8 word sentences.',
@@ -343,7 +344,7 @@ class FirebaseAILogicService {
     let primaryColor = defaults.color;
     let secondaryColor = defaults.accent;
     let aura = defaults.aura;
-    let statBonusType = targetSocket === 'feet' ? 'speed_boost' : targetSocket === 'chest' ? 'defense_boost' : targetSocket === 'head' ? 'damage_boost' : 'xp_boost';
+    let statBonusType = targetSocket === 'feet' ? 'coin_boost' : targetSocket === 'head' ? 'damage_boost' : 'xp_boost';
     let statBonusPercent = 25;
     let costCoins = parseInt(defaultPrice) || 200;
     let icon = defaults.icon;
@@ -368,7 +369,7 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
   "primaryColor": "Hex color code e.g. #3b82f6",
   "secondaryColor": "Hex accent code e.g. #f59e0b",
   "aura": "none, stardust, fire, electric, cosmic, or wind",
-  "statBonusType": "damage_boost, xp_boost, speed_boost, coin_boost, or defense_boost",
+  "statBonusType": "damage_boost, xp_boost, or coin_boost",
   "statBonusPercent": 25,
   "costCoins": ${costCoins},
   "icon": "Material symbol name (e.g. masks, crown, shield, flight, rocket_launch, sprint, diamond, local_fire_department, sports_martial_arts, stars)",
@@ -385,7 +386,7 @@ Generate a creative, epic, and encouraging gear item. Return ONLY a valid JSON o
         if (parsed.primaryColor && parsed.primaryColor.startsWith('#')) primaryColor = parsed.primaryColor;
         if (parsed.secondaryColor && parsed.secondaryColor.startsWith('#')) secondaryColor = parsed.secondaryColor;
         if (parsed.aura) aura = parsed.aura;
-        if (parsed.statBonusType) statBonusType = parsed.statBonusType;
+        if (parsed.statBonusType) statBonusType = petBonus(parsed.statBonusType);
         if (parsed.statBonusPercent) statBonusPercent = Math.min(50, Math.max(10, parseInt(parsed.statBonusPercent) || 25));
         if (parsed.costCoins) costCoins = Math.max(25, parseInt(parsed.costCoins) || costCoins);
         // The model may name any icon; only the ones in the downloaded icon font can be shown.
@@ -1258,17 +1259,6 @@ export const SPLINE_3D_PRESETS = {
     { id: 'spline_slumber_shadow', name: 'Bedtime Delay Phantom 3D', url: 'https://prod.spline.design/bedtime-phantom/scene.splinecode', splineUrl: 'https://prod.spline.design/bedtime-phantom/scene.splinecode', icon: 'bedtime', category: 'boss' }
   ]
 };
-
-function formatStatBonusName(type) {
-  switch (type) {
-    case 'damage_boost': return 'AR Boss Damage';
-    case 'coin_boost': return 'Habit Coins';
-    case 'xp_boost': return 'Quest XP';
-    case 'speed_boost': return 'Runway & Habit Speed';
-    case 'defense_boost': return 'Pet Defense & Vitality';
-    default: return 'Hero Power';
-  }
-}
 
 function capitalize(str) {
   if (!str) return '';

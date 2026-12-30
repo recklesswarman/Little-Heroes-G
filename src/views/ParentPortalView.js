@@ -57,6 +57,7 @@ import {
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
+import { bonusChoices } from '../data/gearBonus.js';
 import { addNewShopItems } from '../services/newShopItems.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
@@ -295,17 +296,16 @@ const DIGITAL_SHOP_CATEGORIES = [
   'Music'
 ];
 
-const VALID_STAT_BONUS_TYPES = new Set([
-  'coin_boost',
-  'xp_boost',
-  'hero_xp',
-  'defense_boost',
-  'damage_boost',
-  'speed_boost',
-  'joy_boost',
-  'energy_boost',
-  'hygiene_boost'
-]);
+const BONUS_WORDS = {
+  coin_boost: '🪙 Extra Coin Drops',
+  xp_boost: '⭐ Adventure XP Multiplier',
+  damage_boost: '⚔️ AR Toothbrush Damage',
+  hero_xp: '⭐ XP While the Hero Wears It',
+  shield_duration: '🛡️ Longer Shield in Battle',
+  joy_boost: '❤️ Happiness & Joy',
+  energy_boost: '🔋 Energy Regeneration',
+  hygiene_boost: '🫧 Cleanliness Recovery'
+};
 
 export function resetRewardsPricingStateForTest() {
   pricingSearchQuery = '';
@@ -450,15 +450,7 @@ function renderDigitalGearCard(g) {
         labelClass: 'text-[11px] font-bold text-on-surface-variant',
         wrapperClass: 'flex flex-col gap-1',
         controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}"${invalidType ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-type-select w-full min-h-[44px] bg-surface-container-lowest border ${invalidType ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary">
-          <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Coin Drops</option>
-          <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
-          ${bonusType === 'hero_xp' ? '<option value="hero_xp" selected>⭐ XP While the Hero Wears It</option>' : ''}
-          <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense &amp; Armor</option>
-          <option value="damage_boost" ${bonusType === 'damage_boost' ? 'selected' : ''}>⚔️ AR Toothbrush Damage</option>
-          <option value="speed_boost" ${bonusType === 'speed_boost' ? 'selected' : ''}>⚡ Quest Speed Haste</option>
-          <option value="joy_boost" ${bonusType === 'joy_boost' ? 'selected' : ''}>❤️ Happiness &amp; Joy</option>
-          <option value="energy_boost" ${bonusType === 'energy_boost' ? 'selected' : ''}>🔋 Energy Regeneration</option>
-          <option value="hygiene_boost" ${bonusType === 'hygiene_boost' ? 'selected' : ''}>🫧 Cleanliness Recovery</option>
+          ${bonusChoices(g).map((type) => `<option value="${escapeHtml(type)}" ${bonusType === type ? 'selected' : ''}>${escapeHtml(BONUS_WORDS[type] || type)}</option>`).join('')}
         </select>`
       }) : ''}
 
@@ -6647,7 +6639,7 @@ export function attachParentPortalListeners() {
         if (!gear) return;
         const prevVal = gear.statBonusType || 'coin_boost';
         const nextVal = String(e.target.value || '').trim();
-        if (!VALID_STAT_BONUS_TYPES.has(nextVal)) {
+        if (!bonusChoices(gear).includes(nextVal)) {
           select.value = prevVal;
           const msg = 'Choose a valid bonus benefit. Restored the previous value.';
           updatePricingCardStatusDom('digital', id, { state: 'error', field: 'statBonusType', message: msg }, select);

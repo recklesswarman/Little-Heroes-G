@@ -29,4 +29,18 @@ assert.equal(gear(state.digitalGear, 'cape_shadow_wing').statBonusLabel, '+20% H
 store.state.digitalGear = state.digitalGear;
 assert.equal(store.updateDigitalGearPricing('hero_cape', { costCoins: 80 }).ok, true);
 assert.ok(!gear(store.state.digitalGear, 'hero_cape').statBonusType, 'a new price gives no bonus');
+
+// A parent is never offered one either: not in the studio, not on the price page.
+const fs = await import('node:fs');
+for (const file of ['views/ParentStudioView.js', 'views/ParentPortalView.js', 'services/firebaseAILogicService.js', 'data/threeDAssetCatalog.js']) {
+  assert.doesNotMatch(fs.readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8'), /speed_boost|defense_boost/, file);
+}
+for (const socket of ['head', 'back', 'chest', 'feet']) {
+  const made = store.publishCustomAIGear({ id: `made_${socket}`, name: 'Plain Gear', socket, category: 'Pet Gear' });
+  assert.ok(bonusWorks(made), `${socket} starts with a bonus that works`);
+  assert.doesNotMatch(made.statBonusLabel, /Hero Power/, socket);
+}
+assert.equal(store.updateDigitalGearPricing('made_feet', { statBonusType: 'speed_boost' }).ok, false);
+assert.equal(store.updateDigitalGearPricing('made_feet', { statBonusType: 'xp_boost' }).ok, true);
 console.log(`ok: ${idle.length} items promise nothing`);
+process.exit(0); // publishing leaves timers behind
