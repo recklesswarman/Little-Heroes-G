@@ -452,7 +452,7 @@ jobs:
           import base64, glob, io, os, tarfile
           from PIL import Image
           sets = {
-              'pics1': ['weapon-none'],
+              'pics1': ['weapon-saber-phone', 'weapon-mallet-phone'],
               'pics2': ['studio-weapon', 'studio-phone-2-item', 'studio-phone-3-change', 'studio-tablet-2-item', 'studio-tablet-1-kinds'],
           }
           out = io.BytesIO()
