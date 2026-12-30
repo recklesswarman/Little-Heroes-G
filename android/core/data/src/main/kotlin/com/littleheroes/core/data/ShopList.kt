@@ -12,6 +12,24 @@ internal val builtInGear: Map<String, Fields> by lazy {
     (fromJson(WebData.load("rewards")) as List<*>).mapNotNull { it.asFields() }.associateBy { it.text("id").orEmpty() }
 }
 
+private val bonusFields = setOf("statBonusType", "statBonusPercent", "statBonusLabel")
+
+/**
+ * An item with the family's changes over it. The older gear lost the bonuses that did nothing, but a family's saved copy may
+ * still promise them, so they are left out here. Port of dropEmptyBonus in src/data/gearBonus.js, as src/state/store.js uses it.
+ */
+internal fun gearWith(id: String, saved: Fields?): Fields {
+    val builtIn = builtInGear[id] ?: return saved.orEmpty()
+    val both = builtIn + saved.orEmpty()
+    if (builtIn.text("statBonusType") != null) return both
+    val works = when (useOf(both)) {
+        ItemUse.PetWears -> both.text("statBonusType") in setOf("coin_boost", "xp_boost", "damage_boost")
+        ItemUse.HeroWears, ItemUse.Collect, ItemUse.Music -> both.text("statBonusType") == "hero_xp"
+        else -> true
+    }
+    return if (works) both else both - bonusFields
+}
+
 /** The web's built-in themes and their descriptions, from src/data/profileThemesData.js. */
 internal val builtInThemes = mapOf(
     "theme_dragon_emerald" to
@@ -47,12 +65,13 @@ internal fun shopItemsIn(catalog: List<Doc>, savedGear: Any?, savedThemes: Any?)
                 item.copy(description = themes[item.id]?.text("desc") ?: builtInThemes[item.id].orEmpty())
             ShopItemKind.Gear -> {
                 if (item.id !in gear && item.id !in builtInGear) return@mapNotNull null
-                val known = builtInGear[item.id].orEmpty() + gear[item.id].orEmpty()
+                val known = gearWith(item.id, gear[item.id])
                 item.copy(
                     // A price change on the web can leave a catalog entry without a title.
                     title = if (item.title == item.id) known.text("title") ?: known.text("name") ?: item.id else item.title,
                     category = known.text("category").orEmpty(),
-                    bonus = known.toBonus(),
+                    // Nothing to change on a built-in item without a bonus.
+                    bonus = if (item.id in builtInGear && known.text("statBonusType") == null) null else known.toBonus(),
                     description = known.text("desc").orEmpty(),
                 )
             }

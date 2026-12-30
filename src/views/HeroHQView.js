@@ -92,6 +92,11 @@ export function teardownHeroHQView() {
   isBouncing = false;
   targetPinSlot = null;
   selectedArtifactId = null;
+  // A window that one kid left open must not open again for the next.
+  selectedTrophyForModal = null;
+  isWeaponModalOpen = false;
+  isAllTrophiesShowcaseOpen = false;
+  isHologramActive = false;
 }
 
 /** What can stand on the shelf: the trophies that were won, then what the kid got in the Shop. */

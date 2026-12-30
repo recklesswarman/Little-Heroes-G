@@ -27,3 +27,29 @@ export function hasBuiltInBonus(saved, builtIn) {
   return (saved.statBonusType ?? builtIn.statBonusType) === builtIn.statBonusType
     && (saved.statBonusPercent ?? builtIn.statBonusPercent) === builtIn.statBonusPercent;
 }
+
+const PET_CLOTHES = ['pet gear', 'masks', 'capes', 'armor', 'boots'];
+const WORN_OR_COLLECTED = ['avatar gear', 'accessories', 'music', 'badges', 'trophies', 'stickers', 'loot'];
+
+/**
+ * True when the item's bonus changes something. Pet clothes add coins, XP and hits. What a hero wears adds only
+ * 'hero_xp', and what is only collected adds nothing. Weapons, shields and snacks have bonuses of their own.
+ */
+export function bonusWorks(gear) {
+  const type = gear?.statBonusType;
+  if (!type) return false;
+  const category = String(gear.category || '').toLowerCase();
+  if (PET_CLOTHES.includes(category)) return ['coin_boost', 'xp_boost', 'damage_boost'].includes(type);
+  if (WORN_OR_COLLECTED.includes(category)) return type === 'hero_xp' || type === 'shield_duration';
+  return true;
+}
+
+/** Takes the promise off an item whose bonus does nothing (the older gear). Changes the item itself. */
+export function dropEmptyBonus(gear) {
+  if (!bonusWorks(gear)) {
+    delete gear.statBonusType;
+    delete gear.statBonusPercent;
+    delete gear.statBonusLabel;
+  }
+  return gear;
+}

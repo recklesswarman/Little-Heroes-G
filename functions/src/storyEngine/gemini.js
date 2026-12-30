@@ -21,10 +21,8 @@ export const DEFAULT_STORY_MODEL = 'gemini-3.7-flash';
  */
 export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 'story_engine', logger } = {}) {
   if (!ai) return null;
-  return async function generate(prompt, { json = false, temperature = 0.8, maxOutputTokens = 1400, grounded = false } = {}) {
+  return async function generate(prompt, { json = false, temperature = 0.8, maxOutputTokens = 1400 } = {}) {
     const base = { temperature, maxOutputTokens, safetySettings: SAFETY_SETTINGS };
-    // Google Search grounding (used only by the offline seed-refresh job, never while a child waits).
-    // The API does not allow JSON mode together with tools, so grounded replies are parsed from text.
     const call = async (config, attempt = 'first') => {
       const elapsed = startGeminiTimer();
       try {
@@ -39,7 +37,7 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
           response,
           latencyMs: elapsed(),
           outcome: 'ok',
-          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt },
+          extra: { json: Boolean(json), attempt },
           logFn: typeof logger?.info === 'function' ? (payload) => logger[payload.severity === 'WARNING' && typeof logger.warn === 'function' ? 'warn' : 'info']('Gemini API usage', payload) : null
         });
         return response.text || '';
@@ -51,13 +49,12 @@ export function makeGeminiGenerate(ai, { model = DEFAULT_STORY_MODEL, feature = 
           latencyMs: elapsed(),
           outcome: 'error',
           errorCode: err?.status ?? err?.code ?? err?.name ?? 'error',
-          extra: { json: Boolean(json), grounded: Boolean(grounded), attempt },
+          extra: { json: Boolean(json), attempt },
           logFn: typeof logger?.info === 'function' ? (payload) => logger[payload.severity === 'WARNING' && typeof logger.warn === 'function' ? 'warn' : 'info']('Gemini API usage', payload) : null
         });
         throw err;
       }
     };
-    if (grounded) return call({ ...base, tools: [{ googleSearch: {} }] }, 'grounded');
     try {
       return await call({
         ...base,

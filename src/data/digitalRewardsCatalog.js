@@ -24,6 +24,7 @@
 
 import { getRewardAssetUrl, DEFAULT_FALLBACK_DATA_URI } from '../utils/rewardGraphics.js';
 import { SEED_2026_ITEMS } from './seedItems2026.js';
+import { dropEmptyBonus } from './gearBonus.js';
 import { TOY_ITEMS } from './toyItems.js';
 
 import { registerCatalog } from '../state/storeCatalogs.js';
@@ -1347,6 +1348,7 @@ export const DIGITAL_REWARDS_CATALOG = [
 [...SEED_2026_ITEMS, ...TOY_ITEMS].forEach((seed) => {
   if (!DIGITAL_REWARDS_CATALOG.some((i) => i.id === seed.id)) DIGITAL_REWARDS_CATALOG.push(seed);
 });
+DIGITAL_REWARDS_CATALOG.forEach(dropEmptyBonus);
 
 export function getDigitalRewardById(id) {
   return DIGITAL_REWARDS_CATALOG.find(item => item.id === id) || null;

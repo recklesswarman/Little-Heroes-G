@@ -96,29 +96,20 @@ await check('the reviewed-seeds file the job writes loads back identically and i
   } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.ok(CLEAN_SEED_POOL.length >= SEED_POOL.length);
 });
-await check('grounded generation uses search and never JSON mode; normal generation is unchanged', async () => {
-  const configs = [];
-  const ai = { models: { generateContent: async ({ config }) => { configs.push(config); return { text: '[]' }; } } };
-  const generate = makeGeminiGenerate(ai);
-  await generate('p', { grounded: true, json: true });
-  assert.ok(configs[0].tools?.[0]?.googleSearch && !configs[0].responseMimeType);
-  await generate('p', { json: true });
-  assert.ok(!configs[1].tools && configs[1].responseMimeType === 'application/json');
-});
-await check('the job does nothing and exits cleanly when no API key is set', () => {
-  const env = { ...process.env }; delete env.GEMINI_API_KEY;
+await check('the job does nothing and exits cleanly when the secret is not set', () => {
+  const env = { ...process.env }; delete env.TEXT_API_SECRET;
   const r = spawnSync('node', ['scripts/refresh-story-seeds.mjs'], { env, encoding: 'utf8', timeout: 60000 });
   assert.strictEqual(r.status, 0, r.stderr);
-  assert.ok(/GEMINI_API_KEY is not set/.test(r.stdout));
+  assert.ok(/TEXT_API_SECRET is not set/.test(r.stdout));
 });
 
-await check('the refresh workflow gives the API key to the "Gather seeds" step only, and tells reviewers the one-file way to remove a seed', () => {
+await check('the refresh workflow gives the text secret to the "Gather seeds" step only, and tells reviewers the one-file way to remove a seed', () => {
   const src = readFileSync(new URL('../.github/workflows/refresh-story-seeds.yml', import.meta.url), 'utf8');
-  assert.strictEqual((src.match(/secrets\.GEMINI_API_KEY/g) || []).length, 1, 'the secret is referenced exactly once');
+  assert.strictEqual((src.match(/secrets\.TEXT_API_SECRET/g) || []).length, 1, 'the secret is referenced exactly once');
   const gather = src.slice(src.indexOf('- name: Gather seeds'), src.indexOf('- name: Check for changes'));
-  assert.ok(/env:\s*\n\s*GEMINI_API_KEY: \$\{\{ secrets\.GEMINI_API_KEY \}\}/.test(gather), 'the key is set on the Gather step');
+  assert.ok(/env:\s*\n\s*TEXT_API_SECRET: \$\{\{ secrets\.TEXT_API_SECRET \}\}/.test(gather), 'the secret is set on the Gather step');
   const jobEnv = src.slice(src.indexOf('    env:'), src.indexOf('    steps:'));
-  assert.ok(!/secrets\./.test(jobEnv) && !/GEMINI_API_KEY/.test(jobEnv.replace(/#.*$/gm, '')), 'no secret at job level');
+  assert.ok(!/secrets\./.test(jobEnv) && !/TEXT_API_SECRET/.test(jobEnv.replace(/#.*$/gm, '')), 'no secret at job level');
   assert.ok(src.includes('seedPoolReviewed.js') && src.includes('Sync story engine copies') && !/Delete any seed you do not want from/.test(src));
 });
 await check('the refresh workflow installs the pinned Python test dependencies in the job that runs npm test, before it runs', () => {
@@ -160,50 +151,10 @@ await check('the branch sync workflow keeps the Functions copy in step on seeds/
   assert.ok(!/pull_request|workflow_run/.test(src.replace(/#.*$/gm, '')), 'not triggered by pull requests');
 });
 
-await check('the refresh script rejects a malformed key and fails when every model call fails (no silent success)', async () => {
-  const { spawnSync } = await import('node:child_process');
-  const run = (key) => spawnSync('node', ['scripts/refresh-story-seeds.mjs'], { env: { ...process.env, GEMINI_API_KEY: key }, encoding: 'utf8', timeout: 20000 });
-  for (const bad of ['abc def', 'AIzaSyAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\nsecondline', 'x'.repeat(10)]) {
-    const r = run(bad);
-    assert.strictEqual(r.status, 1, `exit code for ${JSON.stringify(bad.slice(0, 12))}`);
-    assert.ok(/not a plain API key/.test(r.stderr), 'clear message');
-    assert.ok(!r.stderr.includes(bad) && !r.stdout.includes(bad), 'the key value is never printed');
-  }
-  const unset = spawnSync('node', ['scripts/refresh-story-seeds.mjs'], { env: { ...process.env, GEMINI_API_KEY: '' }, encoding: 'utf8', timeout: 20000 });
-  assert.strictEqual(unset.status, 0, 'a missing key is still a quiet skip');
+await check('the refresh asks Gemma only, and fails when every model call fails (no silent success)', () => {
   const src = readFileSync('scripts/refresh-story-seeds.mjs', 'utf8');
+  assert.ok(src.includes('createGemmaClient()') && !/GoogleGenAI|GEMINI_/.test(src), 'nothing from Google');
   assert.ok(src.includes('modelFailures === modelCalls') && /process\.exit\(1\)/.test(src), 'all-calls-failed exits non-zero');
-});
-
-await check('key diagnostics describe the problem by count and category, and never echo any part of the key', async () => {
-  const { describeApiKeyProblems, cleanApiKey, isPlainApiKey } = await import('../scripts/key-diagnostics.mjs');
-  const secret = 'Zq9XkLm2PvT8wRn5HjC3bYd7';
-  const cases = [
-    [`GEMINI_API_KEY=${secret}`, /equals sign/, /variable name/],
-    [`${secret} extra`, /space or tab/, null],
-    [`${secret}\nsecond${secret}`, /line break/, null],
-    [`${secret}.${secret}.${secret}`, /dots/, /token/],
-    [`{"private_key":"${secret}"}`, /quote marks/, /JSON/],
-    [`${secret}\u200b${secret}`, /non-English or invisible/, null]
-  ];
-  for (const [raw, expectCount, expectHint] of cases) {
-    const text = describeApiKeyProblems(raw).lines.join('\n');
-    assert.ok(expectCount.test(text), `reports the category for ${JSON.stringify(raw.slice(0, 14))}: ${text}`);
-    if (expectHint) assert.ok(expectHint.test(text), `hint for ${JSON.stringify(raw.slice(0, 14))}`);
-    assert.ok(/length as stored: \d+ characters/.test(text), 'reports the length');
-    for (let i = 0; i + 5 <= secret.length; i++) assert.ok(!text.includes(secret.slice(i, i + 5)), 'no 5-character piece of the key appears in the report');
-  }
-  assert.strictEqual(cleanApiKey(`  "${secret}"\n`), secret, 'surrounding spaces, quotes and the final newline are removed');
-  assert.ok(isPlainApiKey(secret) && !isPlainApiKey(`${secret} x`) && !isPlainApiKey('short'));
-  assert.ok(describeApiKeyProblems(secret).ok);
-  assert.ok(isPlainApiKey(`AQ.${secret}${secret}`), 'newer Google Cloud keys with one dot are accepted');
-  assert.ok(!isPlainApiKey(`AQ.${secret}.${secret}`), 'two dots look like a token, not a key');
-  // End to end: the script prints the report on stderr, exits 1, and still leaks nothing.
-  const { spawnSync } = await import('node:child_process');
-  const r = spawnSync('node', ['scripts/refresh-story-seeds.mjs'], { env: { ...process.env, GEMINI_API_KEY: `${secret} ${secret}` }, encoding: 'utf8', timeout: 20000 });
-  assert.strictEqual(r.status, 1);
-  assert.ok(/length as stored: 49 characters/.test(r.stderr) && /1 space or tab/.test(r.stderr), r.stderr);
-  for (let i = 0; i + 5 <= secret.length; i++) assert.ok(!(r.stdout + r.stderr).includes(secret.slice(i, i + 5)), 'script output never contains the key');
 });
 
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
