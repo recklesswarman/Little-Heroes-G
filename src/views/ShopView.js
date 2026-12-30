@@ -20,6 +20,7 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { TOY_FURNITURE } from '../data/toyItems.js';
+import { isCollectible } from '../data/collectibles.js';
 import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
 import { playWithPetToy } from '../state/workflows/shopWorkflow.js';
 import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
@@ -534,7 +535,7 @@ export function renderShopView() {
                 const isWeapon = item.category === 'Weapons' || item.subCategory === 'weapon' || item.subcategory === 'weapon';
                 const isFood = item.category === 'Snacks' || item.subCategory === 'food' || item.usageType === 'single_use' || item.usageType === 'multi_use';
                 const isCustomToy = isToy(item);
-                const isBadgeOrTrophy = item.category === 'Badges' || item.category === 'Trophies' || item.category === 'Stickers';
+                const isBadgeOrTrophy = isCollectible(item);
 
                 // Servings count for consumables
                 const servingsCount = getServingsRemaining(hero, item.id);
@@ -689,7 +690,7 @@ export function renderShopView() {
                           : isBadgeOrTrophy && isOwned
                           ? `
                           <span class="bg-primary/20 text-primary font-headline text-xs font-black px-4 py-2 rounded-xl border border-primary/40 inline-flex items-center gap-1">
-                            <span>🏆</span> Unlocked
+                            <span>🏆</span> In your Hero HQ
                           </span>
                         `
                           : isEquipped
