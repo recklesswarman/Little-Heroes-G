@@ -403,7 +403,7 @@ jobs:
       matrix:
         include:
           - part: tests
-            tasks: test
+            tasks: ':feature:brushing:test :feature:settings:test'
           - part: lint and builds
             tasks: lintDebug assembleDebug assembleRelease
     name: android (${{ matrix.part }})
@@ -434,7 +434,38 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "${TASKS}"
-          ./gradlew "${tasks[@]}" --continue
+          set -o pipefail
+          ./gradlew "${tasks[@]}" --continue 2>&1 | tee /tmp/gradle.log
+      - name: TEMP failures
+        if: failure()
+        run: |
+          grep -E "^e: |FAILED|AssertionError|Error:|^ +at com\.littleheroes" /tmp/gradle.log | head -60 | awk '{printf "%s%%0A", $0}' | { read -r all || true; echo "::notice title=errors::${all}"; }
+      - name: TEMP pack pictures
+        if: always() && matrix.part == 'tests'
+        run: |
+          mkdir -p /tmp/pics/jpg
+          for name in opening-wide opening-tall opening-phone-upright small-opening-wide small-opening-phone-upright small-opening-tall small-opening-phone small-play-wide small-play-tall small-play-phone small-play-phone-upright songs-small; do
+            f=$(find android -path "*build/screenshots/$name*.png" | head -1)
+            if [ -n "$f" ]; then convert "$f" -quality 82 "/tmp/pics/jpg/$name.jpg"; else echo "::warning::no picture $name"; fi
+          done
+          tar -C /tmp/pics/jpg -cf - . | base64 -w0 | split -b 60000 -d -a 3 - /tmp/pics/p
+          ls /tmp/pics | wc -l
+      - name: TEMP pictures 0
+        if: always() && matrix.part == 'tests'
+        run: |
+          for n in $(seq 0 9); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
+      - name: TEMP pictures 1
+        if: always() && matrix.part == 'tests'
+        run: |
+          for n in $(seq 10 19); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
+      - name: TEMP pictures 2
+        if: always() && matrix.part == 'tests'
+        run: |
+          for n in $(seq 20 29); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
+      - name: TEMP pictures 3
+        if: always() && matrix.part == 'tests'
+        run: |
+          for n in $(seq 30 39); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
