@@ -73,6 +73,7 @@ internal fun BattleEngine.draw(c: Pen) {
     for (i in listOf(0, 4, 1, 3, 2)) {
         drawTooth(c, i, win)
     }
+    drawWeapon(c, win)
     if (g.up > 0 && !s.opt) {
         val a = min(1.0, g.up * 2)
         c.globalAlpha = a

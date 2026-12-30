@@ -6321,6 +6321,10 @@ class Store {
         if (!h.equippedPetGearMap) h.equippedPetGearMap = {};
         h.equippedPetGearMap[petId] = { ...entry };
       });
+    } else if (kind === 'gear' && item.category === 'Hero Gear') {
+      targets.forEach((h) => {
+        h.equippedPetGear = item.title || item.name;
+      });
     } else if (kind === 'furniture') {
       if (!this.state.heroHQ) this.state.heroHQ = { unlockedFurnitureIds: [], furnitureOwners: {} };
       if (!this.state.heroHQ.unlockedFurnitureIds) this.state.heroHQ.unlockedFurnitureIds = [];

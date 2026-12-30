@@ -258,4 +258,5 @@
     <string name="pets_story_sunfire_summit_0">%s climbed higher than the clouds and watched the sun come up!</string>
     <string name="pets_story_sunfire_summit_1">%s danced in the warm mountain wind and roasted berries on hot stones!</string>
     <string name="pets_story_sunfire_summit_2">%s stood on the highest rock and gave a roar the whole valley heard!</string>
+    <string name="pets_wears_it">%1$s wears it</string>
 </resources>

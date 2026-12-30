@@ -71,6 +71,12 @@ class WelcomeScreenTest {
         compose.onNodeWithText("Check again").performClick()
         compose.waitForIdle()
         assertEquals(1, family.calls.count { it == "refreshSwitches" })
+        compose.onNodeWithText("Grown-ups: update now").performClick()
+        compose.waitForIdle()
+        compose.onNodeWithText("App updates").assertIsDisplayed()
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.waitForIdle()
+        compose.onNodeWithText("Little Heroes needs an update").assertIsDisplayed()
         compose.runOnUiThread { family.switchesAre(Switches()) }
         compose.onNodeWithText("A kid").assertIsDisplayed()
     }

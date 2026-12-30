@@ -22,8 +22,8 @@ internal data class Note(@param:StringRes val text: Int, val name: String? = nul
 internal enum class Shelf(@param:StringRes val words: Int, private vararg val kinds: StudioKind) {
     All(R.string.studio_all, *StudioKind.entries.toTypedArray()),
     Pets(R.string.studio_pets, StudioKind.PetGear, StudioKind.Toy, StudioKind.Snack),
-    Hq(R.string.studio_hq, StudioKind.Furniture),
-    Quests(R.string.studio_quests, StudioKind.Weapon, StudioKind.Villain);
+    Hq(R.string.studio_hq, StudioKind.Furniture, StudioKind.Badge, StudioKind.Trophy),
+    Quests(R.string.studio_quests, StudioKind.Weapon, StudioKind.HeroGear, StudioKind.Villain);
 
     fun has(thing: StudioThing) = thing.kind in kinds
 }

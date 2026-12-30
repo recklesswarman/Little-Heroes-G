@@ -240,6 +240,15 @@ internal fun BoxScope.PlayPage(model: BrushingViewModel, onStop: () -> Unit) {
                         Icon(BattleIcons.Flame, null, Modifier.size(u.of(30, 22)), Inks.warn)
                         Text(pluralStringResource(R.plurals.brushing_combo, hud.combo, hud.combo), color = Inks.warn, style = title(21, 14))
                     }
+                } else {
+                    // Until a combo takes its place.
+                    model.setup?.weaponName?.let { name ->
+                        Text(
+                            stringResource(R.string.brushing_your_weapon, name),
+                            Modifier.clip(CircleShape).background(Inks.glass).padding(horizontal = u.of(14, 9), vertical = u.of(8, 5)),
+                            Color.White, style = title(21, 14), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
             }
         }

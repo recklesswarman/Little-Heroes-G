@@ -90,6 +90,7 @@ internal class BattleEngine(
 
     private var spots: List<Blob> = emptyList()
     private var spotted = -1
+    private var spotsOn: Picture? = null
 
     init {
         roll()
@@ -109,6 +110,27 @@ internal class BattleEngine(
 
     fun nameVillain(i: Int, name: String?) {
         renamed = name?.let { i to it }
+    }
+
+    /** A parent's four pictures, drawn for the villain they stand in for. Until they are read, that one shows. */
+    private var own: Pair<Int, Picture>? = null
+
+    fun ownLooks(i: Int, looks: List<String>) {
+        own = if (looks.size == 4) i to art.sheet(looks) else null
+        spotted = -1
+    }
+
+    fun ownSheet(i: Int) = own?.takeIf { it.first == i }?.second?.takeIf { it.ok }
+
+    /** The villain's four pictures, two by two. */
+    fun sheet(i: Int) = ownSheet(i) ?: pic(BattleData.villains[i].pic)
+
+    /** The kid's weapon, held by the middle warrior. */
+    var weapon: Picture? = null
+        private set
+
+    fun arm(url: String?) {
+        weapon = url?.let(art::web)
     }
 
     fun isRenamed(i: Int) = renamed?.first == i
@@ -205,10 +227,12 @@ internal class BattleEngine(
 
     /** Where dirt sits on this villain: on its body, never on its eyes or mouth. */
     fun blobs(): List<Blob> {
-        if (spotted == state.boss) return spots
-        val picture = pic(BOSS[state.boss].pic)
+        val mine = ownSheet(state.boss)
+        if (spotted == state.boss && spotsOn === mine) return spots
+        val picture = sheet(state.boss)
         if (!picture.ok) return emptyList()
         spotted = state.boss
+        spotsOn = mine
         spots = findBlobs(state.boss, picture.solid)
         return spots
     }

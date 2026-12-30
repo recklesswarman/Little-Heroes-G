@@ -2,9 +2,13 @@ package com.littleheroes.feature.brushing.battle
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import androidx.core.graphics.createBitmap
 import com.littleheroes.core.design.R
 import com.littleheroes.core.pictures.loadWebPicture
 import kotlinx.coroutines.CoroutineScope
@@ -29,6 +33,32 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
         Loading().also { scope.launch { it.set(loadWebPicture(context, "/assets/battle/$file", if (file.endsWith(".svg")) DRAWN else null)) } }
     }
 
+    override fun web(url: String): Picture = pictures.getOrPut(url) {
+        Loading().also { scope.launch { it.set(loadWebPicture(context, url, DRAWN)) } }
+    }
+
+    override fun sheet(looks: List<String>): Picture = pictures.getOrPut(looks.joinToString(" ")) {
+        Loading().also { sheet ->
+            scope.launch {
+                val four = looks.mapNotNull { loadWebPicture(context, it, CELL) }
+                // One that can't be read, and the drawn villain stays.
+                if (four.size == looks.size) sheet.set(withContext(Dispatchers.Default) { twoByTwo(four) })
+            }
+        }
+    }
+
+    private fun twoByTwo(four: List<Bitmap>): Bitmap {
+        val sheet = createBitmap(CELL * 2, CELL * 2)
+        val canvas = Canvas(sheet)
+        four.forEachIndexed { at, look ->
+            val size = minOf(CELL.toFloat() / look.width, CELL.toFloat() / look.height)
+            val left = at % 2 * CELL + (CELL - look.width * size) / 2
+            val top = at / 2 * CELL + (CELL - look.height * size) / 2
+            canvas.drawBitmap(look, null, RectF(left, top, left + look.width * size, top + look.height * size), Paint(Paint.FILTER_BITMAP_FLAG))
+        }
+        return sheet
+    }
+
     override fun golden(picture: Picture): Picture {
         val made = gold
         if (made?.first === picture) return if (made.second.ok) made.second else picture
@@ -48,6 +78,8 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
     private companion object {
         /** How sharp the candy and the helpers are, in points. */
         const val DRAWN = 300
+        /** A drawn villain's four pictures are each this large on the stage. */
+        const val CELL = 600
     }
 }
 
