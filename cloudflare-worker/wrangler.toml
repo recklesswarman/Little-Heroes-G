@@ -14,7 +14,11 @@ binding = "AI"
 [images]
 binding = "IMAGES"
 
-# No shared API key: a key used from a browser is public. Access is controlled by an
+# POST /text (Gemma 4, for our own servers) needs the secret TEXT_API_SECRET, set with
+# `npx wrangler secret put TEXT_API_SECRET`. Without it the route answers 503. It stops at 45,000 neurons a UTC day
+# (DAILY_TEXT_NEURONS in worker.js; a variable of that name changes it).
+
+# No shared API key for pictures: a key used from a browser is public. Access is controlled by an
 # Origin allow-list (see worker.js DEFAULT_ALLOWED_ORIGINS) plus the per-IP rate limit below.
 # To override the allowed origins, set a comma-separated ALLOWED_ORIGINS var, e.g.:
 # [vars]
