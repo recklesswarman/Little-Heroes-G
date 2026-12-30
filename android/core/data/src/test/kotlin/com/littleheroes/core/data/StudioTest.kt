@@ -335,6 +335,31 @@ class StudioTest {
     }
 
     @Test
+    fun `the family's server names the idea`() = runTest {
+        var asked: Fields = emptyMap()
+        var answer: Fields = mapOf("success" to true, "names" to listOf("Comet Crown", "Scary monster", "Twinkle Top"), "story" to "A crown from a star.", "voice" to "Look at me!")
+        var status = 200
+        val setup = home(homeServer = { path, headers, json ->
+            assertEquals("/api/studio/words", path)
+            assertEquals(setOf("Authorization", "X-Household-Code"), headers.keys)
+            asked = parseJsonObject(json!!)!!
+            ServerAnswer(status, toJson(answer).toString().encodeToByteArray())
+        })
+        val words = setup.services.studio.words(StudioKind.PetGear, "a crown  for a star")
+        assertEquals("an unfit name is left out", ThingWords(listOf("Comet Crown", "Twinkle Top"), "A crown from a star.", "Look at me!"), words)
+        assertEquals(listOf("pet_gear", "a crown for a star"), listOf(asked["kind"], asked["idea"]))
+        status = 503
+        assertNull(setup.services.studio.words(StudioKind.PetGear, "a crown"))
+        status = 200
+        answer = mapOf("success" to true)
+        assertNull(setup.services.studio.words(StudioKind.PetGear, "a crown"))
+        asked = emptyMap()
+        assertNull(setup.services.studio.words(StudioKind.PetGear, "a monster"))
+        assertTrue("a bad word isn't sent", asked.isEmpty())
+        assertNull(home().services.studio.words(StudioKind.PetGear, "a crown"))
+    }
+
+    @Test
     fun `a bad drawing is made again, twice at most`() = runTest {
         var drawings = ArrayDeque<ByteArray>()
         var asked = 0

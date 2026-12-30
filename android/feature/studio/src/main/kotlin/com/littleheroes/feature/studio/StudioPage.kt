@@ -61,6 +61,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -95,6 +96,7 @@ import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.kid.HeroPicture
 import com.littleheroes.core.data.GearPart
 import com.littleheroes.core.pictures.DressedPet
 import com.littleheroes.core.pictures.WebPicture
@@ -303,18 +305,28 @@ private fun FourLooks(looks: List<String>) {
     }
 }
 
-/** Hero gear beside the picture of the kid it is for. */
+/** Hero gear on the picture of the kid it is for, or of the first kid when it is for all. */
 @Composable
 private fun WithKid(state: StudioState, draft: NewThing) {
-    val kid = state.kids.find { it.id == draft.heroId } ?: state.kids.firstOrNull()
-    val picture = kid?.avatarUrl
-    if (kid == null || picture.isNullOrBlank()) return Stage(draft, false)
-    Row(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-        Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    val kid = state.kids.find { it.id == draft.heroId } ?: state.kids.firstOrNull() ?: return Stage(draft, false)
+    val colors = MaterialTheme.colorScheme
+    val label = stringResource(R.string.studio_on_hero, kid.name)
+    Column(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(colors.surfaceContainer).padding(16.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
     ) {
-        WebPicture(picture, kid.name, Modifier.size(120.dp).clip(CircleShape))
-        Box(Modifier.size(132.dp).background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f), CircleShape), Alignment.Center) { WebPicture(draft.picture, null, Modifier.size(104.dp)) }
+        Box(Modifier.size(208.dp, 196.dp)) {
+            // The first letter stays where there is no picture.
+            Box(Modifier.size(180.dp).clip(CircleShape).background(colors.tertiary).clearAndSetSemantics {}, Alignment.Center) {
+                Text(kid.name.take(1).uppercase(), color = colors.surface, style = MaterialTheme.typography.displayLarge)
+                kid.avatarUrl?.let { HeroPicture(it, Modifier.fillMaxSize()) }
+            }
+            Box(
+                Modifier.align(Alignment.BottomEnd).size(96.dp).background(colors.surfaceContainerHighest, CircleShape).border(3.dp, colors.primary, CircleShape),
+                Alignment.Center,
+            ) { WebPicture(draft.picture, null, Modifier.size(70.dp)) }
+        }
+        Text(label, style = RowTitle.copy(fontSize = 15.sp))
     }
 }
 

@@ -16,9 +16,11 @@ import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioPrices
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.ThingWords
 import com.littleheroes.core.data.VillainDraft
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -133,7 +135,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         if (_state.value.step != Step.Idea) return
         val problem = problem(idea)
         if (problem != null) return _state.update { it.copy(problems = it.problems + (Words.Idea to problem)) }
-        paint(draft.kind, idea, from = Step.Idea) { withOwn(it.picture, idea).copy(looks = it.looks) }
+        paint(draft.kind, idea, from = Step.Idea) { made, words -> withOwn(made.picture, idea, words).copy(looks = made.looks) }
     }
 
     /** Draws what the started villain is missing. */
@@ -151,17 +153,20 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     fun newPicture() {
         val draft = _state.value.draft ?: return
         if (_state.value.step != Step.Item) return
-        paint(draft.kind, KidWords.tidy(_state.value.idea), from = Step.Item) { copy(picture = it.picture, looks = it.looks) }
+        paint(draft.kind, KidWords.tidy(_state.value.idea), from = Step.Item) { made, _ -> copy(picture = made.picture, looks = made.looks) }
     }
 
-    private fun paint(kind: StudioKind, idea: String, from: Step, place: NewThing.(Painting.Made) -> NewThing) {
+    private fun paint(kind: StudioKind, idea: String, from: Step, place: NewThing.(Painting.Made, ThingWords?) -> NewThing) {
         _state.update { it.copy(step = Step.Making, note = null) }
         painting = viewModelScope.launch {
             // A new picture is asked for, so the looks kept for this idea aren't it.
             if (from == Step.Item && kind == StudioKind.Villain) services.studio.dropVillainDraft()
+            // Named while it is drawn. A new picture keeps the words the parent has.
+            val naming = if (from == Step.Idea) async { services.studio.words(kind, idea) } else null
             val answer = services.studio.paint(kind, idea)
+            val words = if (answer is Painting.Made) naming?.await() else null.also { naming?.cancel() }
             _state.update {
-                if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer), isDrawn = true)
+                if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer, words), isDrawn = true)
                 // With nothing drawn yet and no more pictures, a ready-made one is offered.
                 else if (answer == Painting.Limit && from == Step.Idea) it.copy(step = Step.Limit, look = null)
                 else it.copy(step = from, note = Note(answer.words, isError = true))
@@ -179,9 +184,13 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         painting?.cancel()
         painting = viewModelScope.launch {
             val picture = photo?.let { services.studio.pictureOf(it) }
+            val draft = _state.value.draft
+            val idea = KidWords.tidy(_state.value.idea)
+            // Only the typed words go to the server, never the photo.
+            val words = if (picture != null && draft != null && idea.isNotEmpty() && problem(idea) == null) services.studio.words(draft.kind, idea) else null
             _state.update {
                 if (picture == null) it.copy(note = Note(R.string.studio_make_failed, isError = true))
-                else it.copy(step = Step.Item, isDrawn = false, note = null, draft = it.draft?.withOwn(picture, KidWords.tidy(it.idea).ifEmpty { "My drawing" }))
+                else it.copy(step = Step.Item, isDrawn = false, note = null, draft = it.draft?.withOwn(picture, idea.ifEmpty { "My drawing" }, words))
             }
         }
     }
@@ -279,8 +288,12 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         val WEB_NAMES = mapOf(StudioKind.PetGear to "gear", StudioKind.HeroGear to "herogear", StudioKind.Snack to "food", StudioKind.Villain to "boss")
 
         /** The words of the ready-made one don't fit any more. Rex's line is the web's own, without the name, which can still change. */
-        fun NewThing.withOwn(picture: String, idea: String) =
-            copy(picture = picture, looks = emptyList(), lookId = null, name = nameFrom(idea), story = sentence(idea), voice = if (kind == StudioKind.Villain) "No toothbrush can breach my sticky sugar shield!" else "Woohoo! Rex loves this! Super hero power!")
+        fun NewThing.withOwn(picture: String, idea: String, words: ThingWords?) = copy(
+            picture = picture, looks = emptyList(), lookId = null,
+            name = words?.names?.first() ?: nameFrom(idea),
+            story = words?.story?.ifEmpty { null } ?: sentence(idea),
+            voice = words?.voice?.ifEmpty { null } ?: if (kind == StudioKind.Villain) "No toothbrush can breach my sticky sugar shield!" else "Woohoo! Rex loves this! Super hero power!",
+        )
 
         /** A short name to start from. The parent sees it next and can change it. */
         fun nameFrom(idea: String) = idea.split(' ').filter { it.lowercase() !in setOf("a", "an", "the") }.take(4).joinToString(" ") { word -> word.replaceFirstChar { it.uppercase() } }.trimEnd('.', '!', ',')

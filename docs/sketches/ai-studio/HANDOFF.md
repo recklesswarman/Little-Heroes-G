@@ -109,11 +109,11 @@ Words only worked better than style reference pictures for items: references lea
 
 Villain, first look: the same style sentence with "figure" for "object", then `A funny character: <who>. Cheeky mischievous grin, thick angry eyebrows, yellow eyes. Friendly enough for a five year old.`
 
-Villain, looks 2 to 4: `mode: "item"`, reference = look 1 scaled to 508 px (always look 1, never the previous one), same seed, prompt = style + `Draw the exact same character as in image 0, <who>: same body, same colors, same size, same pose and same camera angle. Change only this: ` + one of:
+Villain, looks 2 to 4: `mode: "item"`, reference = look 1 scaled to 508 px (always look 1, never the previous one), same seed, prompt = style + `Draw the exact same character as in image 0, <who>: same body, exactly the same colors, same size, same pose and same camera angle. Change only this: ` + one of:
 
 - 2: `it looks worried and annoyed, mouth a little open, one eyebrow raised, and a few patches of white toothpaste foam sit on its head and one shoulder.`
 - 3: `it looks dizzy and tired, eyes half closed, tongue out, thick white toothpaste foam with bubbles covers the top of its head and both shoulders.`
-- 4: `now it is clean, shiny and good. Big friendly smile with white teeth, round happy eyes with black pupils, relaxed eyebrows, no drips, no foam, and it holds a teal toothbrush.`
+- 4: `now it is friendly and good, and freshly washed. Its own colors stay exactly as they are: it is not repainted, faded or turned brown. Big friendly smile with white teeth, round happy eyes with black pupils, relaxed eyebrows, no drips, no foam, and it holds a teal toothbrush.`
 
 **From a kid's drawing (not tested):** drawing as the first reference, one approved picture of the same kind as the second, and ask to keep the drawing's shape, colours and odd details in our toy style. Make samples and have the owner look before relying on it.
 

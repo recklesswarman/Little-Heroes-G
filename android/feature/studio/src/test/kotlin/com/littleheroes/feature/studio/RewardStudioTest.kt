@@ -23,14 +23,18 @@ import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HqPlace
+import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.Painting
 import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.ThingWords
 import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.kid.readyMadePictures
 import com.littleheroes.core.testing.FakeHeroServices
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -133,15 +137,19 @@ class RewardStudioTest {
 
     @Test
     fun makesHeroGearWithoutAReadyMadeLook() {
+        (family.family.kids as MutableStateFlow).value = listOf(Kid("hero_1", "Juniper", readyMadePictures.first().url))
+        family.studio.said = ThingWords(listOf("Star Sweeper Cape", "Comet Cloak"), "For heroes who tidy at the speed of light.", "Look at me go!")
         open()
         press("Hero gear")
         gone("Ready-made")
         draw("a comet cape")
         find("+8% XP")
+        find("On Juniper's hero")
         savePicture("studio-hero-gear")
         press("Publish to the shop")
         val made = family.studio.given.single()
         assertEquals(listOf(StudioKind.HeroGear, 200L, 8), listOf(made.kind, made.coins, made.percent))
+        assertEquals(listOf("Star Sweeper Cape", "For heroes who tidy at the speed of light.", "Look at me go!"), listOf(made.name, made.story, made.voice))
     }
 
     @Test

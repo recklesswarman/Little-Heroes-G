@@ -292,6 +292,33 @@ internal class HouseholdStudio(
         }
     }
 
+    override suspend fun words(kind: StudioKind, idea: String): ThingWords? {
+        val words = KidWords.tidy(idea).take(300)
+        if (KidWords.problem(words) != null) return null
+        var topics = emptyList<String>()
+        val answer = try {
+            val token = heroErrors { idToken() } ?: return null
+            topics = withTimeoutOrNull(10_000) { blockedTopics.first() }.orEmpty()
+            val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
+            server.send(STUDIO_WORDS_PATH, headers, toJson(mapOf("kind" to kind.asked, "idea" to words, "avoidTopics" to topics)).toString())
+        } catch (_: IOException) {
+            return null
+        } catch (_: HeroException) {
+            return null
+        }
+        if (answer.status != 200) return null
+        val found = try {
+            fromJson(Json.parseToJsonElement(answer.body.decodeToString())).asFields().orEmpty()
+        } catch (_: SerializationException) {
+            return null
+        }
+        // The server has checked them, and they are checked again here.
+        fun fit(said: Any?, max: Int, isSpoken: Boolean = false) = (said as? String)?.let(KidWords::tidy)
+            ?.takeIf { it.length <= max && KidWords.problem(it, topics, isSpoken) == null }.orEmpty()
+        val names = (found["names"] as? List<*>).orEmpty().map { fit(it, 80) }.filter { it.isNotEmpty() }.distinct()
+        return if (names.isEmpty()) null else ThingWords(names, fit(found["story"], 260), fit(found["voice"], 240, isSpoken = true))
+    }
+
     /** The thing in the server's answer, without the empty space around it. Null when it isn't good enough. */
     private suspend fun painted(body: ByteArray, isChecked: Boolean): Painting? {
         val found = try {

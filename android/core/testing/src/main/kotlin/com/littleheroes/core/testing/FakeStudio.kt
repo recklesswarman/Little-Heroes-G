@@ -8,6 +8,7 @@ import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioRepository
 import com.littleheroes.core.data.StudioThing
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.ThingWords
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
@@ -47,6 +48,11 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     var painting: Painting = Painting.Made("/assets/rewards/boots_rocket_jump.svg")
 
     override suspend fun paint(kind: StudioKind, idea: String) = painting.also { record("paint $idea") }
+    /** What asking the server for names and a story gives. Null is a server that can't. */
+    var said: ThingWords? = null
+
+    override suspend fun words(kind: StudioKind, idea: String) = said
+
     override suspend fun pictureOf(photo: ByteArray) = "/assets/rewards/astro_belt.svg"
 
     override suspend fun give(thing: NewThing) {

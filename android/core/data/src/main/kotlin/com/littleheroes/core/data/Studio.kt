@@ -35,6 +35,9 @@ sealed interface Painting {
     data object Failed : Painting
 }
 
+/** A thing's three names to pick from, its story and the line said about it. A piece that isn't fit for a kid is empty or left out. */
+data class ThingWords(val names: List<String>, val story: String, val voice: String)
+
 /**
  * The price and bonus the studio suggests, from the shop's own list (docs/sketches/ai-studio/HANDOFF.md, section 6).
  * Four steps, cheapest first. They never come from a model, and the parent can change both.
@@ -166,6 +169,12 @@ interface StudioRepository {
      * thing it is, never a photo or a name. When it isn't made, the ready-made picture stays.
      */
     suspend fun paint(kind: StudioKind, idea: String): Painting
+
+    /**
+     * Asks the family's own server to name [idea] and tell about it. Null when it can't, and then the
+     * app makes do with the idea's own words.
+     */
+    suspend fun words(kind: StudioKind, idea: String): ThingWords?
 
     /**
      * A villain's looks are kept as they are drawn. Painting the same idea goes on where it stopped, and draws
