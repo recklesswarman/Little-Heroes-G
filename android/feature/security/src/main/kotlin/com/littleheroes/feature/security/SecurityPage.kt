@@ -111,7 +111,7 @@ private fun FingerprintRow(state: SecurityState, model: SecurityViewModel) {
         title,
         stringResource(R.string.security_fingerprint_detail),
         Modifier.toggleable(state.fingerprintOn, enabled = ready, role = Role.Switch) { on ->
-            if (on) model.turnFingerprintOn(context) else model.turnFingerprintOff()
+            if (on) model.turnFingerprintOn(context) else model.askFingerprintOff()
         },
         pressable = true,
     ) {
@@ -212,6 +212,11 @@ private fun AreYouSure(question: Question, onYes: () -> Unit, onNo: () -> Unit) 
             title = stringResource(R.string.security_remove_title, question.passkey.label)
             text = R.string.security_remove_text
             yes = R.string.security_remove
+        }
+        Question.FingerprintOff -> {
+            title = stringResource(R.string.security_fingerprint_off_title)
+            text = R.string.security_fingerprint_off_text
+            yes = R.string.security_fingerprint_off
         }
     }
     AlertDialog(

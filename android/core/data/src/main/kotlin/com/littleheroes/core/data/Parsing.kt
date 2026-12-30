@@ -11,6 +11,7 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
 import java.time.DateTimeException
+import java.time.Duration
 import java.time.Instant
 import java.time.LocalTime
 import java.time.OffsetDateTime
@@ -80,6 +81,9 @@ internal fun Doc.toWallet(): Wallet {
     )
 }
 
+/** Tablets always say when a chore was done. Only one that arrived later than this was done earlier. */
+private val SENT_AT_ONCE: Duration = Duration.ofMinutes(2)
+
 internal fun Doc.toRequest(): ApprovalRequest? {
     val kind = when (fields.text("kind")) {
         "task_points" -> RequestKind.Chore
@@ -97,7 +101,7 @@ internal fun Doc.toRequest(): ApprovalRequest? {
         goldPoints = fields.number("amount") ?: 0,
         coinsAlreadyPaid = fields.number("tokensAwarded") ?: 0,
         createdAt = createdAt,
-        doneAt = fields.time("occurredAt")?.takeIf { it != createdAt },
+        doneAt = fields.time("occurredAt")?.takeIf { it < createdAt - SENT_AT_ONCE },
         photo = fields.text("photoUrl")?.takeIf { it.startsWith(PHOTOS) }?.let { url ->
             PhotoProof(
                 url = url,
@@ -192,4 +196,27 @@ internal fun fromJson(json: JsonElement): Any? = when (json) {
     is JsonNull -> null
     is JsonPrimitive ->
         if (json.isString) json.content else json.booleanOrNull ?: json.longOrNull ?: json.doubleOrNull ?: json.content
+}
+
+/** A card from households/{code}/missed_chores, or null when it isn't one or has run out. */
+internal fun Doc.toMissedChore(now: Instant): MissedChore? {
+    if (fields.text("status") != "open") return null
+    val expires = fields.time("expiresAt")
+    if (expires != null && !expires.isAfter(now)) return null
+    return MissedChore(
+        id = id,
+        heroId = fields.text("heroId") ?: return null,
+        title = fields.text("title") ?: return null,
+        doneAt = fields.time("doneAt") ?: return null,
+        reason = when (fields.text("reason")) {
+            "late" -> MissedReason.Late
+            "day_limit" -> MissedReason.DayLimit
+            "waiting" -> MissedReason.Waiting
+            "gone" -> MissedReason.Gone
+            else -> MissedReason.Error
+        },
+        coins = fields.number("coins") ?: 0,
+        goldPoints = fields.number("points") ?: 0,
+        alsoThatDay = fields["alsoThatDay"] == true,
+    )
 }

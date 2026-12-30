@@ -6,6 +6,7 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +26,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -56,14 +58,18 @@ internal fun ItemRow(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(painterResource(icon), null, Modifier.size(24.dp), tint = MaterialTheme.colorScheme.tertiary)
-        // Read as one item by TalkBack. A pressable row already is, and must keep its words.
-        Column(Modifier.weight(1f).then(if (pressable) Modifier else Modifier.semantics(mergeDescendants = true) {}), Arrangement.spacedBy(2.dp)) {
-            Text(title, style = RowTitle)
-            if (detail != null) {
-                Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        // With large text, what's at the end goes under the words rather than squeezing them.
+        val wordsAtLeast = 110.dp * LocalDensity.current.fontScale
+        FlowRow(Modifier.weight(1f), Arrangement.spacedBy(14.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+            // Read as one item by TalkBack. A pressable row already is, and must keep its words.
+            Column(Modifier.weight(1f).widthIn(min = wordsAtLeast).then(if (pressable) Modifier else Modifier.semantics(mergeDescendants = true) {}), Arrangement.spacedBy(2.dp)) {
+                Text(title, style = RowTitle)
+                if (detail != null) {
+                    Text(detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
+            end()
         }
-        end()
     }
 }
 

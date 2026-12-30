@@ -5,12 +5,16 @@ import android.os.Build
 import androidx.credentials.CreatePublicKeyCredentialRequest
 import androidx.credentials.CreatePublicKeyCredentialResponse
 import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
 import androidx.credentials.exceptions.CreateCredentialCancellationException
 import androidx.credentials.exceptions.CreateCredentialException
 import androidx.credentials.exceptions.CreateCredentialInterruptedException
 import androidx.credentials.exceptions.CreateCredentialNoCreateOptionException
 import androidx.credentials.exceptions.CreateCredentialProviderConfigurationException
 import androidx.credentials.exceptions.CreateCredentialUnsupportedException
+import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.domerrors.InvalidStateError
 import androidx.credentials.exceptions.domerrors.NotAllowedError
 import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
@@ -21,7 +25,8 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 
-internal class NewPasskey(val id: String, val responseJson: String)
+/** A passkey Android just made or used, with its answer for the server. */
+internal class PhonePasskey(val id: String, val responseJson: String)
 
 internal enum class PasskeyProblem { AlreadyHere, NoPlaceToSave, Interrupted, Refused }
 
@@ -32,7 +37,10 @@ internal interface PhonePasskeys {
     val phoneName: String
 
     /** Null when the parent closed Android's sheet. Otherwise throws only [PasskeyException]. */
-    suspend fun create(activity: Context, requestJson: String): NewPasskey?
+    suspend fun create(activity: Context, requestJson: String): PhonePasskey?
+
+    /** Asks for the fingerprint with a passkey this phone already has. Null when that isn't possible or the parent closed the sheet. */
+    suspend fun use(activity: Context, requestJson: String): PhonePasskey?
 
     /** The server's list doesn't say which phone a passkey is on, so the phone remembers its own. */
     suspend fun madeHere(): String?
@@ -42,11 +50,11 @@ internal interface PhonePasskeys {
 internal class AndroidPasskeys(private val app: Context) : PhonePasskeys {
     override val phoneName: String = Build.MODEL
 
-    override suspend fun create(activity: Context, requestJson: String): NewPasskey? = try {
+    override suspend fun create(activity: Context, requestJson: String): PhonePasskey? = try {
         val made = CredentialManager.create(activity)
             .createCredential(activity, CreatePublicKeyCredentialRequest(requestJson))
         val json = (made as CreatePublicKeyCredentialResponse).registrationResponseJson
-        NewPasskey(JSONObject(json).getString("id"), json)
+        PhonePasskey(JSONObject(json).getString("id"), json)
     } catch (e: CreateCredentialException) {
         problemOf(e)?.let { throw PasskeyException(it, e) }
     } catch (e: JSONException) {
@@ -54,6 +62,18 @@ internal class AndroidPasskeys(private val app: Context) : PhonePasskeys {
     } catch (e: IllegalArgumentException) {
         // The request is checked before Android sees it.
         throw PasskeyException(PasskeyProblem.Refused, e)
+    }
+
+    override suspend fun use(activity: Context, requestJson: String): PhonePasskey? = try {
+        val used = CredentialManager.create(activity)
+            .getCredential(activity, GetCredentialRequest(listOf(GetPublicKeyCredentialOption(requestJson)))).credential
+        (used as? PublicKeyCredential)?.authenticationResponseJson?.let { PhonePasskey(JSONObject(it).getString("id"), it) }
+    } catch (_: GetCredentialException) {
+        null
+    } catch (_: JSONException) {
+        null
+    } catch (_: IllegalArgumentException) {
+        null
     }
 
     // Left out of backups: on a new phone, the old phone's passkey is not "this phone's".

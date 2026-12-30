@@ -1,0 +1,92 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="rex_title">Rex</string>
+    <string name="rex_loading">Loading Rex\'s settings</string>
+    <string name="rex_offline">Rex\'s settings didn\'t load. Check the internet connection.</string>
+    <string name="rex_retry">Try again</string>
+
+    <string name="rex_chat">Kids can chat with Rex</string>
+    <string name="rex_chat_detail">When off, Rex rests until you turn him back on.</string>
+    <string name="rex_voice">Rex\'s voice</string>
+    <string name="rex_voice_now">%1$s: %2$s</string>
+    <string name="rex_says">What Rex says</string>
+    <plurals name="rex_phrases">
+        <item quantity="one">%d phrase</item>
+        <item quantity="other">%d phrases</item>
+    </plurals>
+
+    <string name="rex_bedtime">Rex\'s bedtime</string>
+    <string name="rex_bedtime_detail">Rex rests from this hour until 6 in the morning. The bedtime for games is separate.</string>
+    <string name="rex_tone">How Rex talks</string>
+    <string name="tone_energetic">Energetic</string>
+    <string name="tone_energetic_line">Bouncy</string>
+    <string name="tone_gentle">Gentle</string>
+    <string name="tone_gentle_line">Soothing</string>
+    <string name="tone_focused">Focused</string>
+    <string name="tone_focused_line">Helps study</string>
+    <string name="rex_chats">Chats a day</string>
+    <string name="rex_chats_detail">How many messages each kid can send Rex in a day.</string>
+    <string name="rex_no_limit">No limit</string>
+    <string name="rex_habits">Habits Rex brings up</string>
+    <string name="rex_habits_detail">For the whole family. Each kid can also have their own.</string>
+    <string name="habit_brushing">Brushing teeth</string>
+    <string name="habit_reading">Reading time</string>
+    <string name="habit_bedtime">Bedtime wind-down</string>
+    <string name="habit_toys">Cleaning toys</string>
+    <string name="habit_veggies">Healthy veggies</string>
+    <string name="habit_water">Drinking water</string>
+    <string name="rex_topics">Blocked topics</string>
+    <string name="rex_topics_detail">Shared with stories</string>
+
+    <string name="voice_puck">Playful and full of energy</string>
+    <string name="voice_aoede">Caring, like a clear teacher</string>
+    <string name="voice_charon">Deep, calm, older dinosaur</string>
+    <string name="voice_fenrir">Fast, bold, adventurous</string>
+    <string name="voice_kore">Gentle, soft, soothing</string>
+    <string name="voice_line">Rawr! Hi, I\'m Rex! This is my %s voice!</string>
+    <string name="voice_detail">You hear the closest voice on this device. Listening doesn\'t change Rex\'s voice.</string>
+    <string name="rex_hear">Hear it</string>
+    <string name="rex_stop">Stop</string>
+    <string name="rex_hear_this">Hear %s</string>
+    <string name="rex_stop_this">Stop %s</string>
+    <string name="rex_no_sound">This device has no voice to read with.</string>
+
+    <string name="phrases_detail">Rex says one of these when a child taps him. {name} becomes the child\'s name.</string>
+    <string name="phrases_kinds">Kinds of phrases</string>
+    <string name="phrases_all">All</string>
+    <string name="phrases_none">No phrases of this kind yet.</string>
+    <string name="phrases_add">Add</string>
+    <string name="phrases_change">Change: %s</string>
+    <string name="phrases_restore">Bring back the start list</string>
+    <string name="phrases_restore_question">Bring back the start list?</string>
+    <string name="phrases_restore_detail">The phrases you added or changed will be gone.</string>
+    <string name="phrases_restore_yes">Bring it back</string>
+    <string name="phrases_keep">Keep mine</string>
+    <string name="kind_encourage">Encourage</string>
+    <string name="kind_playful">Playful</string>
+    <string name="kind_hygiene">Hygiene</string>
+    <string name="kind_habits">Habits</string>
+    <string name="kind_kindness">Kindness</string>
+    <string name="kind_calm">Calm</string>
+    <string name="kind_curiosity">Curiosity</string>
+    <string name="kind_mine">Mine</string>
+
+    <string name="phrase_new">New phrase</string>
+    <string name="phrase_change">Change this phrase</string>
+    <string name="phrase_words">Rex says</string>
+    <string name="phrase_letters">%1$d of %2$d</string>
+    <string name="phrase_kind">What kind</string>
+    <string name="phrase_delete">Delete</string>
+    <string name="phrase_delete_question">Delete this phrase?</string>
+    <string name="phrase_keep">Keep it</string>
+    <string name="phrase_save">Save</string>
+    <string name="phrase_kid">Little Hero</string>
+
+    <string name="rex_problem_offline">Nothing changed. Check the internet connection and try again.</string>
+    <string name="rex_problem_many">Too many tries. Wait a little and try again.</string>
+    <string name="rex_problem_locked">Nothing changed. Enter your PIN to make changes.</string>
+    <string name="rex_problem_not_allowed">Nothing changed. This account can\'t change this.</string>
+    <string name="rex_problem_gone">Someone removed this phrase in the meantime.</string>
+    <string name="rex_problem_full">The list is full. Delete a phrase first.</string>
+    <string name="rex_problem_unknown">Nothing changed. Try again.</string>
+</resources>

@@ -6,6 +6,8 @@ import { runLedgerCallableWithTrace } from "./logging";
 import { createLedgerHealthHandler } from "./health";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createAlertSweepJob, createAlertTrigger } from "./push";
+import { createAppUpdateAlertJob, readAppVersion } from "./appUpdateAlert";
+import { createSpellingReminderJob } from "./spellingReminder";
 import { createNightlyReconcileJob } from "./reconcileNightly";
 import { createTestDataCleanupJob } from "./testDataCleanup";
 
@@ -58,7 +60,8 @@ export const ledger = onCall(
           uid: request.auth.uid,
           email: request.auth.token?.email ?? null,
           emailVerified: Boolean(request.auth.token?.email_verified),
-          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null
+          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null,
+          signedInAtMs: Number(request.auth.token?.auth_time) * 1000 || null
         }
       : null;
     const callerIp = extractCallerIp(request.rawRequest);
@@ -72,8 +75,10 @@ export const ledger = onCall(
 );
 
 export const ledgerMirrorWalletSummary = createMirrorWalletSummaryTrigger(getDb);
-export const ledgerSendAlert = createAlertTrigger(getDb);
-export const ledgerAlertSweep = createAlertSweepJob(getDb);
+export const ledgerSendAlert = createAlertTrigger(getDb, readAppVersion);
+export const ledgerAlertSweep = createAlertSweepJob(getDb, readAppVersion);
+export const ledgerAppUpdateAlert = createAppUpdateAlertJob(getDb);
+export const ledgerSpellingReminder = createSpellingReminderJob(getDb);
 export const ledgerReconcileNightly = createNightlyReconcileJob(getDb);
 export const testDataCleanupNightly = createTestDataCleanupJob(getDb);
 export const ledgerHealth = onRequest(

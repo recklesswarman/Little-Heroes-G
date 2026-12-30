@@ -1,3 +1,5 @@
+import { safeCompanionLine } from '../shared/storyEngine/companionGuard.js';
+import { ensureKidsAiClient, hasKidsAi, kidsUseGemma } from './kidsAi.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import {
   offlineBedtimeResponse,
@@ -204,10 +206,21 @@ export async function handleChatRequest(req, res, options = {}) {
       userMessage = promptParts.userMessage;
     }
 
+    // A parent's own assistant is not a children's text and stays where it was.
+    const useGemma = !isParentAssistant && kidsUseGemma();
     const ai = typeof options?.getClient === 'function'
       ? await options.getClient(body.apiKey)
-      : await ensureGeminiClient(body.apiKey);
+      : await (isParentAssistant ? ensureGeminiClient(body.apiKey) : ensureKidsAiClient(body.apiKey));
+    const restingReply = () => res.json({
+      success: true,
+      reply: safeCompanionLine({ petName: persona.name, childName: childName || 'Little Hero', seed: message.length }),
+      petId: normalizedPetId,
+      petName: persona.name,
+      model,
+      awardedHabit: null
+    });
     if (!ai) {
+      if (useGemma) return restingReply();
       return res.status(503).json({ error: 'Gemini service is not initialized in server environment.' });
     }
 
@@ -246,6 +259,7 @@ export async function handleChatRequest(req, res, options = {}) {
         errorCode: sendErr?.status ?? sendErr?.code ?? sendErr?.name ?? 'error',
         extra: usageExtra
       });
+      if (useGemma) return restingReply();
       throw sendErr;
     }
 
@@ -305,11 +319,11 @@ export async function handleChatRequest(req, res, options = {}) {
  */
 export const handlePictureCheckRequest = createPictureCheckHandler({
   getClient: async () => {
-    if (!(process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY)) {
+    if (!hasKidsAi()) {
       return null;
     }
-    const aiClient = await ensureGeminiClient();
-    return aiClient && aiClient._apiKey ? aiClient : null;
+    const aiClient = await ensureKidsAiClient();
+    return aiClient && (kidsUseGemma() || aiClient._apiKey) ? aiClient : null;
   },
   getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
   getLogger: () => logger,
@@ -327,10 +341,9 @@ export const handleBedtimeStoryRequest = createBedtimeStoryHandler({
   getClient: async (_req, body) => {
     // getGeminiClient() returns a client even with no API key; without a key there is no model, so skip
     // straight to the offline weaver instead of making calls that can only fail.
-    const hasKey = Boolean(body?.apiKey || process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY);
-    if (!hasKey) return null;
-    const aiClient = await ensureGeminiClient(body?.apiKey);
-    return aiClient && aiClient._apiKey ? aiClient : null;
+    if (!hasKidsAi(process.env, body?.apiKey)) return null;
+    const aiClient = await ensureKidsAiClient(body?.apiKey, process.env, { timeoutMs: 90_000 });
+    return aiClient && (kidsUseGemma() || aiClient._apiKey) ? aiClient : null;
   },
   getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
   getLogger: () => logger,

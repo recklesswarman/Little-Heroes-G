@@ -11,8 +11,12 @@ import { STARTER_BATTLE_VIDEOS, pickBattleVideoId } from '../data/battleVideos.j
 export const BATTLE_VIDEO_IDS = STARTER_BATTLE_VIDEOS.map((v) => v.id);
 const LAST_VIDEO_KEY = 'littleheroes_last_battle_video';
 
+const SONG_VOLUME_KEY = 'littleheroes_battle_song_volume';
+
 export const BATTLE_VIDEO_DUCK_VOLUME = 25;
 export const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+// What the mute button goes back to when the slider was all the way down.
+export const BATTLE_VIDEO_UNMUTE_VOLUME = 50;
 export const YOUTUBE_API_LOAD_TIMEOUT_MS = 4000;
 
 let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
@@ -23,12 +27,26 @@ let isPipPlaying = false;
 let isPipLocalMuted = false;
 let musicEnabled = true;
 let isHeld = false;
+let isDucked = false;
+let songVolume = readSongVolume();
 let youtubeApiLoadTimeoutId = null;
 let youtubeApiLoadAttemptId = 0;
 let activeFallbackCallback = null;
 let onSongChange = null;
 let lastAutoResumeAttemptAt = 0;
 const AUTO_RESUME_COOLDOWN_MS = 4000;
+
+// How loud the song is, from 0 to 100. Remembered on this device.
+function readSongVolume() {
+  try {
+    const saved = globalThis.localStorage?.getItem(SONG_VOLUME_KEY);
+    const volume = saved ? Number(saved) : NaN;
+    return volume >= 0 && volume <= 100 ? Math.round(volume) : BATTLE_VIDEO_NORMAL_VOLUME;
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.readSongVolume', err);
+    return BATTLE_VIDEO_NORMAL_VOLUME;
+  }
+}
 
 function getYtPlayingState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PLAYING) ?? 1;
@@ -62,7 +80,7 @@ function pickNextBattleVideoId() {
 const YT_ENDED = 0;
 
 function isPipEffectivelyMuted() {
-  return Boolean(Sound?.isMuted?.() || isPipLocalMuted);
+  return Boolean(Sound?.isMuted?.() || isPipLocalMuted || songVolume === 0);
 }
 
 function syncBattleVideoIframeA11y() {
@@ -104,6 +122,7 @@ function applyPipMuteState(player = battleVideoPlayer) {
       player?.mute?.();
     } else {
       player?.unMute?.();
+      player?.setVolume?.(isDucked ? Math.min(songVolume, BATTLE_VIDEO_DUCK_VOLUME) : songVolume);
     }
   } catch (err) {
     ignoreExpectedError('battleMediaController.applyPipMuteState', err);
@@ -111,7 +130,23 @@ function applyPipMuteState(player = battleVideoPlayer) {
   syncMuteButtonUi();
 }
 
+function setVolume(volume) {
+  songVolume = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  if (songVolume > 0) isPipLocalMuted = false;
+  try {
+    globalThis.localStorage?.setItem(SONG_VOLUME_KEY, String(songVolume));
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.saveSongVolume', err);
+  }
+  applyPipMuteState();
+  onSongChange?.();
+}
+
 function setMuted(muted) {
+  if (!muted && songVolume === 0) {
+    setVolume(BATTLE_VIDEO_UNMUTE_VOLUME);
+    return;
+  }
   isPipLocalMuted = Boolean(muted);
   applyPipMuteState();
   onSongChange?.();
@@ -140,6 +175,7 @@ function destroyBattleVideoPipDomAndPlayer() {
   isPipPlaying = false;
   isPipLocalMuted = false;
   isHeld = false;
+  isDucked = false;
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
     if (root && typeof root.remove === 'function') root.remove();
@@ -346,13 +382,13 @@ function ensureBattleVideoPipRoot() {
 // under, or talking over, the music. A no-op whenever no PiP song is playing
 // or the PiP is currently muted.
 function duckBattleVideoForHype() {
-  if (isPipEffectivelyMuted()) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.duckVolume', err); }
+  isDucked = true;
+  if (!isPipEffectivelyMuted()) applyPipMuteState();
 }
 
 function restoreBattleVideoVolume() {
-  if (isPipEffectivelyMuted()) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.restoreVolume', err); }
+  isDucked = false;
+  if (!isPipEffectivelyMuted()) applyPipMuteState();
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -367,7 +403,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   }
   window._lhBattleMediaHypeStartHandler = duckBattleVideoForHype;
   window._lhBattleMediaHypeEndHandler = restoreBattleVideoVolume;
-  window._lhBattleMediaMuteChangedHandler = applyPipMuteState;
+  window._lhBattleMediaMuteChangedHandler = () => applyPipMuteState();
   window.addEventListener('battle-hype-start', window._lhBattleMediaHypeStartHandler);
   window.addEventListener('battle-hype-end', window._lhBattleMediaHypeEndHandler);
   window.addEventListener('sound-mute-changed', window._lhBattleMediaMuteChangedHandler);
@@ -416,7 +452,7 @@ export const battleMediaController = {
     `;
     document.getElementById('battle-video-mute-btn')?.addEventListener?.('click', () => {
       Sound.click();
-      setMuted(!isPipLocalMuted);
+      setMuted(songVolume > 0 && !isPipLocalMuted);
     });
     onPosition?.();
     ensureYouTubeApiLoaded(createBattleVideoPlayer, giveUpOnSong);
@@ -440,6 +476,13 @@ export const battleMediaController = {
   },
 
   setMuted,
+
+  /** How loud the song is, from 0 to 100; it stays for the next battles too. */
+  setVolume,
+
+  getVolume() {
+    return songVolume;
+  },
 
   isMuted: isPipEffectivelyMuted,
 
@@ -465,5 +508,6 @@ export const battleMediaController = {
   _resetForTest() {
     this.teardown();
     musicEnabled = true;
+    songVolume = readSongVolume();
   }
 };

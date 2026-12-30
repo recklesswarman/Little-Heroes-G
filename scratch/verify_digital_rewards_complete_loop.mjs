@@ -163,16 +163,17 @@ console.log('\n--- 6. Testing Global Deletion Cascade Across Child Inventories -
 // Delete weapon
 const deleteWeaponRes = store.deleteCustomAIWeapon('test_laser_katana_001');
 assert(deleteWeaponRes === true, 'deleteCustomAIWeapon returned true');
-assert(!store.getParentCustomWeapons().some(w => w.id === 'test_laser_katana_001'), 'Weapon removed from parentCustomWeapons');
-assert(!store.getState().digitalGear.some(w => w.id === 'test_laser_katana_001'), 'Weapon removed from digitalGear');
-assert(!store.getState().selectedHero.inventory.includes('test_laser_katana_001'), 'Weapon purged from selectedHero inventory');
-assert(store.getState().selectedHero.equippedWeapon === 'laser_toothbrush', 'Equipped weapon safely reverted to default starter toothbrush saber');
+// Kids keep what they already have; for everyone else it is gone.
+const otherKid = { id: 'kid_without_it', inventory: [] };
+assert(store.getState().selectedHero.inventory.includes('test_laser_katana_001'), 'The kid who owns the weapon keeps it');
+assert(store.findShopItem('test_laser_katana_001', { visibleOnly: true })?.deliveryMethod === 'taken_back', 'and can still find it');
+assert(store.findShopItem('test_laser_katana_001', { hero: otherKid, visibleOnly: true }) === null, 'A kid without it can no longer see or buy it');
 
 // Delete food
 const deleteFoodRes = store.deleteCustomAIFood('test_mega_berry_puff');
 assert(deleteFoodRes === true, 'deleteCustomAIFood returned true');
-assert(!store.getParentCustomFood().some(f => f.id === 'test_mega_berry_puff'), 'Food removed from parentCustomFood');
-assert(!store.getState().selectedHero.consumables['test_mega_berry_puff'], 'Food purged from hero consumables');
+assert(Boolean(store.getState().selectedHero.consumables['test_mega_berry_puff']), 'The kid keeps the snacks they have');
+assert(store.findShopItem('test_mega_berry_puff', { hero: otherKid, visibleOnly: true }) === null, 'and nobody can buy more');
 
 // 7. Multi-Device Cloud Hydration Test
 console.log('\n--- 7. Testing Cloud Snapshot & Hydration Preservation ---');

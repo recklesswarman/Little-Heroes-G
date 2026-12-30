@@ -413,8 +413,8 @@ check('Deleting custom snack or toy cleans up pendingGiftCrates, pendingBounties
   const st = store.getState();
   assert.ok(!st.pendingGiftCrates.some((x) => ['del_food_crate', 'del_toy_crate'].includes(x.item?.id)), 'pendingGiftCrates purged on delete');
   assert.ok(!st.pendingBounties.some((x) => ['del_food_bounty', 'del_toy_bounty'].includes(x.item?.id)), 'pendingBounties purged on delete');
-  assert.ok(!st.selectedHero.inventory.includes('del_toy_crate'), 'deleted toy purged from selectedHero.inventory');
-  assert.ok(!st.heroes.some((h) => (h.inventory || []).includes('del_toy_crate')), 'deleted toy purged from all heroes');
+  assert.ok(st.selectedHero.inventory.includes('del_toy_crate'), 'the kid keeps the toy they unwrapped');
+  assert.ok(st.deletedCustomItemIds.includes('del_toy_bounty') && !st.deletedCustomItemIds.includes('del_toy_crate'), 'only what nobody has is deleted');
 });
 
 // ---------------------------------------------------------------------------

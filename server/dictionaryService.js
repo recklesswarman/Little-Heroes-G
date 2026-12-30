@@ -10,7 +10,8 @@
 // the word, it just shows no definition), skips slang/obsolete/vulgar senses and "plural of"
 // style entries, keeps definitions short, and caches answers. If the upstream is down the
 // client falls back to just saying the word.
-import { isRateLimited, ensureGeminiClient } from './geminiService.js';
+import { isRateLimited } from './geminiService.js';
+import { ensureKidsAiClient, hasKidsAi } from './kidsAi.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { createSingleFlight } from './singleFlight.js';
 import { tracedFetch } from './tracedFetch.js';
@@ -100,8 +101,8 @@ export function cleanKidMeaning(text) {
   return out;
 }
 
-export async function geminiMeaning(word, { getClient = ensureGeminiClient, env = process.env } = {}) {
-  if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) return '';
+export async function geminiMeaning(word, { getClient = ensureKidsAiClient, env = process.env } = {}) {
+  if (!hasKidsAi(env)) return '';
   const ai = await getClient();
   if (!ai?.models?.generateContent) return '';
   const elapsed = startGeminiTimer();

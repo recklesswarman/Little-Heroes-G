@@ -840,31 +840,15 @@ const INSIGHTS_TIP_FALLBACK_POOL: string[] = [
   "Keep daily goals simple, clear, and encouraging",
 ];
 
-function expandAvoidTopicVariants(avoidTopics: string[]): string[] {
-  const expanded: string[] = [];
-  const seen = new Set<string>();
-  const add = (term: string) => {
-    const t = term.trim().toLowerCase();
-    if (t.length > 1 && !seen.has(t)) {
-      seen.add(t);
-      expanded.push(t);
-    }
-  };
-  for (const raw of avoidTopics) {
-    const t = String(raw || "").trim().toLowerCase();
-    if (t.length <= 1) continue;
-    add(t);
-    if (t.endsWith("ies") && t.length >= 5) add(`${t.slice(0, -3)}y`);
-    if (t.endsWith("es") && t.length >= 5) add(t.slice(0, -2));
-    if (t.endsWith("s") && !t.endsWith("ss") && t.length >= 4) add(t.slice(0, -1));
-    if (t.endsWith("ing") && t.length >= 6) add(t.slice(0, -3));
-  }
-  return expanded;
-}
-
+// A report is stricter than a chat: "camping" also stops "campout".
 function textMatchesAvoidTopics(text: unknown, avoidTopics: string[]): boolean {
   if (typeof text !== "string" || !text.trim() || avoidTopics.length === 0) return false;
-  return matchesAvoidTopic(text, expandAvoidTopicVariants(avoidTopics));
+  if (matchesAvoidTopic(text, avoidTopics)) return true;
+  const lower = String(text).toLowerCase();
+  return avoidTopics.some((topic) => {
+    const t = String(topic || "").trim().toLowerCase();
+    return t.length >= 6 && t.endsWith("ing") && lower.includes(t.slice(0, -3));
+  });
 }
 
 function pickSafeInsightText(pool: string[], avoidTopics: string[], ultimateFallback: string): string {

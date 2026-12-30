@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
+import { GEMMA_MODEL, gemmaClientOrOff, kidsAiSecrets, kidsUseGemma } from "./kidsAi";
 import { getApps, initializeApp } from "firebase-admin/app";
 import {
   DocumentReference,
@@ -769,7 +770,7 @@ export async function evaluateChoreSubmission(
     let res;
     try {
       res = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
         contents,
         config: {
           systemInstruction,
@@ -806,7 +807,7 @@ export async function evaluateChoreSubmission(
     } catch (callErr: any) {
       logGeminiUsage({
         feature: "subagent_chore_verification",
-        model: "gemini-3.8-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
         response: null,
         latencyMs: elapsed(),
         outcome: "error",
@@ -818,7 +819,7 @@ export async function evaluateChoreSubmission(
     }
     logGeminiUsage({
       feature: "subagent_chore_verification",
-      model: "gemini-3.8-flash",
+      model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
       response: res,
       latencyMs: elapsed(),
       outcome: res.text ? "ok" : "empty_response",
@@ -914,6 +915,15 @@ interface ChoreReservation {
   previousCallerTimestamp: unknown;
   previousHeroTimestamp: unknown;
   heroId: string | null;
+  /** The last day this hero's streak grew, as YYYY-MM-DD. */
+  streakDay: string | null;
+  /** From the household's ledger settings, with the ledger's default without one. */
+  timeZone: string;
+}
+
+/** A day as YYYY-MM-DD where the family is. */
+function familyDay(timeZone: string, nowMs: number): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone }).format(new Date(nowMs));
 }
 
 async function reserveChoreCooldown(
@@ -933,11 +943,17 @@ async function reserveChoreCooldown(
 
   let previousCallerTimestamp: unknown = null;
   let previousHeroTimestamp: unknown = null;
+  let streakDay: string | null = null;
+  let timeZone = "America/New_York";
+  const configRef = heroRef && authorizedHouseholdCode
+    ? db.collection("households").doc(authorizedHouseholdCode).collection("ledger_config").doc("household")
+    : null;
 
   await db.runTransaction(async (t) => {
-    const [callerSnap, heroSnap] = heroRef
-      ? await t.getAll(callerLimitRef, heroRef)
+    const [callerSnap, heroSnap, configSnap] = heroRef
+      ? await t.getAll(callerLimitRef, heroRef, ...(configRef ? [configRef] : []))
       : [await t.get(callerLimitRef), null];
+    timeZone = String(configSnap?.data()?.timeZone || timeZone);
 
     // With a hero, the per-hero cooldown is the limit: one shared family tablet must be able to
     // check two children's chores back to back (a refusal here falls back to an unchecked reward).
@@ -953,6 +969,7 @@ async function reserveChoreCooldown(
         throw new HttpsError("resource-exhausted", "Please wait a moment before submitting another chore.");
       }
       previousHeroTimestamp = heroSnap.data()?.lastChoreSubmissionAt ?? null;
+      streakDay = heroSnap.data()?.streakDay ?? null;
     }
 
     previousCallerTimestamp = callerSnap.exists ? (callerSnap.data()?.lastRequestAt ?? null) : null;
@@ -1002,7 +1019,9 @@ async function reserveChoreCooldown(
     limitDocId,
     previousCallerTimestamp,
     previousHeroTimestamp,
-    heroId
+    heroId,
+    streakDay,
+    timeZone
   };
 }
 
@@ -1123,7 +1142,7 @@ export async function handleVerifyChoreSubmission(
     nowMs
   );
 
-  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = deps.ai || (kidsUseGemma() ? gemmaClientOrOff() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
 
   try {
     // 1. Run consolidated Safety + Habit Verification + Reward evaluation in one Gemini call
@@ -1178,11 +1197,13 @@ export async function handleVerifyChoreSubmission(
     if (heroId) {
       const heroRef = db.collection("heroes").doc(heroId);
       const completedAt = Timestamp.fromMillis((deps.nowMs || Date.now)());
+      const today = familyDay(reservation.timeZone, completedAt.toMillis());
       const batch = db.batch();
       batch.update(heroRef, {
         xp: FieldValue.increment(evaluation.xpEarned),
         coins: FieldValue.increment(evaluation.coinsEarned),
-        streak: FieldValue.increment(1),
+        // One streak day however many chores are done on it.
+        ...(reservation.streakDay === today ? {} : { streak: FieldValue.increment(1), streakDay: today }),
         pendingReservationToken: FieldValue.delete()
       });
       const logRef = heroRef.collection("questHistory").doc();
@@ -1226,7 +1247,7 @@ export async function handleVerifyChoreSubmission(
 }
 
 export const verifyChoreSubmission = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
+  { secrets: kidsAiSecrets(), cors: true },
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
@@ -1351,7 +1372,7 @@ async function releaseMicroQuestReservation(
 }
 
 export const generateDailyMicroQuests = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
+  { secrets: kidsAiSecrets(), cors: true },
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
@@ -1493,14 +1514,14 @@ export async function handleGenerateDailyMicroQuests(
     childName: child,
   };
 
-  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = deps.ai || (kidsUseGemma() ? gemmaClientOrOff() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
 
   try {
     const elapsed = startGeminiTimer();
     let result;
     try {
       result = await ai.models.generateContent({
-        model: "gemini-3.7-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
         contents: prompt,
         config: {
           systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today. Strictly avoid any parent-blocked topics.",
@@ -1542,7 +1563,7 @@ export async function handleGenerateDailyMicroQuests(
     } catch (callErr: any) {
       logGeminiUsage({
         feature: "subagent_micro_quests",
-        model: "gemini-3.7-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
         response: null,
         latencyMs: elapsed(),
         outcome: "error",
@@ -1554,7 +1575,7 @@ export async function handleGenerateDailyMicroQuests(
     }
     logGeminiUsage({
       feature: "subagent_micro_quests",
-      model: "gemini-3.7-flash",
+      model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
       response: result,
       latencyMs: elapsed(),
       outcome: result.text ? "ok" : "empty_response",

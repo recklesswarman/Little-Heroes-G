@@ -4,6 +4,8 @@ For general repository conventions, deployment architecture, PWA caching, store 
 
 This repository enforces local parity with GitHub Actions CI (`.github/workflows/ci.yml` and `.github/workflows/deploy-worker.yml`) so changes are verified before pushing.
 
+**Android app:** several agents work on it at once, Antigravity included. Before you touch `android/` or anything for the app, read [`docs/ANDROID_TASKS.md`](docs/ANDROID_TASKS.md) on `origin/main`: it says who owns what, and holds each agent's task list.
+
 ## Prerequisites
 
 - **Node.js 24** (`>=24.12.0 <25`, as in the root `package.json` `engines`, which App Hosting also reads; required for the root app and `cloudflare-worker/`. The family Pi runs `/usr/bin/node`, which is upgraded separately) and **Node.js 22** (required for `functions/` and `functions-ledger/` Cloud Functions Gen 2)
@@ -114,7 +116,7 @@ npm run build
 ```
 Pull requests editing `functions/` also run `root-lint-build` and `root-tests` in CI, so also run root `npm run lint` and `npm test` locally. Pull requests editing `firestore.rules` also trigger `functions` (so `functions/test/petCompanion.test.mjs` verifies rule expectations) in addition to `ledger-emulator`.
 
-`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
+`npm run test:unit` in `functions/` runs `test/updateCompanionSettings.test.mjs`, `test/getParentInsights.test.mjs`, `test/petCompanion.test.mjs`, `test/verifyChoreSubmission.test.mjs`, `test/securityLogging.test.mjs`, `test/voiceApiRateLimit.test.mjs`, `test/callableLifecycleLogging.test.mjs`, `test/telemetryCorrelation.test.mjs`, `test/gemmaSwitch.test.mjs`, and `scratch/verify_subagents_auth_cooldown.mjs` against an in-memory Firestore (requiring a prior `npm run build`); local `npm test` runs `npm run build && npm run test:unit`. Neither needs secrets or an emulator.
 
 ### 4. Ledger Functions & Firestore Emulator Suite (`ledger-emulator`, requires Java 25)
 Pull requests editing `functions-ledger/`, `shared/`, `firestore.rules`, `firestore.indexes.json`, `storage.rules`, `scripts/ledger/`, Admin SDK readers (`server/householdReader.js`, `server/adminFirestore.js`), client ledger services (`src/services/walletService.js`, `src/services/ledgerClient.js`, `src/services/domainSyncService.js`, `src/state/store.js`), `src/data/worldMapData.js`, `scratch/setup_mock_env.js`, or any module transitively imported by the emulator test suite trigger `ledger-emulator` in `.github/workflows/ci.yml` (enforced by `scratch/verify_ci_path_filters.mjs`) and require running the local emulator suite below before pushing.
@@ -225,10 +227,11 @@ node scratch/verify_cloudflare_worker_origin.mjs
 ```bash
 cd android && ./gradlew test lintDebug assembleDebug assembleRelease
 ```
-- Set `ANDROID_HOME` to an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`. The plan is in `docs/ANDROID_APP_PLAN.md`.
+- Set `ANDROID_HOME` to an Android SDK with `platforms;android-37.1` and `build-tools;37.0.0`. The plan is in `docs/ANDROID_APP_PLAN.md`. `android/README.md` says how the modules fit together and how to fill an area of the kids' side.
 - The build runs `scripts/android/export-contract.mjs` to read web data, shared rules and `src/styles/theme.css` colors. Edit those on the web side only; nothing generated is committed. Edits to them also run the `android` job.
 - `shared/ledger/ids.js` and `shared/ledger/curves.js` have Kotlin ports in `android/core/contract`. Change both together: the Kotlin tests compare every function with the web's own results, and the export stops if a function is added without a test case. The song list rules of `src/data/battleVideos.js`, the learning level from `shared/heroPersonalization.js` and the story settings rules of `shared/storyEngine/controls.js` and `memory.js` are ported and compared the same way.
 - Tests run on Robolectric (Android 16 and 17), with no Android emulator. `WelcomeScreenTest` also saves pictures to `android/app/build/screenshots/`.
+- `android/core/pictures` copies pictures from `public/assets` into the app at build time. Show one with `WebPicture` and its web path.
 - Release builds are unsigned in CI. Never commit a signing key or `google-services.json`.
 
 ## Pull Request Previews (opt-in)
@@ -297,8 +300,9 @@ cd android && ./gradlew test lintDebug assembleDebug assembleRelease
 
 ## Raspberry Pi Atomic Releases, Rollback & Voice Pinning
 
-- `.github/workflows/deploy-pi.yml` uses `concurrency.group: deploy-pi` with `cancel-in-progress: false` so an active `deploy` + `screens` run finishes without interruption while GitHub Actions coalesces multiple queued pushes on `main` into one pending run for the newest commit.
-- **Required repository secret (`PI_RUNNER_STATUS_TOKEN`)**: Configure `PI_RUNNER_STATUS_TOKEN` with a fine-grained personal access token granting read-only repository `Administration` permission so the hosted `preflight` job queries the GitHub Actions runners API and skips `deploy` + `screens` immediately when no `[self-hosted, pi]` runner is online. If the token is unset or the API fails, `.github/workflows/deploy-pi-watchdog.yml` remains the safety net, cancelling any run queued past 20 minutes (`1200s`) and opening a deduplicated `pi-deploy-watchdog` alert issue.
+- `.github/workflows/deploy-pi.yml` runs nightly (09:17 UTC) and by hand, not on push, so the Pi rebuilds at most once a day by itself; `concurrency.group: deploy-pi` with `cancel-in-progress: false` lets an active `deploy` run finish.
+- Screen checks (`scripts/pi/screens/`) run on a GitHub-hosted runner for every push to `main` (`.github/workflows/screen-checks.yml`), comparing with the `screens-baseline` artifact of the last run on `main`.
+- **Required repository secret (`PI_RUNNER_STATUS_TOKEN`)**: Configure `PI_RUNNER_STATUS_TOKEN` with a fine-grained personal access token granting read-only repository `Administration` permission so the hosted `preflight` job queries the GitHub Actions runners API and skips `deploy` immediately when no `[self-hosted, pi]` runner is online. If the token is unset or the API fails, `.github/workflows/deploy-pi-watchdog.yml` remains the safety net, cancelling any run queued past 20 minutes (`1200s`) and opening a deduplicated `pi-deploy-watchdog` alert issue.
 - `.github/workflows/deploy-pi.yml` passes `DEPLOY_SHA: ${{ github.sha }}` and runs `scripts/pi/update-little-heroes.sh` directly from `${{ github.sha }}` via `git show`. Releases are built in isolated `~/apps/little-heroes/releases/<sha>` directories (migrating legacy in-place checkouts to `~/apps/little-heroes/repo` on first run), swapped atomically onto `~/apps/little-heroes/current` via `mv -Tf`, health-checked on `/healthz` with automatic rollback + ntfy alerting on failure, and pruned to the 3 most recent releases.
 - `scripts/pi/setup-voice-extras.sh` installs pinned Python packages (`scripts/pi/voice-extras/requirements.txt`), a SHA-pinned `useful-moonshine-onnx` commit, verifies Kokoro model files against `scripts/pi/voice-extras/SHA256SUMS`, and writes progress/exit status to `~/apps/voice-extras/setup.status` (with ntfy failure alerts from `scripts/pi/install-extras.sh`).
 - Local checks (also part of `npm test`): `node scratch/verify_pi_deploy_preflight_and_lock.mjs`, `node scratch/verify_pi_atomic_releases.mjs`, and `node scratch/verify_pi_deploy_pinning.mjs`.

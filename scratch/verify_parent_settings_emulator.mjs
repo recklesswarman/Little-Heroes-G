@@ -96,6 +96,60 @@ assert.equal((await settings()).battleVideos[3].title, 'New song');
 await save({ ops: [...starterIds, 'abcdefghijk'].map((id) => ({ list: 'battleVideos', op: 'remove', value: { id } })) });
 assert.deepEqual((await settings()).battleVideos, [], 'an emptied list stays empty');
 
+// --- Rex: the website's own choices, for the family and for each kid's chat ---
+const { getSettingSchema, resolveSettingValue } = await import('../src/data/parentSettingsSchema.js');
+const { DEFAULT_COMPANION_PHRASES } = await import('../src/data/companionPhrasesData.js');
+await rejects(call(KID, 'saveParentSettings', { patch: { bedtimeHour: 22 } }), 'permission-denied');
+for (const patch of [
+  { bedtimeHour: 23 }, { bedtimeHour: '20' }, { tone: 'grumpy' }, { maxDailyTurns: 0 }, { maxDailyTurns: 1000 }, { rexVoice: 'Bob' },
+  { companionEnabled: 'no' }, { focusAreas: ['naps'] }, { focusAreas: 'reading' }, { rexAutoWake: true }, { companionPhrases: [] }
+]) await rejects(save({ patch }), 'invalid-argument');
+await hRef.collection('heroes').doc('set_a').set({ focusHabits: ['reading'] }, { merge: true });
+const others = await settings();
+const rexPatch = { companionEnabled: false, rexVoice: 'Kore', bedtimeHour: 21, tone: 'gentle', maxDailyTurns: 999, focusAreas: ['drinking_water', 'drinking_water'] };
+await save({ patch: rexPatch });
+now = await settings();
+for (const key of Object.keys(rexPatch)) {
+  assert.deepEqual(resolveSettingValue(key, now), key === 'focusAreas' ? ['drinking_water'] : rexPatch[key], `the website reads ${key} back`);
+  assert.ok(now.fieldStamps[key] >= NOW);
+  delete now[key]; delete others[key]; delete now.fieldStamps[key]; delete others.fieldStamps[key];
+}
+assert.deepEqual(now, others, 'every other setting stays');
+for (const id of ['set_a', 'set_b']) {
+  const { restrictedTopics, ...rules } = await rex(id);
+  assert.equal(restrictedTopics.length, 3, 'blocked topics stay');
+  store.state.heroes = [{ id, focusHabits: id === 'set_a' ? ['reading'] : [] }];
+  store.state.parentSettings = await settings();
+  const web = store.getCompanionRules(id);
+  assert.deepEqual(rules, Object.fromEntries(Object.keys(rules).map((key) => [key, web[key]])), 'the same rules as the website sends');
+  assert.deepEqual(Object.keys(rules).sort(), Object.keys(rexPatch).filter((key) => getSettingSchema(key).rexRule).sort());
+}
+await save({ patch: { focusAreas: [] } });
+assert.deepEqual((await settings()).focusAreas, []);
+
+const phrases = async () => (await settings()).companionPhrases;
+const phrase = (id, text = 'Hi {name}!', category = 'custom') => ({ id, text, category });
+await save(edit('companionPhrases', 'add', phrase('cp_new', '  Good   job, {name}! ')));
+assert.deepEqual(await phrases(), [phrase('cp_new', 'Good job, {name}!'), ...DEFAULT_COMPANION_PHRASES], 'the start list is there, and the new one first');
+await save(edit('companionPhrases', 'add', phrase('cp_new', 'Good job, {name}!')));
+assert.equal((await phrases()).length, 33, 'sending it again adds nothing');
+await save(edit('companionPhrases', 'change', phrase('cp_01', 'Rawr!', 'calm')));
+assert.deepEqual((await phrases())[1], phrase('cp_01', 'Rawr!', 'calm'));
+await Promise.all([save(edit('companionPhrases', 'remove', { id: 'cp_02' })), save(edit('companionPhrases', 'remove', { id: 'cp_03' }))]);
+assert.equal((await phrases()).length, 31, 'two phones at once');
+store.state.parentSettings = await settings();
+assert.deepEqual(store.getCompanionPhrases(), await phrases(), 'the website reads the same list');
+for (const value of [phrase('cp_x', ' '), phrase('cp_x', 'a'.repeat(221)), phrase('cp_x', 'Hi', 'rude'), phrase('a/b'), { ...phrase('cp_x'), more: 1 }]) {
+  await rejects(save(edit('companionPhrases', 'add', value)), 'invalid-argument');
+}
+await rejects(save(edit('companionPhrases', 'change', phrase('cp_gone'))), 'not-found');
+await hRef.update({ 'parentSettings.companionPhrases': Array.from({ length: 100 }, (_, i) => phrase(`cp_n${i}`)) });
+await rejects(save(edit('companionPhrases', 'add', phrase('cp_more'))), 'failed-precondition');
+await hRef.update({ 'parentSettings.companionPhrases': [phrase('cp_last')] });
+await rejects(save(edit('companionPhrases', 'remove', { id: 'cp_last' })), 'failed-precondition');
+await save(edit('companionPhrases', 'reset'));
+assert.deepEqual(await phrases(), DEFAULT_COMPANION_PHRASES);
+
 // --- Who reads the stories, and the safety log ---
 await save({ ops: [{ map: 'bedtimeNarratorPetIdByHero', heroId: 'set_a', petId: '7' }] });
 await save({ ops: [{ map: 'bedtimeNarratorPetIdByHero', heroId: 'set_b', petId: null }] });
@@ -111,6 +165,37 @@ assert.deepEqual(
   mergeSafetyLogs([newEvent, oldEvent], now.storySafetyLog, now.storySafetyLogClearedAt), [newEvent],
   "a tablet that still has the old log can't bring it back"
 );
+
+// --- Brushing, reminders and timers ---
+for (const patch of [{ arBattleDuration: 90 }, { motionSensitivity: 'max' }, { timerMode: 'slow' }]) await rejects(save({ patch }), 'invalid-argument');
+const remind = (heroId, type, date) => ({ map: 'hygieneReminderDates', heroId, type, date });
+await rejects(save({ ops: [remind('set_a', 'brush', null)] }), 'invalid-argument');
+await rejects(save({ ops: [remind('set_a', 'floss', 'today')] }), 'invalid-argument');
+await rejects(save({ ops: [remind('nobody', 'floss', null)] }), 'not-found');
+await save({ patch: { arBattleDuration: 180, motionSensitivity: 'high', timerMode: 'off' }, ops: [remind('set_a', 'floss', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', 'Fri Dec 25 2026')] });
+await save({ ops: [remind('set_a', 'mouthwash', 'Fri Dec 25 2026'), remind('set_b', 'mouthwash', null)] });
+now = await settings();
+assert.deepEqual([now.arBattleDuration, now.motionSensitivity, now.timerMode], [180, 'high', 'off']);
+assert.equal(now.rexVoice, rexPatch.rexVoice, 'other settings stay');
+assert.deepEqual(now.hygieneReminderDates, { set_a: { floss: 'Fri Dec 25 2026', mouthwash: 'Fri Dec 25 2026' }, set_b: { mouthwash: null } });
+assert.equal(now.fieldStamps.timerMode >= NOW, true);
+
+// --- A kid's tablet adds to the log, and never reads it ---
+const log = (events, { nowMs = NOW + 1000, auth = KID, heroId = 'set_a' } = {}) => call(auth, 'logStorySafety', { heroId, events }, nowMs);
+const book = { kind: 'library-book-filtered', reason: 'avoid-topic' };
+const kinds = async () => (await settings()).storySafetyLog.map((e) => `${e.kind} ${e.heroId} ${e.reason}`);
+await rejects(log([book], { auth: { ...KID, uid: 'set_stranger' } }), 'permission-denied');
+assert.deepEqual(await log([{ kind: 'wish-blocked', reason: 'Scary: the whole wish' }, book]), { logged: true });
+await log([book], { nowMs: NOW + 3600_000 });
+await log([book], { heroId: 'set_b', nowMs: NOW + 3600_000 });
+assert.deepEqual(await kinds(), [
+  'library-book-filtered set_b avoid-topic', 'library-book-filtered set_a avoid-topic', 'wish-blocked set_a scary'
+]);
+await log([book], { nowMs: NOW + 25 * 3600_000 });
+assert.equal((await kinds()).length, 4, 'the next day counts again');
+assert.equal((await settings()).storySafetyLogClearedAt, now.storySafetyLogClearedAt, 'other settings stay');
+for (const events of [[], Array(11).fill(book), [{ kind: 'made-up' }], [{ ...book, t: 1 }], 'x']) await rejects(log(events), 'invalid-argument');
+await rejects(log([book], { heroId: 'nobody' }), 'not-found');
 
 // --- A kid's learning level: the same reading, story age and books the website sets ---
 await hRef.collection('heroes').doc('set_a').set({
@@ -158,6 +243,66 @@ for (const args of [
   { storyProfile: { ageBand: '9-10' } }, { storyMemory: {} }, { storyMemory: { clear: 'yes' } }, { heroId: 'a/b', gameDifficulty: 'easy' }
 ]) await rejects(saveKid(args), 'invalid-argument');
 await rejects(saveKid({ heroId: 'nobody', gameDifficulty: 'easy' }), 'not-found');
+
+// --- "Adjust by itself" and "Start again" ---
+const progressOf = async (id) => (await hRef.get()).data().gameProgress?.[id];
+await rejects(call(KID, 'saveKidLearning', { heroId: 'set_a', autoAdaptive: false }), 'permission-denied');
+for (const args of [{ autoAdaptive: 'off' }, { resetAdaptive: false }]) await rejects(saveKid(args), 'invalid-argument');
+await hRef.set({ gameProgress: { set_a: { tiers: { math: 'hard' }, autoAdaptiveUpdatedAt: future, tiersResetAt: future } } }, { merge: true });
+const before = await kid();
+await saveKid({ autoAdaptive: false });
+assert.equal((await progressOf('set_a')).autoAdaptive, false);
+assert.equal((await progressOf('set_a')).autoAdaptiveUpdatedAt, future + 1);
+assert.equal((await progressOf('set_a')).tiers.math, 'hard', 'the switch resets nothing');
+await saveKid({ resetAdaptive: true });
+assert.deepEqual((await progressOf('set_a')).tiers, { math: null, reading: null, general: null });
+assert.equal((await progressOf('set_a')).tiersResetAt, future + 1);
+assert.deepEqual(await kid(), before, 'neither touches the profile');
+
+// --- Name, picture and likes ---
+const profile = (args, auth = PARENT) => call(auth, 'saveKidProfile', { heroId: 'set_a', ...args });
+await rejects(profile({ name: 'Zed' }, KID), 'permission-denied');
+const jpeg = (bytes) => `data:image/jpeg;base64,${Buffer.from(bytes).toString('base64')}`;
+for (const args of [
+  {}, { name: '  ' }, { name: 'x'.repeat(61) }, { role: 7 }, { interests: 'trains' }, { interests: Array(9).fill('a') },
+  { focusHabits: Array(7).fill('reading') }, { readingLevel: 'expert' }, { avatar: 'https://example.com/me.jpg' },
+  { avatar: 'data:image/svg+xml;base64,PHN2Zz4=' }, { avatar: jpeg([1, 2, 3, 4]) },
+  { avatar: jpeg(Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(100_001)])) }, { heroId: 'a/b', name: 'Zed' }
+]) await rejects(profile(args), 'invalid-argument');
+await rejects(profile({ heroId: 'nobody', name: 'Zed' }), 'not-found');
+assert.deepEqual(await kid(), before, 'a refused change saves nothing');
+
+const photo = jpeg([0xff, 0xd8, 0xff, 0xe0, 1, 2]);
+await profile({ name: ' Juniper ', role: 'Dragon Explorer', avatar: photo, interests: ['Trains', 'trains', '<b>Space'], focusHabits: ['Reading'] });
+a = await kid();
+assert.deepEqual([a.name, a.role, a.avatar], ['Juniper', 'Dragon Explorer', photo]);
+assert.deepEqual([a.interests, a.focusHabits], [['Trains', 'bSpace'], ['reading']]);
+assert.ok(a.profileFieldStamps.interests >= NOW && a.profileFieldStamps.focusHabits >= NOW);
+await profile({ avatar: 'assets/avatars/super-pup.svg' });
+await profile({ readingLevel: 'independent' });
+a = await kid();
+assert.deepEqual([a.readingLevel, a.gameDifficulty, a.storyProfile.ageBand], ['independent', 'easy', '7-8'], 'the game level stays');
+assert.equal(a.pictureBookLibrary.preferredLevel, '3');
+assert.equal((await progressOf('set_a')).tiers.reading, null);
+assert.equal(a.coins, 12);
+
+// --- A removed kid stays removed on the website ---
+await hRef.set({ deletedHeroIds: ['gone_before'], heroesMap: { set_a: { id: 'set_a' }, set_b: { id: 'set_b', name: 'Kid B' } } }, { merge: true });
+await call(PARENT, 'closeWallet', { heroId: 'set_b', clientUuid: 'remove-1' });
+await call(PARENT, 'closeWallet', { heroId: 'set_b', clientUuid: 'remove-1' });
+const home = (await hRef.get()).data();
+assert.deepEqual(home.deletedHeroIds, ['gone_before', 'set_b']);
+assert.deepEqual(Object.keys(home.heroesMap), ['set_a']);
+assert.equal((await hRef.collection('wallets').doc('set_b').get()).data().archived, true);
+assert.equal((await hRef.collection('heroes').doc('set_b').get()).exists, true, 'history stays');
+
+// A tablet that still shows the kid takes the household's word, also with the kid's own profile in hand.
+const stale = { id: 'set_b', name: 'Kid B' };
+store.state.heroes = [{ id: 'set_a', name: 'Kid A' }, stale];
+store.state.deletedHeroIds = [];
+await store.hydrateFromCloud({ ...home, heroes: [stale] });
+assert.equal(store.state.heroes.some((h) => h.id === 'set_b'), false);
+assert.ok(store.state.deletedHeroIds.includes('set_b'), 'and what it saves next says so too');
 
 console.log('Parent and kid settings: all checks passed.');
 process.exit(0);

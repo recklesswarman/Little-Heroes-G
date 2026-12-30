@@ -69,6 +69,7 @@ export const ONE_TIME_INVENTORY_KINDS = new Set([
 /**
  * Pet snacks the Shop sells next to gear (catalog kind "digital_gear") and how many
  * servings one buy gives. They get eaten, so a kid can buy them again and again.
+ * The new ones (src/data/toyItems.js) all start with `toy3d_snack_` and give 3.
  */
 export const SNACK_SERVINGS = Object.freeze({
   flame_kibble_bowl: 3,
@@ -89,7 +90,8 @@ export const SNACK_SERVINGS = Object.freeze({
 
 /** Servings one buy (or gift) of this item gives; 0 for things that aren't eaten. */
 export function servingsPerBuy(itemId, catalogItem) {
-  return catalogItem?.servingsPerPurchase ?? (Object.hasOwn(SNACK_SERVINGS, itemId) ? SNACK_SERVINGS[itemId] : 0);
+  return catalogItem?.servingsPerPurchase
+    ?? (Object.hasOwn(SNACK_SERVINGS, itemId) ? SNACK_SERVINGS[itemId] : String(itemId).startsWith("toy3d_snack_") ? 3 : 0);
 }
 
 export const PARENT_GRANT_REASONS = new Set([
@@ -98,6 +100,9 @@ export const PARENT_GRANT_REASONS = new Set([
   "parent_pet",
   "parent_edit"
 ]);
+
+/** For the gift of a reached habit goal. In neither list, so no device can grant with it. */
+export const HABIT_GOAL_REASON = "habit_goal";
 
 export const MEMBER_GRANT_REASONS = new Set([
   "hq_milestone",

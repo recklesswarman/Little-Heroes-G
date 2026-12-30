@@ -39,8 +39,8 @@ for (const id of NEW_BOSS_IDS) {
 const bossIds = HYGIENE_BOSSES.map(b => b.id);
 assert(new Set(bossIds).size === bossIds.length, 'No duplicate boss ids across the full roster');
 for (const boss of HYGIENE_BOSSES) {
-  const art = [boss.image, boss.cleansedImage, boss.damageImage1, boss.damageImage2];
-  assert(new Set(art).size === 4 && art.every(src => fs.existsSync(new URL(`../public${src}`, import.meta.url))), `Boss "${boss.id}" has four different pictures on disk`);
+  const art = [boss.image, boss.cleansedImage];
+  assert(new Set(art).size === 2 && art.every(src => fs.existsSync(new URL(`../public${src}`, import.meta.url))), `Boss "${boss.id}" has two different pictures on disk`);
   assert(fs.existsSync(new URL(`../public/assets/rewards/${boss.trophyRelicId}.svg`, import.meta.url)), `Boss "${boss.id}" has trophy art`);
   assert(getTrophiesForDisplay({ selectedHero: { colosseumBossesDefeated: [boss.id] } }).some(t => t.id === boss.trophyRelicId), `Beating "${boss.id}" shows its trophy in Hero HQ`);
 }

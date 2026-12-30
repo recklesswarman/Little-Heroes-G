@@ -26,7 +26,13 @@ export const FIRESTORE_EMULATOR_SCRIPTS = [
   'scratch/verify_ledger_reconcile_nightly.mjs',
   'scratch/verify_family_actions_emulator.mjs',
   'scratch/verify_parent_settings_emulator.mjs',
+  'scratch/verify_spelling_emulator.mjs',
+  'scratch/verify_screen_minutes_emulator.mjs',
+  'scratch/verify_chores_emulator.mjs',
+  'scratch/verify_starter_chores_emulator.mjs',
+  'scratch/verify_habit_goals_emulator.mjs',
   'scratch/verify_push_alerts_emulator.mjs',
+  'scratch/verify_ledger_missed_chores_emulator.mjs',
 ];
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);

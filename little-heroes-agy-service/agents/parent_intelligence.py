@@ -24,6 +24,7 @@ import re
 from typing import Any
 from pydantic import BaseModel, Field
 
+from agents.kid_words import matches_avoid_topic as _matches_base
 from agents.pet_catalog import sanitize_avoid_topics
 from agents.structured_runner import run_structured_agent
 from gemini_config import resolve_gemini_config
@@ -70,41 +71,15 @@ _HABIT_FALLBACK_POOL: tuple[str, ...] = (
 )
 
 
-def _expand_avoid_topic_variants(avoid_topics: list[str] | None) -> list[str]:
-    if not avoid_topics:
-        return []
-    expanded: list[str] = []
-    seen: set[str] = set()
-
-    def _add(term: str) -> None:
-        t = term.strip().lower()
-        if len(t) > 1 and t not in seen:
-            seen.add(t)
-            expanded.append(t)
-
-    for raw in avoid_topics:
-        if not isinstance(raw, str):
-            continue
-        t = raw.strip().lower()
-        if len(t) <= 1:
-            continue
-        _add(t)
-        if t.endswith("ies") and len(t) >= 5:
-            _add(f"{t[:-3]}y")
-        if t.endswith("es") and len(t) >= 5:
-            _add(t[:-2])
-        if t.endswith("s") and not t.endswith("ss") and len(t) >= 4:
-            _add(t[:-1])
-        if t.endswith("ing") and len(t) >= 6:
-            _add(t[:-3])
-    return expanded
-
-
 def _matches_avoid_topic(text: str | None, avoid_topics: list[str] | None) -> bool:
     if not text or not avoid_topics:
         return False
+    if _matches_base(text, avoid_topics):
+        return True
+    # A report is stricter than a chat: "camping" also stops "campout".
     haystack = text.lower()
-    return any(term in haystack for term in _expand_avoid_topic_variants(avoid_topics))
+    topics = (t.strip().lower() for t in avoid_topics if isinstance(t, str))
+    return any(len(t) >= 6 and t.endswith("ing") and t[:-3] in haystack for t in topics)
 
 
 def _pick_safe_text(

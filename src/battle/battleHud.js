@@ -89,12 +89,16 @@ const panel = (id, title, body, extra = '', footer = '') => `
     </div>${footer ? `<div class="bh-foot">${footer}</div>` : ''}
   </section>`;
 
+/** A parent's own picture. It stays hidden until it has loaded, so a broken one never shows. */
+const ownPicture = (url, className) =>
+  url ? `<img class="${className}" src="${escapeHtml(url)}" alt="" onload="this.classList.add('is-in')" />` : '';
+
 function villainGrid(m) {
   return `<div role="group" aria-label="Villains" class="bh-villains">${m.villains
     .map(
       (v) => `
       <button type="button" class="villain-switch-btn" data-villain-id="${escapeHtml(v.id)}" aria-pressed="${v.on}">
-        <span class="bh-face"><span style="background-image:url('${escapeHtml(picture(v.pic))}')"></span></span>
+        <span class="bh-face"><span style="background-image:url('${escapeHtml(picture(v.pic))}')"></span>${ownPicture(v.own, 'bh-own')}</span>
         <span class="bh-villain-name">${escapeHtml(v.name)}</span>
       </button>`
     )
@@ -174,6 +178,18 @@ function offHtml(m) {
     )}`;
 }
 
+const volumeSlider = (volume) => `<label class="bh-volume"><span>Song volume</span>
+      <input type="range" id="battle-song-volume" min="0" max="100" step="5" value="${volume}" aria-valuetext="${volume} percent" style="--part: ${volume}%" />
+      <output id="battle-song-volume-text" for="battle-song-volume" aria-hidden="true">${volume}%</output></label>`;
+
+/** The slider itself is left alone, so a finger on it keeps its hold. */
+export function patchSongVolume(volume) {
+  const slider = el('battle-song-volume');
+  slider?.setAttribute?.('aria-valuetext', `${volume} percent`);
+  slider?.style?.setProperty?.('--part', `${volume}%`);
+  setText('battle-song-volume-text', `${volume}%`);
+}
+
 function songHtml(m) {
   return `
     ${roundButton('battle-quit-btn', 'close', 'Stop')}
@@ -182,7 +198,8 @@ function songHtml(m) {
       <span role="timer" class="bh-countdown-t">Battle in <b id="battle-intro-seconds">${m.vid}</b></span>
       <span class="bh-track"><span id="battle-intro-bar"></span></span>
       ${wideButton({ id: 'battle-skip-intro-btn', tone: 'go', name: 'next', text: 'Skip' })}
-    </div>`;
+    </div>
+    <div class="bh-song-volume">${volumeSlider(m.songVolume)}</div>`;
 }
 
 const PRESSED = { true: 'true', false: 'false' };
@@ -198,6 +215,7 @@ function optionsHtml(m) {
     `${roundButton('battle-options-close-btn', 'close', 'Close options')}
     <h3>Song and sounds</h3>
     ${o.song === null ? '' : toggle('rhythm-toggle-btn', 'note', o.song, `Song video ${o.song ? 'on' : 'off'}`)}
+    ${o.song ? volumeSlider(m.songVolume) : ''}
     <div class="bh-row">
       ${toggle('battle-voices-btn', 'sound', o.voice, `Voices ${LOUDNESS[o.voice]}`, o.voice)}
       ${toggle('battle-sounds-btn', 'sound', o.loud, `Sounds ${LOUDNESS[o.loud]}`, o.loud)}
@@ -276,7 +294,8 @@ function winHtml(m) {
   return panel(
     'colosseum-victory-modal',
     w.mate ? 'You both won!' : 'You won!',
-    `<p>${escapeHtml(w.villain)} is clean now. It might come back to help you!</p>
+    `${ownPicture(w.own, 'bh-own-win')}
+    <p>${escapeHtml(w.villain)} is clean now. It might come back to help you!</p>
     ${
       w.paid
         ? `<div class="bh-prizes">
@@ -323,8 +342,8 @@ export function battleHudHtml(m) {
 
 /** Changes only when the screen has to be built again, not on every tick. */
 export function battleHudKey(m) {
-  const { sec, hp, vid, caption, brushing, blast, shield, shieldUp, combo, star, starGot, ...rest } = m;
-  void [sec, hp, vid, caption, brushing, blast, shield, shieldUp, combo, star, starGot];
+  const { sec, hp, vid, caption, brushing, blast, shield, shieldUp, combo, star, starGot, songVolume, ...rest } = m;
+  void [sec, hp, vid, caption, brushing, blast, shield, shieldUp, combo, star, starGot, songVolume];
   return JSON.stringify(rest);
 }
 

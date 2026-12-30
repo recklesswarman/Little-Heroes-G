@@ -31,6 +31,7 @@ function test(name, fn) {
     failed++;
     console.error(`  ❌ ${name}\n${err.stack}`);
   } finally {
+    localStorage.removeItem('littleheroes_battle_song_volume');
     song._resetForTest();
     delete window.YT;
     scripts.length = 0;
@@ -173,6 +174,49 @@ test('the song turns down while someone talks', () => {
   const calls = player().calls.length;
   window.dispatchEvent({ type: 'battle-hype-start' });
   assert.equal(player().calls.length, calls, 'a muted song is left alone');
+});
+
+test('the slider sets how loud the song is, and it stays for the next battle', () => {
+  useYouTube();
+  song.mountPip();
+  assert.equal(player().calls.at(-1), BATTLE_VIDEO_NORMAL_VOLUME);
+  song.setVolume('40');
+  assert.equal(player().calls.at(-1), 40);
+  window.dispatchEvent({ type: 'battle-hype-start' });
+  assert.equal(player().calls.at(-1), BATTLE_VIDEO_DUCK_VOLUME);
+  song.setVolume(10);
+  assert.equal(player().calls.at(-1), 10, 'a quiet song never gets louder for a voice');
+  window.dispatchEvent({ type: 'battle-hype-end' });
+  assert.equal(player().calls.at(-1), 10);
+  song._resetForTest();
+  song.mountPip();
+  assert.equal(song.getVolume(), 10);
+  assert.equal(player().calls.at(-1), 10);
+});
+
+test('all the way down is off; the mute button brings the song back', () => {
+  useYouTube();
+  let changes = 0;
+  song.mountPip({ onChange: () => changes++ });
+  const before = changes;
+  song.setVolume(0);
+  assert.equal(song.isMuted(), true);
+  assert.equal(player().calls.at(-1), 'mute');
+  assert.equal(changes, before + 1, 'the battle hears about it, so the beat can fill in');
+  document.getElementById('battle-video-mute-btn').click();
+  assert.equal(song.isMuted(), false);
+  assert.equal(song.getVolume(), 50);
+  song.setMuted(true);
+  song.setVolume(70);
+  assert.equal(song.isMuted(), false, 'moving the slider up turns the sound on');
+});
+
+test('a saved volume that makes no sense is ignored', () => {
+  for (const [saved, volume] of [['loud', 100], ['-5', 100], ['400', 100], ['0', 0], ['35', 35]]) {
+    localStorage.setItem('littleheroes_battle_song_volume', saved);
+    song._resetForTest();
+    assert.equal(song.getVolume(), volume, saved);
+  }
 });
 
 test('the mute button says what it does, and works before the video is ready', () => {

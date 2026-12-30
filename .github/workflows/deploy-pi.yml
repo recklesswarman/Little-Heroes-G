@@ -1,10 +1,12 @@
 name: Deploy to family Pi
 
-# Runs only on the self-hosted Raspberry Pi runner, and only for pushes to main
-# (never for pull requests, so code from forks can't run on the Pi).
+# Runs only on the self-hosted Raspberry Pi runner, once a night from main (never for pull
+# requests, so code from forks can't run on the Pi). Not on every push: rebuilding the app
+# many times a day was overloading the Pi. To update the Pi right away, run this workflow by
+# hand. The screen checks run on GitHub's computers (screen-checks.yml).
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: "17 9 * * *" # 4:17 AM US Eastern (5:17 AM in summer)
   workflow_dispatch:
 
 permissions:
@@ -18,7 +20,7 @@ jobs:
   # Hosted preflight check: avoids stranding a queued job on the self-hosted Pi runner when the
   # Pi is offline. Requires a fine-grained PAT with read-only "Administration" permission stored
   # as the PI_RUNNER_STATUS_TOKEN secret; if unset or if the API fails, deploys proceed normally
-  # while cancel-in-progress: false lets the active deploy+screens run finish, coalesces queued
+  # while cancel-in-progress: false lets the active deploy run finish, coalesces queued
   # pushes to the latest commit on main, and relies on the parallel queue-guard job plus
   # deploy-pi-watchdog.yml (20m threshold) to clear any stranded queue.
   preflight:
@@ -114,10 +116,10 @@ jobs:
             exit 0
           fi
 
-          echo "::warning::No online [self-hosted, pi] runner found; skipping deploy and screens jobs."
+          echo "::warning::No online [self-hosted, pi] runner found; skipping the deploy job."
           {
             echo "### Pi Deploy Preflight: Runner Offline"
-            echo "No online \`[self-hosted, pi]\` runner was reported by the GitHub Actions runners API. Skipping \`deploy\` and \`screens\` so this run does not deadlock the queue."
+            echo "No online \`[self-hosted, pi]\` runner was reported by the GitHub Actions runners API. Skipping \`deploy\` so this run does not deadlock the queue."
           } >> "$GITHUB_STEP_SUMMARY"
           {
             echo "runner_online=false"
@@ -301,34 +303,6 @@ jobs:
       - name: Install the Fridge Display shortcut and Pi extras
         run: bash ~/apps/little-heroes/current/scripts/pi/install-extras.sh
 
-  # Screen checks (scripts/pi/screens): pictures the Fridge Display and kid screens of the app the
-  # Pi just started and compares them with the last deploy. A broken screen fails this job; a
-  # changed one is reported with before/after pictures and kept as the new good picture.
-  screens:
-    needs: deploy
-    if: github.repository == 'recklesswarman/Little-Heroes-G' && needs.deploy.result == 'success'
-    runs-on: [self-hosted, pi]
-    timeout-minutes: 20
-    steps:
-      - name: Check the screens
-        run: bash ~/apps/little-heroes/current/scripts/pi/screens/run-screens.sh
-      - name: Collect before/after pictures
-        if: always()
-        run: |
-          rm -rf screen-checks && mkdir -p screen-checks
-          if [ -d ~/apps/screen-checks/pictures ]; then
-            cp -R ~/apps/screen-checks/pictures/. screen-checks/ || true
-          fi
-          echo "count=$(find screen-checks -name '*.png' | wc -l)" >> "$GITHUB_OUTPUT"
-        id: pictures
-      - name: Upload before/after pictures
-        if: always() && steps.pictures.outputs.count != '0'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: screen-checks
-          path: screen-checks
-          retention-days: 14
-
   alert-deploy-failure:
     needs: deploy
     if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
@@ -344,19 +318,3 @@ jobs:
           ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
           ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
           title: "Pi deploy failed"
-
-  alert-screens-failure:
-    needs: screens
-    if: failure() && github.repository == 'recklesswarman/Little-Heroes-G'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Notify Pi screen check failure via ntfy
-        uses: ./.github/actions/notify-ntfy
-        with:
-          ntfy_url: ${{ secrets.NTFY_URL }}
-          ntfy_topic: ${{ secrets.NTFY_OPS_TOPIC }}
-          ntfy_token: ${{ secrets.NTFY_OPS_TOKEN }}
-          title: "Pi screen checks failed"

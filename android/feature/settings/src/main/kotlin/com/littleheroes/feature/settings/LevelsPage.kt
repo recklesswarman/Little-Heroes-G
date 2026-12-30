@@ -84,7 +84,7 @@ private fun LevelButtons(shown: KidLevel, saving: Boolean, onPick: (LearningLeve
                 LearningLevel.entries.forEach { button(it, Modifier.fillMaxWidth()) }
             }
         } else {
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LearningLevel.entries.forEach { button(it, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
@@ -100,7 +100,7 @@ private fun LevelButton(level: LearningLevel, isOn: Boolean, enabled: Boolean, m
             .clip(MaterialTheme.shapes.medium)
             .background(if (isOn) colors.primary else colors.surfaceContainerHighest)
             .selectable(isOn, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -111,9 +111,24 @@ private fun LevelButton(level: LearningLevel, isOn: Boolean, enabled: Boolean, m
 
 @Composable
 private fun Effect(@StringRes what: Int, @StringRes how: Int) {
-    Row(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(what), Modifier.width(104.dp), style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 19.sp))
-        Text(stringResource(how), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val title = @Composable { modifier: Modifier ->
+        Text(stringResource(what), modifier, style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 19.sp))
+    }
+    val detail = @Composable { modifier: Modifier ->
+        Text(stringResource(how), modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val together = Modifier.semantics(mergeDescendants = true) {}
+    // Large text doesn't fit the narrow first column without breaking words.
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column(together) {
+            title(Modifier)
+            detail(Modifier)
+        }
+    } else {
+        Row(together, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            title(Modifier.width(104.dp))
+            detail(Modifier.weight(1f))
+        }
     }
 }
 

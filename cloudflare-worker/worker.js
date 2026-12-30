@@ -5,7 +5,9 @@
  * Generates 3D Pixar / Claymation storybook illustrations using Cloudflare's free Workers AI
  * (Up to 100,000 requests/day).
  *
- * Access control: there is NO shared secret. A key sent from a browser is public, so instead
+ * Text: POST /text runs Gemma 4 for our own servers, which send the TEXT_API_SECRET secret. It has its own daily stop.
+ *
+ * Access control for pictures: there is NO shared secret. A key sent from a browser is public, so instead
  * POST requests must come from an allowed Origin (ALLOWED_ORIGINS, comma-separated, exact match)
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
@@ -43,12 +45,14 @@ const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
 const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX])];
 
-export const FEATURES = ["reference-images", "edit", "cutout", "phoenix"];
+export const FEATURES = ["reference-images", "edit", "item", "cutout", "phoenix", "no-fallback"];
 
 const MAX_REFERENCE_IMAGES = 2;
+const MAX_ITEM_REFERENCES = 4; // what klein takes
 const MAX_REFERENCE_BYTES = 400 * 1024; // each; the client sends ~40-80 KB, 512 px or smaller
 const KLEIN_WIDTH = 1024;
 const KLEIN_HEIGHT = 768;
+const ITEM_SIDE = 1024; // an item is drawn square; smaller costs the same
 const MAX_EDIT_BYTES = 2 * 1024 * 1024; // picture to edit / cut out
 // Largest request body read: a 2 MB picture to edit is about 2.7 MB as base64, plus the prompt. Anything bigger is
 // refused before it is read into memory.
@@ -210,11 +214,11 @@ export async function cutoutBytes(env, bytes, traceFields = {}) {
 }
 
 /** Valid reference pictures from the request as { bytes, type }; anything else is dropped. */
-export function parseReferenceImages(raw) {
+export function parseReferenceImages(raw, max = MAX_REFERENCE_IMAGES) {
   if (!Array.isArray(raw)) return [];
   const out = [];
   for (const item of raw.slice(0, 8)) {
-    if (out.length >= MAX_REFERENCE_IMAGES) break;
+    if (out.length >= max) break;
     const m = typeof item === "string" ? /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(item) : null;
     if (!m) continue;
     let bin;
@@ -234,12 +238,12 @@ export function buildReferencePrompt(prompt, count) {
 }
 
 /** Multipart input for FLUX.2 klein with reference pictures. */
-export async function buildKleinInput({ prompt, seed, references, raw = false }) {
+export async function buildKleinInput({ prompt, seed, references, raw = false, width = KLEIN_WIDTH, height = KLEIN_HEIGHT }) {
   const form = new FormData();
   form.append("prompt", raw ? String(prompt).slice(0, FLUX_PROMPT_CHARS) : buildReferencePrompt(prompt, references.length));
   references.forEach((ref, i) => form.append(`input_image_${i}`, new Blob([ref.bytes], { type: ref.type }), `ref${i}.${ref.type === "image/png" ? "png" : "jpg"}`));
-  form.append("width", String(KLEIN_WIDTH));
-  form.append("height", String(KLEIN_HEIGHT));
+  form.append("width", String(width));
+  form.append("height", String(height));
   if (Number.isFinite(seed)) form.append("seed", String(Math.min(Math.abs(Math.floor(seed)), 2147483646)));
   // Passing the FormData through a Response serialises it and sets the boundary header.
   const packed = new Response(form);
@@ -251,6 +255,155 @@ const FLUX_PROMPT_CHARS = 2000; // flux-1-schnell accepts up to 2048
 const FLUX_STEPS = 6; // schnell is distilled for 1-8 steps; 6 is a good detail/speed balance
 const DAILY_IMAGE_LIMIT = 100;
 const DAILY_QUOTA_WARN_THRESHOLDS = [70, 90];
+
+// The firm daily cap. On the Workers Paid plan Cloudflare no longer stops at the free allowance, and an Origin header
+// can be forged, so this is what keeps a bill small: 500 klein-4B pictures a day are at most about $0.75 above the free part.
+// One unit is one picture of about 100 neurons; the bigger models cost many times more.
+// https://developers.cloudflare.com/workers-ai/platform/pricing/
+const DAILY_SPEND_CAP = 500;
+const MODEL_COST = { [PHOENIX]: 24, [FLUX2_KLEIN_9B]: 14 };
+
+export class DailyCapError extends Error {}
+
+// Text (POST /text): Gemma 4, for our own servers only. An Origin header can be forged, which is too weak for open
+// prompts, so the caller sends the TEXT_API_SECRET secret. Without that secret on the Worker the route is off.
+const TEXT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+// The firm daily stop for all texts together, apart from the pictures' cap: 45,000 neurons are about $0.50.
+const DAILY_TEXT_NEURONS = 45000;
+const TEXT_DEFAULT_TOKENS = 800;
+const TEXT_MAX_TOKENS = 5000; // a whole bedtime story; thinking is off, so all of it is answer
+const TEXT_MAX_MESSAGES = 60;
+// Neurons per million tokens, for the estimate booked before the model runs.
+const TEXT_INPUT_NEURONS = 9091;
+const TEXT_OUTPUT_NEURONS = 27273;
+const TEXT_PICTURE_TOKENS = 1200; // generous for one picture
+
+/** Compares two strings in a time that does not tell how much of them matched. */
+async function sameSecret(given, expected) {
+  const digest = async (s) => new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  const [a, b] = await Promise.all([digest(given), digest(expected)]);
+  let differences = 0;
+  for (let i = 0; i < a.length; i++) differences |= a[i] ^ b[i];
+  return differences === 0;
+}
+
+/** The request for the model, or { error }. Pictures are taken only as base64 data URIs: the Worker fetches nothing. */
+export function buildTextInput(body) {
+  const { messages, tools, temperature } = body;
+  if (!Array.isArray(messages) || !messages.length || messages.length > TEXT_MAX_MESSAGES) return { error: `messages must be a list of 1 to ${TEXT_MAX_MESSAGES}` };
+  let chars = 0;
+  let pictures = 0;
+  for (const message of messages) {
+    if (!message || typeof message !== "object" || !["system", "user", "assistant", "tool"].includes(message.role)) return { error: "every message needs a role" };
+    const parts = Array.isArray(message.content) ? message.content : [{ type: "text", text: message.content ?? "" }];
+    for (const part of parts) {
+      if (part?.type === "text" && typeof part.text === "string") chars += part.text.length;
+      else if (part?.type === "image_url" && /^data:image\/(jpeg|png|webp);base64,/i.test(part.image_url?.url || "")) pictures += 1;
+      else return { error: "content must be text, or a picture as a base64 data URI" };
+    }
+    if (message.tool_calls) chars += JSON.stringify(message.tool_calls).length;
+  }
+  if (tools !== undefined && !Array.isArray(tools)) return { error: "tools must be a list" };
+  if (tools) chars += JSON.stringify(tools).length;
+  const asked = Math.floor(Number(body.max_completion_tokens));
+  const maxTokens = asked > 0 ? Math.min(asked, TEXT_MAX_TOKENS) : TEXT_DEFAULT_TOKENS;
+  const tokensIn = Math.ceil(chars / 3) + pictures * TEXT_PICTURE_TOKENS;
+  return {
+    estimate: Math.ceil((tokensIn * TEXT_INPUT_NEURONS + maxTokens * TEXT_OUTPUT_NEURONS) / 1e6),
+    input: {
+      messages,
+      max_completion_tokens: maxTokens,
+      temperature: Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.7,
+      chat_template_kwargs: { enable_thinking: false },
+      ...(tools?.length ? { tools } : {}),
+      ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {})
+    }
+  };
+}
+
+/** What the answer cost, as Cloudflare says, or from its token counts. Null when it says neither. */
+function neuronsUsed(result) {
+  const usage = result?.usage;
+  if (Number.isFinite(usage?.neurons)) return usage.neurons;
+  if (!Number.isFinite(usage?.prompt_tokens) || !Number.isFinite(usage?.completion_tokens)) return null;
+  return (usage.prompt_tokens * TEXT_INPUT_NEURONS + usage.completion_tokens * TEXT_OUTPUT_NEURONS) / 1e6;
+}
+
+/** Adds to today's text neurons. With a `cap`, only if it fits. Null when the counter can't answer. */
+async function countNeurons(env, date, neurons, cap) {
+  const counter = env.DAILY_IMAGE_COUNTER;
+  if (!counter || typeof counter.idFromName !== "function") return null;
+  try {
+    const resp = await counter.get(counter.idFromName(date)).fetch("https://daily-counter.internal/neurons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date, neurons, cap })
+    });
+    return resp.ok ? await resp.json() : null;
+  } catch (err) {
+    logEvent("warn", "text_cap_unreadable", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
+
+/** POST /text. The most it can cost is booked first and corrected after; a failed try stays booked. */
+async function handleText(request, env, respond) {
+  const secret = typeof env.TEXT_API_SECRET === "string" ? env.TEXT_API_SECRET.trim() : "";
+  if (!secret) return respond(json({ error: "Text is not set up." }, 503), "text_not_set_up");
+  const given = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!(await sameSecret(given, secret))) return respond(json({ error: "Unauthorized" }, 401), "text_unauthorized");
+  const read = await readJsonBody(request);
+  if (read.tooLarge) return respond(json({ error: "Request body is too large" }, 413), "request_too_large");
+  const asked = buildTextInput(read.body);
+  if (asked.error) return respond(json({ error: asked.error }, 400), "invalid_text_request");
+
+  const date = utcDateKey();
+  const configured = Math.floor(Number(env.DAILY_TEXT_NEURONS));
+  const booked = await countNeurons(env, date, asked.estimate, configured > 0 ? configured : DAILY_TEXT_NEURONS);
+  if (!booked) return respond(json({ error: "Text is not available." }, 503), "text_cap_unreadable");
+  if (!booked.ok) {
+    return respond(json({ error: "No more texts today. Please try again tomorrow." }, 429, {
+      "Retry-After": String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000))
+    }), "text_daily_cap_reached");
+  }
+  let result;
+  try {
+    result = await env.AI.run(TEXT_MODEL, asked.input);
+  } catch (err) {
+    return respond(json({ error: "Failed to write the text" }, 502), "text_failed", {
+      message: String(err && err.message ? err.message : err).slice(0, 300)
+    });
+  }
+  const neurons = neuronsUsed(result);
+  if (neurons !== null) await countNeurons(env, date, neurons - asked.estimate);
+  return respond(json({ result }, 200, { "Cache-Control": "no-store" }), "text_written", { neurons: neurons ?? asked.estimate });
+}
+
+/**
+ * Runs a model only after its cost is booked for today. Every try is booked, failed ones too. A counter that can't
+ * answer refuses as well: better no picture than a bill without a limit.
+ */
+async function runModel(env, model, input) {
+  const counter = env.DAILY_IMAGE_COUNTER;
+  if (counter && typeof counter.idFromName === "function") {
+    const now = Date.now();
+    const date = utcDateKey(now);
+    const configured = Math.floor(Number(env.DAILY_SPEND_CAP));
+    let booked = null;
+    try {
+      const resp = await counter.get(counter.idFromName(date)).fetch("https://daily-counter.internal/book", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, now, cost: MODEL_COST[model] || 1, cap: configured > 0 ? configured : DAILY_SPEND_CAP })
+      });
+      if (resp.ok) booked = await resp.json();
+    } catch (err) {
+      logEvent("warn", "daily_cap_unreadable", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    }
+    if (!booked || booked.ok !== true) throw new DailyCapError(booked ? "daily cap reached" : "daily cap unreadable");
+  }
+  return env.AI.run(model, input);
+}
 const WORKER_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 
 function utcDateKey(nowMs = Date.now()) {
@@ -311,6 +464,25 @@ export class DailyImageCounter {
         const alertedKey = `alerted:${date}:${threshold}`;
         await this.state.storage.put(alertedKey, now);
         return json({ ok: true, date, threshold, alertedAt: now }, 200);
+      }
+
+      if (url.pathname === "/book") {
+        const cost = Math.max(1, Math.floor(Number(body.cost)) || 1);
+        const cap = Math.floor(Number(body.cap)) || DAILY_SPEND_CAP;
+        const spent = Number((await this.state.storage.get(`spent:${date}`)) || 0);
+        const ok = spent + cost <= cap;
+        if (ok) await this.state.storage.put(`spent:${date}`, spent + cost);
+        return json({ ok, spent: ok ? spent + cost : spent, cap }, 200);
+      }
+
+      if (url.pathname === "/neurons") {
+        const neurons = Number(body.neurons) || 0;
+        const cap = Number(body.cap) || 0;
+        const spent = Number((await this.state.storage.get(`neurons:${date}`)) || 0);
+        const ok = !cap || spent + neurons <= cap;
+        const total = ok ? Math.max(0, spent + neurons) : spent;
+        if (ok) await this.state.storage.put(`neurons:${date}`, total);
+        return json({ ok, spent: total }, 200);
       }
 
       const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
@@ -696,9 +868,9 @@ export function buildModelOrder(requested) {
  * multipart form data (here with no reference picture: drawn from the prompt alone); Phoenix takes JSON with a seed
  * and negative prompt.
  */
-export async function buildModelInput(model, { prompt, seed, negative_prompt }) {
+export async function buildModelInput(model, { prompt, seed, negative_prompt, width, height }) {
   if (model === PHOENIX) return buildPhoenixInput({ prompt, seed, negative_prompt });
-  if (model === FLUX2_KLEIN || model === FLUX2_KLEIN_9B) return buildKleinInput({ prompt, seed, references: [], raw: true });
+  if (model === FLUX2_KLEIN || model === FLUX2_KLEIN_9B) return buildKleinInput({ prompt, seed, references: [], raw: true, width, height });
   return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
 }
 
@@ -869,6 +1041,11 @@ export default {
       }, ready ? 200 : 503, corsHeaders), "health_check");
     }
 
+    // Text for our own servers: no CORS, and a secret instead of the Origin list.
+    if (request.method === "POST" && url.pathname === "/text") {
+      return handleText(request, env || {}, respond);
+    }
+
     // Only allow POST requests to / or /generate
     if (request.method !== "POST" || (url.pathname !== "/" && url.pathname !== "/generate" && url.pathname !== "/cutout")) {
       return respond(json({ error: "Method not allowed. Use POST / , POST /generate or POST /cutout" }, 405, corsHeaders), "method_not_allowed");
@@ -950,6 +1127,9 @@ export default {
       let usedModel = "";
 
       const wantCutout = body.cutout === true;
+      // `fallback: false` (reward studio): only the requested model, never the others in the chain, and drawn square.
+      const onlyRequested = body.fallback === false;
+      const kleinSize = onlyRequested ? { width: ITEM_SIDE, height: ITEM_SIDE } : {};
       const allowBase64Passthrough = !wantCutout && format !== "image" && format !== "binary";
       const syncQuota = shouldSyncQuota(request, url);
       const finish = async (outPayload, model, extra = {}) => {
@@ -967,32 +1147,43 @@ export default {
 
       // "Change it": edit an existing picture. Never falls back to plain text-to-image,
       // because that would throw away the picture the child just made.
-      if (body.mode === "edit") {
-        const source = parseEditImage(body.image);
-        if (!source) {
+      // "item": a shop item in the style of up to 4 approved pictures, with the prompt as it is. No fallback either:
+      // the other models can't see the style.
+      if (body.mode === "edit" || body.mode === "item") {
+        const mode = body.mode;
+        const isItem = mode === "item";
+        const source = isItem ? null : parseEditImage(body.image);
+        const itemReferences = isItem ? parseReferenceImages(body.referenceImages, MAX_ITEM_REFERENCES) : [];
+        if (isItem && !itemReferences.length) {
+          return respond(json({ error: "Item mode needs referenceImages: 1 to 4 PNG/JPEG/WebP data URIs of at most 400 KB, under 512 x 512" }, 400, corsHeaders), "invalid_item_references", { mode });
+        }
+        if (!isItem && !source) {
           return respond(json({ error: "Edit mode needs image: a PNG/JPEG/WebP data URI of at most 2 MB" }, 400, corsHeaders), "invalid_edit_image", { mode: "edit" });
         }
-        const editModels = body.quality === "high" ? [FLUX2_KLEIN_9B, FLUX2_KLEIN] : [FLUX2_KLEIN];
+        const editModels = !isItem && body.quality === "high" ? [FLUX2_KLEIN_9B, FLUX2_KLEIN] : [FLUX2_KLEIN];
         for (const model of editModels) {
           try {
-            const result = await env.AI.run(model, await buildKleinInput({ prompt: buildEditPrompt(prompt), seed, references: [source], raw: true }));
+            const result = await runModel(env, model, await buildKleinInput(isItem
+              ? { prompt, seed, references: itemReferences, raw: true, width: ITEM_SIDE, height: ITEM_SIDE }
+              : { prompt: buildEditPrompt(prompt), seed, references: [source], raw: true }));
             const out = await normalizeModelResult(result, allowBase64Passthrough);
             if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
             bytes = out;
             usedModel = model;
             break;
           } catch (editErr) {
+            if (editErr instanceof DailyCapError) throw editErr;
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
-            logEvent("warn", "edit_failed", { ...traceFields, model, message });
+            logEvent("warn", isItem ? "item_failed" : "edit_failed", { ...traceFields, model, message });
             attempts.push({ model, error: message });
           }
         }
         if (!bytes) {
           return respond(json({
-            error: "Failed to edit image",
+            error: isItem ? "Failed to draw the item" : "Failed to edit image",
             details: attempts.map(a => `${a.model}: ${a.error}`).join(" | "),
             attempts
-          }, 502, corsHeaders), "image_edit_failed", { mode: "edit", failedModels: attempts.length });
+          }, 502, corsHeaders), isItem ? "image_item_failed" : "image_edit_failed", { mode, failedModels: attempts.length });
         }
         const done = await finish(bytes, usedModel);
         const dailyUsage = await resolveOrScheduleDailyQuota(env, ctx, {
@@ -1003,10 +1194,10 @@ export default {
           syncQuota
         });
         return respond(imageResponse(done.finalBytes, done.mimeType, format, {
-          model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: true, prompt, seed, attempts
-        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), "image_edited", {
-          mode: "edit",
-          edited: true,
+          model: usedModel, cutout: wantCutout ? done.cutDone : undefined, edited: isItem ? undefined : true, usedReferences: isItem ? itemReferences.length : undefined, prompt, seed, attempts
+        }, { ...corsHeaders, ...quotaHeaders(dailyUsage) }), isItem ? "image_item" : "image_edited", {
+          mode,
+          edited: !isItem,
           model: usedModel,
           failedModels: attempts.length,
           cutout: wantCutout ? done.cutDone : false,
@@ -1024,12 +1215,13 @@ export default {
       const references = parseReferenceImages(body.referenceImages);
       if (references.length) {
         try {
-          const result = await env.AI.run(FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
+          const result = await runModel(env, FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references, ...kleinSize }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
+          if (kleinErr instanceof DailyCapError) throw kleinErr;
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
           logEvent("warn", "model_failed", { ...traceFields, model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
@@ -1039,15 +1231,19 @@ export default {
       // The requested model goes first. Only when klein 4B has just failed with the references does the chain start
       // at its own first model instead of trying klein again straight away.
       const firstModel = attempts.length && requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel;
-      for (const model of bytes ? [] : buildModelOrder(firstModel)) {
+      const order = onlyRequested
+        ? (attempts.some(a => a.model === requestedModel) ? [] : [requestedModel])
+        : buildModelOrder(firstModel);
+      for (const model of bytes ? [] : order) {
         try {
-          const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
+          const result = await runModel(env, model, await buildModelInput(model, { prompt, seed, negative_prompt, ...kleinSize }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = model;
           break;
         } catch (aiErr) {
+          if (aiErr instanceof DailyCapError) throw aiErr;
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
           logEvent("warn", "model_failed", { ...traceFields, model, message });
           attempts.push({ model, error: message });
@@ -1093,6 +1289,12 @@ export default {
       });
 
     } catch (err) {
+      if (err instanceof DailyCapError) {
+        return respond(json({ error: "No more pictures today. Please try again tomorrow." }, 429, {
+          ...corsHeaders,
+          "Retry-After": String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000))
+        }), "daily_cap_reached", { message: err.message });
+      }
       // The details go to the logs, not to the caller.
       return respond(json({ error: "Failed to generate image" }, 500, corsHeaders), "request_failed", {
         message: String(err && err.message ? err.message : err).slice(0, 300)

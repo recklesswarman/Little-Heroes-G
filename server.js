@@ -16,7 +16,8 @@ import { handleRumTelemetryRequest, handleRumHealthRequest, MAX_RUM_BYTES } from
 import { createRexRelay } from './server/rexAgyRelay.js';
 import { netGuardService } from './server/netGuardService.js';
 import { mountMealsRoutes } from './server/mealsService.js';
-import { handleAndroidConfig, handleAssetLinks } from './server/androidApp.js';
+import { handleAssetLinks } from './server/androidApp.js';
+import { androidRelease } from './server/androidRelease.js';
 import { mountPhet } from './server/phetService.js';
 import { createStoryAudioService } from './server/storyAudioService.js';
 import { handleVoiceSttRequest, handleVoiceTtsRequest, handleVoiceStatusRequest, MAX_AUDIO_BYTES } from './server/voiceLabService.js';
@@ -63,6 +64,8 @@ const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'hand
 const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
 const requireImageAuth = lazyHandler('./server/imageGenService.js', 'requireImageAuth');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
+const handleStudioPictureRequest = lazyHandler('./server/studioService.js', 'handleStudioPictureRequest');
+const handleStudioWordsRequest = lazyHandler('./server/studioService.js', 'handleStudioWordsRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
 const handleStoryWeaverBooksRequest = lazyHandler('./server/storyweaverService.js', 'handleStoryWeaverBooksRequest');
@@ -213,7 +216,17 @@ app.get('/api/health/live', sendLivenessOk);
 // The Android app: links and passkeys shared with this site, and the oldest version that works.
 // Static serving skips dot-folders, so the first one needs its own route.
 app.get('/.well-known/assetlinks.json', handleAssetLinks);
-app.get('/api/android/config', handleAndroidConfig);
+// The signed Android app, for an unlocked parent only.
+const androidReleaseLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) => ipKeyGenerator(getRequestIp(req)),
+  handler: createRateLimitHandler('androidReleaseLimiter', { getIp: getRequestIp })
+});
+app.post('/api/android/release', androidReleaseLimiter, androidRelease.handleInfo);
+app.post('/api/android/release/file', androidReleaseLimiter, androidRelease.handleFile);
 
 // Readiness probe verifying critical dependencies and non-critical integrations
 app.get('/readyz', createReadinessHandler({ netGuardService }));
@@ -245,6 +258,11 @@ app.post('/api/story/illustration', requireImageAuth, handleStoryIllustrationReq
 // a verified Firebase ID token via requireImageAuth so unauthenticated callers cannot exhaust
 // Cloudflare Workers AI quota; Parent Studio itself stays behind the Parent Portal PIN screen.
 app.post('/api/ai/image', requireImageAuth, handleStoryIllustrationRequest);
+// Reward studio: the picture of something a parent makes. The app sends the kind and the idea; the server builds the
+// prompt. Same sign-in and rate limit as the other pictures.
+app.post('/api/studio/picture', requireImageAuth, handleStudioPictureRequest);
+// Reward studio: names, a story and a spoken line, written by Gemma through the Worker (needs TEXT_API_SECRET).
+app.post('/api/studio/words', requireImageAuth, handleStudioWordsRequest);
 
 // StoryWeaver picture-book search proxy (CC BY 4.0 books, attribution kept in the view)
 app.get('/api/storyweaver/books', handleStoryWeaverBooksRequest);

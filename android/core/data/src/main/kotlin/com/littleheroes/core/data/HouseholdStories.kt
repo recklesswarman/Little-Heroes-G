@@ -25,14 +25,14 @@ internal class HouseholdStories(
     }
 
     override val family = account.sharedLive(scope, stopTimeoutMillis) { home ->
-        val household = documents.watch("households/${home.householdCode}", SETTINGS, PETS)
+        val household = documents.watchHousehold("households/${home.householdCode}", SETTINGS, *HOMEMADE_PETS)
         combine(household, documents.watchAll("households/${home.householdCode}/heroes")) { seen, kids ->
             // The household always exists on the server, so nothing there means it hasn't loaded.
             seen.value?.let { saved ->
                 val settings = saved[SETTINGS].asFields()
                 settings.toFamilyStories().copy(
                     voices = settings.voicesFor(kids.value.map { it.id }),
-                    homemadePets = saved.entries(PETS).mapNotNull { it.toHomemadePet() }.distinctBy { it.id },
+                    homemadePets = homemadePetsIn(saved).mapNotNull { it.toHomemadePet() },
                 )
             }
         }.filterNotNull()
@@ -83,7 +83,6 @@ internal class HouseholdStories(
 
     private companion object {
         const val SETTINGS = "parentSettings"
-        const val PETS = "pets"
     }
 }
 
@@ -131,14 +130,14 @@ private fun Fields.entries(key: String): List<Fields> = (this[key] as? List<*>).
 private fun Fields.texts(key: String): List<String> = (this[key] as? List<*>).orEmpty().filterIsInstance<String>()
 
 /** Before each kid had their own choice, one voice read to everyone. */
-private fun Fields?.voicesFor(kids: List<String>): Map<String, String> {
+internal fun Fields?.voicesFor(kids: List<String>): Map<String, String> {
     val each = this?.get("bedtimeNarratorPetIdByHero").asFields().orEmpty()
     val everyone = this?.text("bedtimeNarratorPetId")
     return kids.mapNotNull { id -> (if (id in each) each.text(id) else everyone)?.let { id to it } }.toMap()
 }
 
 /** The household's pet list also holds the web's own pets, which this app knows already. */
-private fun Fields.toHomemadePet(): HomemadePet? {
+internal fun Fields.toHomemadePet(): HomemadePet? {
     if (this["isCustom"] != true) return null
     return HomemadePet(
         id = text("id") ?: return null,

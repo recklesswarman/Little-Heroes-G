@@ -8,7 +8,7 @@
 //   FRIDGE_EXTRAS_DISABLED=true   turn it all off
 import { apodUrl, parseApod, onThisDayUrl, pickOnThisDay, ON_THIS_DAY_PROMPT, cleanKidFact, plainKidFact, sunUrl, parseSun } from '../shared/fridgeExtras.js';
 import { dayKey, DEFAULT_TIME_ZONE } from '../shared/familyInsights.js';
-import { ensureGeminiClient } from './geminiService.js';
+import { ensureKidsAiClient, hasKidsAi } from './kidsAi.js';
 import { logGeminiUsage, startGeminiTimer } from '../shared/storyEngine/geminiUsage.js';
 import { weatherPlaceFromEnv } from './weatherService.js';
 import { logger } from './logger.js';
@@ -27,8 +27,8 @@ async function getJson(fetchImpl, url, timeoutMs = 10000, target = '') {
   return res.json();
 }
 
-export async function geminiKidFact(events, { getClient = ensureGeminiClient, env = process.env } = {}) {
-  if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) return null;
+export async function geminiKidFact(events, { getClient = ensureKidsAiClient, env = process.env } = {}) {
+  if (!hasKidsAi(env)) return null;
   const ai = await getClient();
   if (!ai?.models?.generateContent || !events.length) return null;
   const list = events.map((e) => `${e.year}: ${e.text}`).join('\n');

@@ -32,6 +32,17 @@ env:
     secret: GEMINI_API_KEY
     availability:
       - RUNTIME
+  # The secret for the Worker's POST /text (Gemma writes the studio's words). Create the secret in Secret Manager and on
+  # the Worker first, then uncomment: a secret that doesn't exist stops the rollout.
+  # - variable: TEXT_API_SECRET
+  #   secret: TEXT_API_SECRET
+  #   availability: [RUNTIME]
+  # With the secret set, this moves Rex, stories, word meanings, the fridge fact and picture checks to Gemma.
+  # Remove it (or set `google`) to go back.
+  # - variable: KIDS_TEXT_AI
+  #   value: gemma
+  #   availability: [RUNTIME]
+
   # Parent chore/reward alerts: the server's /api/notify posts to the family Pi's ntfy
   # through Tailscale Funnel. Publish-only token for the little-heroes topic, kept server-side.
   # -- set once with: firebase apphosting:secrets:set NTFY_TOKEN
@@ -81,6 +92,19 @@ env:
       - RUNTIME
   - variable: PI_RELAY_TOKEN
     secret: PI_RELAY_TOKEN
+    availability:
+      - RUNTIME
+  # Family calendar, read here so it works while the Pi is off (server/calendarService.js).
+  # Only the shared "Family" calendar's secret iCal address is given to this server; the
+  # household code is required, and keeps members of other households out. Set and grant before
+  # any change here, or the rollout fails:
+  # firebase apphosting:secrets:set NAME, then apphosting:secrets:grantaccess NAME --backend littleheroes-g1
+  - variable: HOUSEHOLD_CODES
+    secret: HOUSEHOLD_CODES
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_FAMILY_CALENDAR_ICS_URL
+    secret: GOOGLE_FAMILY_CALENDAR_ICS_URL
     availability:
       - RUNTIME
   # NetGuard (tablet internet) parent-session check and the family calendar's household

@@ -9,7 +9,7 @@ import { walletFacade } from '../services/ledgerFacade.js';
 import { Sound } from '../audio/soundFacade.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
-import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { isChoreForHeroToday, dayKey } from '../../shared/todayRules.js';
 import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
@@ -378,6 +378,7 @@ export function resetDashboardAsyncState() {
   aiQuestGenState = { status: 'idle', heroId: null, requestId: 0 };
   proactiveCheckinCache.clear();
   walletFacade.messages?.reset();
+  walletFacade.goals?.reset();
   dismissedNoticesByHero.clear();
   alertRailExpanded = false;
   lastAlertRailHeroId = null;
@@ -496,6 +497,7 @@ export function renderDashboardView() {
   const state = store.getState();
   const hero = state.selectedHero;
   const parentMessagesHtml = walletFacade.messages?.render(hero?.id) || '';
+  const { goals } = walletFacade;
   // Calendar "get ready" chores only show for their kids, on their evening, and
   // "school days only" chores rest on no-school days (the Pi's newest school calendar).
   const todayKey = dayKey(Date.now());
@@ -789,6 +791,7 @@ export function renderDashboardView() {
       ${hasProactiveNotice ? '' : '<div id="rex-proactive-container" class="hidden"></div>'}
 
       <section data-purpose="quest-category-section" class="flex flex-col gap-3 w-full max-w-full min-w-0">
+        <div class="flex flex-col md:flex-row gap-3 w-full min-w-0">
         ${renderTabList({
           id: 'dashboard-quest-tabs',
           ariaLabel: 'Quest Categories',
@@ -822,6 +825,8 @@ export function renderDashboardView() {
             }
           ]
         })}
+        ${goals?.card(store, hero.id) || ''}
+        </div>
 
         ${renderQuestPanel('habits', orderedHabitIslands.length > 0 ? habitCardsHtml : '', 'No daily habits scheduled for today.')}
         ${renderQuestPanel('chores', orderedTaskForest.length > 0 ? choreCardsHtml : '', 'No chores scheduled for today.')}
@@ -841,6 +846,7 @@ export function renderDashboardView() {
       </section>
 
     </div>
+    ${goals?.dialog(store, hero.id) || ''}
   `;
 }
 
@@ -1137,6 +1143,7 @@ export function attachDashboardListeners() {
 
   // ── Parent Messages: Tap-to-Hear & Emoji Replies ───────────────────────────
   walletFacade.messages?.attach({ store, highlightSpeakingCard });
+  walletFacade.goals?.attach({ store });
 
   // ── Segmented Quest Category Tabs (Habits / Chores / Spark) ────────────────
   bindTabList('dashboard-quest-tabs', {

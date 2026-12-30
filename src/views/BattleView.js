@@ -18,6 +18,8 @@ import { applyCanvasAccessibility, bindCanvasKeydown } from '../utils/canvasAcce
 import { formatInterestEncouragement, resolveHeroPersonalization } from '../../shared/heroPersonalization.js';
 import { battleMediaController } from '../services/battleMediaController.js';
 import { isGuestPreviewSession, isPreviewableView } from '../components/previewableViews.js';
+import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
+import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { speakCompanion } from '../services/voiceFacade.js';
 import {
@@ -30,7 +32,7 @@ import {
 import { VILLAINS } from '../battle/battleData.js';
 import { battleLayout } from '../battle/battleLayout.js';
 import { createBattleEngine } from '../battle/battleEngine.js';
-import { battleHudHtml, battleHudKey, patchBattleHud } from '../battle/battleHud.js';
+import { battleHudHtml, battleHudKey, patchBattleHud, patchSongVolume } from '../battle/battleHud.js';
 
 // What a new level pays (store.addXP).
 const LEVEL_UP_COINS = 50;
@@ -432,13 +434,21 @@ function villainName(boss) {
   return VILLAINS[index].id === boss.id ? VILLAINS[index].name : String(boss.name || 'villain').replace(/^The\s+/i, '');
 }
 
+/** The picture a parent gave their own villain, or ''. The fight still needs a drawn one. */
+function villainPicture(boss) {
+  if (boss.id === 'sugar_boss' || VILLAINS.some((v) => v.id === boss.id)) return '';
+  return resolvePublicAssetUrl(safeImageUrl(boss.image));
+}
+
 function listVillains() {
   const heroId = getActiveHeroId();
   const customs = (store.getParentCustomBosses ? store.getParentCustomBosses() : []) || [];
   const seen = new Set();
-  return [...HYGIENE_BOSSES, ...customs]
+  // The catalog keeps copies of parents' villains, also after one was taken back on another device.
+  const readyMade = HYGIENE_BOSSES.filter((b) => VILLAINS.some((v) => v.id === b?.id));
+  return [...customs, ...readyMade]
     .filter((b) => b?.id && isBossVisibleToHero(b, heroId) && !seen.has(b.id) && seen.add(b.id))
-    .map((b) => ({ id: b.id, name: villainName(b), pic: VILLAINS[getVillainIndex(b.id)].pic }));
+    .map((b) => ({ id: b.id, name: villainName(b), pic: VILLAINS[getVillainIndex(b.id)].pic, own: villainPicture(b) }));
 }
 
 function isExplicitBoss() {
@@ -818,6 +828,7 @@ function getWinModel() {
   const trophy = `${villain.trophy}${reward.goldenBonusCoins ? ' in gold' : ''}`;
   return {
     villain: villainName(won),
+    own: villainPicture(won),
     trophy: reward.isNewTrophy === false ? trophy : `New: ${trophy}`,
     paid: reward.paid !== false,
     coins: Number(reward.coins) || 0,
@@ -886,6 +897,7 @@ function getHudModel() {
       front: cameraFacingMode === 'user'
     };
   if (screen === 'win') model.win = getWinModel();
+  if (screen === 'song' || screen === 'play') model.songVolume = battleMediaController.getVolume();
   return model;
 }
 
@@ -938,7 +950,16 @@ const onClick = (id, handler) => {
   if (node) node.addEventListener('click', handler);
 };
 
+function bindSongVolume() {
+  const slider = document.getElementById('battle-song-volume');
+  slider?.addEventListener?.('input', () => {
+    battleMediaController.setVolume(slider.value);
+    patchSongVolume(battleMediaController.getVolume());
+  });
+}
+
 function bindHud(model) {
+  bindSongVolume();
   onClick('battle-quit-btn', quitBattle);
   if (model.screen === 'ready' || model.screen === 'off') {
     onClick('battle-preflight-enable-btn', () => {

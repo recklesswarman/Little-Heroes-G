@@ -14,6 +14,8 @@ import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicServic
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
+import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
+import { findMissingGifts, giveAgain, isGivingAgain, kidsStillWaiting } from '../services/giveAgain.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
@@ -33,6 +35,8 @@ import {
   bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { pickableGoalHabits } from '../services/habitGoals.js';
+import { MAX_GOAL_DAYS } from '../../shared/ledger/habitGoals.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
@@ -102,8 +106,8 @@ export function studioDeliveryFields() {
     deliveryMethod,
     targetChildProfile: studioTargetChildProfile || 'all',
     bountyRequirement: {
-      habitId: studioBountyHabitId || 'brush_teeth',
-      targetStreakDays: Number(studioBountyStreakDays) || 3
+      habitId: goalHabit(),
+      targetStreakDays: goalDays()
     }
   };
 }
@@ -232,6 +236,11 @@ let studioDeliveryMethod = 'instant_gift'; // 'instant_gift', 'hero_shop', 'habi
 let studioTargetChildProfile = 'all';
 let studioBountyHabitId = 'brush_teeth';
 let studioBountyStreakDays = 3;
+/** Never a habit the list doesn't show, such as a chore that has become one for school days only. */
+const goalHabit = () => (pickableGoalHabits(store.getState()).some(({ id }) => id === studioBountyHabitId) ? studioBountyHabitId : 'brush_teeth');
+/** The same number is up to 14 for a stash on the map. */
+const goalDays = () => Math.min(MAX_GOAL_DAYS, Number(studioBountyStreakDays) || 3);
+const daysInRow = (days) => (days === 1 ? '1 day' : `${days} days in a row`);
 let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
@@ -327,14 +336,30 @@ function stopStudioVoiceRecognition({ abort = true } = {}) {
 }
 
 
+/** A gift that hasn't reached every kid it is for, with a button that gives it to exactly those. */
+function renderNotReceived(item) {
+  const kids = kidsStillWaiting(item.id);
+  if (!kids.length) return '';
+  const names = kids.join(', ');
+  const isBusy = isGivingAgain(item.id);
+  const name = item.name || item.title || 'this gift';
+  return `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs font-bold text-inverse-surface min-w-0">Not received: ${escapeHtml(names)}</span>
+      <button type="button" class="give-again-btn touch-target-min bg-primary text-on-primary px-3 py-1.5 rounded-xl text-xs font-black shrink-0 disabled:opacity-60"
+        data-item-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(`Give again: ${name}, to ${names}`)}" ${isBusy ? 'disabled aria-busy="true"' : ''}>${isBusy ? 'Giving…' : 'Give again'}</button>
+    </div>`;
+}
+
 /** Renders the inner 3D Studio workspace section (also used by legacy studio tab tests). */
 export function renderParentStudioContent() {
   const state = store.getState();
   const heroes = state.heroes || [];
-              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }) : [];
+              const notTakenBack = (item) => item?.deliveryMethod !== 'taken_back';
+              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons().filter(notTakenBack) : [];
+              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear().filter(notTakenBack) : [];
+              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture().filter(notTakenBack) : [];
+              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }).filter(notTakenBack) : [];
               const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses({ includeAll: true }) : [];
               const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
               const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
@@ -343,7 +368,7 @@ export function renderParentStudioContent() {
                 ...customPetsList.map((p) => p?.id).filter(Boolean)
               ]);
               const publishedCustomPetsCount = Math.max(unhatchedPetEggs.length, publishedPetIds.size);
-              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
+              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood().filter(notTakenBack) : [];
               const worldMapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
               const publishedMapStashesCount =
                 (worldMapState.parentHiddenChests || []).length +
@@ -1550,7 +1575,7 @@ export function renderParentStudioContent() {
                     ? (studioWorldStashMode === 'landmark'
                       ? `Placed on the World Map for ${targetHeroName}.`
                       : `Hidden as a World Map stash for ${targetHeroName}.`)
-                    : `${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after a ${Number(studioBountyStreakDays) || 3}-day streak for ` : 'Arrives as a gift crate for '}${targetHeroName}.`;
+                    : `${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after ${daysInRow(goalDays())} for ` : 'Arrives as a gift crate for '}${targetHeroName}.`;
                 const childPreviewDeliveryText = studioActiveCategory === 'boss'
                   ? '👾 Appears in Battle Arena'
                   : studioActiveCategory === 'world_stash'
@@ -1560,7 +1585,7 @@ export function renderParentStudioContent() {
                     : (studioDeliveryMethod === 'hero_shop'
                       ? `🪙 ${Number(studioItemPrice) || 0} coins`
                       : studioDeliveryMethod === 'habit_bounty'
-                        ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty`
+                        ? `🎯 A goal: ${daysInRow(goalDays())}`
                         : '🎁 A surprise gift crate');
                 return `
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
@@ -1620,19 +1645,15 @@ export function renderParentStudioContent() {
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                       <label for="studio-bounty-habit-select">Habit:</label>
                       <select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
-                        <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
-                        <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
-                        <option value="tidy_toys" ${studioBountyHabitId === 'tidy_toys' ? 'selected' : ''}>🧸 Tidy Up Toys</option>
-                        <option value="eat_healthy_snack" ${studioBountyHabitId === 'eat_healthy_snack' ? 'selected' : ''}>🍎 Healthy Snack</option>
-                        <option value="make_bed" ${studioBountyHabitId === 'make_bed' ? 'selected' : ''}>🛏️ Make Bed</option>
-                        <option value="any" ${studioBountyHabitId === 'any' ? 'selected' : ''}>⭐ Any Habit</option>
+                        ${pickableGoalHabits(store.getState()).map(({ id, icon, title }) => `<option value="${id}" ${goalHabit() === id ? 'selected' : ''}>${icon} ${title}</option>`).join('')}
                       </select>
                     </div>
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <label for="studio-bounty-streak-slider">Streak:</label>
-                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${escapeHtml(studioBountyStreakDays)} Days</span>
+                      <label for="studio-bounty-streak-slider">Days in a row:</label>
+                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${daysInRow(goalDays())}</span>
                     </div>
-                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-cyan-400" />
+                    <input type="range" id="studio-bounty-streak-slider" min="1" max="${MAX_GOAL_DAYS}" value="${goalDays()}" class="w-full accent-cyan-400" />
+                    <p class="text-[11px] text-slate-300">After a missed day the count starts again. Your kid sees the days on the Quests page.</p>
                   </div>
                 ` : ''}
               </div>
@@ -1759,6 +1780,7 @@ export function renderParentStudioContent() {
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1794,6 +1816,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1829,6 +1852,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1864,6 +1888,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1937,6 +1962,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -3053,7 +3079,7 @@ export function attachParentStudioListeners() {
     document.getElementById('studio-bounty-streak-slider')?.addEventListener('input', (e) => {
       studioBountyStreakDays = parseInt(e.target.value, 10) || 3;
       const val = document.getElementById('studio-bounty-streak-val');
-      if (val) val.textContent = `${studioBountyStreakDays} Days`;
+      if (val) val.textContent = daysInRow(goalDays());
     });
     document.getElementById('studio-weapon-archetype')?.addEventListener('change', (e) => {
       studioItemArchetype = e.target.value;
@@ -3704,6 +3730,7 @@ export function attachParentStudioListeners() {
           isCustom: true
         };
         store.publishCustomAIBoss(bossToPublish);
+        addMissingRewardRules();
         publishedName = bossToPublish.name;
       } else if (studioActiveCategory === 'world_stash') {
         const delivery = studioDeliveryFields();
@@ -3725,6 +3752,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.addCustomWorldLandmark(landmarkToPublish);
+          addMissingRewardRules();
           publishedName = landmarkToPublish.name;
           store.showNotice({
             title: '3D Landmark Placed on Island!',
@@ -3748,6 +3776,7 @@ export function attachParentStudioListeners() {
             targetChildProfile: delivery.targetChildProfile
           };
           store.placeParentWorldChest(stashToPublish);
+          addMissingRewardRules();
           publishedName = stashToPublish.title;
           store.showNotice({
             title: 'Secret Stash Placed on 3D Map!',
@@ -3769,7 +3798,7 @@ export function attachParentStudioListeners() {
         } else if (studioDeliveryMethod === 'hero_shop') {
           how = 'now in the Shop';
         } else if (studioDeliveryMethod === 'habit_bounty') {
-          how = 'set as a habit bounty';
+          how = 'set as a habit goal';
         } else {
           how = 'sent as a gift crate';
         }
@@ -3834,6 +3863,24 @@ export function attachParentStudioListeners() {
     });
   }
 
+  document.querySelectorAll('.give-again-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.getAttribute('data-item-id');
+      const names = kidsStillWaiting(itemId).join(', ');
+      Sound.tap();
+      btn.disabled = true;
+      btn.textContent = 'Giving…';
+      try {
+        await giveAgain(itemId);
+        store.showNotice({ title: 'On its way!', message: `A wrapped gift waits for ${names}.`, tone: 'success', icon: 'check_circle' });
+      } catch (err) {
+        reportError(err, { service: 'ParentStudioView', op: 'giveAgain' });
+        store.showNotice({ title: 'Not given yet', message: 'The gift could not be sent. Check your connection and try again.', tone: 'error', icon: 'error' });
+        store.notify(['parent_studio']);
+      }
+    });
+  });
+
   document.querySelectorAll('.delete-custom-gear-btn').forEach(btn => {
     const gearId = btn.getAttribute('data-gear-id');
     attachTwoTapConfirm(btn, () => {
@@ -3890,6 +3937,7 @@ export function attachParentStudioListeners() {
         Sound.bloop();
         store.saveState();
         store.notify();
+        dropRewardRule('world_chest', chestId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3900,6 +3948,7 @@ export function attachParentStudioListeners() {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
+        dropRewardRule('custom_landmark', landmarkId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3920,6 +3969,7 @@ export function mount(root, { setMainContent } = {}) {
     root.innerHTML = renderParentStudioView();
   }
   attachParentStudioListeners();
+  findMissingGifts();
 }
 
 export function update(_state, changedSlices, root, ctx) {

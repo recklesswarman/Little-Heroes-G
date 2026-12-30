@@ -104,12 +104,46 @@ class ViewModelTest {
     }
 
     @Test
+    fun aPasskeyFromBeforeIsUsedInsteadOfANewOne() = runTest {
+        val model = security()
+        family.existing = listOf(Passkey("old", "Chrome", null), Passkey("other", "Old phone", null))
+        phone.problem = PasskeyProblem.AlreadyHere
+        phone.used = PhonePasskey("old", "{}")
+        model.turnFingerprintOn(context)
+        advanceUntilIdle()
+        assertTrue(model.state.value.fingerprintOn)
+        assertNull(model.state.value.note)
+        assertEquals("old", phone.here)
+        assertEquals(listOf("other"), model.state.value.otherPasskeys.map { it.id })
+        assertTrue("unlockWithPasskey" in calls)
+        assertFalse(calls.any { it.startsWith("addPasskey") })
+    }
+
+    @Test
+    fun aPasskeyFromBeforeThatCannotBeUsedIsListedSoItCanBeRemoved() = runTest {
+        val model = security()
+        family.existing = listOf(Passkey("old", "Chrome", null))
+        phone.problem = PasskeyProblem.AlreadyHere
+        for (used in listOf(null, PhonePasskey("someone_elses", "{}"))) {
+            phone.used = used
+            model.turnFingerprintOn(context)
+            advanceUntilIdle()
+            assertFalse(model.state.value.fingerprintOn)
+            assertEquals(R.string.security_fingerprint_already, model.state.value.note?.text)
+            assertEquals(listOf("old"), model.state.value.otherPasskeys.map { it.id })
+            assertNull(phone.here)
+        }
+        assertFalse("unlockWithPasskey" in calls)
+    }
+
+    @Test
     fun turningItOffRemovesOnlyThisPhonesPasskey() = runTest {
         family.existing = listOf(Passkey("mine", "OnePlus 13", null), Passkey("other", "Old phone", null))
         phone.here = "mine"
         val model = security()
         assertEquals(listOf("other"), model.state.value.otherPasskeys.map { it.id })
-        model.turnFingerprintOff()
+        model.askFingerprintOff()
+        model.answerYes()
         advanceUntilIdle()
         assertEquals(listOf("removePasskey mine"), calls.filter { it.startsWith("removePasskey") })
         assertFalse(model.state.value.fingerprintOn)
@@ -118,12 +152,27 @@ class ViewModelTest {
     }
 
     @Test
+    fun turningItOffAsksFirst() = runTest {
+        family.existing = listOf(Passkey("mine", "OnePlus 13", null))
+        phone.here = "mine"
+        val model = security()
+        model.askFingerprintOff()
+        assertEquals(Question.FingerprintOff, model.state.value.asking)
+        model.answerNo()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("removePasskey") })
+        assertTrue(model.state.value.fingerprintOn)
+        assertEquals("mine", phone.here)
+    }
+
+    @Test
     fun aFailedRemovalKeepsItOnAndShowsTheServersReason() = runTest {
         family.existing = listOf(Passkey("mine", "OnePlus 13", null))
         phone.here = "mine"
         val model = security()
         family.fake.failWith = Reason.Refused
-        model.turnFingerprintOff()
+        model.askFingerprintOff()
+        model.answerYes()
         advanceUntilIdle()
         assertTrue(model.state.value.fingerprintOn)
         assertEquals("mine", phone.here)

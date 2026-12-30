@@ -11,7 +11,9 @@
 //
 // Works wherever server.js runs: the Pi and Firebase App Hosting serve it same-origin, and
 // GitHub Pages / classic Firebase Hosting reach App Hosting via VITE_SERVER_API_BASE.
-import { ensureGeminiClient, isRateLimited } from './geminiService.js';
+import { isRateLimited } from './geminiService.js';
+import { ensureKidsAiClient, hasKidsAi, kidsUseGemma } from './kidsAi.js';
+import { safeCompanionLine } from '../shared/storyEngine/companionGuard.js';
 import { extractHouseholdCode, verifyHouseholdMemberRequest } from './householdMemberAuth.js';
 import { resolvePetPersona } from '../shared/petPersonas.js';
 import { sanitizeAvoidTopics } from '../shared/heroContextPayload.js';
@@ -394,7 +396,7 @@ export async function runRexAgentTurn({ ai, model, systemInstruction, history = 
   return { reply: '', actions, toolsUsed };
 }
 
-export function createRexAgentHandler({ getClient = ensureGeminiClient, env = process.env, verifyMember = null } = {}) {
+export function createRexAgentHandler({ getClient = ensureKidsAiClient, env = process.env, verifyMember = null } = {}) {
   return async function handleRexAgentRequest(req, res) {
     const auth = typeof verifyMember === 'function'
       ? await verifyMember(req)
@@ -413,11 +415,21 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
       const body = req.body && typeof req.body === 'object' ? req.body : {};
       const message = clip(body.message, 600);
       if (!message) return res.status(400).json({ error: 'Message is required.' });
-      if (!(env.GEMINI_API_KEY || env.VITE_GEMINI_API_KEY)) {
-        return res.status(503).json({ error: 'Rex agent is not configured on this server.' });
+      const useGemma = kidsUseGemma(env);
+      // With Gemma on, a child gets a kind line rather than an error, and Google is never asked instead.
+      const resting = () => {
+        const pet = resolvePetPersona(body.petId, body.customPet);
+        return res.json({
+          success: true,
+          reply: safeCompanionLine({ petName: pet.name, childName: clip(body.childName || body.heroName, 30) || 'Little Hero', seed: message.length }),
+          actions: [], toolsUsed: [], petId: pet.id, petName: pet.name, emotion: 'happy', voiceTone: 'gentle', source: 'rex-resting'
+        });
+      };
+      if (!hasKidsAi(env)) {
+        return useGemma ? resting() : res.status(503).json({ error: 'Rex agent is not configured on this server.' });
       }
       const ai = await getClient();
-      if (!ai) return res.status(503).json({ error: 'Gemini is not available on this server.' });
+      if (!ai) return useGemma ? resting() : res.status(503).json({ error: 'Gemini is not available on this server.' });
 
       const activePetMeta = body.appState?.activePet && typeof body.appState.activePet === 'object'
         && (!body.appState.activePet.id || String(body.appState.activePet.id).trim() === String(body.petId || '').trim())
@@ -431,15 +443,27 @@ export function createRexAgentHandler({ getClient = ensureGeminiClient, env = pr
       const context = sanitizeAgentContext(body.agentContext, body.appState);
       const model = env.REX_AGENT_MODEL || 'gemini-3.7-flash';
 
-      const turn = await runRexAgentTurn({
+      // Without this, Gemma says it has done something and calls no tool.
+      const gemmaRules = useGemma
+        ? `\n\nWords alone do nothing: when something needs a tool, call the tool first, then say so.${persona.key === 'rex' ? ' You are Rex, a friendly little dinosaur.' : ''}`
+        : '';
+      const answer = runRexAgentTurn({
         ai,
         model,
-        systemInstruction: buildRexAgentSystemPrompt(persona.prompt) + parentRulesPromptSuffix(body.parentRules),
+        systemInstruction: buildRexAgentSystemPrompt(persona.prompt) + parentRulesPromptSuffix(body.parentRules) + gemmaRules,
         history: body.history,
         message: `Child's name: ${JSON.stringify(childName)}.${ageNote ? ` The child is ${ageNote}.` : ''}\nMessage: ${message}`,
         context
       });
-      if (!turn.reply) return res.status(502).json({ error: 'Rex had nothing to say.' });
+      let turn;
+      try {
+        turn = await answer;
+      } catch (err) {
+        if (!useGemma) throw err;
+        logger.warn('Rex agent resting', { event: 'rex_agent_resting', status: err?.status || 0 });
+        return resting();
+      }
+      if (!turn.reply) return useGemma ? resting() : res.status(502).json({ error: 'Rex had nothing to say.' });
       const requestedTone = typeof body.parentRules?.tone === 'string'
         ? body.parentRules.tone.trim().toLowerCase()
         : '';

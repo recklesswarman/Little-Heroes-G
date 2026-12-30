@@ -56,6 +56,8 @@ import {
 } from '../utils/asyncControlA11y.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
+import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
+import { addNewShopItems } from '../services/newShopItems.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
@@ -63,7 +65,7 @@ import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { householdAvoidTopics } from '../services/companionSafety.js';
 import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
@@ -236,6 +238,7 @@ const LEGACY_TAB_MAP = {
   kids: { domain: 'family', subTab: 'kids' },
   tasks: { domain: 'family', subTab: 'tasks' },
   meals: { domain: 'family', subTab: 'meals' },
+  spelling: { domain: 'family', subTab: 'spelling' },
   rewards: { domain: 'rewards', subTab: 'rewards' },
   pricing: { domain: 'rewards', subTab: 'pricing' },
   safety: { domain: 'safety', subTab: 'screentime' },
@@ -256,7 +259,7 @@ const LEGACY_TAB_MAP = {
 };
 
 let activeAdminDomain = 'inbox'; // inbox, family, rewards, safety, insights
-let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, rewards, pricing, screentime, rex, story, security, analytics, standards, ledger, reports, or legacy studio)
+let activeAdminTab = 'approvals'; // active sub-tab id (approvals, kids, tasks, meals, spelling, rewards, pricing, screentime, rex, story, security, analytics, standards, ledger, reports, or legacy studio)
 let isCurrencyPolicyOpen = false;
 let editingCompanionPhraseId = null;
 let isHouseholdDevicesExpanded = false;
@@ -295,6 +298,7 @@ const DIGITAL_SHOP_CATEGORIES = [
 const VALID_STAT_BONUS_TYPES = new Set([
   'coin_boost',
   'xp_boost',
+  'hero_xp',
   'defense_boost',
   'damage_boost',
   'speed_boost',
@@ -447,6 +451,7 @@ function renderDigitalGearCard(g) {
         controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}"${invalidType ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-type-select w-full min-h-[44px] bg-surface-container-lowest border ${invalidType ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary">
           <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Coin Drops</option>
           <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
+          ${bonusType === 'hero_xp' ? '<option value="hero_xp" selected>⭐ XP While the Hero Wears It</option>' : ''}
           <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense &amp; Armor</option>
           <option value="damage_boost" ${bonusType === 'damage_boost' ? 'selected' : ''}>⚔️ AR Toothbrush Damage</option>
           <option value="speed_boost" ${bonusType === 'speed_boost' ? 'selected' : ''}>⚡ Quest Speed Haste</option>
@@ -902,6 +907,7 @@ const TRANSIENT_TAB_DIRTY_FORM_IDS = [
   'add-reward',
   'meal-add',
   'meal-school',
+  'spelling-words',
   'story-avoid',
   'story-idea',
   'steering-interest',
@@ -1013,6 +1019,7 @@ function clearAllPortalDraftsAndDeferral() {
   newPhraseDraftVersion += 1;
   editPhraseDraftVersion += 1;
   getLoadedTabModuleIfPresent('tabletInternet')?.clearTabletInternetDrafts?.();
+  getLoadedTabModuleIfPresent('spellingWords')?.resetSpellingPanel?.();
   deletingKid = null;
   isNewHouseholdModalOpen = false;
   zoomedProofPhotoUrl = null;
@@ -1418,7 +1425,8 @@ export function renderParentPortalView() {
     family: [
       { id: 'kids', label: 'Kids & Household', icon: 'diversity_1', count: heroes.length },
       { id: 'tasks', label: 'Tasks & Routines', icon: 'checklist', count: 0 },
-      { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 }
+      { id: 'meals', label: 'Meal Planner', icon: 'restaurant', count: 0 },
+      { id: 'spelling', label: 'Spelling Words', icon: 'spellcheck', count: 0 }
     ],
     rewards: [
       { id: 'rewards', label: 'Real-Life Rewards', icon: 'card_giftcard', count: 0 },
@@ -4192,6 +4200,12 @@ export function renderParentPortalView() {
         return mod ? mod.renderMealPlannerTab() : html;
       })() : ''}
 
+      <!-- TAB: Spelling Words (each kid's words from school, SpellingWordsPanel.js) -->
+      ${activeAdminTab === 'spelling' ? (() => {
+        const { mod, html } = ensureTabModuleOrPlaceholder('spellingWords', { label: 'Spelling Words' });
+        return mod ? mod.renderSpellingWordsTab() : html;
+      })() : ''}
+
       <!-- TAB: Rex Companion (Voice Persona, Chat Rules, Companion Phrases) -->
       ${
         activeAdminTab === 'rex'
@@ -4225,6 +4239,14 @@ export function renderParentPortalView() {
                     pinDraftVersion
                   })
                 : html;
+            })()
+          : ''
+      }
+      ${
+        activeAdminTab === 'security'
+          ? (() => {
+              const { mod, html } = ensureTabModuleOrPlaceholder('androidApp', { label: 'Android App', compact: true });
+              return mod ? mod.renderAndroidAppCard() : html;
             })()
           : ''
       }
@@ -5512,11 +5534,13 @@ export function attachParentPortalListeners() {
   // Story looks saved before the picture check existed are checked once (the Story Controls tab lists any to redraw).
   checkStoryLooksOnce();
   if (activeAdminTab === 'meals') getLoadedTabModule('mealPlanner')?.bindMealPlannerTab();
+  if (activeAdminTab === 'spelling') getLoadedTabModule('spellingWords')?.bindSpellingWordsTab();
   if (activeAdminTab === 'rex' || activeAdminTab === 'tasks' || activeAdminTab === 'security') {
     getLoadedTabModule('settings')?.bindSettingsTab({ flashFeedback, savedLabel });
   }
   if (activeAdminTab === 'reports') getLoadedTabModule('weeklyReportCard')?.bindWeeklyReportCard();
   if (activeAdminTab === 'screentime') getLoadedTabModule('tabletInternet')?.bindTabletInternetCard();
+  if (activeAdminTab === 'security') getLoadedTabModule('androidApp')?.bindAndroidAppCard();
 
   // Safety & Screen Time -> Troubleshooting (single Clear Pending recovery button)
   const settingsClearPendingBtn = document.getElementById('admin-settings-clear-pending-btn');
@@ -6081,6 +6105,7 @@ export function attachParentPortalListeners() {
         schoolDaysOnly,
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -6131,6 +6156,7 @@ export function attachParentPortalListeners() {
     };
     attachTwoTapConfirm(btn, () => {
       store.deleteTask(id, zone);
+      dropRewardRule(zone === 'Habit Islands' ? 'habit' : 'task', id);
     }, {
       armedHtml: () => `<span>${escapeHtml(buildLabel())}</span>`,
       armedTitle: () => {
@@ -6147,54 +6173,6 @@ export function attachParentPortalListeners() {
       armedClass: ARMED_DELETE_PILL_CLASS
     });
   });
-
-  const syncRateToLedger = (id, habit, chore) => {
-    if (walletService.isLegacyLedger()) return Promise.resolve();
-    const calls = [];
-    if (id === 'toothbrush_adventure_battle') {
-      const ps = store.getState().parentSettings || {};
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: 'toothbrush_battle',
-          activityType: 'toothbrush_battle',
-          autoTokens: Number(ps.toothbrushBattleTokens) || 0,
-          pendingGoldPoints: Number(ps.toothbrushBattlePoints) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-      return Promise.all(calls);
-    }
-    if (habit) {
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: `habit:${habit.id}`,
-          activityType: 'habit',
-          autoTokens: Number(habit.coins) || 0,
-          autoXp: Number(habit.xp) || 0,
-          autoSparks: Number(habit.sparks) || 0,
-          pendingGoldPoints: Number(habit.points) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-    }
-    if (chore) {
-      calls.push(
-        ledgerClient.run('saveRewardRule', {
-          ruleId: `task:${chore.id}`,
-          activityType: 'task',
-          autoTokens: Number(chore.coins) || 0,
-          autoXp: Number(chore.xp) || 0,
-          autoSparks: Number(chore.sparks) || 0,
-          pendingGoldPoints: Number(chore.points) || 0,
-          requiresApproval: true,
-          active: true
-        })
-      );
-    }
-    return Promise.all(calls);
-  };
 
   const setRewardRateFeedbackDom = (taskId, { saving = false, error = null, inputEl = null } = {}) => {
     const feedbackEl =
@@ -6273,7 +6251,7 @@ export function attachParentPortalListeners() {
     setRewardRateFeedbackDom(id, { saving: true, inputEl: input });
     announceStatus('Saving reward rate...', { politeness: 'polite' });
 
-    syncRateToLedger(id, habit, chore)
+    saveRewardAmount(id, field, val, { habit, chore })
       .then(() => {
         rewardRateSaving.delete(id);
         rewardRateErrors.delete(id);
@@ -6282,7 +6260,7 @@ export function attachParentPortalListeners() {
         announceStatus('Reward rate saved.', { politeness: 'polite' });
       })
       .catch((err) => {
-        console.warn('[ParentPortal] saveRewardRule error:', err?.message || err);
+        console.warn('[ParentPortal] reward rate save error:', err?.message || err);
         rewardRateSaving.delete(id);
         const rollbackMessage = 'Could not save this reward rate right now. Restored the previous value.';
         rewardRateErrors.set(id, rollbackMessage);
@@ -6392,6 +6370,7 @@ export function attachParentPortalListeners() {
         icon: icon || 'card_giftcard',
         heroIds: selectedHeroIds
       });
+      addMissingRewardRules();
       store.notify(['parent_portal']);
     });
   }
@@ -8688,6 +8667,8 @@ export function mount(root, { setMainContent } = {}) {
     root.innerHTML = renderParentPortalView();
   }
   attachParentPortalListeners();
+  addMissingRewardRules();
+  addNewShopItems();
 }
 
 export function update(_state, changedSlices, root, ctx) {

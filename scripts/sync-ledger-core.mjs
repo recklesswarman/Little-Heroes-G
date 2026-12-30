@@ -7,9 +7,23 @@ import { cpSync, mkdirSync, readdirSync, rmSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-/** The website's rules that saveParentSettings and saveKidLearning also follow. */
+/** The website's rules that saveParentSettings, saveKidLearning and saveSpelling also follow. */
 export const WEB_RULES = [
   'src/data/battleVideos.js',
+  'src/data/kidAvatars.js',
+  'src/data/parentSettingsSchema.js',
+  'src/data/rexVoicePersonas.js',
+  'src/data/companionPhrasesData.js',
+  // The built-in villains, whose pay follows the brushing habit, and the file it re-exports.
+  'src/data/hygieneBossesData.js',
+  'src/data/weeklyChallengesData.js',
+  'shared/heroPersonalization.js',
+  'shared/heroPersonalizationPresets.js',
+  'shared/spelling.js',
+  // The chores and habits a new family starts with.
+  'src/constants/routines.js',
+  // Which build latest.json offers, for the alert about a new version of the Android app.
+  'shared/androidRelease.js',
   ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];

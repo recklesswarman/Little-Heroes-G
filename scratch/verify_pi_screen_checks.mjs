@@ -1,4 +1,4 @@
-// Screen checks on the Pi (scripts/pi/screens): report sorting and wiring. The pictures themselves
+// Screen checks (scripts/pi/screens): report sorting and wiring. The pictures themselves
 // run on the Pi after each deploy (they need a browser); this checks the parts CI can.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -56,19 +56,29 @@ check('the Fridge Display and kid screens are pictured on a tablet and a phone, 
   assert.ok(pkg.devDependencies?.['@playwright/test'], '@playwright/test is a dev dependency');
 });
 
-check('runs on the Pi after each deploy, alerts pi-alerts, and keeps before/after pictures', () => {
+check('runs on GitHub after each push to main, keeps the good pictures, and still works on the Pi by hand', () => {
   const sh = read('scripts/pi/screens/run-screens.sh');
   assert.match(sh, /pi-alerts/);
   assert.match(sh, /--accept/);
   assert.match(sh, /--update-snapshots=changed/);
   assert.match(sh, /exit 1/);
   assert.ok(fs.statSync(path.join(root, 'scripts/pi/screens/run-screens.sh')).mode & 0o111, 'run-screens.sh is executable');
-  const wf = read('.github/workflows/deploy-pi.yml');
-  assert.match(wf, /screens:\n\s+needs: deploy/);
-  assert.match(wf, /runs-on: \[self-hosted, pi\][\s\S]*run-screens\.sh/);
+  const wf = read('.github/workflows/screen-checks.yml');
+  assert.match(wf, /push:\n\s+branches: \[main\]/);
+  assert.match(wf, /runs-on: ubuntu-latest/);
+  assert.match(wf, /run-screens\.sh/);
+  assert.match(wf, /name: screens-baseline/);
+  assert.match(wf, /head_branch == "main"/, 'only pictures saved from main are compared against');
   assert.match(wf, /actions\/upload-artifact@[0-9a-f]{40} # v\d+(?:\.\d+)*/, 'upload-artifact is pinned to a commit SHA with its version');
-  assert.doesNotMatch(wf, /pull_request/, 'never runs pull request code on the Pi');
+  assert.doesNotMatch(wf, /pull_request|self-hosted/);
+});
+
+check('the Pi is updated nightly or by hand, not on every push, and does no screen checks', () => {
+  const wf = read('.github/workflows/deploy-pi.yml');
+  assert.match(wf, /schedule:\n\s+- cron:/);
+  assert.match(wf, /workflow_dispatch:/);
+  assert.doesNotMatch(wf, /\n  push:|run-screens|pull_request/);
 });
 
 if (failed) { console.error(`\n❌ ${failed} screen check test(s) failed`); process.exit(1); }
-console.log('\n✅ Pi screen checks passed');
+console.log('\n✅ Screen checks passed');

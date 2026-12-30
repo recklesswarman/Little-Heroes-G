@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -80,7 +81,7 @@ internal fun StoryControlsPages(
 
     val stories = state.saved.value
     if (stories == null) {
-        SettingsPage(stringResource(R.string.stories_title), onBack, modifier) { Panel { NotReady(state.saved, model::retry) } }
+        SettingsPage(stringResource(R.string.story_controls_title), onBack, modifier) { Panel { NotReady(state.saved, model::retry) } }
         return
     }
     when (page) {
@@ -107,7 +108,7 @@ private fun Hub(
     val kid = state.kid
     val family = stories.family
     val none = stringResource(R.string.stories_none)
-    SettingsPage(stringResource(R.string.stories_title), onBack, modifier) {
+    SettingsPage(stringResource(R.string.story_controls_title), onBack, modifier) {
         state.note?.let { Message(it) }
         if (kid == null) {
             Text(stringResource(R.string.stories_no_kids), style = MaterialTheme.typography.bodyLarge)
@@ -197,13 +198,15 @@ private fun RowButton(@DrawableRes icon: Int, title: Int, detail: String, enable
 internal fun KidPicker(kids: List<Kid>, picked: Kid, onPick: (Kid) -> Unit) {
     if (kids.size < 2) return
     val label = stringResource(R.string.stories_kid)
+    // Wider with large text, so a name gets its own row rather than breaking.
+    val atLeast = 120.dp * LocalDensity.current.fontScale
     FlowRow(
         Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = label },
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         kids.forEachIndexed { index, kid ->
-            PickSurface(kid.id == picked.id, Modifier.weight(1f).widthIn(min = 120.dp), { onPick(kid) }) {
+            PickSurface(kid.id == picked.id, Modifier.weight(1f).widthIn(min = atLeast), { onPick(kid) }) {
                 Row(
                     Modifier.fillMaxWidth().padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),

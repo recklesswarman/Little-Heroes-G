@@ -8,6 +8,8 @@ export function isStandInModel(url) {
 }
 
 export function realModelUrl(item) {
+  // An item with its own picture shows that: a copy saved earlier may still name a model that looks different.
+  if (item?.id && String(item.image || '').endsWith(`/assets/rewards/${item.id}.webp`)) return '';
   const url = item?.modelUrl || '';
   return url && !isStandInModel(url) ? url : '';
 }
