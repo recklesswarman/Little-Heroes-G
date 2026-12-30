@@ -1,4 +1,5 @@
 import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { starterLists, writeStarterLists } from "./starterChores";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -831,6 +832,8 @@ async function dispatchLedgerActionInner(
     const firstHero = args.firstHero as Record<string, unknown> | undefined;
     const nowTs = Timestamp.fromMillis(nowMs);
 
+    const starter = starterLists(args.starterLists);
+
     return db.runTransaction(async (tx) => {
       const hSnap = await tx.get(hRef);
       if (hSnap.exists) {
@@ -841,6 +844,7 @@ async function dispatchLedgerActionInner(
         syncCode: code,
         householdName: name,
         ledgerMode: "authoritative",
+        ...(starter ? { domainSyncMode: "subcollections" } : {}),
         parentUids: [auth.uid],
         ...(parentEmails.length > 0 ? { parentEmails } : {}),
         revokedDeviceIds: [],
@@ -861,6 +865,7 @@ async function dispatchLedgerActionInner(
         levelUpBonusTokens: curvesMod.HERO_LEVEL_UP_BONUS_TOKENS
       });
       tx.set(hRef.collection("ledger_config").doc("household"), { timeZone });
+      if (starter) writeStarterLists(tx, hRef, starter, nowIso);
 
       if (firstHero && firstHero.id) {
         const heroId = String(firstHero.id);
