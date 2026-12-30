@@ -282,8 +282,11 @@ export function createStoryIllustrationHandler({
         negative_prompt: reqNegPrompt,
         prompt: customPrompt,
         sceneType: reqSceneType,
-        referenceImages: reqReferences
+        referenceImages: reqReferences,
+        cutout: reqCutout
       } = req.body || {};
+      // Things from the Parent Studio stand on other pictures, so the Worker cuts them out (transparent WebP).
+      const cutout = reqCutout === true;
       // The story's first picture(s), so later pages keep the same characters (the Worker uses FLUX.2 klein).
       const referenceImages = Array.isArray(reqReferences)
         ? reqReferences.filter((r) => typeof r === 'string' && /^data:image\/(jpeg|png|webp);base64,/i.test(r) && r.length < 600000).slice(0, 2)
@@ -296,7 +299,7 @@ export function createStoryIllustrationHandler({
       const safePrompt = typeof customPrompt === 'string' ? customPrompt.slice(0, 4000) : '';
       // The two pictures of a chapter share a session and chapter text: the key must tell them apart (and follow the
       // prompt), or the second picture would come back as the first one's cached image.
-      const cacheKey = `${safeSessionId}_ch${chIdx}_${sceneType}_${computeMd5(safeChapterText)}_${computeMd5(safePrompt)}`;
+      const cacheKey = `${safeSessionId}_ch${chIdx}_${sceneType}_${computeMd5(safeChapterText)}_${computeMd5(safePrompt)}${cutout ? '_cutout' : ''}`;
 
       const promptParams = { chapterTitle, chapterText: safeChapterText, chapterNumber, realmName, realmId, heroName, petName, petArchetype, magicItem, sceneType };
       const prompt = safePrompt || buildBedtimeIllustrationPrompt(promptParams);
@@ -353,12 +356,13 @@ export function createStoryIllustrationHandler({
                   seed,
                   negative_prompt,
                   ...(referenceImages.length ? { referenceImages } : {}),
+                  ...(cutout ? { cutout: true } : {}),
                   format: 'base64'
                 })
               },
               {
                 fetchImpl,
-                timeoutMs: referenceImages.length ? 36000 : 25000,
+                timeoutMs: referenceImages.length || cutout ? 36000 : 25000,
                 target: 'cloudflare-image-worker',
                 env,
                 logger

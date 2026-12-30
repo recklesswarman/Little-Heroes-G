@@ -2,6 +2,11 @@ package com.littleheroes.core.data
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import androidx.core.graphics.createBitmap
 import androidx.core.graphics.scale
 import java.io.ByteArrayOutputStream
 import java.util.Base64
@@ -58,6 +63,50 @@ internal fun shrinkPicture(bytes: ByteArray, side: Int, part: Float): String? {
 }
 
 private const val QUALITY = 75
+
+internal const val WEBP = "data:image/webp;base64,"
+
+/**
+ * A thing that a parent made. The server cuts it out of its background, and it stays see-through here, without the empty
+ * space around it. When it couldn't be cut out, all of the picture is used. Null when there is nothing to see.
+ */
+internal fun thingPicture(bytes: ByteArray, side: Int, shrink: Shrink): String? {
+    val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    if (!whole.hasAlpha()) return shrink(bytes, side, 1f)
+    val seen = whole.visiblePart() ?: return null
+    // A square, so that nothing is cut off where the app shows pictures in squares.
+    val longest = maxOf(seen.width(), seen.height())
+    val size = minOf(1f, side.toFloat() / longest)
+    val square = createBitmap(minOf(side, longest), minOf(side, longest))
+    val place = RectF(0f, 0f, seen.width() * size, seen.height() * size)
+    place.offset((square.width - place.width()) / 2, (square.height - place.height()) / 2)
+    Canvas(square).drawBitmap(whole, seen, place, Paint(Paint.FILTER_BITMAP_FLAG))
+    val out = ByteArrayOutputStream()
+    square.compress(Bitmap.CompressFormat.WEBP_LOSSY, THING_QUALITY, out)
+    return WEBP + Base64.getEncoder().encodeToString(out.toByteArray())
+}
+
+/** Where something is drawn, with a little room around it. */
+private fun Bitmap.visiblePart(): Rect? {
+    val seen = Rect(width, height, 0, 0)
+    val row = IntArray(width)
+    for (y in 0 until height) {
+        getPixels(row, 0, width, 0, y, width, 1)
+        val first = row.indexOfFirst { it ushr 24 > BARELY_THERE }
+        if (first < 0) continue
+        seen.left = minOf(seen.left, first)
+        seen.right = maxOf(seen.right, row.indexOfLast { it ushr 24 > BARELY_THERE } + 1)
+        seen.top = minOf(seen.top, y)
+        seen.bottom = y + 1
+    }
+    if (seen.isEmpty) return null
+    val room = maxOf(seen.width(), seen.height()) / 20
+    seen.inset(-room, -room)
+    return seen.takeIf { it.intersect(0, 0, width, height) }
+}
+
+private const val THING_QUALITY = 85
+private const val BARELY_THERE = 16
 
 /** [story] with its [pictures] by chapter, as many as fit. */
 internal fun withPictures(story: Fields, pictures: Map<Pair<Int, StoryScene>, String>): Fields {

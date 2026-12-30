@@ -167,7 +167,8 @@ internal class HouseholdStudio(
     /** The household document has no room for pictures, so a new one goes to the family's folder. */
     private suspend fun kept(code: String, thing: NewThing): String {
         val picture = paintedBytes(thing.picture) ?: return thing.picture
-        return heroErrors { helpers.upload("households/$code/studio/${thing.id}.jpg", picture, mapOf("kind" to "studio-prop")) }
+        val type = if (thing.picture.startsWith(WEBP)) "webp" else "jpg"
+        return heroErrors { helpers.upload("households/$code/studio/${thing.id}.$type", picture, mapOf("kind" to "studio-prop")) }
     }
 
     override suspend fun paint(kind: StudioKind, idea: String): String? {
@@ -178,7 +179,7 @@ internal class HouseholdStudio(
             "soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple)."
         val answer = try {
             val token = heroErrors { idToken() } ?: return null
-            val body = mapOf("sessionId" to "studio-${UUID.randomUUID()}", "prompt" to prompt, "seed" to Random.nextInt(Int.MAX_VALUE), "format" to "base64")
+            val body = mapOf("sessionId" to "studio-${UUID.randomUUID()}", "prompt" to prompt, "seed" to Random.nextInt(Int.MAX_VALUE), "format" to "base64", "cutout" to true)
             val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
             server.send(PAINT_PATH, headers, toJson(body).toString())
         } catch (_: IOException) {
@@ -192,7 +193,8 @@ internal class HouseholdStudio(
         } catch (_: SerializationException) {
             return null
         }
-        return paintedBytes(found.text("imageUrl").takeIf { found["isFallback"] != true })?.let { pictureOf(it) }
+        val painted = paintedBytes(found.text("imageUrl").takeIf { found["isFallback"] != true }) ?: return null
+        return withContext(background) { thingPicture(painted, PICTURE_SIDE, shrink) }
     }
 
     override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
