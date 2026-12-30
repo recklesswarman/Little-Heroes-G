@@ -70,11 +70,48 @@ export function cleanField(raw, max = 120, { avoidTopics = [] } = {}) {
 }
 
 export function matchesAvoidTopic(text, avoidTopics = []) {
-  const haystack = String(text || '').toLowerCase();
-  return avoidTopics.some(topic => {
-    const t = String(topic || '').trim().toLowerCase();
-    return t.length > 1 && haystack.includes(t);
-  });
+  const haystack = String(text || '');
+  return avoidTopics.some((topic) => topicPattern(topic)?.test(haystack));
+}
+
+/**
+ * The patterns a topic's last word stops: its simple singular and plural forms (spider(s), box(es), puppy/puppies),
+ * and longer words made from it, more of them the longer the word is.
+ */
+function wordPatterns(word) {
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const takesEs = (stem) => /(s|x|z|ch|sh|o)$/.test(stem);
+  const stems = new Set([word]);
+  if (word.length > 3 && word.endsWith('ies')) stems.add(`${word.slice(0, -3)}y`);
+  if (word.endsWith('es') && word.length > 4 && takesEs(word.slice(0, -2))) stems.add(word.slice(0, -2));
+  if (word.endsWith('s') && !word.endsWith('ss') && word.length > 3) stems.add(word.slice(0, -1));
+  const patterns = new Set();
+  for (const stem of stems) {
+    const whole = [stem, `${stem}s`];
+    if (takesEs(stem)) whole.push(`${stem}es`);
+    if (/[^aeiou]y$/.test(stem)) whole.push(`${stem.slice(0, -1)}ies`);
+    // "die" also stops "died".
+    if (stem.length >= 3 && stem.endsWith('e')) whole.push(`${stem}d`);
+    // "kill" also stops "killing" and "killer".
+    if (stem.length === 4) whole.push(`${stem}ing`, `${stem}ed`, `${stem}er`, `${stem}ers`);
+    for (const form of whole) patterns.add(escape(form));
+    // From five letters, every word that starts with it: "spider" stops "Spiderman", "fight" stops "fighting".
+    if (stem.length >= 5) patterns.add(`${escape(stem)}[\\p{L}\\p{N}]*`);
+  }
+  return [...patterns];
+}
+
+/**
+ * A parent's topic, in any letter case: "spiders" stops "Spider" and the other way round, and "ants" does not stop
+ * "pants", nor "war" "warm". Null for a topic too short to mean anything. The app (KidWords.kt) and the Rex service
+ * do the same. No lookbehind: Safari before 16.4 has none.
+ */
+export function topicPattern(topic) {
+  const words = String(topic || '').trim().toLowerCase().split(/[\s-]+/).filter(Boolean);
+  if (words.join(' ').length < 2) return null;
+  const escape = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const last = wordPatterns(words.pop()).join('|');
+  return new RegExp(`(?:^|[^\\p{L}\\p{N}])${[...words.map(escape), `(?:${last})`].join('[\\s-]+')}(?![\\p{L}\\p{N}])`, 'iu');
 }
 
 /** Layer 1: lexicon + parent avoid-topics + "no questions" bedtime rule. */
