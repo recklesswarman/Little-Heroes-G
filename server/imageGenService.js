@@ -21,7 +21,7 @@ import { tracedFetch } from './tracedFetch.js';
 
 // Each picture spends the family's Cloudflare/Gemini allowance, so cap callers per user/IP
 // (a story night is ~2 pictures per chapter plus a character sheet).
-const ILLUSTRATION_LIMIT_PER_MIN = 30;
+export const ILLUSTRATION_LIMIT_PER_MIN = 30;
 const MAX_SVG_FIELD_LEN = 64;
 
 export function getTrustedSocketIp(req) {
@@ -53,7 +53,7 @@ function isLocalAuthBypassAllowed(req, env = process.env) {
   return isLocalPrivateAddress(getTrustedSocketIp(req));
 }
 
-function getImageRateLimitKey(req, { uid = '', householdCode = '' } = {}) {
+export function getImageRateLimitKey(req, { uid = '', householdCode = '' } = {}) {
   const cleanHousehold = typeof householdCode === 'string' ? householdCode.trim() : '';
   if (cleanHousehold) return `illustration:hh:${cleanHousehold}`;
   const cleanUid = typeof uid === 'string' ? uid.trim() : '';
