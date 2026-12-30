@@ -78,6 +78,8 @@ internal class Units(
     val isPhone: Boolean = false,
     /** What the phone keeps for its own clock and camera. On a tablet they have room of their own. */
     val top: Dp = 0.dp, val right: Dp = 0.dp,
+    /** On an upright phone, the room left of the song video. */
+    val beside: Dp? = null,
 ) {
     /** An upright phone, where only a few things fit beside each other. */
     val isNarrow get() = isPhone && !isWide
