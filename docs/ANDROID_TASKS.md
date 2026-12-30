@@ -2,7 +2,7 @@
 
 Several agents build the Android app at the same time: a lead, a Claude team and Antigravity. This page says who owns which part, so that nobody builds the same thing twice. The plan itself is in [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
 
-**The live list of who has what, and what is free, is the [task board, #1047](https://github.com/recklesswarman/Little-Heroes-G/issues/1047).** Where the two differ, the board is right. What is left to do, in which order, and the owner's decisions are in the handover, [#1057](https://github.com/recklesswarman/Little-Heroes-G/issues/1057). The statuses below are of 29 December.
+**The live list of who has what, and what is free, is the [task board, #1047](https://github.com/recklesswarman/Little-Heroes-G/issues/1047).** Where the two differ, the board is right. What is left to do, in which order, and the owner's decisions are in the handover, [#1057](https://github.com/recklesswarman/Little-Heroes-G/issues/1057). The statuses below are of 30 December. **On the owner's word, the tasks that are left are on the board in one ordered list, without a team's name.** Where a task below still names one, the board is right.
 
 ## Rules for everyone
 
@@ -90,7 +90,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 ### W1. Home screen widgets
 
-**Asked for by the owner on 28 December; it was in the plan from the start.** Status: built (#1019, #1022, and large text in #1077). Antigravity tries it on emulators (A5).
+**Asked for by the owner on 28 December; it was in the plan from the start.** Status: built (#1019, #1022, and large text in #1077). Tried on emulators (#1003).
 
 **Three widgets, with the owner's answers of 28 December**
 
@@ -124,7 +124,7 @@ A tool that helps kids practise their spelling words of the week. The parent typ
 
 ### U1. App updates in the parent panel (#1028)
 
-The parent updates the app from inside it. Approved on 28 December, pictures in [sketches/app-updates](sketches/app-updates/README.md). Built (#1045); a real update of a signed build is still to be tried (A5). Version 3 will be the last one from the website. A parent also gets an alert when a new version is ready, and it works on the kids' tablets behind the PIN.
+The parent updates the app from inside it. Approved on 28 December, pictures in [sketches/app-updates](sketches/app-updates/README.md). Built (#1045). A signed build was updated to a higher version on an emulator and stayed in its household (#1003). Version 3, released on 30 December, is the last one from the website. A parent also gets an alert when a new version is ready, and it works on the kids' tablets behind the PIN.
 
 ### H1. Rewards for a habit goal (#1031)
 
@@ -163,9 +163,9 @@ Approved on 28 December, pictures in [sketches/weekly-items](sketches/weekly-ite
 
 ### S2 to S4: what the parent pages still needed
 
-- **S2. Things from the reward studio** (#1051): two parts are fixed (#1053). Saving a "Make" picture or a photo is refused because file storage asked for App Check, which neither the app nor the website sends. The owner said yes to switching it off for file storage only; Antigravity does it.
-- **S3. Chores the server refused** (#1059): a parent counts or removes them (#1065, #1068). Still to try on a device.
-- **S4. Parent pages at the phone's size, 360 x 792 dp** (#1064): #1069.
+- **S2. Things from the reward studio** (#1051): done. Pictures and photos can be saved since App Check was switched off for file storage, with the owner's yes, and a stranger is still refused.
+- **S3. Chores the server refused** (#1059): done, a parent counts or removes them (#1065, #1068), and tried on an emulator.
+- **S4. Parent pages at the phone's size and on both tablets** (#1064): done (#1081, #1090).
 
 ## To try on a real tablet
 
