@@ -148,7 +148,10 @@ Shown in the list where kids pick a villain and on the win screen, on the websit
 
 ### G1. AI studio and shop items, made for the Android app (#1034)
 
-For version 4. Decided by the owner on 28 December: the studio makes everything from an idea or a kid's drawing, and the parent taps Publish to put it in the shop. Every item can be used and seen in use, all in the soft 3D toy look of the pets and villains. All old items are redrawn and many are added. First the research and samples, then stop for the owner's yes. The Claude team makes them. The items are going into the shop in groups; the studio itself is not built yet.
+For version 4. Decided by the owner on 28 December: the studio makes everything from an idea or a kid's drawing, and the parent taps Publish to put it in the shop. Every item can be used and seen in use, all in the soft 3D toy look of the pets and villains. All old items are redrawn and many are added. All 120 new items are in the shop (#1088 was the last part). The studio's screens are drawn and approved: boards 416 to 448 in [sketches/ai-studio](sketches/ai-studio/README.md). The Claude team draws; the lead's threads build, from [HANDOFF.md](sketches/ai-studio/HANDOFF.md), in the order of its section 10.
+
+- Server routes may be merged at any time. **Pages and rules in the app wait on their branch until version 3 is released**, because a release is built from `main`.
+- The price and bonus table (section 6) waits for the owner's yes.
 
 ### G2. Checking every digital item (#1035)
 
