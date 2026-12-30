@@ -4,6 +4,7 @@
  *
  * Dynamically imported by the browser only on offline/server-unavailable fallback paths.
  */
+import { matchesAvoidTopic } from './safety.js';
 import { BEDTIME_MORALS, getBedtimeRealm } from './bedtimeRealms.js';
 
 /**
@@ -330,11 +331,7 @@ function pronounForms(raw, allowIt = false) {
 
 function matchesAnyAvoid(text, avoidTopics) {
   if (!text || !Array.isArray(avoidTopics) || !avoidTopics.length) return false;
-  const lower = String(text).toLowerCase();
-  return avoidTopics.some((t) => {
-    const clean = String(t || '').trim().toLowerCase();
-    return clean.length > 1 && lower.includes(clean);
-  });
+  return matchesAvoidTopic(text, avoidTopics);
 }
 
 function normalizeWeaverFriends(list, avoidTopics = []) {

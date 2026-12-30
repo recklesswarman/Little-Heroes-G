@@ -9,7 +9,7 @@ While the Android app is being built, the family can use the web app, the Androi
 | Question | Decision | What it means for the build |
 |---|---|---|
 | App type | Fully native Kotlin | Every kid and parent screen is rebuilt in Jetpack Compose. No web pages inside the app, with one exception (PhET simulations, section 6). |
-| Distribution | Family now, Google Play later | Private installs first. Child-privacy choices are made now so a public launch needs no redesign. |
+| Distribution | The family only, not Google Play | Private installs first. The owner decided on 30 December that the app does not go on Google Play. |
 | Users | Kids and parents, by role | One app that opens in kid mode or parent mode. Parent mode is designed for a phone first. |
 | Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
@@ -226,7 +226,7 @@ Each ends in something installable. Times are Claude's rough working time, inclu
 | 6 | **Brushing Battle, workout, dance, arcade** | Smooth play on the kids' tablets; brushing detection compared with the web | 3-4 h |
 | 7 | **Map, learning, stories, Rex** | A full bedtime routine works start to finish on Android; PhET opens in its locked web view | 2-3 h |
 | 8 | **Parent Studio** | Parents no longer need the web for anything on the feature list | 0.5-1 h |
-| 9 | **Google Play readiness** | Section 9 complete, closed test passed | 1-2 h |
+| 9 | ~~Google Play readiness~~ Dropped by the owner on 30 December: the app is only for the family | Section 9 complete, closed test passed | 1-2 h |
 
 Total: roughly 17 to 25 hours of Claude's working time.
 

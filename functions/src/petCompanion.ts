@@ -8,6 +8,7 @@ import {
   CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine,
 } from "./storyEngine/companionGuard";
 import { resolvePetPersona } from "./petPersonas";
+import { GEMMA_MODEL, gemmaClientOrOff, kidsAiSecrets, kidsUseGemma } from "./kidsAi";
 import { errorSummary, extractRequestIdFromHeaders, getActiveTraceContext, logInfo, logSecurityEvent, logWarn, runCallableWithTrace } from "./logging";
 import { logGeminiUsage, startGeminiTimer } from "./storyEngine/geminiUsage";
 import { sanitizeFocusHabits, sanitizeInterests } from "./heroPersonalization";
@@ -387,12 +388,16 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 
     // 5. Query Gemini with configured persona & token limit
     // Initialize Gemini only after auth, ownership, and guardrail checks pass.
-    const ai = deps.createAI ? deps.createAI() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    const useGemma = kidsUseGemma();
+    const ai = deps.createAI
+      ? deps.createAI()
+      : useGemma ? gemmaClientOrOff() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+    if (useGemma && canonicalPetId === "1") injectedSystemInstruction += "\nYou are Rex, a friendly little dinosaur.";
     // The model's thinking tokens count against maxOutputTokens: with a budget of 60-100 tokens the reply used
     // to come back empty or cut off mid-sentence. Thinking is switched off (plain retry if the model rejects
     // that) and the limit leaves room for the 1-2 sentences the persona asks for.
     const baseTokens = isToddler ? 150 : 250;
-    const chatModel = "gemini-3.8-flash";
+    const chatModel = useGemma ? GEMMA_MODEL : "gemini-3.8-flash";
     const callModel = (withoutThinking: boolean, maxOutputTokens: number) => ai.models.generateContent({
       model: chatModel,
       contents,
@@ -406,6 +411,8 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
       },
     });
     const generateReply = async (maxOutputTokens: number) => {
+      // Gemma has no thinking to switch off, and a second try would only spend the day's texts.
+      if (useGemma) return callModel(false, maxOutputTokens);
       try {
         return await callModel(true, maxOutputTokens);
       } catch (thinkingErr) {
@@ -484,6 +491,10 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
             error: errorSummary(refundErr),
           });
         });
+      }
+      // Gemma resting (the day's texts used up, or out of reach): the child gets a kind line, not an error.
+      if (useGemma) {
+        return { reply: safeCompanionLine({ petName: pet.name, childName, seed: Date.now() }), petName: pet.name, safetyEvents };
       }
       throw modelErr;
     }
@@ -564,7 +575,7 @@ You are ${pet.name}, a ${pet.personality} talking to ${childName} (ages 5–8).
 }
 
 export const chatWithPet = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
+  { secrets: kidsAiSecrets(), cors: true },
   async (request) => runCallableWithTrace(request, (_traceCtx, cleanData) => handleChatWithPet({
     ...request,
     data: cleanData,

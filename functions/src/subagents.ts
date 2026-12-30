@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
+import { GEMMA_MODEL, gemmaClientOrOff, kidsAiSecrets, kidsUseGemma } from "./kidsAi";
 import { getApps, initializeApp } from "firebase-admin/app";
 import {
   DocumentReference,
@@ -769,7 +770,7 @@ export async function evaluateChoreSubmission(
     let res;
     try {
       res = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
         contents,
         config: {
           systemInstruction,
@@ -806,7 +807,7 @@ export async function evaluateChoreSubmission(
     } catch (callErr: any) {
       logGeminiUsage({
         feature: "subagent_chore_verification",
-        model: "gemini-3.8-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
         response: null,
         latencyMs: elapsed(),
         outcome: "error",
@@ -818,7 +819,7 @@ export async function evaluateChoreSubmission(
     }
     logGeminiUsage({
       feature: "subagent_chore_verification",
-      model: "gemini-3.8-flash",
+      model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.8-flash",
       response: res,
       latencyMs: elapsed(),
       outcome: res.text ? "ok" : "empty_response",
@@ -1141,7 +1142,7 @@ export async function handleVerifyChoreSubmission(
     nowMs
   );
 
-  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = deps.ai || (kidsUseGemma() ? gemmaClientOrOff() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
 
   try {
     // 1. Run consolidated Safety + Habit Verification + Reward evaluation in one Gemini call
@@ -1246,7 +1247,7 @@ export async function handleVerifyChoreSubmission(
 }
 
 export const verifyChoreSubmission = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
+  { secrets: kidsAiSecrets(), cors: true },
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleVerifyChoreSubmission(db, request.auth as SubagentAuthContext | undefined, cleanData);
@@ -1371,7 +1372,7 @@ async function releaseMicroQuestReservation(
 }
 
 export const generateDailyMicroQuests = onCall(
-  { secrets: ["GEMINI_API_KEY"], cors: true },
+  { secrets: kidsAiSecrets(), cors: true },
   async (request) => runCallableWithTrace(request, async (_traceCtx, cleanData) => {
     const db = getFirestore();
     return handleGenerateDailyMicroQuests(db, request.auth as SubagentAuthContext | undefined, cleanData);
@@ -1513,14 +1514,14 @@ export async function handleGenerateDailyMicroQuests(
     childName: child,
   };
 
-  const ai = deps.ai || new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+  const ai = deps.ai || (kidsUseGemma() ? gemmaClientOrOff() : new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY }));
 
   try {
     const elapsed = startGeminiTimer();
     let result;
     try {
       result = await ai.models.generateContent({
-        model: "gemini-3.7-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
         contents: prompt,
         config: {
           systemInstruction: "You are the Little Heroes Autonomous Quest Architect. Generate creative, engaging micro-adventures with valid Material Symbols icon ligatures. Never repeat habits already completed today. Strictly avoid any parent-blocked topics.",
@@ -1562,7 +1563,7 @@ export async function handleGenerateDailyMicroQuests(
     } catch (callErr: any) {
       logGeminiUsage({
         feature: "subagent_micro_quests",
-        model: "gemini-3.7-flash",
+        model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
         response: null,
         latencyMs: elapsed(),
         outcome: "error",
@@ -1574,7 +1575,7 @@ export async function handleGenerateDailyMicroQuests(
     }
     logGeminiUsage({
       feature: "subagent_micro_quests",
-      model: "gemini-3.7-flash",
+      model: kidsUseGemma() ? GEMMA_MODEL : "gemini-3.7-flash",
       response: result,
       latencyMs: elapsed(),
       outcome: result.text ? "ok" : "empty_response",

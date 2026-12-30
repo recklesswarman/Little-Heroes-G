@@ -27,6 +27,7 @@ from collections.abc import Callable
 
 from google.antigravity import Agent, LocalAgentConfig, types
 
+from gemma_client import gemma_json, kids_use_gemma
 from agents.telemetry import (
     is_budget_stop_reason as _is_budget_stop_reason,
     log_agy_usage,
@@ -613,6 +614,9 @@ async def chat_with_rex(
         hero_id, household_id, log_prefix="[Rex]", uid=uid
     )
 
+    if kids_use_gemma():
+        return await _gemma_rex_turn(message, app_state, rex_memory, effective_pet_id)
+
     try:
         return await _run_rex_turn(
             message=message,
@@ -645,6 +649,35 @@ async def chat_with_rex(
                 dirs_ready=True,
             )
         raise
+
+
+async def _gemma_rex_turn(
+    message: str | None,
+    app_state: dict[str, Any],
+    rex_memory: dict[str, Any],
+    pet_id: str | None,
+) -> RexAgentResponse:
+    """One turn on Gemma. It has no tools and no memory of earlier turns, and Google is never asked instead."""
+    active_pet = _extract_active_pet(app_state)
+    pet = resolve_companion(pet_id, active_pet=active_pet)
+    name = _resolve_effective_child_name(app_state, rex_memory)
+    system = build_pet_system_prompt(pet_id=pet_id, app_state=app_state)
+    system += "\nYou have no tools here: what you know about the child is in the message. Never say you did something."
+    if pet.get("key") == "rex":
+        system += " You are Rex, a friendly little dinosaur."
+    try:
+        data = await gemma_json(
+            system,
+            _context_preamble(app_state, rex_memory, pet_id=pet_id) + (message or ""),
+            RexAgentResponse,
+        )
+        return RexAgentResponse(**data)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "Rex resting",
+            extra={"event": "rex_gemma_failed", "errorType": type(exc).__name__},
+        )
+        return build_fallback_reply(pet, name)
 
 
 def _log_agy_turn_usage(

@@ -8,6 +8,8 @@ export default [
       "lib/**",
       // Generated copy of shared/storyEngine (scripts/sync-story-engine.mjs); edit the source there.
       "src/storyEngine/**",
+      // Generated copy of shared/ai/gemma.js (the same script).
+      "src/ai/**",
       // Generated copy of shared/petPersonas.js (scripts/sync-pet-personas.mjs); edit the source there.
       "src/petPersonas.js",
       // Generated copies of shared/heroPersonalization*.js and shared/heroContext*.js (scripts/sync-hero-personalization.mjs); edit the sources there.

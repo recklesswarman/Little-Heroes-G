@@ -3,6 +3,8 @@ package com.littleheroes.feature.learning.math
 import android.annotation.SuppressLint
 import android.content.Context
 import android.net.Uri
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
 import android.webkit.JsPromptResult
 import android.webkit.JsResult
@@ -24,6 +26,8 @@ import java.io.ByteArrayInputStream
  */
 @SuppressLint("SetJavaScriptEnabled") // The games are JavaScript. Only PhET's own file is ever loaded.
 internal fun simView(context: Context, sim: MathSim, onOpen: () -> Unit, onLost: () -> Unit): WebView = WebView(context).apply {
+    // Without a size of its own, a WebView tells its page that it is 0 high, and the game may draw nothing.
+    layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
     settings.apply {
         javaScriptEnabled = true
         domStorageEnabled = true // The games keep their sound button's choice here.
