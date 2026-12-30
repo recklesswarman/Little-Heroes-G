@@ -41,26 +41,34 @@ export function buildStudioPrompt({ kind, idea, name = '', look = 1 }) {
   return `${style('figure')}Draw the exact same character as in image 0, ${idea}: same body, exactly the same colors, same size, same pose and same camera angle. Change only this: ${LOOKS[look]}`;
 }
 
+/** What a drawing without words is of. */
+const DRAWN = {
+  weapon: 'a toy weapon', hero_gear: 'something a hero wears', pet_gear: 'something a pet wears', badge: 'a badge', trophy: 'a trophy',
+  snack: 'a snack for a pet', furniture: 'a piece of furniture', pet_toy: 'a toy for a pet', villain: 'a silly germ villain'
+};
+
 const tidy = (value) => (typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '');
 
 /** The kind, idea, name and seed of a request, checked: { error } is `request` (malformed) or `words` (not for kids). */
-function readRequest(body) {
+function readRequest(body, { needsIdea = true } = {}) {
   const kind = STUDIO_KINDS.includes(body?.kind) ? body.kind : '';
   const idea = tidy(body?.idea);
-  if (!kind || !idea || idea.length > IDEA_MAX) return { error: 'request' };
+  if (!kind || (needsIdea && !idea) || idea.length > IDEA_MAX) return { error: 'request' };
   const avoidTopics = cleanTopics(body.avoidTopics);
   const name = tidy(body.name).slice(0, NAME_MAX);
   const fits = (text) => guardCompanionReply(text, { avoidTopics, allowShort: true }).ok;
-  if (!fits(idea) || (name && !fits(name))) return { error: 'words' };
+  if ((idea && !fits(idea)) || (name && !fits(name))) return { error: 'words' };
   const seed = Number.isSafeInteger(body.seed) && body.seed > 0 ? body.seed % 2147483646 : crypto.randomInt(1, 2147483646);
   return { kind, idea, name, avoidTopics, seed };
 }
+
+const isPicture = (value) => typeof value === 'string' && value.length <= REFERENCE_MAX && REFERENCE_RE.test(value);
 
 const refuse = (res, status, reason) => res.status(status).json({ success: false, reason });
 
 /** Sign-in, household and rate limit as on the picture route; then `handle` gets the checked request and the Worker. */
 function studioRoute(handle, { fetchImpl = null, env = process.env, logger = null, getAdminAuthImpl = getMemberCheckAdminAuth,
-  getAdminDbImpl = getMemberCheckAdminDb, verifyIdTokenImpl = null } = {}) {
+  getAdminDbImpl = getMemberCheckAdminDb, verifyIdTokenImpl = null } = {}, options = {}) {
   const log = logger || defaultLogger;
   return async function studioHandler(req, res) {
     const auth = await verifyImageProxyAuth(req, { env, getAdminAuthImpl, getAdminDbImpl, verifyIdTokenImpl });
@@ -68,7 +76,7 @@ function studioRoute(handle, { fetchImpl = null, env = process.env, logger = nul
       res.setHeader?.('Cache-Control', 'no-store');
       return res.status(auth.status).json({ success: false, error: auth.error });
     }
-    const asked = readRequest(req.body);
+    const asked = readRequest(req.body, options);
     if (asked.error) return refuse(res, 400, asked.error);
     if (isRateLimited(getImageRateLimitKey(req, auth), ILLUSTRATION_LIMIT_PER_MIN, 60_000)) return refuse(res, 429, 'limit');
 
@@ -99,6 +107,18 @@ function studioRoute(handle, { fetchImpl = null, env = process.env, logger = nul
   };
 }
 
+/** The Worker's picture, or why there is none. */
+function sendPicture(res, answer, seed, log) {
+  if (!answer.json) return refuse(res, answer.status, answer.reason);
+  const { dataUri, model, cutout } = answer.json;
+  // Another model's picture (a Worker without the switch) or one that kept its background is not used.
+  if (model !== STUDIO_MODEL || cutout !== true || typeof dataUri !== 'string' || !dataUri.startsWith('data:image/')) {
+    log.warn?.('Studio picture refused', { event: 'studio_picture_refused', model: String(model || ''), cutout: cutout === true });
+    return refuse(res, 502, 'failed');
+  }
+  return res.json({ success: true, imageUrl: dataUri, seed });
+}
+
 /** POST /api/studio/picture { kind, idea, name?, seed?, look?, reference?, avoidTopics? } */
 export function createStudioPictureHandler(deps) {
   return studioRoute(async ({ req, res, asked, worker, log }) => {
@@ -106,9 +126,7 @@ export function createStudioPictureHandler(deps) {
     if (![1, 2, 3, 4].includes(look)) return refuse(res, 400, 'request');
     const reference = req.body.reference;
     // Looks 2 to 4 keep look 1's seed and are drawn from its picture.
-    if (look > 1 && !(typeof reference === 'string' && reference.length <= REFERENCE_MAX && REFERENCE_RE.test(reference))) {
-      return refuse(res, 400, 'request');
-    }
+    if (look > 1 && !isPicture(reference)) return refuse(res, 400, 'request');
     const answer = await worker('/', {
       prompt: buildStudioPrompt({ ...asked, look }),
       seed: asked.seed,
@@ -117,18 +135,44 @@ export function createStudioPictureHandler(deps) {
       format: 'base64',
       ...(look > 1 ? { mode: 'item', referenceImages: [reference] } : { fallback: false })
     }, 36000);
-    if (!answer.json) return refuse(res, answer.status, answer.reason);
-    const { dataUri, model, cutout } = answer.json;
-    // Another model's picture (a Worker without the switch) or one that kept its background is not used.
-    if (model !== STUDIO_MODEL || cutout !== true || typeof dataUri !== 'string' || !dataUri.startsWith('data:image/')) {
-      log.warn?.('Studio picture refused', { event: 'studio_picture_refused', model: String(model || ''), cutout: cutout === true });
-      return refuse(res, 502, 'failed');
-    }
-    return res.json({ success: true, imageUrl: dataUri, seed: asked.seed });
+    return sendPicture(res, answer, asked.seed, log);
   }, deps);
 }
 
 export const handleStudioPictureRequest = createStudioPictureHandler();
+
+/** The prompt that turns a child's drawing (image 0) into a toy without correcting it. */
+export function buildStudioDrawingPrompt({ kind, idea }) {
+  const subject = kind === 'villain' ? 'figure' : 'object';
+  const what = idea || DRAWN[kind];
+  return `Image 0 is a child's drawing: ${what}. Turn exactly this drawing into a real toy ${subject}: keep its outline, its proportions, every color where it is, its lines, and all its odd and crooked details; do not correct or add anything. ` +
+    `Soft 3D vinyl toy ${subject}, smooth matte plastic, rounded chunky shapes, rich clean colors, soft even studio light from the upper left, front view as in the drawing, whole ${subject} visible and centered with a wide margin, plain light gray background, no paper, no pedestal, no text, no letters, no people. ` +
+    `Only this one ${subject}, nobody holds it. No pink, no purple.`;
+}
+
+/**
+ * POST /api/studio/drawing { kind, drawing, idea?, seed?, avoidTopics? }. The app has cropped the drawing, checked on the
+ * device that it is one, and encoded it again without the camera's data (HANDOFF.md, section 7). It is passed on to the
+ * Worker and neither kept nor logged here.
+ */
+export function createStudioDrawingHandler(deps) {
+  return studioRoute(async ({ req, res, asked, worker, log }) => {
+    const drawing = req.body.drawing;
+    if (!isPicture(drawing)) return refuse(res, 400, 'request');
+    const answer = await worker('/', {
+      prompt: buildStudioDrawingPrompt(asked),
+      seed: asked.seed,
+      model: STUDIO_MODEL,
+      cutout: true,
+      format: 'base64',
+      mode: 'item',
+      referenceImages: [drawing]
+    }, 36000);
+    return sendPicture(res, answer, asked.seed, log);
+  }, deps, { needsIdea: false });
+}
+
+export const handleStudioDrawingRequest = createStudioDrawingHandler();
 
 const WHAT = {
   weapon: 'a toy weapon for brushing battles. Keep what it is: a sword stays a sword, a bow stays a bow. Never call it a stick',
