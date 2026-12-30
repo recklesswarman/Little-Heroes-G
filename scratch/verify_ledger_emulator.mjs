@@ -382,6 +382,29 @@ async function run() {
       args: { kind: 'digital_gear', itemId: 'spark_helm', title: 'Spark Helm', costSparks: 10 }
     }, { nowMs: BASE_NOW });
 
+    // New items of the app are added once, and never change what a parent chose.
+    const catalogRow = async (id) => (await adminDb.doc(`households/${CODE}/catalog/digital_gear:${id}`).get()).data();
+    const newItems = (auth, items) => dispatchLedgerAction(adminDb, auth, { action: 'addCatalogItems', code: CODE, args: { items } }, { nowMs: BASE_NOW });
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'upsertCatalog', code: CODE, args: { kind: 'digital_gear', itemId: 'old_cape', title: 'Old Cape', costCoins: 30, active: false }
+    }, { nowMs: BASE_NOW });
+    const asked = [['spark_helm', 77], ['old_cape', 77], ['new_boots', 120]].map(([itemId, costCoins]) => ({ itemId, title: itemId, costCoins }));
+    const kept = [await catalogRow('spark_helm'), await catalogRow('old_cape')];
+    // A parent unlocked this tablet earlier in this test. Without that, it is a kid's.
+    const session = adminDb.doc(`households/${CODE}/parent_sessions/${KID_AUTH.uid}`);
+    const unlockedBefore = (await session.get()).data();
+    await session.delete();
+    await assert.rejects(newItems(KID_AUTH, asked), (err) => err.code === 'permission-denied', 'a kid cannot add items to the shop');
+    if (unlockedBefore) await session.set(unlockedBefore);
+    assert.equal(await catalogRow('new_boots'), undefined);
+    // Two parents at once: the item is made by one of them.
+    const twice = await Promise.all([newItems(PARENT_AUTH, asked), newItems(PARENT_AUTH, asked)]);
+    assert.deepEqual(twice.flatMap(({ added }) => added), ['new_boots']);
+    assert.deepEqual(twice.map(({ turnedOff }) => turnedOff), [['old_cape'], ['old_cape']]);
+    assert.deepEqual([await catalogRow('spark_helm'), await catalogRow('old_cape')], kept);
+    assert.equal((await catalogRow('new_boots')).costCoins, 120);
+    console.log('  ✅ New shop items are added once, and changed or turned-off ones stay');
+
     // 6. Concurrency: 20 parallel recordActivity calls with same cycleId produce exactly 1 transaction
     const settledActs = await settleRacingCalls(
       'parallel recordActivity',
@@ -585,6 +608,22 @@ async function run() {
       args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_after_redo', petId: '1' }
     }, { nowMs: BASE_NOW + 180_000 });
     assert.equal(afterRedo.alreadyDone, true, 'no further payout the same day after the redo');
+
+    // The pet's clothes and the hero's gear are added together in the app. Whatever comes, the server
+    // pays its own amount and at most the rule's maxBuffPercent on top (#1034).
+    await adminDb.doc(`households/${CODE}/reward_rules/habit:gear_limit`).set({
+      ruleId: 'habit:gear_limit', activityType: 'habit', activityId: 'gear_limit', tokens: 0, xp: 100, sparks: 0, points: 0, maxBuffPercent: 50, active: true
+    });
+    for (const [day, percent, paid] of [[1, 12, 112], [2, 50, 150], [3, 62, 150], [4, 5000, 150]]) {
+      const worn = await dispatchLedgerAction(adminDb, KID_AUTH, {
+        action: 'recordActivity',
+        code: CODE,
+        args: { heroId: 'hero_b', activityType: 'habit', activityId: 'gear_limit', cycleId: `gear_${day}`, petId: '1', buffPercentXp: percent }
+      }, { nowMs: BASE_NOW + day * 86_400_000 });
+      const txn = (await adminDb.doc(`households/${CODE}/ledger_transactions/${worn.txnId}`).get()).data();
+      assert.equal(txn.delta.HERO_XP, paid, `${percent}% from clothes and gear pays ${paid} XP`);
+    }
+    console.log("  ✅ Clothes and hero gear together stay within the rule's limit");
 
     // Pajamas and bedtime stories open again after "one more try" too, as often as a parent says so
     await adminDb.doc(`households/${CODE}/reward_rules/pajamas_tidy`).set({

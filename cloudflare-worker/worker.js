@@ -253,6 +253,41 @@ const FLUX_PROMPT_CHARS = 2000; // flux-1-schnell accepts up to 2048
 const FLUX_STEPS = 6; // schnell is distilled for 1-8 steps; 6 is a good detail/speed balance
 const DAILY_IMAGE_LIMIT = 100;
 const DAILY_QUOTA_WARN_THRESHOLDS = [70, 90];
+
+// The firm daily cap. On the Workers Paid plan Cloudflare no longer stops at the free allowance, and an Origin header
+// can be forged, so this is what keeps a bill small: 500 klein-4B pictures a day are about $0.50 above the free part.
+// One unit is one picture of about 100 neurons; the bigger models cost many times more.
+// https://developers.cloudflare.com/workers-ai/platform/pricing/
+const DAILY_SPEND_CAP = 500;
+const MODEL_COST = { [PHOENIX]: 24, [FLUX2_KLEIN_9B]: 14 };
+
+export class DailyCapError extends Error {}
+
+/**
+ * Runs a model only after its cost is booked for today. Every try is booked, failed ones too. A counter that can't
+ * answer refuses as well: better no picture than a bill without a limit.
+ */
+async function runModel(env, model, input) {
+  const counter = env.DAILY_IMAGE_COUNTER;
+  if (counter && typeof counter.idFromName === "function") {
+    const now = Date.now();
+    const date = utcDateKey(now);
+    const configured = Math.floor(Number(env.DAILY_SPEND_CAP));
+    let booked = null;
+    try {
+      const resp = await counter.get(counter.idFromName(date)).fetch("https://daily-counter.internal/book", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, now, cost: MODEL_COST[model] || 1, cap: configured > 0 ? configured : DAILY_SPEND_CAP })
+      });
+      if (resp.ok) booked = await resp.json();
+    } catch (err) {
+      logEvent("warn", "daily_cap_unreadable", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    }
+    if (!booked || booked.ok !== true) throw new DailyCapError(booked ? "daily cap reached" : "daily cap unreadable");
+  }
+  return env.AI.run(model, input);
+}
 const WORKER_ALERT_COOLDOWN_MS = 15 * 60 * 1000;
 
 function utcDateKey(nowMs = Date.now()) {
@@ -313,6 +348,15 @@ export class DailyImageCounter {
         const alertedKey = `alerted:${date}:${threshold}`;
         await this.state.storage.put(alertedKey, now);
         return json({ ok: true, date, threshold, alertedAt: now }, 200);
+      }
+
+      if (url.pathname === "/book") {
+        const cost = Math.max(1, Math.floor(Number(body.cost)) || 1);
+        const cap = Math.floor(Number(body.cap)) || DAILY_SPEND_CAP;
+        const spent = Number((await this.state.storage.get(`spent:${date}`)) || 0);
+        const ok = spent + cost <= cap;
+        if (ok) await this.state.storage.put(`spent:${date}`, spent + cost);
+        return json({ ok, spent: ok ? spent + cost : spent, cap }, 200);
       }
 
       const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
@@ -985,7 +1029,7 @@ export default {
         const editModels = !isItem && body.quality === "high" ? [FLUX2_KLEIN_9B, FLUX2_KLEIN] : [FLUX2_KLEIN];
         for (const model of editModels) {
           try {
-            const result = await env.AI.run(model, await buildKleinInput(isItem
+            const result = await runModel(env, model, await buildKleinInput(isItem
               ? { prompt, seed, references: itemReferences, raw: true, width: ITEM_SIDE, height: ITEM_SIDE }
               : { prompt: buildEditPrompt(prompt), seed, references: [source], raw: true }));
             const out = await normalizeModelResult(result, allowBase64Passthrough);
@@ -994,6 +1038,7 @@ export default {
             usedModel = model;
             break;
           } catch (editErr) {
+            if (editErr instanceof DailyCapError) throw editErr;
             const message = String(editErr && editErr.message ? editErr.message : editErr).slice(0, 300);
             logEvent("warn", isItem ? "item_failed" : "edit_failed", { ...traceFields, model, message });
             attempts.push({ model, error: message });
@@ -1036,12 +1081,13 @@ export default {
       const references = parseReferenceImages(body.referenceImages);
       if (references.length) {
         try {
-          const result = await env.AI.run(FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
+          const result = await runModel(env, FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = FLUX2_KLEIN;
         } catch (kleinErr) {
+          if (kleinErr instanceof DailyCapError) throw kleinErr;
           const message = String(kleinErr && kleinErr.message ? kleinErr.message : kleinErr).slice(0, 300);
           logEvent("warn", "model_failed", { ...traceFields, model: FLUX2_KLEIN, withReferences: true, message });
           attempts.push({ model: FLUX2_KLEIN, error: message });
@@ -1053,13 +1099,14 @@ export default {
       const firstModel = attempts.length && requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel;
       for (const model of bytes ? [] : buildModelOrder(firstModel)) {
         try {
-          const result = await env.AI.run(model, await buildModelInput(model, { prompt, seed, negative_prompt }));
+          const result = await runModel(env, model, await buildModelInput(model, { prompt, seed, negative_prompt }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
           usedModel = model;
           break;
         } catch (aiErr) {
+          if (aiErr instanceof DailyCapError) throw aiErr;
           const message = String(aiErr && aiErr.message ? aiErr.message : aiErr).slice(0, 300);
           logEvent("warn", "model_failed", { ...traceFields, model, message });
           attempts.push({ model, error: message });
@@ -1105,6 +1152,12 @@ export default {
       });
 
     } catch (err) {
+      if (err instanceof DailyCapError) {
+        return respond(json({ error: "No more pictures today. Please try again tomorrow." }, 429, {
+          ...corsHeaders,
+          "Retry-After": String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000))
+        }), "daily_cap_reached", { message: err.message });
+      }
       // The details go to the logs, not to the caller.
       return respond(json({ error: "Failed to generate image" }, 500, corsHeaders), "request_failed", {
         message: String(err && err.message ? err.message : err).slice(0, 300)

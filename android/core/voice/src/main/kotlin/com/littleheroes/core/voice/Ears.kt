@@ -29,6 +29,9 @@ interface Ears {
     /** Starts at once. [onHeard] is called once, unless [stop] is called with `forget`. Main thread only. */
     fun listen(onHeard: (Heard) -> Unit)
 
+    /** Starts at once, also reporting words as they are heard. [onHeard] is called once, unless [stop] is called with `forget`. Main thread only. */
+    fun listen(onPartial: (String) -> Unit, onHeard: (Heard) -> Unit) = listen(onHeard)
+
     /** The kid is done. With [forget] nothing is kept, such as when they leave. */
     fun stop(forget: Boolean = false)
 }
@@ -43,7 +46,9 @@ class TabletEars(private val context: Context) : Ears {
     override val canListen get() = SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
     override val isAllowed get() = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
-    override fun listen(onHeard: (Heard) -> Unit) {
+    override fun listen(onHeard: (Heard) -> Unit) = listen({}, onHeard)
+
+    override fun listen(onPartial: (String) -> Unit, onHeard: (Heard) -> Unit) {
         stop(forget = true)
         val ears = try {
             SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
@@ -75,13 +80,18 @@ class TabletEars(private val context: Context) : Ears {
             override fun onRmsChanged(rmsdB: Float) = Unit
             override fun onBufferReceived(buffer: ByteArray?) = Unit
             override fun onEndOfSpeech() = Unit
-            override fun onPartialResults(partialResults: Bundle?) = Unit
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (recognizer !== ears) return
+                val text = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+                if (text.isNotEmpty()) onPartial(text)
+            }
             override fun onEvent(eventType: Int, params: Bundle?) = Unit
         })
         ears.startListening(
             Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-US")
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 // A kid who is still learning takes long breaks between words.
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3_000),

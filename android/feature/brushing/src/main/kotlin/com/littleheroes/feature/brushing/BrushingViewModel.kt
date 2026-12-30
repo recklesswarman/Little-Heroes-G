@@ -172,6 +172,7 @@ internal class BrushingViewModel(
                 val isFirst = setup == null
                 setup = now
                 engine.state.hero = now.kid.name
+                engine.sound.choose(now.tune)
                 if (isFirst) {
                     val picked = now.villains.find { it.id == detail } ?: SUGAR_BOSS.takeIf { it.id == detail }
                     isOnPurpose = picked != null
