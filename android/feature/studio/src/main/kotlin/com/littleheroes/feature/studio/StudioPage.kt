@@ -236,6 +236,7 @@ private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewMo
     MainButton(stringResource(R.string.studio_next_give), model::next, Modifier.weight(1f))
 }) {
     Field(R.string.studio_name, draft.name, 80, state.problems[Words.Name]) { model.edit(Words.Name) { copy(name = it) } }
+    Field(R.string.studio_by, draft.madeBy, 40, state.problems[Words.By], R.string.studio_by_example) { model.edit(Words.By) { copy(madeBy = it) } }
     if (draft.kind == StudioKind.PetGear) {
         Heading(R.string.studio_helps)
         Choices(R.string.studio_helps, 3, GearHelp.entries, { it == draft.help }, { stringResource(it.words) }) { model.edit { copy(help = it) } }
@@ -260,8 +261,7 @@ private fun DetailsPage(state: StudioState, draft: NewThing, model: StudioViewMo
         else -> Percent(if (draft.kind == StudioKind.Furniture) R.string.studio_comfort else R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
     }
     Field(R.string.studio_story, draft.story, 260, state.problems[Words.Story]) { model.edit(Words.Story) { copy(story = it) } }
-    Field(if (draft.kind == StudioKind.Villain) R.string.studio_taunt else R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice]) { model.edit(Words.Voice) { copy(voice = it) } }
-    Field(R.string.studio_by, draft.madeBy, 40, state.problems[Words.By], R.string.studio_by_example, isLast = true) { model.edit(Words.By) { copy(madeBy = it) } }
+    Field(if (draft.kind == StudioKind.Villain) R.string.studio_taunt else R.string.studio_voice, draft.voice, 240, state.problems[Words.Voice], isLast = true) { model.edit(Words.Voice) { copy(voice = it) } }
 }
 
 @Composable

@@ -302,7 +302,7 @@ internal class HouseholdStudio(
 
         /** The same fields as publishStudioItem in src/views/ParentStudioView.js. */
         fun NewThing.toSaved(now: Instant): Fields = mapOf(
-            "id" to id, "name" to KidWords.tidy(name), "title" to KidWords.tidy(name), "desc" to KidWords.tidy(story), "craftedBy" to KidWords.tidy(madeBy).ifEmpty { "Mom & Dad" },
+            "id" to id, "name" to KidWords.tidy(name), "title" to KidWords.tidy(name), "desc" to KidWords.tidy(story), "craftedBy" to KidWords.tidy(madeBy),
             "deliveryMethod" to way.key, "targetChildProfile" to (heroId ?: "all"), "costCoins" to coins, "isParentCrafted" to true, "isCustomAI" to true, "unlocked" to false,
             "createdAt" to now.toString(),
         ) + (if (way == StudioWay.Goal) mapOf("bountyRequirement" to mapOf("habitId" to goalHabit.key, "targetStreakDays" to goalDays.toLong())) else emptyMap()) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {

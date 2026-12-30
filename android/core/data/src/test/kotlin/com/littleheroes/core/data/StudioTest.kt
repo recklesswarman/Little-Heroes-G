@@ -156,14 +156,14 @@ class StudioTest {
     @Test
     fun `something for the shop is sold at the parent's price`() = runTest {
         val setup = home()
-        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        setup.services.studio.give(blade.copy(heroId = "hero_1", madeBy = " Grandma  Jo "))
         // Trying again changes nothing.
-        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        setup.services.studio.give(blade.copy(heroId = "hero_1", madeBy = " Grandma  Jo "))
         val sale = setup.server.last("upsertCatalog").args
         assertEquals(listOf("digital_gear", "parent_weapon_1", " Comet  Blade ", 120, listOf("hero_1")), listOf("kind", "itemId", "title", "costCoins", "heroIds").map { sale[it] })
         assertTrue("grantItem" !in setup.server.actions())
         val saved = setup.list("parentCustomWeapons").single { it["id"] == "parent_weapon_1" }
-        assertEquals(listOf("Comet Blade", "hero_shop", 120L, "Weapons", "hero_1", "Mom & Dad"), listOf("name", "deliveryMethod", "costCoins", "category", "targetChildProfile", "craftedBy").map { saved[it] })
+        assertEquals(listOf("Comet Blade", "hero_shop", 120L, "Weapons", "hero_1", "Grandma Jo"), listOf("name", "deliveryMethod", "costCoins", "category", "targetChildProfile", "craftedBy").map { saved[it] })
         assertEquals(1, setup.gear().count { it["id"] == "parent_weapon_1" })
         assertTrue(setup.list("pendingGiftCrates").isEmpty())
     }
