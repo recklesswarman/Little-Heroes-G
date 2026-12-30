@@ -245,6 +245,11 @@ class BrushingScreenTest {
     @Test
     fun everyPageOnItsSide() = everyPage("wide")
 
+    /** The larger of the two tablets. */
+    @Test
+    @Config(qualifiers = "w1408dp-h880dp-land-mdpi")
+    fun everyPageOnALargerTablet() = everyPage("s10")
+
     @Test
     @Config(qualifiers = TALL)
     fun everyPageUpright() = everyPage("tall")
