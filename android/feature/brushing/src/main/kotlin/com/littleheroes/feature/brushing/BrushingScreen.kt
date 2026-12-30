@@ -191,7 +191,7 @@ internal fun BrushingPages(
         val unit = (maxWidth.value / stage.W).toFloat()
         val top = if (isPhone) edges.calculateTopPadding() else 0.dp
         val right = if (isPhone) edges.calculateRightPadding(LocalLayoutDirection.current) else 0.dp
-        // A phone's video is as small as it gets either way, so only a tablet has a place of its own for it.
+        // A phone keeps its video's sizes, so only a tablet has a place of its own for the small one.
         val small = if (model.isSongSmall && !isPhone && model.songId != null) smallSong(maxWidth, stage, unit) else null
         val units = Units(unit, stage.isWide, isPhone, top, right, beside = small?.let { it.x - 18.dp })
         // Below Rex's words, the song and the star, and above the villain's face.
@@ -289,14 +289,13 @@ internal data class Corner(val x: Dp, val y: Dp)
 private fun smallSong(width: Dp, stage: Stage, unit: Float) = Corner(width - SMALL_SONG - 24.dp, max((96 * unit).dp, 100.dp))
 
 /**
- * How large the video is, before the battle and during it. On a phone it is always the size of the
- * corner window, which the parents chose although YouTube asks for 200 by 200. On a tablet it takes
- * less room than on the web.
+ * How large the video is, before the battle and during it. A phone keeps the web's sizes, which the
+ * parents chose although YouTube asks for 200 by 200. On a tablet it takes less room than on the web.
  */
 internal fun songSize(stage: Stage, u: Units, isBig: Boolean): DpSize {
     val area = if (isBig) stage.songBig else stage.songSmall
-    if (u.isPhone) return DpSize((stage.songSmall.width * u.unit).dp, (stage.songSmall.height * u.unit).dp)
     val asDrawn = DpSize((area.width * u.unit).dp, (area.height * u.unit).dp)
+    if (u.isPhone) return asDrawn
     val most = if (isBig) TABLET_SONG_BIG else TABLET_SONG_CORNER
     return DpSize(min(asDrawn.width, most.width), min(asDrawn.height, most.height))
 }
@@ -355,9 +354,7 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, c
     }
     if (isShown) {
         val isBeside = place != null && model.screen == Screen.Song
-        // On the song page they get more room than a phone's video has, around its middle.
-        val room = if (model.screen == Screen.Song) max(wide, 320.dp) else wide
-        val under = Modifier.offset(x - (room - wide) / 2, y + high + 6.dp).width(room)
+        val under = Modifier.offset(x, y + high + 6.dp).width(wide)
         Row(
             if (place != null && isBeside) Modifier.offset(place.second, y).width(BESIDE) else under,
             // On a phone the mute button keeps to the side, away from the villain's face.

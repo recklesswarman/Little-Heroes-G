@@ -194,10 +194,8 @@ class BrushingScreenTest {
 
     private fun withSongs(vararg ids: String) = fake.setup.update { it.copy(songs = SongSettings(showVideo = true, songs = ids.map { id -> BrushingSongs.Song(id, id) }, introSeconds = 15)) }
 
-    /** A phone's video is one size, whatever the page. */
-    private fun assertVideo(shape: String, tabletWidth: Dp, tabletHeight: Dp) {
-        val isPhone = shape.startsWith("phone")
-        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(if (isPhone) 160.dp else tabletWidth).assertHeightIsEqualTo(if (isPhone) 90.dp else tabletHeight)
+    private fun assertVideo(width: Dp, height: Dp) {
+        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(width).assertHeightIsEqualTo(height)
     }
 
     private fun everyPage(shape: String) {
@@ -217,13 +215,13 @@ class BrushingScreenTest {
         press("Done")
         press("Start brushing")
         shown("Battle in 15")
-        assertVideo(shape, 400.dp, 225.dp)
+        if (shape.startsWith("phone")) assertVideo(279.dp, 157.dp) else assertVideo(400.dp, 225.dp)
         savePicture("song-$shape")
         compose.runOnUiThread { song.loads(); song.plays(true) }
         seconds(15)
         seconds(12, moves = true)
         compose.onNodeWithContentDescription("Golden Plaque Kraken", substring = true).assertIsDisplayed()
-        assertVideo(shape, 280.dp, 200.dp)
+        if (shape.startsWith("phone")) assertVideo(160.dp, 90.dp) else assertVideo(280.dp, 200.dp)
         savePicture("play-$shape")
         tap("Options")
         shown("Song video on")
@@ -680,14 +678,15 @@ class BrushingScreenTest {
         compose.runOnUiThread { song.loads(); song.plays(true) }
         compose.waitForIdle()
         assertTrue(isSongWanted)
-        // The smallest it gets, from the first moment.
-        assertVideo(shape, 200.dp, 200.dp)
+        // The smallest it gets, from the first moment. A phone's is in its corner as ever.
+        val (width, height) = if (shape.startsWith("phone")) 160.dp to 90.dp else 200.dp to 200.dp
+        assertVideo(width, height)
         waitForVillain()
         savePicture("small-opening-$shape")
         seconds(5)
         assertEquals(Screen.Play, model.screen)
         seconds(12, moves = true)
-        assertVideo(shape, 200.dp, 200.dp)
+        assertVideo(width, height)
         savePicture("small-play-$shape")
         // It never plays out of sight.
         tap("Options")
