@@ -172,7 +172,7 @@ internal fun BoxScope.SongPage(model: BrushingViewModel, stage: Stage, onStop: (
         Text(stringResource(R.string.brushing_get_ready), Modifier.weight(1f).padding(end = u.of(64, 48)).semantics { heading() }, Color.White, style = title(38, 20), textAlign = TextAlign.Center)
     }
     val top = max((stage.songBig.y * u.unit).dp, 64.dp + u.top)
-    val end = top + (stage.songBig.height * u.unit).dp + 60.dp
+    val end = top + songSize(stage, u, isBig = true).height + 60.dp
     Row(
         (
             if (u.isPhone && u.isWide) {

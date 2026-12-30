@@ -50,9 +50,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.max
+import androidx.compose.ui.unit.min
 import androidx.core.content.ContextCompat
 import androidx.core.content.edit
 import androidx.core.graphics.withScale
@@ -291,6 +293,21 @@ private fun smallSong(width: Dp, stage: Stage, unit: Float, isPhone: Boolean, to
     if (isPhone) 64.dp + top else max((96 * unit).dp, 100.dp),
 )
 
+/**
+ * How large the video is, before the battle and during it. On a tablet it takes less room than on the
+ * web. YouTube's player may not be under 200 by 200, and a phone's is as it was.
+ */
+internal fun songSize(stage: Stage, u: Units, isBig: Boolean): DpSize {
+    val area = if (isBig) stage.songBig else stage.songSmall
+    val asDrawn = DpSize((area.width * u.unit).dp, (area.height * u.unit).dp)
+    if (u.isPhone) return asDrawn
+    val most = if (isBig) TABLET_SONG_BIG else TABLET_SONG_CORNER
+    return DpSize(min(asDrawn.width, most.width), min(asDrawn.height, most.height))
+}
+
+private val TABLET_SONG_BIG = DpSize(400.dp, 225.dp)
+private val TABLET_SONG_CORNER = DpSize(356.dp, 200.dp)
+
 /** Big before the battle, and in the corner during it. */
 @Composable
 private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, corner: Corner?, song: @Composable (String, Boolean, Int, SongEvents) -> Unit) {
@@ -301,6 +318,12 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, c
     val big = stage.songBig
     val small = stage.songSmall
     fun between(a: Double, b: Double) = lerp((a * unit).dp, (b * unit).dp, part)
+    val bigSize = songSize(stage, u, isBig = true)
+    val smallSize = songSize(stage, u, isBig = false)
+    // Big it stands in the middle, and small against the same right edge as ever.
+    val bigX = ((big.x + big.width / 2) * unit).dp - bigSize.width / 2
+    val smallX = ((small.x + small.width) * unit).dp - smallSize.width
+    val wide = lerp(bigSize.width, smallSize.width, part)
     val isShown = !model.isOptionsOpen && model.isSongOn
     val shape = RoundedCornerShape((20 * unit).dp)
     val events = remember(model) {
@@ -332,18 +355,18 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, c
         return
     }
     val place = if (u.isPhone && u.isWide) songBeside(stage, u) else null
-    val x = if (place == null) between(big.x, small.x) - lerp(0.dp, u.right, part) else lerp(place.first, (small.x * unit).dp - u.right, part)
+    val x = if (place == null) lerp(bigX, smallX, part) - lerp(0.dp, u.right, part) else lerp(place.first, smallX - u.right, part)
     val y = max(between(big.y, small.y), 64.dp + u.top)
-    val high = between(big.height, small.height)
+    val high = lerp(bigSize.height, smallSize.height, part)
     Box(
-        Modifier.offset(x, y).size(between(big.width, small.width), high).alpha(if (isShown) 1f else 0f)
+        Modifier.offset(x, y).size(wide, high).alpha(if (isShown) 1f else 0f)
             .clip(shape).background(Color.Black).border(4.dp, Color.White, shape).clearAndSetSemantics {},
     ) {
         song(id, model.isSongWanted, model.songLoudness, events)
     }
     if (isShown) {
         val isBeside = place != null && model.screen == Screen.Song
-        val under = Modifier.offset(x, y + high + 6.dp).width(between(big.width, small.width))
+        val under = Modifier.offset(x, y + high + 6.dp).width(wide)
         Row(
             if (place != null && isBeside) Modifier.offset(place.second, y).width(BESIDE) else under,
             // On a phone the mute button keeps to the side, away from the villain's face.
