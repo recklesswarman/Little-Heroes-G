@@ -1,5 +1,6 @@
 package com.littleheroes.feature.studio
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -8,6 +9,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
@@ -29,9 +34,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36], qualifiers = PHONE)
 class ThingsPageTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -44,6 +51,12 @@ class ThingsPageTest {
     }
 
     private fun shown(text: String) = compose.onNodeWithText(text).assertIsDisplayed()
+    /** In large text the list is longer than the phone. */
+    private fun scrolledTo(text: String) {
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(text))
+        shown(text)
+    }
+
     private fun gone(text: String) = compose.onNodeWithText(text).assertDoesNotExist()
     private fun press(text: String) = compose.onNodeWithText(text).performClick().also { compose.waitForIdle() }
     private fun tap(name: String) = compose.onNodeWithContentDescription(name).performClick().also { compose.waitForIdle() }
@@ -56,14 +69,15 @@ class ThingsPageTest {
         }
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     private fun saysHowKidsGetThem(shape: String) {
         open()
-        shown("Pet gear, a gift for all kids")
-        shown("Villain, pays 65 coins")
-        shown("Furniture, 200 coins in the shop for Juniper")
-        shown("Pet snack, for a habit, for Otis")
+        scrolledTo("Pet gear, a gift for all kids")
+        scrolledTo("Villain, pays 65 coins")
+        scrolledTo("Furniture, 200 coins in the shop for Juniper")
+        scrolledTo("Pet snack, for a habit, for Otis")
         savePicture("things-$shape")
     }
 
@@ -135,4 +149,12 @@ class ThingsPageTest {
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun givesAGiftAgainOnATablet() = givesAgain("tablet")
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun saysHowKidsGetThemWithLargestText() = saysHowKidsGetThem("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun givesAGiftAgainWithLargestText() = givesAgain("phone-largest-text")
 }
