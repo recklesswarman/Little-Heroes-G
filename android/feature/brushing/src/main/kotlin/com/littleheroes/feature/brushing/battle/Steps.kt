@@ -726,7 +726,7 @@ internal fun BattleEngine.zone(): Int {
 internal fun BattleEngine.tooth(i: Int): Stand {
     val a = (i - 2) / 2.0
     val p = this.g.p
-    return Stand(x = W * 0.5 + teethAside + PX * p + a * TX * teethSpread * (1 - PT * p), y = TY + PY * p + a * a * -26 + (if (i == 2) 10 else 0), s = (if (i == 2) 1.22 else 1.0) * TS * (1 - PT * p))
+    return Stand(x = W * 0.5 + PX * p + a * TX * (1 - PT * p), y = TY + PY * p + a * a * -26 + (if (i == 2) 10 else 0), s = (if (i == 2) 1.22 else 1.0) * TS * (1 - PT * p))
 }
 
 internal fun BattleEngine.starAt(): Spot {

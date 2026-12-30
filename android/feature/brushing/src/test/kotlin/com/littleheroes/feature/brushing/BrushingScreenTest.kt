@@ -31,6 +31,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertHeightIsEqualTo
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.click
@@ -193,6 +194,12 @@ class BrushingScreenTest {
 
     private fun withSongs(vararg ids: String) = fake.setup.update { it.copy(songs = SongSettings(showVideo = true, songs = ids.map { id -> BrushingSongs.Song(id, id) }, introSeconds = 15)) }
 
+    /** A phone's video is one size, whatever the page. */
+    private fun assertVideo(shape: String, tabletWidth: Dp, tabletHeight: Dp) {
+        val isPhone = shape.startsWith("phone")
+        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(if (isPhone) 160.dp else tabletWidth).assertHeightIsEqualTo(if (isPhone) 90.dp else tabletHeight)
+    }
+
     private fun everyPage(shape: String) {
         withSongs("aaaaaaaaaaa", "bbbbbbbbbbb")
         fake.golden = true
@@ -210,11 +217,13 @@ class BrushingScreenTest {
         press("Done")
         press("Start brushing")
         shown("Battle in 15")
+        assertVideo(shape, 400.dp, 225.dp)
         savePicture("song-$shape")
         compose.runOnUiThread { song.loads(); song.plays(true) }
         seconds(15)
         seconds(12, moves = true)
         compose.onNodeWithContentDescription("Golden Plaque Kraken", substring = true).assertIsDisplayed()
+        assertVideo(shape, 280.dp, 200.dp)
         savePicture("play-$shape")
         tap("Options")
         shown("Song video on")
@@ -671,14 +680,14 @@ class BrushingScreenTest {
         compose.runOnUiThread { song.loads(); song.plays(true) }
         compose.waitForIdle()
         assertTrue(isSongWanted)
-        // YouTube's smallest player, from the first moment.
-        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(200.dp)
+        // The smallest it gets, from the first moment.
+        assertVideo(shape, 200.dp, 200.dp)
         waitForVillain()
         savePicture("small-opening-$shape")
         seconds(5)
         assertEquals(Screen.Play, model.screen)
         seconds(12, moves = true)
-        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(200.dp)
+        assertVideo(shape, 200.dp, 200.dp)
         savePicture("small-play-$shape")
         // It never plays out of sight.
         tap("Options")
@@ -687,6 +696,10 @@ class BrushingScreenTest {
 
     @Test
     fun theSmallVideoOnItsSide() = smallVideoPages("wide")
+
+    @Test
+    @Config(qualifiers = "w1408dp-h880dp-land-mdpi")
+    fun theSmallVideoOnALargerTablet() = smallVideoPages("s10")
 
     @Test
     @Config(qualifiers = TALL)
