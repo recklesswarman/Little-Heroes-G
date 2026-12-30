@@ -1,5 +1,6 @@
 // A parent's blocked topic: whole words, any letter case, simple singular and plural, on the web rules and their copies.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { matchesAvoidTopic } from '../shared/storyEngine/safety.js';
 import { matchesFallbackAvoidTopic } from '../shared/fallbackMicroQuests.js';
 import { matchesAvoidTopic as ledger } from '../functions-ledger/src/webRules/safety.js';
@@ -19,4 +20,11 @@ for (const match of [matchesAvoidTopic, matchesFallbackAvoidTopic, ledger]) {
   for (const [topic, text] of stops) assert.equal(match(text, [topic]), true, `${topic} should stop: ${text}`);
   for (const [topic, text] of passes) assert.equal(match(text, [topic]), false, `${topic} should not stop: ${text}`);
 }
+// The Rex service's word list is a copy of the web's.
+const source = fs.readFileSync(new URL('../shared/storyEngine/safety.js', import.meta.url), 'utf8');
+const list = source.slice(source.indexOf('const BLOCKED_TERMS = ['), source.indexOf('];', source.indexOf('const BLOCKED_TERMS')));
+assert.deepEqual(
+  JSON.parse(fs.readFileSync(new URL('../little-heroes-agy-service/data/blocked_words.json', import.meta.url), 'utf8')),
+  [...list.matchAll(/'([^']+)'/g)].map((m) => m[1])
+);
 console.log('blocked topic forms: ok');
