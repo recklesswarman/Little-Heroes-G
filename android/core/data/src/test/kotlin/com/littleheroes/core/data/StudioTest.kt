@@ -1,6 +1,11 @@
 package com.littleheroes.core.data
 
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -151,14 +156,14 @@ class StudioTest {
     @Test
     fun `something for the shop is sold at the parent's price`() = runTest {
         val setup = home()
-        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        setup.services.studio.give(blade.copy(heroId = "hero_1", madeBy = " Grandma  Jo "))
         // Trying again changes nothing.
-        setup.services.studio.give(blade.copy(heroId = "hero_1"))
+        setup.services.studio.give(blade.copy(heroId = "hero_1", madeBy = " Grandma  Jo "))
         val sale = setup.server.last("upsertCatalog").args
         assertEquals(listOf("digital_gear", "parent_weapon_1", " Comet  Blade ", 120, listOf("hero_1")), listOf("kind", "itemId", "title", "costCoins", "heroIds").map { sale[it] })
         assertTrue("grantItem" !in setup.server.actions())
         val saved = setup.list("parentCustomWeapons").single { it["id"] == "parent_weapon_1" }
-        assertEquals(listOf("Comet Blade", "hero_shop", 120L, "Weapons", "hero_1", "Mom & Dad"), listOf("name", "deliveryMethod", "costCoins", "category", "targetChildProfile", "craftedBy").map { saved[it] })
+        assertEquals(listOf("Comet Blade", "hero_shop", 120L, "Weapons", "hero_1", "Grandma Jo"), listOf("name", "deliveryMethod", "costCoins", "category", "targetChildProfile", "craftedBy").map { saved[it] })
         assertEquals(1, setup.gear().count { it["id"] == "parent_weapon_1" })
         assertTrue(setup.list("pendingGiftCrates").isEmpty())
     }
@@ -276,7 +281,24 @@ class StudioTest {
         assertTrue(setup.list("parentCustomBosses").isEmpty())
     }
 
-    private val png = ByteArrayOutputStream().also { Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    private fun png(isCutOut: Boolean, vararg thing: Rect): ByteArray {
+        val picture = Bitmap.createBitmap(900, 600, Bitmap.Config.ARGB_8888)
+        picture.setHasAlpha(isCutOut)
+        thing.forEach { Canvas(picture).drawRect(it, Paint().apply { color = Color.RED }) }
+        return ByteArrayOutputStream().also { picture.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    }
+
+    private val png = png(isCutOut = true, Rect(300, 100, 500, 500))
+
+    @Test
+    fun `a thing that was cut out has no square around it`() {
+        val bytes = paintedBytes(thingPicture(png, 220, ::shrinkPicture)!!.also { assertTrue(it.startsWith(WEBP)) })!!
+        val thing = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        assertEquals(listOf(220, 220), listOf(thing.width, thing.height))
+        assertEquals("the thing in the middle, almost as high as the picture", listOf(0, 0, 255, 255), listOf(thing.getPixel(1, 1), thing.getPixel(20, 110), thing.getPixel(110, 20), thing.getPixel(110, 110)).map(Color::alpha))
+        assertNull("nothing to see", thingPicture(png(isCutOut = true), 200, ::shrinkPicture))
+        assertTrue("it couldn't be cut out", thingPicture(png(isCutOut = false, Rect(0, 0, 900, 600)), 200, ::shrinkPicture)!!.startsWith("data:image/jpeg"))
+    }
 
     @Test
     fun `the family's server paints the idea`() = runTest {
@@ -291,10 +313,11 @@ class StudioTest {
         })
         val picture = setup.services.studio.paint(StudioKind.PetGear, "a visor  for fast heroes")!!
         assertTrue(asked.text("prompt")!!.startsWith("Single pet gear prop for a kids' game: a visor for fast heroes. Centered"))
-        assertEquals("only the words go along", setOf("sessionId", "prompt", "seed", "format"), asked.keys)
+        assertEquals("only the words go along", setOf("sessionId", "prompt", "seed", "format", "cutout"), asked.keys)
+        assertEquals("without a background", true, asked["cutout"])
 
         setup.services.studio.give(blade.copy(kind = StudioKind.PetGear, picture = picture, heroId = "hero_1"))
-        assertEquals("the household has no room for pictures", listOf("$HOME/studio/parent_weapon_1.jpg"), setup.helpers.uploaded.toList())
+        assertEquals("the household has no room for pictures", listOf("$HOME/studio/parent_weapon_1.webp"), setup.helpers.uploaded.toList())
         assertTrue(setup.gear().first().text("image")!!.startsWith("https://"))
 
         answer = answer + ("isFallback" to true)

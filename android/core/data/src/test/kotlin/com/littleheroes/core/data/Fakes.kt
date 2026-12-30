@@ -252,7 +252,7 @@ internal class FakeHelpers : QuestHelpers {
     var error: Exception? = null
     var answer: suspend () -> Fields? = { null }
 
-    override suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String {
+    override suspend fun upload(path: String, picture: ByteArray, labels: Map<String, String>): String {
         error?.let { throw it }
         uploaded += path
         return PHOTOS + "o/1.jpg"

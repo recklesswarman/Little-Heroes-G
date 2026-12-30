@@ -50,7 +50,7 @@ Code now: `android/feature/studio` (`StudioViewModel.kt` steps `Kinds, Idea, Loo
 | 442 | Section 9. |
 | 443, 444 | Section 8. |
 | 445 | From **Gift**: two chips, "A gift now" (427) and "For a habit". Habits come from `StudioRepository.goalHabits` (also Healthy snack and Any habit when the family has them), days 1 to `HabitGoals.MAX_DAYS` (7). Add the "A gift now / For a habit" chips to 427 too. |
-| 446 | Furniture: which slot it takes (`HqPlace`). Pet gear uses the same layout with "Worn on": Head, Back, Chest, Feet (`GearPlace`). "From" is `madeBy` (default "Mom & Dad") and belongs on every Change page. |
+| 446 | Furniture: which slot it takes (`HqPlace`). Pet gear uses the same layout with "Worn on": Head, Back, Chest, Feet (`GearPlace`). "From" is `madeBy`. **The owner wants it as a text field called "Made by", right under the name, on every Change page, and never filled in with "Mom & Dad"** (30 December). Left empty, kids see no "Made by". |
 | 447 | Snack values and bites. A toy uses the same layout with "Playing gives": Joy, Energy, Tummy, All (`PetNeed`). |
 | 448 | Villain: name, what it says (`voice`), coins, battle time (`seconds`, default 120), from, who it fights. |
 

@@ -99,6 +99,7 @@ class RewardStudioTest {
         savePicture("studio-$shape-3-look")
         press("Next: details")
         type("Name", "Speedy Visor")
+        type("Made by", "Grandma")
         pick("Speed")
         savePicture("studio-$shape-4-details")
         press("Next: give it")
@@ -112,6 +113,7 @@ class RewardStudioTest {
         assertEquals(listOf(StudioKind.PetGear, "Speedy Visor", "A glowing visor for fast heroes.", StudioWay.Shop, "hero_1"), listOf(made.kind, made.name, made.story, made.way, made.heroId))
         assertEquals(listOf(GearPlace.Feet, "#fbbf24", "stardust", GearHelp.Speed), listOf(made.place, made.color, made.glow, made.help))
         assertEquals("Woohoo! Rex loves this! Super hero power!", made.voice)
+        assertEquals("Grandma", made.madeBy)
         assertNull("it has its own picture", made.lookId)
         assertEquals(StudioLook.all.first { it.kind == StudioKind.PetGear }.coins + 10, made.coins)
     }
