@@ -370,7 +370,7 @@ class StudioTest {
         assertNull(asked.first()["reference"])
         assertTrue(asked.drop(1).all { it.text("reference")!!.startsWith(WEBP) })
 
-        setup.services.studio.give(blade.copy(id = "goblin", kind = StudioKind.Villain, name = "Crumb Goblin", coins = 90, picture = made.picture, looks = made.looks))
+        setup.services.studio.give(blade.copy(id = "goblin", kind = StudioKind.Villain, name = "Crumb Goblin", coins = 90, picture = made.picture, looks = made.looks, heroId = "hero_1"))
         val saved = setup.list("parentCustomBosses").first()
         assertEquals(4, (saved["looks"] as List<*>).size)
         assertEquals((saved["looks"] as List<*>).first(), saved["image"])
@@ -404,7 +404,7 @@ class StudioTest {
     @Test
     fun `hero gear is sold, and gives its XP when it is worn`() = runTest {
         val setup = home()
-        val cape = blade.copy(id = "parent_herogear_1", kind = StudioKind.HeroGear, name = "Comet Cape", percent = 8, help = GearHelp.Xp)
+        val cape = blade.copy(id = "parent_herogear_1", kind = StudioKind.HeroGear, name = "Comet Cape", percent = 8, help = GearHelp.Xp, heroId = "hero_1")
         setup.services.studio.give(cape)
         val saved = setup.list("parentCustomGear").first()
         assertEquals(listOf("Hero Gear", "hero_xp", 8L), listOf(saved["category"], saved["statBonusType"], saved["statBonusPercent"]))
@@ -417,8 +417,8 @@ class StudioTest {
     @Test
     fun `hero gear, badges and trophies share the gear list and stay apart`() = runTest {
         val setup = home()
-        setup.services.studio.give(blade.copy(id = "parent_badge_1", kind = StudioKind.Badge, name = "Kind Helper"))
-        setup.services.studio.give(blade.copy(id = "parent_trophy_1", kind = StudioKind.Trophy, name = "Big Cup"))
+        setup.services.studio.give(blade.copy(id = "parent_badge_1", kind = StudioKind.Badge, name = "Kind Helper", heroId = "hero_1"))
+        setup.services.studio.give(blade.copy(id = "parent_trophy_1", kind = StudioKind.Trophy, name = "Big Cup", heroId = "hero_1"))
         assertEquals(listOf("Trophies", "Badges", null), setup.list("parentCustomGear").map { it["category"] })
         val made = setup.services.studio.things.first().filter { it.kind == StudioKind.Badge || it.kind == StudioKind.Trophy }
         assertEquals(setOf(StudioKind.Badge to "Kind Helper", StudioKind.Trophy to "Big Cup"), made.map { it.kind to it.name }.toSet())

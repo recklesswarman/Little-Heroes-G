@@ -219,11 +219,12 @@ internal class BattleEngine(
 
     /** Where dirt sits on this villain: on its body, never on its eyes or mouth. */
     fun blobs(): List<Blob> {
+        val mine = ownSheet(state.boss)
+        if (spotted == state.boss && spotsOn === mine) return spots
         val picture = sheet(state.boss)
-        if (spotted == state.boss && spotsOn === picture) return spots
         if (!picture.ok) return emptyList()
         spotted = state.boss
-        spotsOn = picture
+        spotsOn = mine
         spots = findBlobs(state.boss, picture.solid)
         return spots
     }

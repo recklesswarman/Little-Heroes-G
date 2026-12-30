@@ -435,6 +435,9 @@ jobs:
         run: |
           read -ra tasks <<< "${TASKS}"
           ./gradlew "${tasks[@]}" --continue
+      - name: TEMPORARY show test failures
+        if: failure()
+        run: grep -h -A6 "<failure" android/*/*/build/test-results/*/*.xml | grep -vE "^[[:space:]]+at " | head -80 | sed "s/^/FAILCASE /"
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
