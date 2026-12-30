@@ -204,6 +204,9 @@ internal fun BrushingPages(
                 !stage.isWide -> Spot(0.0, if (isPhone) 90.0 else 60.0)
                 else -> Spot(if (isPhone) -150.0 else 0.0, 0.0)
             }
+            val isPhoneOnItsSide = small != null && isPhone && stage.isWide
+            model.engine.teethAside = if (isPhoneOnItsSide) -150.0 else 0.0
+            model.engine.teethSpread = if (isPhoneOnItsSide) 0.89 else 1.0
         }
         CompositionLocalProvider(LocalUnits provides units) {
             BattlePicture(model, maxWidth.value.toDouble(), maxHeight.value.toDouble())

@@ -605,12 +605,24 @@ class BrushingScreenTest {
         assertTrue(model.hud.isBrushing)
     }
 
+    /** The villain's picture is read on another thread, and the first one takes a while. */
+    private fun waitForVillain() {
+        val engine = model.engine
+        repeat(200) {
+            if (engine.pic(BattleData.villains[engine.state.boss].pic).ok) return
+            Thread.sleep(50)
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20))
+        }
+        assertTrue("the villain's picture", engine.pic(BattleData.villains[engine.state.boss].pic).ok)
+    }
+
     private fun openingPages(shape: String) {
         open()
         press("Start brushing")
         assertEquals(Screen.Opening, model.screen)
         assertEquals("taunt", model.engine.state.view)
         assertEquals("v", model.engine.g.talk?.who)
+        waitForVillain()
         savePicture("opening-$shape")
         seconds(4)
         assertEquals(Screen.Opening, model.screen)
@@ -630,6 +642,10 @@ class BrushingScreenTest {
     @Test
     @Config(qualifiers = "w360dp-h792dp-port-mdpi")
     fun theVillainOpensOnAnUprightPhone() = openingPages("phone-upright")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun theVillainOpensOnAPhone() = openingPages("phone")
 
     @Test
     fun aTapSkipsTheOpening() {
@@ -652,6 +668,7 @@ class BrushingScreenTest {
         assertTrue(isSongWanted)
         // YouTube's smallest player, from the first moment.
         compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(200.dp)
+        waitForVillain()
         savePicture("small-opening-$shape")
         seconds(5)
         assertEquals(Screen.Play, model.screen)

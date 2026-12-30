@@ -72,6 +72,10 @@ internal class BattleEngine(
     /** How far the villain steps out of the small song video's way. */
     var aside = Spot(0.0, 0.0)
 
+    /** The same for the teeth warriors, who also close ranks: a warrior under the video could not be tapped. */
+    var teethAside = 0.0
+    var teethSpread = 1.0
+
     /** Seconds left, as the page says. */
     var clock = state.sec.toDouble()
 
