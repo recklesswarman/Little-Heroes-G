@@ -229,7 +229,8 @@ class RewardStudioTest {
         press("Next: give it")
         press("Give it")
         val made = family.studio.given.single()
-        assertEquals(listOf(4, 25, 0, 0, 30L), listOf(made.servings, made.tummy, made.energy, made.happy, made.coins))
+        assertEquals(listOf(4, 25, 0, 0), listOf(made.servings, made.tummy, made.energy, made.happy))
+        assertEquals("the shop's price for a snack", 30L, made.coins)
         assertTrue(made.id.startsWith("parent_food_"))
     }
 
