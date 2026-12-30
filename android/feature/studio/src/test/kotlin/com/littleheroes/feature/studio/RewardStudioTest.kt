@@ -146,10 +146,13 @@ class RewardStudioTest {
         find("+8% XP")
         find("On Juniper's hero")
         savePicture("studio-hero-gear")
+        pick("Change")
+        pick("Comet Cloak")
+        press("Done")
         press("Publish to the shop")
         val made = family.studio.given.single()
         assertEquals(listOf(StudioKind.HeroGear, 200L, 8), listOf(made.kind, made.coins, made.percent))
-        assertEquals(listOf("Star Sweeper Cape", "For heroes who tidy at the speed of light.", "Look at me go!"), listOf(made.name, made.story, made.voice))
+        assertEquals(listOf("Comet Cloak", "For heroes who tidy at the speed of light.", "Look at me go!"), listOf(made.name, made.story, made.voice))
     }
 
     @Test

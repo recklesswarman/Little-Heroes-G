@@ -96,11 +96,11 @@
     <string name="studio_rug">Rug</string>
     <string name="studio_decor">Decoration</string>
     <string name="studio_name">Name</string>
-    <string name="studio_helps">What it helps with</string>
+    <string name="studio_helps">Bonus</string>
     <string name="studio_hits">Battle hits</string>
     <string name="studio_habit_coins">Habit coins</string>
     <string name="studio_xp">XP</string>
-    <string name="studio_power">Extra power</string>
+    <string name="studio_power">How much</string>
     <string name="studio_comfort">Comfort</string>
     <string name="studio_percent">%1$d%%</string>
     <string name="studio_less">Less: %1$s</string>
@@ -169,6 +169,10 @@
     <string name="studio_try_on">Show it with</string>
     <string name="studio_on_pet">On %1$s</string>
     <string name="studio_on_hero">On %1$s\'s hero</string>
+    <string name="studio_stage_1">Start</string>
+    <string name="studio_stage_2">More</string>
+    <string name="studio_stage_3">Almost</string>
+    <string name="studio_stage_4">Clean</string>
     <string name="studio_eats">%1$s is about to eat it</string>
     <string name="studio_plays">In the play pen with %1$s</string>
     <string name="studio_in_the_battle">In the brushing battle</string>
