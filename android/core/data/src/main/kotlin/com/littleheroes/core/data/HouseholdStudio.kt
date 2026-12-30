@@ -280,7 +280,7 @@ internal class HouseholdStudio(
         val answer = paintOnce(kind, idea, seed, drawing = sheet) ?: return Painting.Failed
         if (kind != StudioKind.Villain || answer !is Painting.Made) return answer
         val household = (account.value as? Account.Ready)?.householdCode.orEmpty()
-        val draft = Unfinished(household, KidWords.tidy(idea).take(300).ifEmpty { "a silly germ monster" }, seed, listOf(answer.picture))
+        val draft = Unfinished(household, KidWords.tidy(idea).take(300).ifEmpty { "a silly germ villain" }, seed, listOf(answer.picture))
         keepDraft(draft)
         return withLooks(draft)
     }
