@@ -94,7 +94,7 @@ const WEB_DAY = /^(Sun|Mon|Tue|Wed|Thu|Fri|Sat) (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug
 
 function checkPatch(raw: unknown): Fields {
   const patch = requireOnly(
-    raw ?? {}, ["storyControls", "battleVideoEnabled", "battleVideoIntroDelaySec", ...Object.keys(CHOICES), ...REX_SETTINGS], "patch"
+    raw ?? {}, ["storyControls", "battleVideoEnabled", "battleSmallSongVideo", "battleVideoIntroDelaySec", ...Object.keys(CHOICES), ...REX_SETTINGS], "patch"
   );
   for (const [key, allowed] of Object.entries(CHOICES)) {
     if (key in patch && !allowed.includes(patch[key] as never)) throw invalid(`${key} must be one of ${allowed.join(", ")}`);
@@ -105,6 +105,9 @@ function checkPatch(raw: unknown): Fields {
   }
   if ("battleVideoEnabled" in patch && typeof patch.battleVideoEnabled !== "boolean") {
     throw invalid("battleVideoEnabled must be true or false");
+  }
+  if ("battleSmallSongVideo" in patch && typeof patch.battleSmallSongVideo !== "boolean") {
+    throw invalid("battleSmallSongVideo must be true or false");
   }
   if ("battleVideoIntroDelaySec" in patch) {
     const seconds = patch.battleVideoIntroDelaySec;
@@ -164,6 +167,7 @@ function changeSettings(saved: Fields, patch: Fields, ops: unknown[], heroIds: S
     if (key in patch) changed[key] = patch[key];
   }
   if ("battleVideoEnabled" in patch) changed.battleVideoEnabled = patch.battleVideoEnabled;
+  if ("battleSmallSongVideo" in patch) changed.battleSmallSongVideo = patch.battleSmallSongVideo;
   if ("battleVideoIntroDelaySec" in patch) changed.battleVideoIntroDelaySec = patch.battleVideoIntroDelaySec;
   for (const key of REX_SETTINGS) {
     if (key in patch) changed[key] = Array.isArray(patch[key]) ? [...new Set(patch[key])] : patch[key];

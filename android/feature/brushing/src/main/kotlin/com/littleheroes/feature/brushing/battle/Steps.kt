@@ -32,8 +32,8 @@ internal fun BattleEngine.step(dt: Double) {
         moves(dt)
     }
     b.flinch = max(0.0, b.flinch - dt * 4)
-    val bx = BX + BPX * g.p + sin(g.t * (if (g.sur.mood == 1) 0.4 else if (g.sur.mood == 2) 1.2 else 0.8)) * W * 0.06
-    val by = BY + BPY * g.p + sin(g.t * 1.7) * 12
+    val bx = BX + aside.x + BPX * g.p + sin(g.t * (if (g.sur.mood == 1) 0.4 else if (g.sur.mood == 2) 1.2 else 0.8)) * W * 0.06
+    val by = BY + aside.y + BPY * g.p + sin(g.t * 1.7) * 12
     b.kx = b.kx * 0.82
     val LS = g.tp?.i == 4 && g.tp!!.t > 0.5
     if (g.frozen > 0) {
@@ -734,7 +734,14 @@ internal fun BattleEngine.starAt(): Spot {
     return Spot(x = W * 0.5 + sin(t * 1.1) * W * 0.33, y = BY + 40 + sin(t * 2.3) * 80)
 }
 
-internal fun BattleEngine.begin(total: Int) {
+/** The villain stands where it will fight and taunts the teeth warriors. Its words show as a bubble too. */
+internal fun BattleEngine.taunt() {
+    state.view = "taunt"
+    say("v", "taunt", 3)
+}
+
+/** @param entrance False when the villain is on stage already. */
+internal fun BattleEngine.begin(total: Int, entrance: Boolean = true) {
     val g = this.g
     g.sec = total.toDouble()
     clock = total.toDouble()
@@ -755,7 +762,7 @@ internal fun BattleEngine.begin(total: Int) {
     state.sec = total
     state.total = total
     state.run = true
-    enter()
+    if (entrance) enter() else say("rex", "warn", 3)
     zq = true
 }
 
