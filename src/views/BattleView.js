@@ -446,6 +446,13 @@ function villainLooks(boss) {
   return looks.length === 4 && looks.every(Boolean) ? looks : null;
 }
 
+/** The picture of the kid's weapon, or '' for the toothbrush the warriors hold anyway. */
+function weaponPicture() {
+  const { weapon } = getActiveCombatWeapon();
+  if (!weapon || weapon.id === 'laser_toothbrush') return '';
+  return resolvePublicAssetUrl(safeImageUrl(weapon.assetUrl || weapon.image)) || '';
+}
+
 function listVillains() {
   const heroId = getActiveHeroId();
   const customs = (store.getParentCustomBosses ? store.getParentCustomBosses() : []) || [];
@@ -501,6 +508,7 @@ function showVillain(silent = false) {
   const custom = VILLAINS[index].id !== selectedBossId && selectedBossId !== 'sugar_boss';
   engine.nameVillain(index, custom ? villainName(getBattleBoss(selectedBossId)) : null);
   engine.ownLooks(index, custom ? villainLooks(getBattleBoss(selectedBossId)) : null);
+  engine.arm(weaponPicture());
   engine.setBoss(index, silent);
 }
 

@@ -107,6 +107,9 @@ internal interface Art {
     /** Four pictures from the web, two by two, as a drawn villain's are. */
     fun sheet(looks: List<String>): Picture
 
+    /** A picture from the web, such as the kid's weapon. */
+    fun web(url: String): Picture
+
     /** The villain all in gold, or as it is until the gold one is ready. */
     fun golden(picture: Picture): Picture
     fun layer(): Layer

@@ -43,6 +43,7 @@ private val firstClothes = mapOf("masks" to "crown_golden_horn", "capes" to "cap
 private const val LASER = "laser_toothbrush"
 private const val SUGAR_BOSS = "sugar_boss"
 private const val CREST = "rookie_hero_crest"
+private const val FIRST_WEAPON = "laser_toothbrush"
 private const val HISTORY = 100
 private const val USUAL_POINTS = 15L
 
@@ -111,6 +112,7 @@ internal class HouseholdBrushing(
             sensitivity = settings.text("motionSensitivity") ?: "medium",
             shieldBonus = shieldBonus(hero, owned, household),
             hitBonus = hitBonus(hero, household),
+            weapon = weaponPicture(hero, household),
             tune = hero["equippedGear"].asFields()?.text("music")?.takeIf { it in BattleTunes.rounds },
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),
@@ -404,13 +406,24 @@ private fun shieldBonus(hero: Fields, owned: Set<String>, household: Fields): In
 
 /** getActiveCombatWeapon in src/views/BattleView.js. The profile has the weapon's id, or its title from older versions. */
 private fun hitBonus(hero: Fields, household: Fields): Int {
-    val weapon = hero.text("equippedWeapon") ?: return 0
+    val both = weaponOf(hero, household)
+    if (both.text("statBonusType") != "damage_boost") return 0
+    return (both.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt()
+}
+
+private fun weaponPicture(hero: Fields, household: Fields): String? {
+    if (hero.text("equippedWeapon") in setOf(null, FIRST_WEAPON)) return null
+    val both = weaponOf(hero, household)
+    return both.picture("assetUrl") ?: both.picture("image")
+}
+
+/** The equipped weapon, with what a parent changed. Empty when there is none. */
+private fun weaponOf(hero: Fields, household: Fields): Fields {
+    val weapon = hero.text("equippedWeapon") ?: return emptyMap()
     fun List<Fields>.mine() = find { it.text("id") == weapon } ?: find { weapon in setOf(it.text("title"), it.text("name")) }
     val changed = listOf("digitalGear", "parentCustomWeapons").flatMap { (household[it] as? List<*>).orEmpty() }.mapNotNull { it.asFields() }.mine()
     val known = shopGear.mine() ?: shopGear.find { it.text("id") == changed?.text("id") }
-    val both = known.orEmpty() + changed.orEmpty().filterValues { it != null }
-    if (both.text("statBonusType") != "damage_boost") return 0
-    return (both.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt()
+    return known.orEmpty() + changed.orEmpty().filterValues { it != null }
 }
 
 /** getHeroGearXp in src/state/store.js: the XP percent of what the hero wears. The profile has its title, as the web saves it. */

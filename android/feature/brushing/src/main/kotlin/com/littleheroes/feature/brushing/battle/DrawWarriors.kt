@@ -698,3 +698,16 @@ internal fun BattleEngine.duoDraw(c: Pen) {
         c.fillText(n, x, y + 7)
     }
 }
+
+/** Beside the middle warrior, low enough to leave the villain's face free. Gone when the villain runs off. */
+internal fun BattleEngine.drawWeapon(c: Pen, win: Boolean) {
+    val picture = weapon?.takeIf { it.ok } ?: return
+    if (state.view == "away") return
+    val p = tooth(2)
+    val size = 118 * p.s
+    val most = max(picture.width, picture.height)
+    val wide = size * picture.width / most
+    val high = size * picture.height / most
+    val bob = sin(g.t * 5 + 2.6) * 4 + if (win) abs(sin(g.t * 6 + 2)) * 30 else 0.0
+    c.drawImage(picture, p.x + 66 * p.s - wide / 2, p.y - 58 * p.s - high / 2 - bob, wide, high)
+}

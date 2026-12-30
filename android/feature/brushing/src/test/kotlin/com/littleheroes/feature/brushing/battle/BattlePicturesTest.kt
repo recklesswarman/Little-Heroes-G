@@ -33,6 +33,7 @@ class BattlePicturesTest {
             BitmapPicture(requireNotNull(runBlocking { loadWebPicture(context, "/assets/battle/$file", if (file.endsWith(".svg")) 300 else null) }) { file })
         }
 
+        override fun web(url: String) = picture(BattleData.villains[0].pic)
         override fun sheet(looks: List<String>) = picture(BattleData.villains[0].pic)
         override fun golden(picture: Picture) = pictures.getOrPut("golden") { BitmapPicture(golden((picture as BitmapPicture).bitmap!!)) }
         override fun layer() = BitmapLayer(typeface)

@@ -125,6 +125,14 @@ internal class BattleEngine(
     /** The villain's four pictures, two by two. */
     fun sheet(i: Int) = ownSheet(i) ?: pic(BattleData.villains[i].pic)
 
+    /** The kid's weapon, held by the middle warrior. */
+    var weapon: Picture? = null
+        private set
+
+    fun arm(url: String?) {
+        weapon = url?.let(art::web)
+    }
+
     fun isRenamed(i: Int) = renamed?.first == i
 
     fun villainName(i: Int) = renamed?.takeIf { it.first == i }?.second ?: BattleData.villains[i].name

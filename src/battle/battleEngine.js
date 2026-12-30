@@ -137,6 +137,32 @@ export function createBattleEngine(options = {}) {
     sheet(B) {
       return this.ownSheet(B) || this.pic(BOSS[B].pic);
     }
+    /** The kid's weapon, held by the middle warrior. '' for the toothbrush they hold anyway. */
+    arm(url) {
+      if ((this.armed || '') === (url || '')) return;
+      this.armed = url;
+      this.weapon = null;
+      if (!url || typeof Image === 'undefined') return;
+      const m = new Image();
+      m.onload = () => {
+        m.ok = true;
+      };
+      m.src = url;
+      this.weapon = m;
+    }
+    /** Beside the middle warrior, low enough to leave the villain's face free. Gone when the villain runs off. */
+    drawWeapon(c, win) {
+      const m = this.weapon,
+        g = this.g;
+      if (!m?.ok || this.state.view === 'away') return;
+      const p = this.tooth(2),
+        size = 118 * p.s,
+        most = Math.max(m.width, m.height),
+        wide = (size * m.width) / most,
+        high = (size * m.height) / most,
+        bob = Math.sin(g.t * 5 + 2.6) * 4 + (win ? Math.abs(Math.sin(g.t * 6 + 2)) * 30 : 0);
+      c.drawImage(m, p.x + 66 * p.s - wide / 2, p.y - 58 * p.s - high / 2 - bob, wide, high);
+    }
     setState(patch) {
       Object.assign(this.state, patch);
       this.changed = true;
@@ -2904,6 +2930,7 @@ export function createBattleEngine(options = {}) {
       this.gum(c, gy - 14, PC ? PC.front : '#c4476b', 1, PC);
       for (const q of g.bugs) this.drawBug(c, q);
       for (const i of [0, 4, 1, 3, 2]) this.drawTooth(c, i, win);
+      this.drawWeapon(c, win);
       if (g.up > 0 && !s.opt) {
         const a = Math.min(1, g.up * 2);
         c.globalAlpha = a;

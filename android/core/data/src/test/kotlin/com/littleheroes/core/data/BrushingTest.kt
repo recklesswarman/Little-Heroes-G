@@ -114,6 +114,19 @@ class BrushingTest {
     }
 
     @Test
+    fun `the weapon in use has a picture for the battle`() = runTest {
+        suspend fun held(weapon: String?, vararg household: Pair<String, Any?>) =
+            setup("equippedWeapon" to weapon, household = mapOf(*household)).brushing.setup.first().weapon
+
+        assertNull(held(null))
+        assertNull("they hold toothbrushes anyway", held("laser_toothbrush"))
+        assertNull(held("not_in_the_shop"))
+        assertTrue(held("seed26_weapons_brick_saber")!!.startsWith("https://"))
+        val made = mapOf("id" to "custom_1", "name" to "Foam Fan", "image" to "https://example.com/fan.webp")
+        assertEquals("https://example.com/fan.webp", held("custom_1", "parentCustomWeapons" to listOf(made)))
+    }
+
+    @Test
     fun `every villain comes once before one comes back`() {
         val all = listOf("a", "b", "c", "d")
         val random = Random(7)

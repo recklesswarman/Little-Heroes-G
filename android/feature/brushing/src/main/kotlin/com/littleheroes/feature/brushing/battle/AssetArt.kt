@@ -33,6 +33,10 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
         Loading().also { scope.launch { it.set(loadWebPicture(context, "/assets/battle/$file", if (file.endsWith(".svg")) DRAWN else null)) } }
     }
 
+    override fun web(url: String): Picture = pictures.getOrPut(url) {
+        Loading().also { scope.launch { it.set(loadWebPicture(context, url, DRAWN)) } }
+    }
+
     override fun sheet(looks: List<String>): Picture = pictures.getOrPut(looks.joinToString(" ")) {
         Loading().also { sheet ->
             scope.launch {
