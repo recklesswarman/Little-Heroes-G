@@ -111,9 +111,24 @@ private fun LevelButton(level: LearningLevel, isOn: Boolean, enabled: Boolean, m
 
 @Composable
 private fun Effect(@StringRes what: Int, @StringRes how: Int) {
-    Row(Modifier.semantics(mergeDescendants = true) {}, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Text(stringResource(what), Modifier.width(104.dp), style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 19.sp))
-        Text(stringResource(how), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val title = @Composable { modifier: Modifier ->
+        Text(stringResource(what), modifier, style = MaterialTheme.typography.titleLarge.copy(fontSize = 14.sp, lineHeight = 19.sp))
+    }
+    val detail = @Composable { modifier: Modifier ->
+        Text(stringResource(how), modifier, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    val together = Modifier.semantics(mergeDescendants = true) {}
+    // Large text doesn't fit the narrow first column without breaking words.
+    if (LocalDensity.current.fontScale > 1.3f) {
+        Column(together) {
+            title(Modifier)
+            detail(Modifier)
+        }
+    } else {
+        Row(together, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            title(Modifier.width(104.dp))
+            detail(Modifier.weight(1f))
+        }
     }
 }
 
