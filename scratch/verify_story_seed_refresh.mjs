@@ -58,6 +58,7 @@ await check('fetched text is fenced as untrusted data in the prompt, with the sa
 await check('model replies that are not an array of strings give no candidates', () => {
   for (const bad of ['', 'sorry', '{"a":1}', 'null', '[1,2]', undefined]) assert.deepStrictEqual(parseCandidates(bad).filter(x => typeof x !== 'string'), []);
   assert.deepStrictEqual(parseCandidates('["A cloud rests.", 5, "Fireflies hum."]'), ['A cloud rests.', 'Fireflies hum.']);
+  assert.deepStrictEqual(parseCandidates('["A dog and a cock find a peacock."]'), ['A dog and a rooster find a peacock.'], 'a word for today, not the old one');
 });
 await check('hostile or sloppy model output is rejected by the seed validator', () => {
   const out = mergeCandidates(CLEAN_SEED_POOL, [
