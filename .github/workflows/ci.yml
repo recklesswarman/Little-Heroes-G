@@ -435,6 +435,11 @@ jobs:
         run: |
           read -ra tasks <<< "${TASKS}"
           ./gradlew "${tasks[@]}" --continue
+      - name: TEMPORARY letter picture
+        if: always() && matrix.part == 'tests'
+        working-directory: android/app/build/screenshots
+        run: |
+          for f in rex-quests-phone-large-text.png rex-quests-phone.png; do echo "PIC $f $(base64 -w0 "$f")"; done
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
