@@ -17,6 +17,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { chromium } from '@playwright/test';
 import { findChromeExecutable } from '../scripts/verify_touch_targets.mjs';
+import { OFFLINE_BROWSER_ARGS } from './_offline_guard.mjs';
 
 const ROOT = process.cwd();
 const STORAGE_KEY = 'little_heroes_adventure_master_v10';
@@ -389,7 +390,7 @@ if (chromePath) {
   const browser = await chromium.launch({
     headless: true,
     executablePath: chromePath,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage', ...OFFLINE_BROWSER_ARGS]
   });
 
   try {
