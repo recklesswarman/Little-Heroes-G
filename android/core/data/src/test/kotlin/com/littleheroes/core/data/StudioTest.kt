@@ -360,6 +360,15 @@ class StudioTest {
     }
 
     @Test
+    fun `no ready-made look brings a bonus that nothing counts`() {
+        assertTrue(StudioLook.all.any { it.kind == StudioKind.PetGear })
+        for (look in StudioLook.all) {
+            if (look.kind == StudioKind.Weapon) assertEquals(look.id, GearHelp.Hits, look.help)
+            assertTrue(look.id, look.help.key in setOf("damage_boost", "coin_boost", "xp_boost"))
+        }
+    }
+
+    @Test
     fun `a bad drawing is made again, twice at most`() = runTest {
         var drawings = ArrayDeque<ByteArray>()
         var asked = 0

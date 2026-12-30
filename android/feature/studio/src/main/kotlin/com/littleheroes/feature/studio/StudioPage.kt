@@ -637,8 +637,6 @@ private val GearHelp.words
         GearHelp.Hits -> R.string.studio_hits
         GearHelp.Coins -> R.string.studio_habit_coins
         GearHelp.Xp -> R.string.studio_xp
-        GearHelp.Speed -> R.string.studio_speed
-        GearHelp.Defense -> R.string.studio_defense
     }
 
 private val HqPlace.words

@@ -443,7 +443,7 @@ internal class HouseholdStudio(
             "createdAt" to now.toString(),
         ) + (if (way == StudioWay.Goal) mapOf("bountyRequirement" to mapOf("habitId" to goalHabit.key, "targetStreakDays" to goalDays.toLong())) else emptyMap()) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
             StudioKind.Weapon -> mapOf(
-                "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(),
+                "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to GearHelp.Hits.key, "statBonusPercent" to percent.toLong(),
                 "statBonusLabel" to "+$percent% Boss Attack Power", "voiceLine" to KidWords.tidy(voice), "icon" to "swords",
             )
             StudioKind.Furniture -> mapOf(
@@ -513,7 +513,8 @@ internal fun studioLooks(): List<StudioLook> = savedLooks.map { look ->
     StudioLook(
         id = look.text("id").orEmpty(), kind = kind, name = look.text("name").orEmpty(), story = look.text("description").orEmpty(), voice = (look.text("taunt") ?: look.text("defaultVoiceLine")).orEmpty().removePrefix("Rex says: "),
         picture = look.text("thumbnail").orEmpty(), coins = look.number("rewardCoins") ?: look.number("defaultPrice") ?: if (kind == StudioKind.Toy) 120 else 150, percent = (part ?: 25.0).div(5).roundToInt().times(5).coerceIn(5, 50),
-        place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, help = GearHelp.entries.find { it.key == look.text("defaultStat") } ?: GearHelp.Hits,
+        place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, // A look may name a bonus that nothing counts.
+        help = GearHelp.entries.find { it.key == look.text("defaultStat") && kind != StudioKind.Weapon } ?: if (kind == StudioKind.PetGear) GearHelp.Coins else GearHelp.Hits,
         hqPlace = when (val at = look.text("furnType")) { "lounge" -> HqPlace.PetLounge; else -> HqPlace.entries.find { it.key == at } ?: HqPlace.Decor },
         shape = look.text("archetype").orEmpty(), need = PetNeed.entries.find { it.key == look.text("statRefillTarget") } ?: PetNeed.Joy,
     )

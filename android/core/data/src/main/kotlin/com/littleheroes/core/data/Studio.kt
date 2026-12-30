@@ -5,8 +5,10 @@ import kotlinx.coroutines.flow.Flow
 /** The website's list for gear. Hero gear, badges and trophies are kept in it too, told apart by their category. */
 private const val GEAR_LIST = "parentCustomGear"
 
-/** What a parent can make for the kids. [list] is where the household keeps them, and [soldAs] how the shop sells them. */
-/** [asked] is what the server's picture route calls it, and [category] tells apart kinds that share a list. */
+/**
+ * What a parent can make for the kids. [list] is where the household keeps them, and [soldAs] how the shop sells them.
+ * [asked] is what the server's picture route calls it, and [category] tells apart kinds that share a list.
+ */
 enum class StudioKind(internal val list: String, internal val soldAs: String?, internal val asked: String, internal val category: String? = null) {
     Weapon("parentCustomWeapons", "digital_gear", "weapon"),
     HeroGear(GEAR_LIST, "digital_gear", "hero_gear", "Hero Gear"),
@@ -91,9 +93,9 @@ data class StudioThing(
 /** Where pet gear sits. [key] is the web's name. */
 enum class GearPlace(internal val key: String, internal val icon: String) { Head("head", "crown"), Back("back", "shield"), Chest("chest", "security"), Feet("feet", "sprint") }
 
-/** What gear and weapons help with. */
+/** What gear and weapons help with: only what the app counts. */
 enum class GearHelp(internal val key: String, internal val label: String) {
-    Hits("damage_boost", "AR Boss Damage"), Coins("coin_boost", "Habit Coins"), Xp("xp_boost", "Quest XP"), Speed("speed_boost", "Runway & Habit Speed"), Defense("defense_boost", "Pet Defense & Vitality")
+    Hits("damage_boost", "AR Boss Damage"), Coins("coin_boost", "Habit Coins"), Xp("xp_boost", "Quest XP")
 }
 
 enum class HqPlace(internal val key: String, internal val icon: String) { Bed("bed", "🛏️"), Desk("desk", "💻"), PetLounge("petLounge", "🛋️"), Rug("rug", "🌈"), Decor("decor", "🏆") }

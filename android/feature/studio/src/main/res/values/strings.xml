@@ -100,8 +100,6 @@
     <string name="studio_hits">Battle hits</string>
     <string name="studio_habit_coins">Habit coins</string>
     <string name="studio_xp">XP</string>
-    <string name="studio_speed">Speed</string>
-    <string name="studio_defense">Defense</string>
     <string name="studio_power">Extra power</string>
     <string name="studio_comfort">Comfort</string>
     <string name="studio_percent">%1$d%%</string>
