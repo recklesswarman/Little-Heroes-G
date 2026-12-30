@@ -6,6 +6,7 @@
  * After editing this file, sync the Functions copy with:
  *   node scripts/sync-fallback-micro-quests.mjs
  */
+import { matchesAvoidTopic } from "./storyEngine/safety.js";
 
 /**
  * @typedef {Object} FallbackMicroQuestParams
@@ -72,12 +73,7 @@ function normalizeList(list) {
  */
 export function matchesFallbackAvoidTopic(text, avoidTopics = []) {
   if (!Array.isArray(avoidTopics) || avoidTopics.length === 0) return false;
-  const haystack = String(text || "").toLowerCase();
-  if (!haystack) return false;
-  return avoidTopics.some((topic) => {
-    const clean = String(topic || "").trim().toLowerCase();
-    return clean.length > 1 && haystack.includes(clean);
-  });
+  return matchesAvoidTopic(text, avoidTopics);
 }
 
 /**

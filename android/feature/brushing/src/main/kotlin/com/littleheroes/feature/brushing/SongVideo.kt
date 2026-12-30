@@ -1,7 +1,10 @@
 package com.littleheroes.feature.brushing
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.net.Uri
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.CookieManager
 import android.webkit.WebMessage
 import android.webkit.WebMessagePort
@@ -35,7 +38,7 @@ internal interface SongEvents {
 internal fun SongVideo(id: String, isWanted: Boolean, volume: Int, events: SongEvents, modifier: Modifier = Modifier) {
     val player = remember { SongPlayer(events) }
     AndroidView(
-        factory = { context -> WebView(context).also { player.open(it, id) } },
+        factory = { context -> songView(context).also { player.open(it, id) } },
         modifier = modifier,
         onRelease = { player.close() },
     )
@@ -46,6 +49,11 @@ internal fun SongVideo(id: String, isWanted: Boolean, volume: Int, events: SongE
         player.isInSight(true)
         onPauseOrDispose { player.isInSight(false) }
     }
+}
+
+/** Without a size of its own, a WebView tells its page that it is 0 high. The song is then heard, but its picture stays black. */
+internal fun songView(context: Context) = WebView(context).apply {
+    layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
 }
 
 /** Talks to the page below with one word at a time, over a line that only that page holds. */
