@@ -83,6 +83,19 @@ env:
     secret: PI_RELAY_TOKEN
     availability:
       - RUNTIME
+  # Family calendar, read here so it works while the Pi is off (server/calendarService.js).
+  # Only the shared "Family" calendar's secret iCal address is given to this server; the
+  # household code is required, and keeps members of other households out. Set and grant before
+  # any change here, or the rollout fails:
+  # firebase apphosting:secrets:set NAME, then apphosting:secrets:grantaccess NAME --backend littleheroes-g1
+  - variable: HOUSEHOLD_CODES
+    secret: HOUSEHOLD_CODES
+    availability:
+      - RUNTIME
+  - variable: GOOGLE_FAMILY_CALENDAR_ICS_URL
+    secret: GOOGLE_FAMILY_CALENDAR_ICS_URL
+    availability:
+      - RUNTIME
   # NetGuard (tablet internet) parent-session check and the family calendar's household
   # membership check (POST /api/calendar/plan): lets only those checks use the Admin SDK with
   # App Hosting's built-in credentials (Application Default Credentials). Household reads keep
