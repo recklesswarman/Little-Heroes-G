@@ -119,7 +119,7 @@
      "archetype": "laser_sword",
      "category": "Weapons",
      "costCoins": 60,
-     "craftedBy": "Mom & Dad",
+     "craftedBy": "",
      "createdAt": "2026-12-28T10:00:00.000Z",
      "deliveryMethod": "hero_shop",
      "icon": "swords",
@@ -141,7 +141,7 @@
     {
      "category": "Pet Gear",
      "costCoins": 150,
-     "craftedBy": "Mom & Dad",
+     "craftedBy": "",
      "createdAt": "2026-12-28T10:00:00.000Z",
      "deliveryMethod": "instant_gift",
      "id": "made_visor",
@@ -179,7 +179,7 @@
     {
      "category": "Pet Toys",
      "costCoins": 60,
-     "craftedBy": "Mom & Dad",
+     "craftedBy": "",
      "createdAt": "2026-12-28T10:00:00.000Z",
      "deliveryMethod": "hero_shop",
      "id": "made_ball",
@@ -200,7 +200,7 @@
     {
      "category": "Snacks",
      "costCoins": 60,
-     "craftedBy": "Mom & Dad",
+     "craftedBy": "",
      "createdAt": "2026-12-28T10:00:00.000Z",
      "deliveryMethod": "hero_shop",
      "energyFill": 20,
@@ -253,7 +253,7 @@
      "item": {
       "category": "Pet Gear",
       "costCoins": 150,
-      "craftedBy": "Mom & Dad",
+      "craftedBy": "",
       "createdAt": "2026-12-28T10:00:00.000Z",
       "deliveryMethod": "instant_gift",
       "id": "made_visor",

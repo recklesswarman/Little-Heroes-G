@@ -575,8 +575,8 @@ export function renderShopView() {
                         <span class="text-[10px] font-black uppercase text-secondary">${escapeHtml(item.category)}</span>
                         ${rarityBadge}
                         ${
-                          isParentCrafted
-                            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-headline font-black bg-amber-400 text-slate-950 flex items-center gap-1 shadow-xs border border-amber-300">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>`
+                          isParentCrafted && item.craftedBy
+                            ? `<span class="px-2 py-0.5 rounded-full text-[10px] font-headline font-black bg-amber-400 text-slate-950 flex items-center gap-1 shadow-xs border border-amber-300">⭐ Crafted by ${escapeHtml(item.craftedBy)}</span>`
                             : ''
                         }
                         ${
@@ -924,9 +924,9 @@ function renderShopItemInspectModal(item, hero, state) {
         ${renderItemCredit(item)}
         
         <div class="flex flex-wrap items-center justify-center gap-2 mt-2">
-          ${(item.isParentCrafted || item.isCustomAI) ? `
+          ${(item.isParentCrafted || item.isCustomAI) && item.craftedBy ? `
             <span class="px-2.5 py-1 rounded-full text-[10px] font-headline font-black bg-amber-400 text-slate-950 flex items-center gap-1 shadow-xs border border-amber-300">
-              ⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}
+              ⭐ Crafted by ${escapeHtml(item.craftedBy)}
             </span>
           ` : ''}
           ${item.statBonusLabel || item.statBonus ? `

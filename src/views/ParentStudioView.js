@@ -178,7 +178,7 @@ let studioStatType = 'damage_boost';
 let studioStatPercent = 25;
 let studioItemPrice = 150;
 let studioPetVoiceLine = 'Zap! Ready for hyper-speed hero adventures!';
-let studioCraftedBy = 'Mom & Dad';
+let studioCraftedBy = '';
 
 // Furniture State
 let studioFurnitureType = 'bed';
@@ -1556,7 +1556,7 @@ export function renderParentStudioContent() {
                   <input 
                     id="studio-crafted-by-input" 
                     type="text" 
-                    value="${escapeHtml(studioCraftedBy || 'Mom & Dad')}"
+                    value="${escapeHtml(studioCraftedBy)}"
                     placeholder="e.g. Mom, Dad, Grandma, Coach..."
                     class="w-full bg-surface-container-high border border-surface-container-highest rounded-xl p-2.5 text-xs font-bold text-amber-300 focus:border-amber-400" 
                   />
@@ -1731,7 +1731,7 @@ export function renderParentStudioContent() {
                     <h4 id="studio-child-preview-title" class="font-headline text-base font-black text-inverse-surface">${escapeHtml(studioItemName || 'New reward')}</h4>
                     <p class="text-xs text-on-surface-variant">${escapeHtml(studioItemDesc || '')}</p>
                     <p class="text-xs font-black text-amber-600">${escapeHtml(childPreviewDeliveryText)}</p>
-                    <p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy || 'Mom & Dad')}</p>
+                    ${studioCraftedBy.trim() ? `<p class="text-[10px] text-on-surface-variant">Made by ${escapeHtml(studioCraftedBy.trim())}</p>` : ''}
                     <button type="button" id="studio-child-preview-close" class="mt-1 w-full py-2 rounded-2xl bg-secondary text-on-secondary text-xs font-black active:scale-95">Close</button>
                   </div>
                 </div>
@@ -1777,7 +1777,7 @@ export function renderParentStudioContent() {
                             <span class="text-[9px] font-black uppercase text-secondary">🪙 ${escapeHtml(item.costCoins)} ${COINS}</span>
                           </div>
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name || item.title)}</h5>
-                          <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
+                          ${item.craftedBy ? `<span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy)}</span>` : ''}
                         </div>
                       </div>
                       ${renderNotReceived(item)}
@@ -3515,7 +3515,7 @@ export function attachParentStudioListeners() {
       const nameVal = document.getElementById('studio-item-name')?.value || studioItemName;
       const descVal = document.getElementById('studio-item-desc')?.value || studioItemDesc;
       const voiceVal = document.getElementById('studio-item-voiceline')?.value || (studioActiveCategory === 'boss' ? studioBossTaunt : studioPetVoiceLine);
-      const craftedByVal = document.getElementById('studio-crafted-by-input')?.value?.trim() || studioCraftedBy || 'Mom & Dad';
+      const craftedByVal = (document.getElementById('studio-crafted-by-input')?.value ?? studioCraftedBy).trim();
       const category = studioActiveCategory;
 
       // Preserve current form edits in module state in case image persistence fails and re-renders the recovery bar.
