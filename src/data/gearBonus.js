@@ -28,6 +28,10 @@ export function hasBuiltInBonus(saved, builtIn) {
     && (saved.statBonusPercent ?? builtIn.statBonusPercent) === builtIn.statBonusPercent;
 }
 
+/** What pet clothes can add: the only bonuses the studio offers. */
+export const PET_BONUSES = ['coin_boost', 'xp_boost', 'damage_boost'];
+export const petBonus = (type) => (PET_BONUSES.includes(type) ? type : 'coin_boost');
+
 const PET_CLOTHES = ['pet gear', 'masks', 'capes', 'armor', 'boots'];
 const WORN_OR_COLLECTED = ['avatar gear', 'accessories', 'music', 'badges', 'trophies', 'stickers', 'loot'];
 
@@ -39,9 +43,16 @@ export function bonusWorks(gear) {
   const type = gear?.statBonusType;
   if (!type) return false;
   const category = String(gear.category || '').toLowerCase();
-  if (PET_CLOTHES.includes(category)) return ['coin_boost', 'xp_boost', 'damage_boost'].includes(type);
+  if (PET_CLOTHES.includes(category)) return PET_BONUSES.includes(type);
   if (WORN_OR_COLLECTED.includes(category)) return type === 'hero_xp' || type === 'shield_duration';
   return true;
+}
+
+/** What a parent may choose for this item. Only pet clothes have a real choice; the rest keep their own kind. */
+export function bonusChoices(gear) {
+  const category = String(gear?.category || '').toLowerCase();
+  if (PET_CLOTHES.includes(category)) return PET_BONUSES;
+  return [...new Set([category === 'weapons' && 'damage_boost', gear?.statBonusType])].filter(Boolean);
 }
 
 /** Takes the promise off an item whose bonus does nothing (the older gear). Changes the item itself. */

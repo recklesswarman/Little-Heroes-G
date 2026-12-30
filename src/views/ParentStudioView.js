@@ -1314,8 +1314,6 @@ export function renderParentStudioContent() {
                         ${studioActiveCategory === 'gear' ? `
                           <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +${HABIT_COINS}</option>
                           <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
-                          <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
-                          <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
                         ` : ''}
                       </select>
                     </div>
@@ -2466,7 +2464,7 @@ export function attachParentStudioListeners() {
             studioItemArchetype = 'jetpack';
             studioSelectedDye = '#3b82f6';
             studioItemAura = 'cosmic';
-            studioStatType = 'speed_boost';
+            studioStatType = 'xp_boost';
             studioStatPercent = 30;
             studioItemPrice = 250;
             studioItemName = 'Cosmic Turbo Thrusters';
@@ -2488,7 +2486,7 @@ export function attachParentStudioListeners() {
             studioItemArchetype = 'wings';
             studioSelectedDye = '#10b981';
             studioItemAura = 'wind';
-            studioStatType = 'speed_boost';
+            studioStatType = 'coin_boost';
             studioStatPercent = 25;
             studioItemPrice = 175;
             studioItemName = 'Ocean Glider Wings';

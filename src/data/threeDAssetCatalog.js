@@ -187,7 +187,7 @@ export const THREE_D_ASSETS = [
     poster: 'https://modelviewer.dev/shared-assets/models/Astronaut.webp',
     slot: 'head',
     archetype: 'visor',
-    defaultStat: 'speed_boost',
+    defaultStat: 'coin_boost',
     defaultMultiplier: 1.35,
     defaultPrice: 150,
     tags: ['cyber', 'future', 'robot', 'speed', 'goggles', 'visor'],

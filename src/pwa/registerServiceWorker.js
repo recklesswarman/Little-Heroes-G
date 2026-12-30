@@ -1,6 +1,6 @@
 // Registers the vite-plugin-pwa (Workbox) service worker that replaced the
 // hand-maintained public/sw.js. `registerType: 'autoUpdate'` in vite.config.js
-// means a new deploy activates as soon as it installs and reloads open tabs.
+// means a new deploy activates as soon as it installs. An open tab reloads at its next quiet moment.
 import { registerSW } from 'virtual:pwa-register';
 import {
   setPwaUpdateHandler,
@@ -11,6 +11,8 @@ import {
   applyPendingUpdate,
   dismissPendingUpdate
 } from './pwaUpdateState.js';
+import { reloadWhenQuiet } from './quietReload.js';
+import { store } from '../state/store.js';
 import { reportError } from '../services/telemetryService.js';
 import { queueRumEvent } from '../utils/rumQueue.js';
 
@@ -69,6 +71,10 @@ export function registerServiceWorker() {
     let updateSW = null;
     updateSW = registerSW({
       immediate: true,
+      onNeedReload() {
+        queueRumEvent('sw_update_found');
+        reloadWhenQuiet({ getView: () => store.getState().activeView });
+      },
       onNeedRefresh() {
         console.log('[PWA] New version ready; waiting for user confirmation.');
         queueRumEvent('sw_update_found');
