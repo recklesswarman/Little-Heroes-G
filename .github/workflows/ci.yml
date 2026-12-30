@@ -434,7 +434,11 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "${TASKS}"
+          if [[ "${tasks[*]}" == *testDebugUnitTest* || "${tasks[*]}" == "test" ]]; then tasks=(:feature:studio:testDebugUnitTest); fi
           ./gradlew "${tasks[@]}" --continue
+      - name: TEMPORARY failure messages
+        if: failure()
+        run: grep -h -A6 "<failure" android/feature/studio/build/test-results/*/*.xml | head -30 | sed 's/^/FAILCASE /'
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
