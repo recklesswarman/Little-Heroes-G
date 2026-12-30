@@ -137,7 +137,7 @@ class RewardStudioTest {
 
     @Test
     fun makesHeroGearWithoutAReadyMadeLook() {
-        (family.family.kids as MutableStateFlow).value = listOf(Kid("hero_1", "Juniper", readyMadePictures.first().url))
+        (family.family.kids as MutableStateFlow).value = listOf(Kid("hero_1", "Juniper", readyMadePictures.first { it.name == "Brave Lion Champion" }.url))
         family.studio.said = ThingWords(listOf("Star Sweeper Cape", "Comet Cloak"), "For heroes who tidy at the speed of light.", "Look at me go!")
         open()
         press("Hero gear")
