@@ -544,7 +544,7 @@ private class Page(
         }
         val changed = byId(household["digitalGear"])
         val onlyInShop = inShop.values.filter { item -> known.none { it.id == item.id } }.map { item ->
-            val fields = builtInGear[item.id].orEmpty() + changed[item.id].orEmpty()
+            val fields = gearWith(item.id, changed[item.id])
             PetGear(
                 item.id, GearPart.entries.first { it.slot == item.petSlot }, item.title, item.description, item.picture.orEmpty(),
                 fields.text("statBonusType").orEmpty(), (fields.number("statBonusPercent") ?: 0).coerceIn(0, 200).toInt(),

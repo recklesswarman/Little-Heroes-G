@@ -1,4 +1,4 @@
-import { formatStatBonusName } from './gearBonus.js';
+import { dropEmptyBonus, formatStatBonusName } from './gearBonus.js';
 import { TOY_PET_GEAR } from './toyItems.js';
 // Pet Gear Studio & Runway Catalog Data
 // Defines equippable companion gear items across 4 categories:
@@ -333,6 +333,8 @@ export const PET_GEAR_CATALOG = {
     }
   ]
 };
+
+Object.values(PET_GEAR_CATALOG).flat().forEach(dropEmptyBonus);
 
 // Aliases for head, back, chest, feet compatibility
 PET_GEAR_CATALOG.head = PET_GEAR_CATALOG.masks;
