@@ -74,8 +74,8 @@ _ES_ENDING = re.compile(r"(s|x|z|ch|sh|o)$")
 _CONSONANT_Y = re.compile(r"[^aeiou]y$")
 
 
-def _word_forms(word: str) -> set[str]:
-    """A word with its simple singular and plural forms: spider(s), box(es), puppy/puppies."""
+def _word_patterns(word: str) -> set[str]:
+    """What a topic's last word stops: singular and plural forms, and longer words made from it."""
     stems = {word}
     if len(word) > 3 and word.endswith("ies"):
         stems.add(f"{word[:-3]}y")
@@ -83,22 +83,32 @@ def _word_forms(word: str) -> set[str]:
         stems.add(word[:-2])
     if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
         stems.add(word[:-1])
-    forms: set[str] = set()
+    patterns: set[str] = set()
     for stem in stems:
-        forms.update((stem, f"{stem}s"))
+        whole = [stem, f"{stem}s"]
         if _ES_ENDING.search(stem):
-            forms.add(f"{stem}es")
+            whole.append(f"{stem}es")
         if _CONSONANT_Y.search(stem):
-            forms.add(f"{stem[:-1]}ies")
-    return forms
+            whole.append(f"{stem[:-1]}ies")
+        # "die" also stops "died".
+        if len(stem) >= 3 and stem.endswith("e"):
+            whole.append(f"{stem}d")
+        # "kill" also stops "killing" and "killer".
+        if len(stem) == 4:
+            whole.extend(f"{stem}{end}" for end in ("ing", "ed", "er", "ers"))
+        patterns.update(re.escape(form) for form in whole)
+        # From five letters, every word that starts with it: "spider" stops "Spiderman".
+        if len(stem) >= 5:
+            patterns.add(rf"{re.escape(stem)}[^\W_]*")
+    return patterns
 
 
 def _topic_pattern(topic: str) -> re.Pattern[str] | None:
-    """topicPattern in shared/storyEngine/safety.js: whole words, any case, singular or plural."""
+    """topicPattern in shared/storyEngine/safety.js, in any letter case."""
     words = [w for w in re.split(r"[\s-]+", topic.strip().lower()) if w]
     if len(" ".join(words)) < 2:
         return None
-    last = "|".join(re.escape(f) for f in sorted(_word_forms(words[-1])))
+    last = "|".join(sorted(_word_patterns(words[-1])))
     phrase = r"[\s-]+".join([re.escape(w) for w in words[:-1]] + [f"(?:{last})"])
     return re.compile(rf"(?<![^\W_]){phrase}(?![^\W_])", re.IGNORECASE)
 

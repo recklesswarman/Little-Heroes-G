@@ -7,10 +7,12 @@ import { matchesAvoidTopic as ledger } from '../functions-ledger/src/webRules/sa
 const stops = [
   ['spiders', 'A spider sat down.'], ['spider', 'Two SPIDERS!'], ['Spider', "the spider's web"], ['box', 'three boxes'],
   ['boxes', 'a box'], ['puppy', 'happy puppies'], ['puppies', 'one puppy'], ['movie', 'two movies'], ['movies', 'a movie'],
-  ['hero', 'the heroes'], ['horses', 'a horse'], ['haunted house', 'the haunted houses'], ['haunted house', 'a haunted-house'], ['ant', 'ants.']
+  ['hero', 'the heroes'], ['horses', 'a horse'], ['haunted house', 'the haunted houses'],
+  ['fight', 'they were fighting'], ['fight', 'a fighter'], ['kill', 'killing'], ['kill', 'a killer'], ['kill', 'killed'], ['ghost', 'a ghostly light'],
+  ['spider', 'Spiderman'], ['spiders', 'a spiderweb'], ['die', 'the flower died'], ['ghosts', 'ghostly'], ['haunted house', 'a haunted-house'], ['ant', 'ants.']
 ];
 const passes = [
-  ['ants', 'put on your pants'], ['ant', 'an elephant'], ['war', 'a warm coat'], ['car', 'she cares'], ['bees', 'to be kind'],
+  ['ants', 'put on your pants'], ['ant', 'an elephant'], ['war', 'a warm coat'], ['ant', 'an elephant'], ['cat', 'a catalogue'], ['pig', 'pigment'], ['car', 'she cares'], ['bees', 'to be kind'],
   ['toes', 'go to bed'], ['gas', 'a gate'], ['glass', 'the glas'], ['haunted house', 'a house'], ['a', 'a dog'], ['', 'anything']
 ];
 for (const match of [matchesAvoidTopic, matchesFallbackAvoidTopic, ledger]) {
