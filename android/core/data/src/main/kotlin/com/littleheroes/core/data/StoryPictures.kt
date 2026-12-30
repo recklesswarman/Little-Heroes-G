@@ -18,6 +18,7 @@ enum class StoryScene(internal val key: String, internal val field: String) {
 }
 
 internal const val PAINT_PATH = "/api/story/illustration"
+internal const val STUDIO_PICTURE_PATH = "/api/studio/picture"
 
 /** The web's limit for one document is 900,000. This leaves room for the words. */
 internal const val MAX_PICTURES_LENGTH = 780_000
@@ -67,26 +68,28 @@ private const val QUALITY = 75
 internal const val WEBP = "data:image/webp;base64,"
 
 /**
- * A thing that a parent made. The server cuts it out of its background, and it stays see-through here, without the empty
- * space around it. When it couldn't be cut out, all of the picture is used. Null when there is nothing to see.
+ * A thing that a parent made. The server cuts it out of its background, and it stays see-through here: a square of [side],
+ * with the thing as large as it fits, standing on a margin. When it couldn't be cut out, all of the picture is used. Null
+ * when there is nothing to see.
  */
 internal fun thingPicture(bytes: ByteArray, side: Int, shrink: Shrink): String? {
     val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
     if (!whole.hasAlpha()) return shrink(bytes, side, 1f)
     val seen = whole.visiblePart() ?: return null
     // A square, so that nothing is cut off where the app shows pictures in squares.
-    val longest = maxOf(seen.width(), seen.height())
-    val size = minOf(1f, side.toFloat() / longest)
-    val square = createBitmap(minOf(side, longest), minOf(side, longest))
-    val place = RectF(0f, 0f, seen.width() * size, seen.height() * size)
-    place.offset((square.width - place.width()) / 2, (square.height - place.height()) / 2)
+    val margin = side * THING_MARGIN / THING_DRAWN_AT
+    val size = (side - 2 * margin) / maxOf(seen.width(), seen.height())
+    val square = createBitmap(side, side)
+    val width = seen.width() * size
+    val height = seen.height() * size
+    val place = RectF((side - width) / 2, side - margin - height, (side + width) / 2, side - margin)
     Canvas(square).drawBitmap(whole, seen, place, Paint(Paint.FILTER_BITMAP_FLAG))
     val out = ByteArrayOutputStream()
     square.compress(Bitmap.CompressFormat.WEBP_LOSSY, THING_QUALITY, out)
     return WEBP + Base64.getEncoder().encodeToString(out.toByteArray())
 }
 
-/** Where something is drawn, with a little room around it. */
+/** Where something is drawn. */
 private fun Bitmap.visiblePart(): Rect? {
     val seen = Rect(width, height, 0, 0)
     val row = IntArray(width)
@@ -99,12 +102,12 @@ private fun Bitmap.visiblePart(): Rect? {
         seen.top = minOf(seen.top, y)
         seen.bottom = y + 1
     }
-    if (seen.isEmpty) return null
-    val room = maxOf(seen.width(), seen.height()) / 20
-    seen.inset(-room, -room)
-    return seen.takeIf { it.intersect(0, 0, width, height) }
+    return seen.takeUnless { it.isEmpty }
 }
 
+/** 28 pixels in a picture of 512. */
+private const val THING_MARGIN = 28f
+private const val THING_DRAWN_AT = 512
 private const val THING_QUALITY = 85
 private const val BARELY_THERE = 16
 

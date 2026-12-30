@@ -3,13 +3,52 @@ package com.littleheroes.core.data
 import kotlinx.coroutines.flow.Flow
 
 /** What a parent can make for the kids. [list] is where the household keeps them, and [soldAs] how the shop sells them. */
-enum class StudioKind(internal val list: String, internal val soldAs: String?) {
-    Weapon("parentCustomWeapons", "digital_gear"),
-    PetGear("parentCustomGear", "digital_gear"),
-    Furniture("parentCustomFurniture", "hq_furniture"),
-    Toy("parentCustomToys", "digital_gear"),
-    Snack("parentCustomFood", "digital_gear"),
-    Villain("parentCustomBosses", null),
+/** [asked] is what the server's picture route calls it. */
+enum class StudioKind(internal val list: String, internal val soldAs: String?, internal val asked: String) {
+    Weapon("parentCustomWeapons", "digital_gear", "weapon"),
+    PetGear("parentCustomGear", "digital_gear", "pet_gear"),
+    Furniture("parentCustomFurniture", "hq_furniture", "furniture"),
+    Toy("parentCustomToys", "digital_gear", "pet_toy"),
+    Snack("parentCustomFood", "digital_gear", "snack"),
+    Villain("parentCustomBosses", null, "villain"),
+}
+
+/** What came of asking for a picture. There is no stand-in: a failure says why. */
+sealed interface Painting {
+    data class Made(val picture: String) : Painting
+    /** Too many at once, or the day's pictures are used up. */
+    data object Limit : Painting
+    data object Offline : Painting
+    data object Failed : Painting
+}
+
+/**
+ * The price and bonus the studio suggests, from the shop's own list (docs/sketches/ai-studio/HANDOFF.md, section 6).
+ * Four steps, cheapest first. They never come from a model, and the parent can change both.
+ */
+object StudioPrices {
+    /** Where a new thing starts. */
+    const val FIRST_STEP = 1
+
+    private val prices = mapOf(
+        StudioKind.Weapon to listOf(120L, 220L, 340L, 460L),
+        StudioKind.PetGear to listOf(180L, 220L, 300L, 380L),
+        StudioKind.Furniture to listOf(80L, 120L, 160L, 220L),
+        StudioKind.Toy to listOf(60L, 90L, 120L, 160L),
+        StudioKind.Snack to listOf(25L, 30L, 40L, 50L),
+    )
+    private val bonuses = mapOf(
+        StudioKind.Weapon to listOf(10, 15, 20, 25),
+        StudioKind.PetGear to listOf(5, 10, 15, 20),
+        StudioKind.Toy to listOf(20, 20, 25, 30),
+        StudioKind.Snack to listOf(25, 30, 35, 40),
+    )
+
+    /** Null for a villain, who isn't bought. */
+    fun price(kind: StudioKind, step: Int = FIRST_STEP): Long? = prices[kind]?.get(step)
+
+    /** In percent. Null where the list has no bonus. */
+    fun bonus(kind: StudioKind, step: Int = FIRST_STEP): Int? = bonuses[kind]?.get(step)
 }
 
 /** How the kids get it. */
@@ -99,9 +138,9 @@ val VILLAIN_COINS = 20L..120L
 interface StudioRepository {
     /**
      * Asks the family's own server to paint [idea], and only then. It gets the words and what kind of
-     * thing it is, never a photo or a name. Null when it can't, so the ready-made picture stays.
+     * thing it is, never a photo or a name. When it isn't made, the ready-made picture stays.
      */
-    suspend fun paint(kind: StudioKind, idea: String): String?
+    suspend fun paint(kind: StudioKind, idea: String): Painting
 
     /** A photo of a drawing, made small. It goes only to the family's own folder, when the thing is given. */
     suspend fun pictureOf(photo: ByteArray): String?

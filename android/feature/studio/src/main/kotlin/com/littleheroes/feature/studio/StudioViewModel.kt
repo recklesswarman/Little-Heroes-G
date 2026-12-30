@@ -8,9 +8,11 @@ import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.NewThing
+import com.littleheroes.core.data.Painting
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
+import com.littleheroes.core.data.StudioPrices
 import com.littleheroes.core.data.StudioWay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,7 +67,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         // The same when giving it is tried again.
         val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
         val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look.coins, heroId = null)
-        _state.update { it.copy(step = Step.Idea, draft = draft.from(look), idea = "", problems = emptyMap(), note = null) }
+        _state.update { it.copy(step = Step.Idea, draft = draft.from(look).suggested(), idea = "", problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(
@@ -75,7 +77,15 @@ internal class StudioViewModel(private val services: HeroServices, private val n
 
     fun pick(look: StudioLook) {
         painting?.cancel()
-        _state.update { it.copy(draft = it.draft?.from(look), isPainting = false, note = null) }
+        _state.update { it.copy(draft = it.draft?.from(look)?.suggested(), isPainting = false, note = null) }
+    }
+
+    /** The shop's price and bonus for its kind, which the parent can still change. */
+    private fun NewThing.suggested(): NewThing {
+        val price = StudioPrices.price(kind) ?: return this
+        val bonus = StudioPrices.bonus(kind)
+        return if (kind == StudioKind.Snack) copy(coins = price, tummy = bonus ?: tummy, energy = 0, happy = 0)
+        else copy(coins = price, percent = bonus ?: percent)
     }
 
     fun typeIdea(text: String) = _state.update { it.copy(idea = text, problems = it.problems - Words.Idea, note = null) }
@@ -89,10 +99,10 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         if (problem != null) return _state.update { it.copy(problems = it.problems + (Words.Idea to problem)) }
         _state.update { it.copy(isPainting = true, note = null) }
         painting = viewModelScope.launch {
-            val picture = services.studio.paint(draft.kind, idea)
+            val painting = services.studio.paint(draft.kind, idea)
             _state.update {
-                if (picture == null) it.copy(isPainting = false, note = Note(R.string.studio_make_failed, isError = true))
-                else it.copy(isPainting = false, draft = it.draft?.withOwn(picture, idea))
+                if (painting is Painting.Made) it.copy(isPainting = false, draft = it.draft?.withOwn(painting.picture, idea))
+                else it.copy(isPainting = false, note = Note(painting.words, isError = true))
             }
         }
     }
@@ -194,6 +204,13 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         fun sentence(idea: String) = idea.replaceFirstChar { it.uppercase() }.let { if (it.isEmpty() || it.last() in ".!?") it else "$it." }
     }
 }
+
+private val Painting.words
+    get() = when (this) {
+        Painting.Limit -> R.string.studio_make_limit
+        Painting.Offline -> R.string.studio_problem_offline
+        else -> R.string.studio_make_failed
+    }
 
 internal fun HeroException.toNote() = Note(
     when (reason) {

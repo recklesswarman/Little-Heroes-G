@@ -83,6 +83,7 @@
     <string name="studio_make">Make</string>
     <string name="studio_making">Making your picture. This can take a minute.</string>
     <string name="studio_make_how">Make uses AI to draw your idea. For a child\'s drawing, take a photo of it and pick it here: the photo itself becomes the picture and isn\'t sent to any AI.</string>
+    <string name="studio_make_limit">No more pictures for now. Try again later or tomorrow, or pick something ready-made.</string>
     <string name="studio_make_failed">The picture couldn\'t be made. Try again, or pick something ready-made.</string>
     <string name="studio_ready">Ready-made</string>
     <string name="studio_next_look">Next: how it looks</string>

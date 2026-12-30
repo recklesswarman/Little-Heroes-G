@@ -24,7 +24,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
-import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -171,30 +170,38 @@ internal class HouseholdStudio(
         return heroErrors { helpers.upload("households/$code/studio/${thing.id}.$type", picture, mapOf("kind" to "studio-prop")) }
     }
 
-    override suspend fun paint(kind: StudioKind, idea: String): String? {
+    override suspend fun paint(kind: StudioKind, idea: String): Painting {
         val words = KidWords.tidy(idea).take(300)
-        if (KidWords.problem(words) != null) return null
-        // buildIconPrompt in src/services/firebaseAILogicService.js.
-        val prompt = "Single ${THINGS[kind] ?: return null} prop for a kids' game: $words. Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, " +
-            "soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple)."
+        if (KidWords.problem(words) != null) return Painting.Failed
         val answer = try {
-            val token = heroErrors { idToken() } ?: return null
-            val body = mapOf("sessionId" to "studio-${UUID.randomUUID()}", "prompt" to prompt, "seed" to Random.nextInt(Int.MAX_VALUE), "format" to "base64", "cutout" to true)
+            val token = heroErrors { idToken() } ?: return Painting.Offline
+            val topics = withTimeoutOrNull(10_000) { blockedTopics.first() }.orEmpty()
+            // The server writes the prompt.
+            val body = mapOf("kind" to kind.asked, "idea" to words, "seed" to Random.nextInt(1, Int.MAX_VALUE), "avoidTopics" to topics)
             val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
-            server.send(PAINT_PATH, headers, toJson(body).toString())
+            server.send(STUDIO_PICTURE_PATH, headers, toJson(body).toString())
         } catch (_: IOException) {
-            return null
-        } catch (_: HeroException) {
-            return null
+            return Painting.Offline
+        } catch (e: HeroException) {
+            return if (e.reason == Reason.Offline) Painting.Offline else Painting.Failed
         }
-        if (answer.status != 200) return null
+        return when (answer.status) {
+            200 -> painted(answer.body)?.let { Painting.Made(it) } ?: Painting.Failed
+            429 -> Painting.Limit
+            503 -> Painting.Offline
+            else -> Painting.Failed
+        }
+    }
+
+    /** The thing in the server's answer, without the empty space around it. */
+    private suspend fun painted(body: ByteArray): String? {
         val found = try {
-            fromJson(Json.parseToJsonElement(answer.body.decodeToString())).asFields().orEmpty()
+            fromJson(Json.parseToJsonElement(body.decodeToString())).asFields().orEmpty()
         } catch (_: SerializationException) {
             return null
         }
-        val painted = paintedBytes(found.text("imageUrl").takeIf { found["isFallback"] != true }) ?: return null
-        return withContext(background) { thingPicture(painted, PICTURE_SIDE, shrink) }
+        val bytes = paintedBytes(found.text("imageUrl")) ?: return null
+        return withContext(background) { thingPicture(bytes, THING_SIDE, shrink) }
     }
 
     override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
@@ -260,11 +267,10 @@ internal class HouseholdStudio(
         const val BATTLE = "toothbrush_battle"
         val RULE_FIELDS = listOf("xp", "sparks", "petXp", "points", "dailyCap", "maxBuffPercent", "approvalGated", "active")
         val FIRST_BATTLE_RULE: Fields = mapOf("xp" to 75L, "sparks" to 15L, "points" to 15L, "dailyCap" to 2L, "approvalGated" to true)
+        /** A photo of a drawing. */
         const val PICTURE_SIDE = 384
-        val THINGS = mapOf(
-            StudioKind.Weapon to "AR battle weapon", StudioKind.PetGear to "pet gear", StudioKind.Furniture to "furniture", StudioKind.Toy to "pet toy",
-            StudioKind.Snack to "pet food snack", StudioKind.Villain to "villain boss character, cartoonish and harmless-looking,",
-        )
+        /** A painted thing, which stands on other pictures. */
+        const val THING_SIDE = 512
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
 
         val StudioKind.boxCategory get() = when (this) {

@@ -22,6 +22,7 @@ import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HqPlace
+import com.littleheroes.core.data.Painting
 import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioLook
@@ -115,7 +116,8 @@ class RewardStudioTest {
         assertEquals("Woohoo! Rex loves this! Super hero power!", made.voice)
         assertEquals("Grandma", made.madeBy)
         assertNull("it has its own picture", made.lookId)
-        assertEquals(StudioLook.all.first { it.kind == StudioKind.PetGear }.coins + 10, made.coins)
+        assertEquals("the shop's price for pet gear, and one step more", 230L, made.coins)
+        assertEquals(10, made.percent)
     }
 
     @Test
@@ -184,7 +186,7 @@ class RewardStudioTest {
 
     @Test
     fun aPictureThatCantBeMadeLeavesTheReadyMadeOne() {
-        family.studio.painting = null
+        family.studio.painting = Painting.Failed
         open()
         press("Weapon")
         type("What should it be?", "a moon sword")
@@ -204,6 +206,19 @@ class RewardStudioTest {
     }
 
     @Test
+    fun saysWhenThereAreNoMorePicturesOrNoServer() {
+        open()
+        press("Weapon")
+        type("What should it be?", "a moon sword")
+        family.studio.painting = Painting.Limit
+        pick("Make")
+        find("No more pictures for now. Try again later or tomorrow, or pick something ready-made.")
+        family.studio.painting = Painting.Offline
+        pick("Make")
+        find("Couldn't reach the server. Check your connection and try again.")
+    }
+
+    @Test
     fun makesASnack() {
         open()
         press("Pet snack")
@@ -214,7 +229,7 @@ class RewardStudioTest {
         press("Next: give it")
         press("Give it")
         val made = family.studio.given.single()
-        assertEquals(listOf(4, 30, 20, 20), listOf(made.servings, made.tummy, made.energy, made.happy))
+        assertEquals(listOf(4, 25, 0, 0, 30L), listOf(made.servings, made.tummy, made.energy, made.happy, made.coins))
         assertTrue(made.id.startsWith("parent_food_"))
     }
 

@@ -292,10 +292,11 @@ class StudioTest {
 
     @Test
     fun `a thing that was cut out has no square around it`() {
-        val bytes = paintedBytes(thingPicture(png, 220, ::shrinkPicture)!!.also { assertTrue(it.startsWith(WEBP)) })!!
+        val bytes = paintedBytes(thingPicture(png, 512, ::shrinkPicture)!!.also { assertTrue(it.startsWith(WEBP)) })!!
         val thing = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-        assertEquals(listOf(220, 220), listOf(thing.width, thing.height))
-        assertEquals("the thing in the middle, almost as high as the picture", listOf(0, 0, 255, 255), listOf(thing.getPixel(1, 1), thing.getPixel(20, 110), thing.getPixel(110, 20), thing.getPixel(110, 110)).map(Color::alpha))
+        assertEquals(listOf(512, 512), listOf(thing.width, thing.height))
+        // 200 x 400 becomes 228 x 456: in the middle, standing 28 from the lower edge.
+        assertEquals(listOf(0, 0, 255, 255, 255), listOf(thing.getPixel(1, 1), thing.getPixel(256, 500), thing.getPixel(256, 40), thing.getPixel(256, 470), thing.getPixel(150, 256)).map(Color::alpha))
         assertNull("nothing to see", thingPicture(png(isCutOut = true), 200, ::shrinkPicture))
         assertTrue("it couldn't be cut out", thingPicture(png(isCutOut = false, Rect(0, 0, 900, 600)), 200, ::shrinkPicture)!!.startsWith("data:image/jpeg"))
     }
@@ -306,28 +307,37 @@ class StudioTest {
         var answer: Fields = mapOf("success" to true, "imageUrl" to "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png))
         var status = 200
         val setup = home(homeServer = { path, headers, json ->
-            assertEquals("/api/story/illustration", path)
+            assertEquals("/api/studio/picture", path)
             assertEquals(setOf("Authorization", "X-Household-Code"), headers.keys)
             asked = parseJsonObject(json!!)!!
             ServerAnswer(status, toJson(answer).toString().encodeToByteArray())
         })
-        val picture = setup.services.studio.paint(StudioKind.PetGear, "a visor  for fast heroes")!!
-        assertTrue(asked.text("prompt")!!.startsWith("Single pet gear prop for a kids' game: a visor for fast heroes. Centered"))
-        assertEquals("only the words go along", setOf("sessionId", "prompt", "seed", "format", "cutout"), asked.keys)
-        assertEquals("without a background", true, asked["cutout"])
+        val picture = (setup.services.studio.paint(StudioKind.PetGear, "a visor  for fast heroes") as Painting.Made).picture
+        assertEquals("the server writes the prompt", setOf("kind", "idea", "seed", "avoidTopics"), asked.keys)
+        assertEquals(listOf("pet_gear", "a visor for fast heroes"), listOf(asked["kind"], asked["idea"]))
 
         setup.services.studio.give(blade.copy(kind = StudioKind.PetGear, picture = picture, heroId = "hero_1"))
         assertEquals("the household has no room for pictures", listOf("$HOME/studio/parent_weapon_1.webp"), setup.helpers.uploaded.toList())
         assertTrue(setup.gear().first().text("image")!!.startsWith("https://"))
 
-        answer = answer + ("isFallback" to true)
-        assertNull("a stand-in isn't their idea", setup.services.studio.paint(StudioKind.PetGear, "a visor"))
-        status = 503
-        assertNull(setup.services.studio.paint(StudioKind.PetGear, "a visor"))
+        for ((code, outcome) in listOf(429 to Painting.Limit, 503 to Painting.Offline, 502 to Painting.Failed, 400 to Painting.Failed)) {
+            status = code
+            assertEquals(outcome, setup.services.studio.paint(StudioKind.PetGear, "a visor"))
+        }
+        status = 200
+        answer = mapOf("success" to true)
+        assertEquals(Painting.Failed, setup.services.studio.paint(StudioKind.PetGear, "a visor"))
         asked = emptyMap()
-        assertNull(setup.services.studio.paint(StudioKind.PetGear, "a monster"))
+        assertEquals(Painting.Failed, setup.services.studio.paint(StudioKind.PetGear, "a monster"))
         assertTrue("a bad word isn't sent", asked.isEmpty())
-        assertNull("offline", home().services.studio.paint(StudioKind.PetGear, "a visor"))
+        assertEquals(Painting.Offline, home().services.studio.paint(StudioKind.PetGear, "a visor"))
+    }
+
+    @Test
+    fun `the suggested prices and bonuses are the shop's own`() {
+        assertEquals(listOf(220L, 220L, 120L, 90L, 30L, null), StudioKind.entries.map { StudioPrices.price(it) })
+        assertEquals(listOf(15, 10, null, 20, 30, null), StudioKind.entries.map { StudioPrices.bonus(it) })
+        assertEquals(listOf(460L, 380L), listOf(StudioPrices.price(StudioKind.Weapon, 3), StudioPrices.price(StudioKind.PetGear, 3)))
     }
 
     @Test
