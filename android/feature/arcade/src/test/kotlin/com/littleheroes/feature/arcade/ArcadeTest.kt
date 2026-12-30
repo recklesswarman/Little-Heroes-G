@@ -36,6 +36,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Rule
 import org.robolectric.Shadows.shadowOf
 import java.io.File
@@ -144,6 +145,7 @@ abstract class ArcadeTest {
     }
 
     protected fun savePicture(name: String) {
+        compose.assertReachable(name)
         // The pet loads on another thread.
         repeat(6) {
             Thread.sleep(50)

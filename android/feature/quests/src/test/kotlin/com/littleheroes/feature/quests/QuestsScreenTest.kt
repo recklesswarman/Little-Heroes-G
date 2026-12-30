@@ -64,6 +64,7 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -367,6 +368,7 @@ class QuestsScreenTest {
     }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

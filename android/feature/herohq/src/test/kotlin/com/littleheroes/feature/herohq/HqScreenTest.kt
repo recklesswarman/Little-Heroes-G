@@ -40,6 +40,7 @@ import com.littleheroes.core.data.KidHqRepository
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import org.junit.Assert.assertEquals
@@ -100,6 +101,7 @@ class HqScreenTest {
     private fun calls() = services.calls.map { it.split(" ") }
 
     private fun savePicture(name: String, isWindow: Boolean = false) {
+        compose.assertReachable(name)
         // Pictures load on another thread.
         repeat(8) {
             Thread.sleep(60)

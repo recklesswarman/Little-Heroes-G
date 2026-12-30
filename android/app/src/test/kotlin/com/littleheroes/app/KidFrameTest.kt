@@ -37,6 +37,7 @@ import com.littleheroes.core.kid.KidArea
 import com.littleheroes.core.kid.KidEntry
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.push.PushDestination
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -168,6 +169,7 @@ class KidFrameTest {
         assertTrue("$height", height <= 66.dp)
         tab("Shop").performClick().assertIsSelected()
         compose.onRoot().savePicture("kid-menu-phone")
+        compose.assertReachable("kid-menu-phone")
     }
 
     @Test
@@ -182,6 +184,7 @@ class KidFrameTest {
         val height = tab("Arcade").getBoundsInRoot().bottom - tab("Quests").getBoundsInRoot().top
         assertTrue("$height", height <= 312.dp)
         compose.onRoot().savePicture("kid-menu-phone-side")
+        compose.assertReachable("kid-menu-phone-side")
     }
 
     private fun wordsAreWhole() {

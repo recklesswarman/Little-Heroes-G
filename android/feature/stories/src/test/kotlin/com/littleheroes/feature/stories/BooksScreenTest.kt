@@ -40,6 +40,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.flow.update
@@ -111,6 +112,7 @@ class BooksScreenTest {
     private fun choice(text: String) = compose.onNode(hasText(text) and isSelectable())
 
     private fun picture(name: String) {
+        compose.assertReachable(name)
         repeat(6) {
             Thread.sleep(50)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(50))

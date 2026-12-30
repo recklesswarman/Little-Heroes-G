@@ -30,6 +30,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
 import java.io.File
@@ -114,6 +115,7 @@ class SavedStoriesTest {
     }
 
     private fun picture(name: String) {
+        compose.assertReachable(name)
         repeat(8) {
             Thread.sleep(60)
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60))

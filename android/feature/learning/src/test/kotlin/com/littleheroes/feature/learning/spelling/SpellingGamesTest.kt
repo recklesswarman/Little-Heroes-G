@@ -44,6 +44,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.feature.learning.learningEntry
 import java.io.File
 import java.time.Duration
@@ -370,6 +371,7 @@ class SpellingGamesTest {
     }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         repeat(6) {
             Thread.sleep(30)
             idle(100)

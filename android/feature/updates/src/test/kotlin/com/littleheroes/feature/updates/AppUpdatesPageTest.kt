@@ -24,6 +24,7 @@ import com.littleheroes.core.data.UpdateProblem
 import com.littleheroes.core.data.UpdateStep
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -75,6 +76,7 @@ class AppUpdatesPageTest {
     }
 
     private fun picture(name: String) {
+        compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

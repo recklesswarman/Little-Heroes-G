@@ -39,6 +39,7 @@ import com.littleheroes.core.data.SpellingWeek
 import com.littleheroes.core.data.SpellingWord
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
 import kotlinx.coroutines.awaitCancellation
@@ -88,6 +89,7 @@ class SpellingPageTest {
     }
 
     private fun picture(name: String) {
+        compose.assertReachable(name)
         compose.waitForIdle()
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onAllNodes(isRoot()).onLast().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }

@@ -40,6 +40,7 @@ import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.time.Duration
 import kotlinx.coroutines.flow.Flow
@@ -99,6 +100,7 @@ class PetsScreenTest {
     private fun calls() = services.calls.map { it.split(" ") }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         // Pictures load on another thread.
         repeat(8) {
             Thread.sleep(60)
