@@ -1,16 +1,26 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.data.VillainDraft
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.NewThing
+import com.littleheroes.core.data.Painting
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioRepository
 import com.littleheroes.core.data.StudioThing
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.ThingWords
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
 
 /** One thing of most kinds. */
 class FakeStudio internal constructor(private val record: (String) -> Unit) : StudioRepository {
+    override val villainDraft = MutableStateFlow<VillainDraft?>(null)
+
+    override suspend fun dropVillainDraft() {
+        record("dropVillainDraft")
+        villainDraft.value = null
+    }
+
     override val things = MutableStateFlow(
         listOf(
             StudioThing("t1", StudioKind.PetGear, "Cyber Visor", "/assets/rewards/boots_rocket_jump.svg", StudioWay.Gift, 150),
@@ -34,10 +44,15 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     /** What was made, newest last. */
     val given = mutableListOf<NewThing>()
 
-    /** What the server paints, or null when it can't. */
-    var painting: String? = "/assets/rewards/boots_rocket_jump.svg"
+    /** What asking the server for a picture gives. */
+    var painting: Painting = Painting.Made("/assets/rewards/boots_rocket_jump.svg")
 
     override suspend fun paint(kind: StudioKind, idea: String) = painting.also { record("paint $idea") }
+    /** What asking the server for names and a story gives. Null is a server that can't. */
+    var said: ThingWords? = null
+
+    override suspend fun words(kind: StudioKind, idea: String) = said
+
     override suspend fun pictureOf(photo: ByteArray) = "/assets/rewards/astro_belt.svg"
 
     override suspend fun give(thing: NewThing) {

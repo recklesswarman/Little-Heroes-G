@@ -116,6 +116,10 @@ export function renderGiftCrateModal() {
   } else if (safeCategory === 'food') {
     categoryBadge = '🍎 Pet Snack Treat';
     categoryColor = 'from-amber-500 to-orange-600';
+  } else if (item.category === 'Hero Gear') {
+    categoryBadge = '🦸 Hero Gear';
+  } else if (item.category === 'Badges' || item.category === 'Trophies') {
+    categoryBadge = '🏆 For the Hero HQ Shelf';
   } else if (safeCategory === 'boss') {
     categoryBadge = '👾 AR Quest Boss';
     categoryColor = 'from-rose-500 to-red-600';

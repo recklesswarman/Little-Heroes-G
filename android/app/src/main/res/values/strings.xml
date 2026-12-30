@@ -12,6 +12,7 @@
     <string name="too_old">Little Heroes needs an update</string>
     <string name="too_old_detail">This version is too old. Ask a parent to install the newest one. Nothing you earned is lost.</string>
     <string name="too_old_check">Check again</string>
+    <string name="too_old_update">Grown-ups: update now</string>
     <string name="kid_cant_load">Looking for your family</string>
     <string name="kid_cant_load_detail">This phone needs internet to start. It keeps trying by itself.</string>
     <string name="who_is_playing">Who is playing?</string>

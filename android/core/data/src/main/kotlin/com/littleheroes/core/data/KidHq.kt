@@ -27,6 +27,8 @@ data class KidHq(
     val weapons: List<KidItem>,
     val brushingDays: Int,
     val questsDone: Int,
+    /** What the pet has on, to draw on it. */
+    val wears: List<PetGear> = emptyList(),
 ) {
     fun placed(spot: HqSpot): Furniture? = furniture.find { it.spot == spot && it.isPlaced }
 }

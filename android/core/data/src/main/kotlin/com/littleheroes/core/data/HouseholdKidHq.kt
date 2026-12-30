@@ -206,6 +206,7 @@ private class Room(
         return KidHq(
             kid = pets.kid, coins = pets.coins, buddy = pets.buddy,
             wearing = pets.gear.filter { it.isWorn }.associate { it.part to it.level },
+            wears = pets.gear.filter { it.isWorn },
             rooms = rooms,
             roomId = (hq.text("activeTheme") ?: hq.text("themeId")).takeIf { id -> rooms.any { it.id == id } } ?: rooms.first().id,
             isNight = hq["isNightMode"] == true,
