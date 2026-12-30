@@ -402,12 +402,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - part: pics1
-            tasks: ':feature:brushing:testDebugUnitTest --no-build-cache'
-          - part: pics2
-            tasks: ':feature:brushing:testDebugUnitTest --no-build-cache'
-          - part: pics3
-            tasks: ':feature:brushing:testDebugUnitTest --no-build-cache'
+          - part: tests
+            tasks: test
           - part: lint and builds
             tasks: lintDebug assembleDebug assembleRelease
     name: android (${{ matrix.part }})
@@ -438,66 +434,7 @@ jobs:
           TASKS: ${{ matrix.tasks }}
         run: |
           read -ra tasks <<< "${TASKS}"
-          set -o pipefail
-          ./gradlew "${tasks[@]}" --continue 2>&1 | tee /tmp/gradle.log
-      - name: TEMP failures
-        if: failure()
-        run: |
-          grep -E "^e: |FAILED|AssertionError|Error:|^ +at com\.littleheroes" /tmp/gradle.log | head -60 | awk '{printf "%s%%0A", $0}' | { read -r all || true; echo "::notice title=errors::${all}"; }
-      - name: TEMP pack pictures
-        if: always() && startsWith(matrix.part, 'pics')
-        env:
-          PART: ${{ matrix.part }}
-        run: |
-          python3 -c "import PIL" 2>/dev/null || pip install --quiet --break-system-packages pillow
-          cat > /tmp/pack.py <<'PY'
-          import base64, glob, io, os, tarfile
-          from PIL import Image
-          sets = {
-              'pics1': ['small-play-wide', 'small-play-s10'],
-              'pics2': ['small-play-phone-upright', 'small-opening-s10', 'small-opening-tall'],
-              'pics3': [],
-          }
-          out = io.BytesIO()
-          with tarfile.open(fileobj=out, mode='w') as tar:
-              for name in sets[os.environ['PART']]:
-                  found = glob.glob(f'android/**/build/screenshots/{name}.png', recursive=True)
-                  if not found:
-                      print(f'::warning::no picture {name}')
-                      continue
-                  picture = Image.open(found[0]).convert('RGB')
-                  if max(picture.size) > 900:
-                      picture.thumbnail((800, 800))
-                  data = io.BytesIO()
-                  picture.save(data, 'WEBP', quality=40, method=6)
-                  info = tarfile.TarInfo(name + '.webp')
-                  info.size = data.tell()
-                  data.seek(0)
-                  tar.addfile(info, data)
-          text = base64.b64encode(out.getvalue()).decode()
-          os.makedirs('/tmp/pics', exist_ok=True)
-          for i in range(0, len(text), 4000):
-              with open(f'/tmp/pics/p{i // 4000:03d}', 'w') as part:
-                  part.write(text[i:i + 4000])
-          print(len(text))
-          PY
-          python3 /tmp/pack.py
-      - name: TEMP pictures 0
-        if: always() && startsWith(matrix.part, 'pics')
-        run: |
-          for n in $(seq 0 9); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
-      - name: TEMP pictures 1
-        if: always() && startsWith(matrix.part, 'pics')
-        run: |
-          for n in $(seq 10 19); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
-      - name: TEMP pictures 2
-        if: always() && startsWith(matrix.part, 'pics')
-        run: |
-          for n in $(seq 20 29); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
-      - name: TEMP pictures 3
-        if: always() && startsWith(matrix.part, 'pics')
-        run: |
-          for n in $(seq 30 39); do f=$(printf '/tmp/pics/p%03d' "$n"); [ -f "$f" ] && echo "::notice title=pic$n::$(cat "$f")"; done; true
+          ./gradlew "${tasks[@]}" --continue
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
