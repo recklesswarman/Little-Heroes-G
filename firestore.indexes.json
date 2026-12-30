@@ -51,6 +51,14 @@
   ],
   "fieldOverrides": [
     {
+      "collectionGroup": "ledger_config",
+      "fieldPath": "weeklyItemsOn",
+      "indexes": [
+        { "order": "ASCENDING", "queryScope": "COLLECTION" },
+        { "order": "ASCENDING", "queryScope": "COLLECTION_GROUP" }
+      ]
+    },
+    {
       "collectionGroup": "heroes",
       "fieldPath": "spelling.settings.newWordsReminder",
       "indexes": [

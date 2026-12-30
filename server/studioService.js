@@ -12,34 +12,16 @@ import { isRateLimited } from './requestRateLimit.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
 import { createGemmaClient } from '../shared/ai/gemma.js';
+import { STUDIO_MODEL, buildStudioPrompt } from '../shared/studioPrompts.js';
+
+export { STUDIO_MODEL, buildStudioPrompt };
 
 export const STUDIO_KINDS = ['weapon', 'hero_gear', 'pet_gear', 'badge', 'trophy', 'snack', 'furniture', 'pet_toy', 'villain'];
-export const STUDIO_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
 const IDEA_MAX = 300;
 const NAME_MAX = 60;
 // The Worker takes a reference picture of at most 400 KB, which is this long as base64.
 const REFERENCE_MAX = 546000;
 const REFERENCE_RE = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/i;
-
-// The prompts that made the shop's pictures.
-const style = (subject) => `Soft 3D vinyl toy ${subject}, smooth matte plastic, rounded chunky shapes, rich clean colors, soft even studio light from the upper left, slight three-quarter view, whole ${subject} visible and centered with a wide margin, plain light gray background, no pedestal, no text, no letters, no people. `;
-const KIND_LINES = {
-  badge: ' Made as one chunky round pin badge with a raised rim, front view, on a dark face.',
-  trophy: ' One trophy standing on its base.'
-};
-const TAIL = ' Only this one object, no character, no extra objects, nobody wears or holds it. No pink, no purple. Chunky toy proportions, soft matte plastic, gentle shadows.';
-const LOOKS = {
-  2: 'it looks worried and annoyed, mouth a little open, one eyebrow raised, and a few patches of white toothpaste foam sit on its head and one shoulder.',
-  3: 'it looks dizzy and tired, eyes half closed, tongue out, thick white toothpaste foam with bubbles covers the top of its head and both shoulders.',
-  4: 'now it is friendly and good, and freshly washed. Its own colors stay exactly as they are: it is not repainted, faded or turned brown. Big friendly smile with white teeth, round happy eyes with black pupils, relaxed eyebrows, no drips, no foam, and it holds a teal toothbrush.'
-};
-
-/** The picture prompt. A villain has four looks; looks 2 to 4 are drawn from look 1. */
-export function buildStudioPrompt({ kind, idea, name = '', look = 1 }) {
-  if (kind !== 'villain') return `${style('object')}${name || idea}: ${idea}${KIND_LINES[kind] || ''}${TAIL}`;
-  if (look === 1) return `${style('figure')}A funny character: ${idea}. Cheeky mischievous grin, thick angry eyebrows, yellow eyes. Friendly enough for a five year old.`;
-  return `${style('figure')}Draw the exact same character as in image 0, ${idea}: same body, exactly the same colors, same size, same pose and same camera angle. Change only this: ${LOOKS[look]}`;
-}
 
 const tidy = (value) => (typeof value === 'string' ? value.replace(/\p{Cc}/gu, ' ').replace(/\s+/g, ' ').trim() : '');
 
