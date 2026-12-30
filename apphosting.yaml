@@ -32,16 +32,16 @@ env:
     secret: GEMINI_API_KEY
     availability:
       - RUNTIME
-  # The secret for the Worker's POST /text (Gemma writes the studio's words). Create the secret in Secret Manager and on
-  # the Worker first, then uncomment: a secret that doesn't exist stops the rollout.
-  # - variable: TEXT_API_SECRET
-  #   secret: TEXT_API_SECRET
-  #   availability: [RUNTIME]
-  # With the secret set, this moves Rex, stories, word meanings, the fridge fact and picture checks to Gemma.
-  # Remove it (or set `google`) to go back.
-  # - variable: KIDS_TEXT_AI
-  #   value: gemma
-  #   availability: [RUNTIME]
+  # The secret for the Worker's POST /text, where Gemma writes the kids' texts. The Worker has the same value.
+  - variable: TEXT_API_SECRET
+    secret: TEXT_API_SECRET
+    availability:
+      - RUNTIME
+  # Gemma writes for Rex, stories, word meanings, the fridge fact and picture checks. Set `google` to go back.
+  - variable: KIDS_TEXT_AI
+    value: gemma
+    availability:
+      - RUNTIME
 
   # Parent chore/reward alerts: the server's /api/notify posts to the family Pi's ntfy
   # through Tailscale Funnel. Publish-only token for the little-heroes topic, kept server-side.
