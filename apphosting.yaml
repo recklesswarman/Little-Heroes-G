@@ -32,6 +32,12 @@ env:
     secret: GEMINI_API_KEY
     availability:
       - RUNTIME
+  # The secret for the Worker's POST /text (Gemma writes the studio's words). Create the secret in Secret Manager and on
+  # the Worker first, then uncomment: a secret that doesn't exist stops the rollout.
+  # - variable: TEXT_API_SECRET
+  #   secret: TEXT_API_SECRET
+  #   availability: [RUNTIME]
+
   # Parent chore/reward alerts: the server's /api/notify posts to the family Pi's ntfy
   # through Tailscale Funnel. Publish-only token for the little-heroes topic, kept server-side.
   # -- set once with: firebase apphosting:secrets:set NTFY_TOKEN
