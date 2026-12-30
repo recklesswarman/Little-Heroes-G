@@ -30,6 +30,8 @@ dependencies {
     implementation(project(":core:design"))
     implementation(project(":core:kid"))
     implementation(project(":core:pictures"))
+    implementation(project(":feature:brushing"))
+    implementation(project(":feature:herohq"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)

@@ -8,6 +8,9 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.fonts.Font
 import android.graphics.fonts.FontFamily
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.setValue
 import androidx.core.graphics.createBitmap
 import com.littleheroes.core.design.R
 import com.littleheroes.core.pictures.loadWebPicture
@@ -23,9 +26,14 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
 
     private val typeface = battleTypeface(context)
 
-    private class Loading : BitmapPicture() {
+    /** Goes up when a picture has been read, for a page that draws the stage only once. */
+    var loaded by mutableIntStateOf(0)
+        private set
+
+    private inner class Loading : BitmapPicture() {
         fun set(ready: Bitmap?) {
             bitmap = ready
+            loaded++
         }
     }
 

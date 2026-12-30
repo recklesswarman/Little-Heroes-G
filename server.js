@@ -65,6 +65,7 @@ const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'hand
 const requireImageAuth = lazyHandler('./server/imageGenService.js', 'requireImageAuth');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
 const handleStudioPictureRequest = lazyHandler('./server/studioService.js', 'handleStudioPictureRequest');
+const handleStudioDrawingRequest = lazyHandler('./server/studioService.js', 'handleStudioDrawingRequest');
 const handleStudioWordsRequest = lazyHandler('./server/studioService.js', 'handleStudioWordsRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
@@ -261,6 +262,8 @@ app.post('/api/ai/image', requireImageAuth, handleStoryIllustrationRequest);
 // Reward studio: the picture of something a parent makes. The app sends the kind and the idea; the server builds the
 // prompt. Same sign-in and rate limit as the other pictures.
 app.post('/api/studio/picture', requireImageAuth, handleStudioPictureRequest);
+// Reward studio: a child's drawing turned into a toy. The app has checked on the device that it is a drawing.
+app.post('/api/studio/drawing', requireImageAuth, handleStudioDrawingRequest);
 // Reward studio: names, a story and a spoken line, written by Gemma through the Worker (needs TEXT_API_SECRET).
 app.post('/api/studio/words', requireImageAuth, handleStudioWordsRequest);
 

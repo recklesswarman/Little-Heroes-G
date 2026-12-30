@@ -58,6 +58,8 @@ internal data class StudioState(
     val look: StudioLook? = null,
     /** A villain that was started and not sent yet. */
     val unfinished: VillainDraft? = null,
+    /** The names the server offered for the new thing. */
+    val names: List<String> = emptyList(),
 ) {
     /** The pets of the kid it is for, or of all kids. */
     val tryOn: List<Pet> get() = (draft?.heroId?.let { listOf(pets[it].orEmpty()) } ?: pets.values.toList()).flatten().distinctBy { it.id }
@@ -95,7 +97,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         // The same when giving it is tried again.
         val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
         val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look?.coins ?: 0, heroId = null)
-        _state.update { it.copy(step = Step.Idea, draft = (look?.let { draft.from(it) } ?: draft).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
+        _state.update { it.copy(step = Step.Idea, draft = (look?.let { draft.from(it) } ?: draft).suggested(), idea = if (it.step == Step.Idea) it.idea else "", names = emptyList(), isDrawn = false, problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(
@@ -106,7 +108,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     /** A badge or a trophy, chosen with the idea. */
     fun switchTo(kind: StudioKind) = _state.update { it.copy(draft = it.draft?.copy(kind = kind)?.suggested()) }
 
-    fun pick(look: StudioLook) = _state.update { it.copy(step = Step.Item, draft = it.draft?.from(look)?.suggested(), isDrawn = false, problems = emptyMap(), note = null) }
+    fun pick(look: StudioLook) = _state.update { it.copy(step = Step.Item, draft = it.draft?.from(look)?.suggested(), names = emptyList(), isDrawn = false, problems = emptyMap(), note = null) }
 
     /** The shop's price and bonus for its kind, which the parent can still change. */
     private fun NewThing.suggested(): NewThing {
@@ -166,7 +168,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
             val answer = services.studio.paint(kind, idea)
             val words = if (answer is Painting.Made) naming?.await() else null.also { naming?.cancel() }
             _state.update {
-                if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer, words), isDrawn = true)
+                if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer, words), names = words?.names ?: it.names, isDrawn = true)
                 // With nothing drawn yet and no more pictures, a ready-made one is offered.
                 else if (answer == Painting.Limit && from == Step.Idea) it.copy(step = Step.Limit, look = null)
                 else it.copy(step = from, note = Note(answer.words, isError = true))
@@ -190,7 +192,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
             val words = if (picture != null && draft != null && idea.isNotEmpty() && problem(idea) == null) services.studio.words(draft.kind, idea) else null
             _state.update {
                 if (picture == null) it.copy(note = Note(R.string.studio_make_failed, isError = true))
-                else it.copy(step = Step.Item, isDrawn = false, note = null, draft = it.draft?.withOwn(picture, idea.ifEmpty { "My drawing" }, words))
+                else it.copy(step = Step.Item, isDrawn = false, note = null, names = words?.names.orEmpty(), draft = it.draft?.withOwn(picture, idea.ifEmpty { "My drawing" }, words))
             }
         }
     }
