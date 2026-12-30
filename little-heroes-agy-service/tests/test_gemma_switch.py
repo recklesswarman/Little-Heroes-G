@@ -25,8 +25,9 @@ class GemmaSwitchTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 asyncio.run(gemma_client.gemma_json("s", "p", None))
 
-    def test_a_child_waits_twenty_seconds(self):
-        self.assertEqual(gemma_client.TIMEOUT_SECONDS, 20.0)
+    def test_gives_up_before_the_relay_does(self):
+        self.assertEqual(gemma_client.CHAT_TIMEOUT_SECONDS, 15.0)
+        self.assertEqual(gemma_client.QUICK_TIMEOUT_SECONDS, 7.0)
 
 
 if __name__ == "__main__":

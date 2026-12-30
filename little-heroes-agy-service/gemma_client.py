@@ -6,14 +6,17 @@ line. TEXT_API_SECRET is the Worker's secret.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
 from typing import Any
 
 DEFAULT_WORKER_URL = "https://little-heroes-free-image-api.recklesswarman.workers.dev"
-# A child is waiting.
-TIMEOUT_SECONDS = 20.0
+# A child is waiting. The web server's relay gives up after 20 seconds for chat and 10
+# for battle-coach and proactive, so these stay under it and the friendly line arrives.
+CHAT_TIMEOUT_SECONDS = 15.0
+QUICK_TIMEOUT_SECONDS = 7.0
 
 
 def kids_use_gemma() -> bool:
@@ -21,7 +24,12 @@ def kids_use_gemma() -> bool:
 
 
 async def gemma_json(
-    system: str, prompt: str, schema: Any, *, max_tokens: int = 600
+    system: str,
+    prompt: str,
+    schema: Any,
+    *,
+    max_tokens: int = 600,
+    timeout: float = CHAT_TIMEOUT_SECONDS,
 ) -> dict[str, Any]:
     """One answer as a JSON object shaped like the pydantic model `schema`."""
     secret = os.environ.get("TEXT_API_SECRET", "").strip()
@@ -32,8 +40,9 @@ async def gemma_json(
     # Only needed once Gemma is switched on.
     import httpx
 
-    async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
-        response = await client.post(
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        # httpx times each step on its own; this bounds the whole call.
+        request = client.post(
             f"{base.rstrip('/')}/text",
             headers={"Authorization": f"Bearer {secret}"},
             json={
@@ -49,6 +58,7 @@ async def gemma_json(
                 "response_format": {"type": "json_object"},
             },
         )
+        response = await asyncio.wait_for(request, timeout)
         response.raise_for_status()
     text = response.json()["result"]["choices"][0]["message"]["content"]
     data = json.loads(re.sub(r"^\s*```(?:json)?|```\s*$", "", text))

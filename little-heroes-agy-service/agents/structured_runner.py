@@ -19,7 +19,7 @@ import sys
 from typing import Any, Generic, Literal, TypeVar
 from collections.abc import Callable
 
-from gemma_client import gemma_json, kids_use_gemma
+from gemma_client import QUICK_TIMEOUT_SECONDS, gemma_json, kids_use_gemma
 
 try:
     from agents.telemetry import (
@@ -93,6 +93,8 @@ async def run_structured_agent(
                 prompt,
                 response_model,
                 max_tokens=900,
+                # Battle coach and proactive: the only others that come here.
+                timeout=QUICK_TIMEOUT_SECONDS,
             )
             return StructuredAgentResult(output=response_model(**data), outcome="ok")
         except Exception as exc:  # noqa: BLE001
