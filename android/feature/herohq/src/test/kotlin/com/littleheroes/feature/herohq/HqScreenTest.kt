@@ -197,7 +197,7 @@ class HqScreenTest {
     fun puttingATrophyOnTheShelf() {
         open()
         touch("Put a trophy here")
-        assertShown("Pick a trophy for spot 4 on your shelf.")
+        assertShown("Pick something for spot 4 on your shelf.")
         savePicture("hq-trophies-wide")
         press("Family Champion Shield")
         assertShown("Welcome to your Hero HQ, Juniper!")
@@ -209,6 +209,20 @@ class HqScreenTest {
         assertEquals(listOf("You washed away all that sticky caramel! Now the Sugar Bandit is a minty buddy!"), spoken)
         touch("Shelf spot 1")
         assertEquals(listOf("trophy_sugar_bandit", null, "trophy_habit_flame", "trophy_chore_shield"), hq.value.shelf)
+    }
+
+    @Test
+    fun puttingSomethingFromTheShopOnTheShelf() {
+        open()
+        touch("Put a trophy here")
+        press("From the shop")
+        assertShown("Pick something for spot 4 on your shelf.")
+        savePicture("hq-from-the-shop-wide")
+        press("Splash Kingdom Bubble Sticker")
+        assertShown("Welcome to your Hero HQ, Juniper!")
+        assertEquals("aqua_bubble_sticker", hq.value.shelf[3])
+        touch("Splash Kingdom Bubble Sticker")
+        assertShown("You got it in the shop")
     }
 
     @Test

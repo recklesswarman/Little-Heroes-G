@@ -72,7 +72,7 @@ internal class HouseholdKidHq(
         val logs = documents.watchAll("$path/task_logs", orderBy = "completedAt" to true, limit = LOGS)
             .map { all -> all.value.map { it.fields }.filter { it.text("heroId") == heroId } }
         return combine(room, logs, pets.pets(heroId), shop.shop(heroId)) { mine, done, pets, shop ->
-            mine.hq(done, pets, shop.items.filter { it.use == ItemUse.Battle })
+            mine.hq(done, pets, shop.items)
         }.distinctUntilChanged().flowOn(background)
     }
 
@@ -197,9 +197,12 @@ private class Room(
     private val mine = owned.filter { it.text("kind") == "hq_furniture" && (it.number("qty") ?: 0) > 0 }.mapTo(mutableSetOf()) { it.text("itemId") }
     private val prices = catalog.filter { it["active"] != false }.associate { it.text("itemId") to (it.number("costCoins") ?: 0) }
 
-    fun hq(done: List<Fields>, pets: KidPets, weapons: List<KidItem>): KidHq {
+    fun hq(done: List<Fields>, pets: KidPets, shop: List<KidItem>): KidHq {
         val progress = Progress(profile, wallet, done)
         val trophies = trophies(progress)
+        val collection = shop.filter { it.use == ItemUse.Collect && it.isOwned }
+            .map { Trophy(it.id, it.picture.orEmpty(), title = it.title, description = it.description) }
+        val canShow = (trophies + collection).mapTo(mutableSetOf()) { it.id }
         return KidHq(
             kid = pets.kid, coins = pets.coins, buddy = pets.buddy,
             wearing = pets.gear.filter { it.isWorn }.associate { it.part to it.level },
@@ -208,15 +211,16 @@ private class Room(
             isNight = hq["isNightMode"] == true,
             furniture = furniture(progress),
             // A trophy can leave the list, for example when a streak ends.
-            shelf = shelfIn(hq).map { id -> id?.takeIf { shown -> trophies.any { it.id == shown } } },
+            shelf = shelfIn(hq).map { id -> id?.takeIf { it in canShow } },
             trophies = trophies,
+            collection = collection,
             treasures = treasures.map {
                 val land = it.text("biomeId").orEmpty()
                 Treasure(it.text("id").orEmpty(), it.text("name").orEmpty(), it.text("rarity").orEmpty(), land, lands[land].orEmpty(), it.text("id") in progress.found)
             },
             badges = badges.map { BrushingBadge(it.text("id").orEmpty(), it.text("name").orEmpty(), it.text("desc").orEmpty(), it.text("id") in progress.badges) },
             villains = villains(progress),
-            weapons = weapons,
+            weapons = shop.filter { it.use == ItemUse.Battle },
             brushingDays = progress.brushingDays,
             questsDone = progress.quests,
         )

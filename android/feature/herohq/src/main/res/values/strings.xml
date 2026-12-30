@@ -44,6 +44,11 @@
     <string name="hq_days_brushing">Days of brushing</string>
     <string name="hq_quests_done">Quests done</string>
     <string name="hq_trophies">Trophies</string>
+    <string name="hq_from_shop">From the shop</string>
+    <string name="hq_shop_short">Shop</string>
+    <string name="hq_got_in_shop">You got it in the shop</string>
+    <string name="hq_have_from_shop">Tap one to put it on your shelf.</string>
+    <string name="hq_nothing_from_shop">Badges, stickers and treasure from the shop come here.</string>
     <string name="hq_coins">Coins</string>
     <string name="hq_great_work">Great work, %s! Every day makes you stronger.</string>
     <string name="hq_rooms">Rooms</string>
@@ -67,7 +72,7 @@
     <string name="hq_treasures">Treasures</string>
     <string name="hq_badges">Badges</string>
     <string name="hq_villains">Villains</string>
-    <string name="hq_pick_for_shelf">Pick a trophy for spot %d on your shelf.</string>
+    <string name="hq_pick_for_shelf">Pick something for spot %d on your shelf.</string>
     <string name="hq_found_treasures">You found %1$d of %2$d treasures. Your pets bring them home from trips.</string>
     <string name="hq_have_badges">You have %1$d of %2$d brushing badges.</string>
     <string name="hq_cleaned_villains">You cleaned up %1$d of %2$d villains.</string>

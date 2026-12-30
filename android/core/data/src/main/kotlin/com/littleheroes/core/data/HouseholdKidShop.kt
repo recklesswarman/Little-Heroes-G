@@ -268,6 +268,7 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
         costCoins = price.number("costCoins") ?: 0,
         costSparks = price.number("costSparks") ?: 0,
         bonus = known.text("statBonusLabel").orEmpty(),
+        xpPercent = if (use == ItemUse.HeroWears) xpOf(known) else 0,
         madeBy = if (known["isParentCrafted"] == true || known["isCustomAI"] == true) known.text("craftedBy") else null,
         isOwned = if (use == ItemUse.Feed) left > 0 else isOwned,
         isInUse = when (use) {

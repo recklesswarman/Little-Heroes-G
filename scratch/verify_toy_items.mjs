@@ -8,6 +8,8 @@ import { getToyGear } from '../src/data/petGearStudioData.js';
 import { BATTLE_TUNES } from '../src/data/battleTunes.js';
 import { getFurnitureItem } from '../src/data/heroHQData.js';
 import { gearBonusLabel } from '../src/data/gearBonus.js';
+import { getShopCollection } from '../src/data/collectibles.js';
+import { renderHeroHQView } from '../src/views/HeroHQView.js';
 import { store } from '../src/state/store.js';
 import { getActiveCombatWeapon } from '../src/views/BattleView.js';
 import { buyDigitalGear, playWithPetToy } from '../src/state/workflows/shopWorkflow.js';
@@ -162,6 +164,34 @@ for (const item of byCategory('Pet Toys')) {
   assert.equal(store.state.selectedHero.xp, xpBefore, 'playing gives no XP');
 }
 console.log('  ✅ PASS: the pet plays with its new toys');
+
+// Badges, trophies, stickers and loot stand on the shelf in Hero HQ. They have no bonus, and what is worn stays on.
+const approvedForShelf = {
+  Badges: { common: 90, rare: 150, epic: 220, legendary: 300 }, Trophies: { common: 120, rare: 200, epic: 300, legendary: 380 },
+  Stickers: { common: 35, rare: 45, epic: 55, legendary: 70 }, Loot: { common: 180, rare: 240, epic: 350, legendary: 450 }
+};
+assert.equal(buyDigitalGear(store, helmet.id).equipped, true);
+const clothesBefore = clothes();
+for (const [category, prices] of Object.entries(approvedForShelf)) {
+  assert.equal(byCategory(category).length, 10);
+  for (const item of byCategory(category)) {
+    assert.equal(item.costCoins, prices[item.rarity], `${item.id} has the approved price`);
+    assert.ok(!item.statBonusType && !item.statBonusLabel, `${item.id} has no bonus`);
+    store.state.selectedHero.coins = store.state.selectedHero.tokens = 9000;
+    assert.ok(!getShopCollection(store.getState()).some((t) => t.id === item.id), 'not before it is bought');
+    assert.equal(buyDigitalGear(store, item.id).success, true);
+    assert.equal(buyDigitalGear(store, item.id).alreadyOwned, true);
+    assert.equal(getShopCollection(store.getState()).filter((t) => t.id === item.id).length, 1);
+  }
+}
+assert.equal(store.state.selectedHero.equippedPetGear, helmet.title, 'the hero still wears the helmet');
+assert.equal(clothes(), clothesBefore, 'the pet keeps its clothes');
+store.setFeaturedTrophy(1, 'toy3d_trophy_rocket');
+const room = renderHeroHQView();
+assert.match(room, /data-inspect-trophy-id="toy3d_trophy_rocket"[^]*trophy_rocket\.webp[^]*Rocket Trophy/, 'the shelf shows its picture');
+// A villain's trophy that was won stays the one on the shelf when the Shop sells one with the same id.
+assert.ok(!getShopCollection({ digitalGear: [{ id: 'trophy_sugar_bandit', title: 'T', category: 'Trophies' }], selectedHero: { inventory: ['trophy_sugar_bandit'] } }, [{ id: 'trophy_sugar_bandit' }]).length);
+console.log('  ✅ PASS: badges, trophies, stickers and loot stand on the shelf, and nothing that is worn comes off');
 
 const petXp = store.getActivePetGearBuffs(hero.activePetId).xp_boost;
 const earn = (worn, id) => {

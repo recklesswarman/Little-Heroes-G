@@ -19,6 +19,8 @@ data class KidHq(
     val shelf: List<String?>,
     /** Only what the kid won. */
     val trophies: List<Trophy>,
+    /** What the kid got in the shop only to have: badges, trophies, stickers and treasure. */
+    val collection: List<Trophy>,
     val treasures: List<Treasure>,
     val badges: List<BrushingBadge>,
     val villains: List<Villain>,
@@ -67,6 +69,9 @@ data class Trophy(
     val id: String, val picture: String, val count: Int = 0,
     /** The villain it came from. */
     val villainId: String? = null,
+    /** Its name and words, when it came from the shop. */
+    val title: String? = null,
+    val description: String = "",
 )
 
 data class Treasure(val id: String, val name: String, val rarity: String, val landId: String, val landName: String, val isFound: Boolean)

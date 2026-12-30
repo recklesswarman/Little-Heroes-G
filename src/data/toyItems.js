@@ -75,6 +75,12 @@ const petToy = (id, rarity, price, joy, name, desc) => item(`toy_${id}`, 'Pet To
   voiceLine: `Wow, the ${name}! Your pet wants to play with it right away, hero!`
 });
 
+// The kid puts it on the shelf in Hero HQ. It gives no bonus.
+const SHELF = { badge: 'Badges', trophy: 'Trophies', sticker: 'Stickers', loot: 'Loot' };
+const collectible = (kind, id, rarity, price, name, desc) => item(`${kind}_${id}`, SHELF[kind], kind, rarity, price, name, desc, {
+  voiceLine: `Wow, the ${name}! Put it on your shelf in Hero HQ, hero!`
+});
+
 export const TOY_ITEMS = [
   weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
   weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
@@ -145,7 +151,47 @@ export const TOY_ITEMS = [
   petToy('bubble_machine', 'rare', 90, 20, 'Bubble Machine', 'A small blue box that blows bubbles.'),
   petToy('toy_train', 'rare', 90, 20, 'Toy Train', 'A red engine with two little wagons.'),
   petToy('remote_control_car', 'epic', 120, 25, 'Remote Control Car', 'A green car with big black wheels.'),
-  petToy('bouncy_castle', 'legendary', 160, 30, 'Bouncy Castle', 'A small yellow and blue castle to jump in.')
+  petToy('bouncy_castle', 'legendary', 160, 30, 'Bouncy Castle', 'A small yellow and blue castle to jump in.'),
+  collectible('badge', 'kind_heart', 'common', 90, 'Kind Heart Badge', 'A red heart with a golden edge.'),
+  collectible('badge', 'early_bird', 'common', 90, 'Early Bird Badge', 'A small blue bird in front of a rising sun.'),
+  collectible('badge', 'tidy_room', 'common', 90, 'Tidy Room Badge', 'A green broom on a white shield.'),
+  collectible('badge', 'garden_helper', 'common', 90, 'Garden Helper Badge', 'A sprout in an orange pot.'),
+  collectible('badge', 'book_worm', 'rare', 150, 'Book Worm Badge', 'A happy green worm in an open book.'),
+  collectible('badge', 'math_star', 'rare', 150, 'Math Star Badge', 'A yellow star with a plus sign.'),
+  collectible('badge', 'dance_star', 'rare', 150, 'Dance Star Badge', 'Two teal dance shoes on a star.'),
+  collectible('badge', 'good_sleeper', 'rare', 150, 'Good Sleeper Badge', 'A sleeping moon with a blue nightcap.'),
+  collectible('badge', 'super_speller', 'epic', 220, 'Super Speller Badge', 'The letters A, B and C on a round badge.'),
+  collectible('badge', 'hero_of_the_year', 'legendary', 300, 'Hero of the Year Badge', 'A big golden medal with a red ribbon.'),
+  collectible('trophy', 'sock_finder_cup', 'common', 120, 'Sock Finder Cup', 'A small bronze cup with a striped sock in it.'),
+  collectible('trophy', 'clean_plate', 'common', 120, 'Clean Plate Trophy', 'A silver plate on a stand, with a spoon.'),
+  collectible('trophy', 'block_tower', 'common', 120, 'Block Tower Trophy', 'Colorful wooden blocks on a blue base.'),
+  collectible('trophy', 'golden_toothbrush', 'rare', 200, 'Golden Toothbrush', 'A golden toothbrush standing on a round base.'),
+  collectible('trophy', 'soccer_star_cup', 'rare', 200, 'Soccer Star Cup', 'A silver cup with a soccer ball on top.'),
+  collectible('trophy', 'reading_owl', 'rare', 200, 'Reading Owl Trophy', 'A golden owl with a small book.'),
+  collectible('trophy', 'bike_rider', 'rare', 200, 'Bike Rider Trophy', 'A golden bike on a green base.'),
+  collectible('trophy', 'dino_egg', 'epic', 300, 'Dino Egg Trophy', 'A big spotted egg in a golden nest.'),
+  collectible('trophy', 'rocket', 'epic', 300, 'Rocket Trophy', 'A silver rocket on a cloud of white steam.'),
+  collectible('trophy', 'tooth_castle', 'legendary', 380, 'Tooth Castle Trophy', 'A white castle with golden towers, shaped like a tooth.'),
+  collectible('sticker', 'smiling_sun', 'common', 35, 'Smiling Sun Sticker', 'A round yellow sun with a big smile.'),
+  collectible('sticker', 'silly_frog', 'common', 35, 'Silly Frog Sticker', 'A green frog with its tongue out.'),
+  collectible('sticker', 'race_car', 'common', 35, 'Race Car Sticker', 'A red race car with the number 1.'),
+  collectible('sticker', 'sleepy_cat', 'common', 35, 'Sleepy Cat Sticker', 'An orange cat curled up asleep.'),
+  collectible('sticker', 'little_octopus', 'common', 35, 'Little Octopus Sticker', 'A blue octopus that waves.'),
+  collectible('sticker', 'rainbow_whale', 'rare', 45, 'Rainbow Whale Sticker', 'A blue whale with a rainbow over its back.'),
+  collectible('sticker', 'robot_buddy', 'rare', 45, 'Robot Buddy Sticker', 'A silver robot that gives a thumbs-up.'),
+  collectible('sticker', 'fire_truck', 'rare', 45, 'Fire Truck Sticker', 'A red fire truck with a long ladder.'),
+  collectible('sticker', 'flying_fox', 'epic', 55, 'Flying Fox Sticker', 'An orange fox with a wide blue cape.'),
+  collectible('sticker', 'golden_dragon', 'legendary', 70, 'Golden Dragon Sticker', 'A small golden dragon with sparkles.'),
+  collectible('loot', 'pirate_treasure_map', 'common', 180, 'Pirate Treasure Map', 'A rolled map with a red X.'),
+  collectible('loot', 'picnic_basket', 'common', 180, 'Picnic Basket', 'A wicker basket with a red checked cloth.'),
+  collectible('loot', 'jar_of_fireflies', 'common', 180, 'Jar of Fireflies', 'A glass jar with small yellow lights.'),
+  collectible('loot', 'sea_shell_box', 'rare', 240, 'Sea Shell Box', 'An open blue shell with a pearl.'),
+  collectible('loot', 'dino_bone_box', 'rare', 240, 'Dino Bone Box', 'A wooden box with a white bone and a brush.'),
+  collectible('loot', 'clockwork_egg', 'rare', 240, 'Clockwork Egg', 'A brass egg with small gears.'),
+  collectible('loot', 'volcano_rock', 'rare', 240, 'Volcano Rock', 'A dark rock with glowing orange cracks.'),
+  collectible('loot', 'snow_globe', 'epic', 350, 'Snow Globe', 'A glass ball with a tiny snowy village.'),
+  collectible('loot', 'meteor_stone', 'epic', 350, 'Meteor Stone', 'A gray space stone with blue crystals.'),
+  collectible('loot', 'golden_treasure_chest', 'legendary', 450, 'Golden Treasure Chest', 'A wooden chest full of gold coins.')
 ];
 
 export const TOY_PET_GEAR = TOY_ITEMS.filter((i) => i.category === 'Pet Gear');
