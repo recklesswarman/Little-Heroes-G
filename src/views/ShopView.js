@@ -20,7 +20,7 @@ import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   attachTwoTapConfirm,
   formatPurchaseConfirmLabel,

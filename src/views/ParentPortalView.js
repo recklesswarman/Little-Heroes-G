@@ -65,7 +65,7 @@ import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { householdAvoidTopics } from '../services/companionSafety.js';
 import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
