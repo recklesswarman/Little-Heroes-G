@@ -333,3 +333,17 @@ def test_battle_coach_burst_returns_429(monkeypatch):
     ]
     assert codes == [200, 200, 200, 200, 429, 429]
     assert stub.await_count == 4
+
+
+def test_reply_check_replaces_blocked_words_and_topics():
+    import main
+    from schemas import RexAgentResponse
+
+    state = {"hero": {"name": "Leo"}, "parentRules": {"avoidTopics": ["spiders"]}}
+    for text in ("A spider waves at you!", "Let us shoot the zombie!"):
+        checked = main.check_reply(
+            RexAgentResponse(reply=text, story_chapter=None), state, "rex"
+        )
+        assert "cozy and fun, Leo" in checked.reply
+    fine = RexAgentResponse(reply="Great job, Leo!")
+    assert main.check_reply(fine, state, "rex") is fine

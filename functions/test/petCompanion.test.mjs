@@ -998,3 +998,36 @@ test("legacy hero fallback projects only hero roster fields via db.getAll and ex
   assert.equal(denyDb.getAllCalls.length, 1);
   assert.deepEqual(denyDb.getAllCalls[0].fieldMask, EXPECTED_MASK);
 });
+
+test("on Gemma a used-up day still gets the child a kind line, and the turn is given back", async () => {
+  const db = createMockFirestore({
+    docs: {
+      "households/FAM-3400/members/uid_parent": { uid: "uid_parent", role: "parent" },
+      "households/FAM-3400/heroes/hero_ivy": { id: "hero_ivy", name: "Ivy" },
+      "heroes/hero_ivy/settings/aiCompanion": { maxDailyTurns: 5 },
+    },
+  });
+  process.env.KIDS_TEXT_AI = "gemma";
+  process.env.TEXT_API_SECRET = "made-up";
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, options) => {
+    asked.push({ url: String(url), body: JSON.parse(options.body) });
+    return new Response("{}", { status: 429 });
+  };
+  try {
+    const result = await handleChatWithPet(
+      { auth: { uid: "uid_parent" }, data: { householdCode: "FAM-3400", heroId: "hero_ivy", message: "Hi", petId: "1", clientHour: 12 } },
+      { db }
+    );
+    assert.ok(result.reply.length > 0);
+    assert.equal(db.usedTurns("hero_ivy"), 0);
+    assert.equal(asked.length, 1, "one try, so a used-up day is not spent on retries");
+    assert.match(asked[0].url, /\/text$/);
+    assert.match(asked[0].body.messages[0].content, /Rex, a friendly little dinosaur/);
+  } finally {
+    globalThis.fetch = realFetch;
+    delete process.env.KIDS_TEXT_AI;
+    delete process.env.TEXT_API_SECRET;
+  }
+});

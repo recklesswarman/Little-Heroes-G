@@ -7,7 +7,7 @@
     },
     "android_resting_areas": {
       "defaultValue": { "value": "" },
-      "description": "Kid areas to close while something in them is broken, with commas: map, pets, shop, arcade, learning, stories, profile, herohq, brushing. Empty: all are open.",
+      "description": "Kid areas to close while something in them is broken, with commas: map, pets, shop, arcade, learning, stories, profile, herohq, brushing, rexchat. Empty: all are open.",
       "valueType": "STRING"
     }
   }

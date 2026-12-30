@@ -151,6 +151,14 @@ jobs:
         run: |
           echo "Deploying as: $(jq -r '.client_email // "unknown"' "$GOOGLE_APPLICATION_CREDENTIALS")"
 
+      # The repository variable KIDS_TEXT_AI=gemma moves the children's texts in the functions to Gemma. It needs
+      # the TEXT_API_SECRET secret in Secret Manager first. Unset the variable and deploy again to go back.
+      - name: Kids' text model setting
+        env:
+          KIDS_TEXT_AI: ${{ vars.KIDS_TEXT_AI }}
+        run: |
+          if [ "$KIDS_TEXT_AI" = "gemma" ]; then echo "KIDS_TEXT_AI=gemma" > functions/.env; fi
+
       - name: Deploy Firebase Functions, Firestore Rules & Indexes, and Storage Rules
         run: npx --no-install firebase deploy --only functions,firestore:rules,firestore:indexes,storage --project little-heroes-quest-8842 --non-interactive --force
 

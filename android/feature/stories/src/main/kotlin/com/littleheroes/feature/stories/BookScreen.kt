@@ -1,5 +1,8 @@
 package com.littleheroes.feature.stories
 
+import android.content.Context
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.WebView
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -134,7 +137,7 @@ private fun Book(scope: KidScope, book: PictureBook) {
 private fun OneBook(book: PictureBook, onFailed: () -> Unit, onOpened: () -> Unit) {
     var view by remember { mutableStateOf<WebView?>(null) }
     AndroidView(
-        factory = { context -> WebView(context).also { it.openOnly(book, onFailed, onOpened); view = it } },
+        factory = { context -> bookView(context).also { it.openOnly(book, onFailed, onOpened); view = it } },
         modifier = Modifier.fillMaxSize(),
         onRelease = { it.destroy() },
     )
@@ -143,6 +146,11 @@ private fun OneBook(book: PictureBook, onFailed: () -> Unit, onOpened: () -> Uni
         view?.onResume()
         onPauseOrDispose { view?.onPause() }
     }
+}
+
+/** Without a size of its own, a WebView tells its page that it is 0 high, and the book may stay empty. */
+internal fun bookView(context: Context) = WebView(context).apply {
+    layoutParams = ViewGroup.LayoutParams(MATCH_PARENT, MATCH_PARENT)
 }
 
 @Composable

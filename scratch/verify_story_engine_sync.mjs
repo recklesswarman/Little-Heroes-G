@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import { readFileSync, readdirSync } from 'node:fs';
-import { EXCLUDED_FILES } from '../scripts/sync-story-engine.mjs';
+import { EXCLUDED_FILES, GEMMA_COPY, GEMMA_SOURCE } from '../scripts/sync-story-engine.mjs';
 
 const src = 'shared/storyEngine';
 const dest = 'functions/src/storyEngine';
@@ -26,3 +26,5 @@ for (const f of srcFiles) {
     `${f} drifted; run: node scripts/sync-story-engine.mjs`);
 }
 console.log(`story engine copies in sync (${srcFiles.length} file(s), ${EXCLUDED_FILES.size} excluded)`);
+assert.strictEqual(readFileSync(GEMMA_COPY, 'utf8'), readFileSync(GEMMA_SOURCE, 'utf8'),
+  'functions/src/ai/gemma.js drifted; run: node scripts/sync-story-engine.mjs');

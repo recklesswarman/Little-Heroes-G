@@ -1,6 +1,7 @@
 package com.littleheroes.feature.learning.math
 
 import android.net.Uri
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import androidx.core.net.toUri
@@ -57,6 +58,12 @@ class SimViewTest {
         "mailto:a@example.com",
         "market://details?id=x",
     )
+
+    /** A WebView that wraps its content gives its page no height. */
+    @Test
+    fun `a game knows how high its page is`() {
+        assertEquals(MATCH_PARENT to MATCH_PARENT, view.layoutParams.width to view.layoutParams.height)
+    }
 
     @Test
     fun `the game can't leave its own folder`() {
