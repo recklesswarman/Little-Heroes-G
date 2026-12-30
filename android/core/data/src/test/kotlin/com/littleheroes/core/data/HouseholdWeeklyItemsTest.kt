@@ -3,6 +3,7 @@ package com.littleheroes.core.data
 import com.google.firebase.functions.FirebaseFunctionsException.Code
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +35,7 @@ class HouseholdWeeklyItemsTest {
         family.documents.put(
             config, "weeklyItemsOn" to true, "askAt" to mapOf("day" to 0L, "minute" to 510L), "makeAt" to mapOf("day" to 9L), "parts" to listOf("loot", "weapon", "music"), "maxPrice" to 5L,
         )
+        runCurrent()
         assertEquals(
             WeeklySettings(on = true, askAt = WeekTime(DayOfWeek.SUNDAY, LocalTime.of(8, 30)), parts = setOf(ShopPart.Weapon, ShopPart.Loot)),
             family.services.weeklyItems.overview.first().settings,

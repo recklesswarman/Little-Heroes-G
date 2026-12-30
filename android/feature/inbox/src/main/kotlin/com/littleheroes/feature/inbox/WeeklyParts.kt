@@ -148,7 +148,7 @@ internal fun Coins(price: Int, style: TextStyle, modifier: Modifier = Modifier) 
     val number = NumberFormat.getIntegerInstance().format(price)
     val spoken = pluralStringResource(R.plurals.weekly_coins, price, number)
     Row(modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-        Image(painterResource(com.littleheroes.core.design.R.drawable.kid_coin), null, Modifier.size(with(LocalDensity.current) { 16.sp.toDp() }))
+        Image(painterResource(com.littleheroes.core.pictures.R.drawable.kid_coin), null, Modifier.size(with(LocalDensity.current) { 16.sp.toDp() }))
         Text(number, style = style)
     }
 }
