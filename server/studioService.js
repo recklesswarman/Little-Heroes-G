@@ -11,6 +11,7 @@ import { verifyImageProxyAuth, getImageRateLimitKey, ILLUSTRATION_LIMIT_PER_MIN 
 import { isRateLimited } from './requestRateLimit.js';
 import { logger as defaultLogger, ignoreExpectedError } from './logger.js';
 import { tracedFetch } from './tracedFetch.js';
+import { createGemmaClient } from '../shared/ai/gemma.js';
 
 export const STUDIO_KINDS = ['weapon', 'hero_gear', 'pet_gear', 'badge', 'trophy', 'snack', 'furniture', 'pet_toy', 'villain'];
 export const STUDIO_MODEL = '@cf/black-forest-labs/flux-2-klein-4b';
@@ -128,3 +129,73 @@ export function createStudioPictureHandler(deps) {
 }
 
 export const handleStudioPictureRequest = createStudioPictureHandler();
+
+const WHAT = {
+  weapon: 'a toy weapon for brushing battles. Keep what it is: a sword stays a sword, a bow stays a bow. Never call it a stick',
+  hero_gear: 'something the child\'s hero wears',
+  pet_gear: 'something the child\'s pet wears',
+  badge: 'a badge the child can earn',
+  trophy: 'a trophy the child can earn',
+  snack: 'a snack for the child\'s pet',
+  furniture: 'furniture for the child\'s room',
+  pet_toy: 'a toy for the child\'s pet',
+  villain: 'a silly germ villain that the child beats by brushing their teeth'
+};
+
+/** The request to the model for a thing's names, story and spoken line. */
+export function buildStudioWordsRequest({ kind, idea, avoidTopics = [] }) {
+  const voice = kind === 'villain'
+    ? 'voice: one short, silly, harmless line the villain says.'
+    : 'voice: one short line that Rex says about it. Rex is a friendly little dinosaur.';
+  const avoid = avoidTopics.length ? ` The parent asked that you never mention: ${avoidTopics.join(', ')}.` : '';
+  return {
+    contents: `The thing is ${WHAT[kind]}. The parent described it as: ${idea}`,
+    config: {
+      systemInstruction: 'You name things in a gentle game for children of 4 to 8. Use simple, happy words and nothing scary. ' +
+        `Answer only with JSON: {"names":["three different names of 2 or 3 words"],"story":"one or two short sentences","voice":"one short sentence"}. ${voice}${avoid}`,
+      responseMimeType: 'application/json',
+      maxOutputTokens: 300,
+      temperature: 0.8
+    }
+  };
+}
+
+/** The model's words that are fit for a child, or null when there are no names. */
+function readWords(text, avoidTopics) {
+  let said;
+  try {
+    said = JSON.parse(String(text || '').replace(/^\s*```(?:json)?|```\s*$/g, ''));
+  } catch (err) {
+    ignoreExpectedError('the model answered with something other than JSON; the app uses its own words', err);
+    return null;
+  }
+  const fit = (value, maxLength) => {
+    const checked = guardCompanionReply(value, { avoidTopics, allowShort: true, maxLength: Infinity });
+    return checked.ok && checked.text.length <= maxLength ? checked.text : '';
+  };
+  const names = [...new Set((Array.isArray(said?.names) ? said.names : []).map((name) => fit(name, NAME_MAX)).filter(Boolean))].slice(0, 3);
+  return names.length ? { names, story: fit(said.story, 300), voice: fit(said.voice, 160) } : null;
+}
+
+/**
+ * POST /api/studio/words { kind, idea, avoidTopics? } → { names, story, voice }. When it can't answer it says why
+ * (`limit`, `offline` or `failed`) and the app keeps its own words. It never asks another model.
+ */
+export function createStudioWordsHandler(deps = {}) {
+  return studioRoute(async ({ res, asked, log }) => {
+    const ai = createGemmaClient({ env: deps.env || process.env, ...(deps.fetchImpl ? { fetchImpl: deps.fetchImpl } : {}), timeoutMs: 20_000 });
+    if (!ai) return refuse(res, 503, 'offline');
+    let answer;
+    try {
+      answer = await ai.models.generateContent(buildStudioWordsRequest(asked));
+    } catch (err) {
+      log.warn?.('Studio words failed', { event: 'studio_words_failed', status: err?.status || 0 });
+      if (err?.status === 429) return refuse(res, 429, 'limit');
+      return refuse(res, err?.status === 503 ? 503 : 502, err?.status === 503 ? 'offline' : 'failed');
+    }
+    const words = readWords(answer.text, asked.avoidTopics);
+    return words ? res.json({ success: true, ...words }) : refuse(res, 502, 'failed');
+  }, deps);
+}
+
+export const handleStudioWordsRequest = createStudioWordsHandler();
