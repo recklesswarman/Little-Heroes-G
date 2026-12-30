@@ -64,7 +64,7 @@ import {
   getDigitalRewardsCatalog
 } from './petFallbacks.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
-import { dropEmptyBonus, formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
+import { bonusWorks, dropEmptyBonus, formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
@@ -6568,6 +6568,10 @@ class Store {
     const deliveryMethod = gearItem.deliveryMethod || 'instant_gift';
     const targetChildProfile = gearItem.targetChildProfile || 'all';
     const craftedBy = String(gearItem.craftedBy || '').trim();
+    // Only a bonus that is counted: what was asked for if it is one, else by where it is worn.
+    const statBonusType = bonusWorks({ category: gearItem.category || 'Pet Gear', statBonusType: gearItem.statBonusType })
+      ? gearItem.statBonusType
+      : (socket === 'head' ? 'damage_boost' : socket === 'feet' ? 'coin_boost' : 'xp_boost');
 
     const gear = this._cleanItem({
       ...gearItem,
@@ -6582,9 +6586,10 @@ class Store {
       deliveryMethod,
       targetChildProfile,
       craftedBy,
-      statBonusType: gearItem.statBonusType || (socket === 'feet' ? 'speed_boost' : socket === 'chest' ? 'defense_boost' : socket === 'head' ? 'damage_boost' : 'xp_boost'),
+      statBonusType,
       statBonusPercent: Number(gearItem.statBonusPercent) || 25,
-      statBonusLabel: gearItem.statBonusLabel || `+${gearItem.statBonusPercent || 25}% ${formatStatBonusName(gearItem.statBonusType)}`,
+      // A label that named another bonus is written again.
+      statBonusLabel: (statBonusType === gearItem.statBonusType && gearItem.statBonusLabel) || `+${gearItem.statBonusPercent || 25}% ${formatStatBonusName(statBonusType)}`,
       costCoins: Number(gearItem.costCoins || gearItem.coinPrice) || 150,
       createdAt: gearItem.createdAt || new Date().toISOString()
     }, 'gear');

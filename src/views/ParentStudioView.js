@@ -18,6 +18,7 @@ import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.j
 import { findMissingGifts, giveAgain, isGivingAgain, kidsStillWaiting } from '../services/giveAgain.js';
 import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
+import { bonusWorks } from '../data/gearBonus.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 import { registerActiveCanvas } from '../utils/activeViewCanvasRegistry.js';
@@ -1314,8 +1315,6 @@ export function renderParentStudioContent() {
                         ${studioActiveCategory === 'gear' ? `
                           <option value="coin_boost" ${studioStatType === 'coin_boost' ? 'selected' : ''}>🪙 +${HABIT_COINS}</option>
                           <option value="xp_boost" ${studioStatType === 'xp_boost' ? 'selected' : ''}>✨ +Adventure XP</option>
-                          <option value="speed_boost" ${studioStatType === 'speed_boost' ? 'selected' : ''}>⚡ +Hero Speed</option>
-                          <option value="defense_boost" ${studioStatType === 'defense_boost' ? 'selected' : ''}>🛡️ +Defense Vitality</option>
                         ` : ''}
                       </select>
                     </div>
@@ -2466,7 +2465,7 @@ export function attachParentStudioListeners() {
             studioItemArchetype = 'jetpack';
             studioSelectedDye = '#3b82f6';
             studioItemAura = 'cosmic';
-            studioStatType = 'speed_boost';
+            studioStatType = 'xp_boost';
             studioStatPercent = 30;
             studioItemPrice = 250;
             studioItemName = 'Cosmic Turbo Thrusters';
@@ -2488,7 +2487,7 @@ export function attachParentStudioListeners() {
             studioItemArchetype = 'wings';
             studioSelectedDye = '#10b981';
             studioItemAura = 'wind';
-            studioStatType = 'speed_boost';
+            studioStatType = 'xp_boost';
             studioStatPercent = 25;
             studioItemPrice = 175;
             studioItemName = 'Ocean Glider Wings';
@@ -3210,7 +3209,7 @@ export function attachParentStudioListeners() {
         studioItemArchetype = safe.meshArchetype || studioItemArchetype;
         studioSelectedDye = safe.primaryColor || studioSelectedDye;
         studioItemAura = safe.aura || studioItemAura;
-        studioStatType = safe.statBonusType || studioStatType;
+        studioStatType = bonusWorks({ category: 'Pet Gear', statBonusType: safe.statBonusType }) ? safe.statBonusType : studioStatType;
         studioStatPercent = safe.statBonusPercent || studioStatPercent;
         studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'weapon') {
