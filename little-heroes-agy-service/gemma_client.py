@@ -11,8 +11,6 @@ import os
 import re
 from typing import Any
 
-import httpx
-
 DEFAULT_WORKER_URL = "https://little-heroes-free-image-api.recklesswarman.workers.dev"
 # A child is waiting.
 TIMEOUT_SECONDS = 20.0
@@ -31,6 +29,9 @@ async def gemma_json(
         raise RuntimeError("TEXT_API_SECRET is not set")
     base = os.environ.get("CLOUDFLARE_IMAGE_API_URL", "").strip() or DEFAULT_WORKER_URL
     wanted = json.dumps(schema.model_json_schema())
+    # Only needed once Gemma is switched on.
+    import httpx
+
     async with httpx.AsyncClient(timeout=TIMEOUT_SECONDS) as client:
         response = await client.post(
             f"{base.rstrip('/')}/text",
