@@ -14,6 +14,7 @@ import { store } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { renderIcon } from '../utils/icon.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
+import { refreshScreenMinutes, screenMinutesOn, screenMinutesRecord } from '../services/screenMinutesRecord.js';
 import { renderInsightsFilterBar } from './parentInsightsFilterBar.js';
 import {
   isControlBusy,
@@ -120,44 +121,53 @@ export function getAnalyticsChartInstances() {
   };
 }
 
+const NOT_RECORDED = 'Not recorded';
+
+/** A day without a record is null, never 0 or a guess. */
+const known = (value) => value !== null && value !== undefined && Number.isFinite(Number(value));
+const shown = (value, unit) => (known(value) ? `${Number(value)}${unit}` : NOT_RECORDED);
+const signed = (value, unit) => `${Number(value) >= 0 ? '+' : ''}${Number(value)}${unit}`;
+
+/** The average of the days that have a record, or null. */
+function averageOf(values) {
+  const real = values.filter(known);
+  return real.length > 0 ? Math.round(real.reduce((sum, v) => sum + Number(v), 0) / real.length) : null;
+}
+
+const perDay = (average, sign = false) => {
+  if (average === null) return 'not recorded';
+  return sign ? signed(average, 'm/day') : `${average}m/day`;
+};
+
 function buildRoutineConsistencyDescription({ dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = {}) {
   const daysCount = dates.length || (is30d ? 30 : 7);
   const timeframeLabel = is30d ? '30-day' : '7-day';
-  const avgRate = completionRates.length > 0
-    ? Math.round(completionRates.reduce((sum, v) => sum + (Number(v) || 0), 0) / completionRates.length)
-    : 0;
+  const avgRate = averageOf(completionRates);
   const latestStreak = streaks.length > 0 ? (Number(streaks[streaks.length - 1]) || 0) : 0;
   const peakStreak = streaks.length > 0 ? Math.max(...streaks.map(v => Number(v) || 0)) : 0;
   const milestoneNames = Array.isArray(milestones) && milestones.length > 0
     ? milestones.map(m => m.name || m.value).filter(Boolean).join(', ')
     : 'none yet';
 
-  return `${timeframeLabel} routine consistency and streak milestones chart across ${daysCount} days. Average daily completion rate: ${avgRate}% (target 80%+). Active streak: ${latestStreak} ${latestStreak === 1 ? 'day' : 'days'} (peak ${peakStreak} ${peakStreak === 1 ? 'day' : 'days'}). Milestones reached: ${milestoneNames}. Expand the daily data table below for day-by-day figures.`;
+  return `${timeframeLabel} routine consistency and streak milestones chart across ${daysCount} days. Average daily completion rate: ${avgRate === null ? 'not recorded' : `${avgRate}%`} (target 80%+). Active streak: ${latestStreak} ${latestStreak === 1 ? 'day' : 'days'} (peak ${peakStreak} ${peakStreak === 1 ? 'day' : 'days'}). Milestones reached: ${milestoneNames}. Expand the daily data table below for day-by-day figures.`;
 }
 
 function buildScreenTimeBalanceDescription({ dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60, is30d = false } = {}) {
   const daysCount = dates.length || (is30d ? 30 : 7);
   const timeframeLabel = is30d ? '30-day' : '7-day';
-  const avgEarned = earnedMinutes.length > 0
-    ? Math.round(earnedMinutes.reduce((sum, v) => sum + (Number(v) || 0), 0) / earnedMinutes.length)
-    : 0;
-  const avgRedeemed = redeemedMinutes.length > 0
-    ? Math.round(redeemedMinutes.reduce((sum, v) => sum + (Number(v) || 0), 0) / redeemedMinutes.length)
-    : 0;
-  const avgNet = netBalance.length > 0
-    ? Math.round(netBalance.reduce((sum, v) => sum + (Number(v) || 0), 0) / netBalance.length)
-    : 0;
-  const capWarningDates = dates.filter((_, idx) => (Number(redeemedMinutes[idx]) || 0) >= dailyCap);
+  const avgEarned = averageOf(earnedMinutes);
+  const avgRedeemed = averageOf(redeemedMinutes);
+  const avgNet = averageOf(netBalance);
+  const capWarningDates = dates.filter((_, idx) => known(redeemedMinutes[idx]) && Number(redeemedMinutes[idx]) >= dailyCap);
   const capWarningSummary = capWarningDates.length > 0
     ? `Daily cap warning: ${capWarningDates.length} ${capWarningDates.length === 1 ? 'day' : 'days'} reached or exceeded the ${dailyCap}m cap (${capWarningDates.join(', ')}).`
-    : `No days reached the ${dailyCap}m daily cap.`;
+    : `No recorded days reached the ${dailyCap}m daily cap.`;
 
-  return `${timeframeLabel} screen time versus responsibility balance chart across ${daysCount} days. Average earned responsibility: ${avgEarned}m/day. Average screen time redeemed: ${avgRedeemed}m/day. Average net balance: ${avgNet >= 0 ? '+' : ''}${avgNet}m/day. Daily cap: ${dailyCap}m. ${capWarningSummary} Expand the daily data table below for day-by-day figures.`;
+  return `${timeframeLabel} screen time versus responsibility balance chart across ${daysCount} days. Average earned responsibility: ${perDay(avgEarned)}. Average screen time redeemed: ${perDay(avgRedeemed)}. Average net balance: ${perDay(avgNet, true)}. Daily cap: ${dailyCap}m. ${capWarningSummary} Expand the daily data table below for day-by-day figures.`;
 }
 
-function renderRoutineDataTableDisclosure(routine) {
-  const { dates = [], completionRates = [], streaks = [], milestones = [], is30d = false } = routine || {};
-  const timeframeLabel = is30d ? '30-day' : '7-day';
+function renderRoutineRows(routine) {
+  const { dates = [], completionRates = [], streaks = [], milestones = [] } = routine || {};
   const milestonesByIndex = new Map();
   for (const m of (Array.isArray(milestones) ? milestones : [])) {
     const idx = Array.isArray(m?.coord) ? m.coord[0] : -1;
@@ -168,9 +178,7 @@ function renderRoutineDataTableDisclosure(routine) {
     }
   }
 
-  const rowsHtml = dates.map((date, idx) => {
-    const rate = Number(completionRates[idx]) || 0;
-    const streak = Number(streaks[idx]) || 0;
+  return dates.map((date, idx) => {
     const dayMilestones = milestonesByIndex.get(idx) || [];
     const milestoneText = dayMilestones.length > 0 ? dayMilestones.join(', ') : '';
     const milestoneCellHtml = milestoneText
@@ -180,12 +188,16 @@ function renderRoutineDataTableDisclosure(routine) {
     return `
       <tr class="hover:bg-surface-container-high/40 transition-colors">
         <td class="py-2 px-3 sm:px-4 font-bold text-inverse-surface whitespace-nowrap">${escapeHtml(date)}</td>
-        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(`${rate}%`)}</td>
-        <td class="py-2 px-3 sm:px-4 text-right text-secondary font-bold whitespace-nowrap">${escapeHtml(`${streak}d`)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(shown(completionRates[idx], '%'))}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-secondary font-bold whitespace-nowrap">${escapeHtml(shown(streaks[idx], 'd'))}</td>
         <td class="py-2 px-3 sm:px-4 text-right whitespace-nowrap">${milestoneCellHtml}</td>
       </tr>
     `;
   }).join('');
+}
+
+function renderRoutineDataTableDisclosure(routine) {
+  const timeframeLabel = routine?.is30d ? '30-day' : '7-day';
 
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
@@ -209,7 +221,7 @@ function renderRoutineDataTableDisclosure(routine) {
               </tr>
             </thead>
             <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
-              ${rowsHtml}
+              ${renderRoutineRows(routine)}
             </tbody>
           </table>
         </div>
@@ -218,30 +230,34 @@ function renderRoutineDataTableDisclosure(routine) {
   `;
 }
 
-function renderScreenTimeDataTableDisclosure(screenTime) {
-  const { dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60, is30d = false } = screenTime || {};
-  const timeframeLabel = is30d ? '30-day' : '7-day';
+function renderScreenTimeRows(screenTime) {
+  const { dates = [], earnedMinutes = [], redeemedMinutes = [], netBalance = [], dailyCap = 60 } = screenTime || {};
 
-  const rowsHtml = dates.map((date, idx) => {
-    const earned = Number(earnedMinutes[idx]) || 0;
-    const redeemed = Number(redeemedMinutes[idx]) || 0;
-    const net = Number(netBalance[idx]) || 0;
-    const netLabel = `${net >= 0 ? '+' : ''}${net}m`;
-    const reachedCap = redeemed >= dailyCap;
-    const capStatusHtml = reachedCap
+  return dates.map((date, idx) => {
+    const redeemed = redeemedMinutes[idx];
+    const net = netBalance[idx];
+    const netLabel = known(net) ? signed(net, 'm') : NOT_RECORDED;
+    const capStatusHtml = !known(redeemed)
+      ? `<span class="text-on-surface-variant/70">${NOT_RECORDED}</span>`
+      : Number(redeemed) >= dailyCap
       ? `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-error-container/50 text-error border border-error/40">${escapeHtml(`Reached Cap (${dailyCap}m)`)}</span>`
       : `<span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-primary/10 text-primary border border-primary/25">Within Cap</span>`;
 
     return `
       <tr class="hover:bg-surface-container-high/40 transition-colors">
         <td class="py-2 px-3 sm:px-4 font-bold text-inverse-surface whitespace-nowrap">${escapeHtml(date)}</td>
-        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(`${earned}m`)}</td>
-        <td class="py-2 px-3 sm:px-4 text-right text-rose-400 font-bold whitespace-nowrap">${escapeHtml(`${redeemed}m`)}</td>
-        <td class="py-2 px-3 sm:px-4 text-right ${net >= 0 ? 'text-tertiary' : 'text-secondary'} font-bold whitespace-nowrap">${escapeHtml(netLabel)}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-primary font-bold whitespace-nowrap">${escapeHtml(shown(earnedMinutes[idx], 'm'))}</td>
+        <td class="py-2 px-3 sm:px-4 text-right text-rose-400 font-bold whitespace-nowrap">${escapeHtml(shown(redeemed, 'm'))}</td>
+        <td class="py-2 px-3 sm:px-4 text-right ${known(net) && Number(net) < 0 ? 'text-secondary' : 'text-tertiary'} font-bold whitespace-nowrap">${escapeHtml(netLabel)}</td>
         <td class="py-2 px-3 sm:px-4 text-right whitespace-nowrap">${capStatusHtml}</td>
       </tr>
     `;
   }).join('');
+}
+
+function renderScreenTimeDataTableDisclosure(screenTime) {
+  const { dailyCap = 60, is30d = false } = screenTime || {};
+  const timeframeLabel = is30d ? '30-day' : '7-day';
 
   return `
     <div class="mt-2 pt-3 border-t border-surface-container-highest">
@@ -266,7 +282,7 @@ function renderScreenTimeDataTableDisclosure(screenTime) {
               </tr>
             </thead>
             <tbody class="divide-y divide-surface-container-highest/60 tabular-nums">
-              ${rowsHtml}
+              ${renderScreenTimeRows(screenTime)}
             </tbody>
           </table>
         </div>
@@ -288,7 +304,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
     heroes: state.heroes,
     selectedHero: state.selectedHero,
     completionLogs: state.taskCompletionLogs,
-    ledgerLogs: state.taskLedgerLogs,
+    screenMinutes: screenMinutesRecord(),
     metrics
   };
   const routineAriaLabel = buildRoutineConsistencyDescription(metrics.routine);
@@ -306,7 +322,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
               ${renderIcon('task_alt', { className: 'text-primary text-2xl', filled: true })}
               <div>
                 <h3 id="analytics-routine-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Routine Consistency & Streak Milestones</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Daily habit completion rate (%) alongside cumulative streak tracking</p>
+                <p class="text-xs text-on-surface-variant font-bold">Finished tasks each day (4 for each kid is 100%) and the current streak. Days without a record stay empty.</p>
               </div>
             </div>
             <div class="flex items-center gap-2 text-xs font-black shrink-0">
@@ -324,7 +340,7 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
               ${renderIcon('schedule', { className: 'text-secondary text-2xl', filled: true })}
               <div>
                 <h3 id="analytics-screentime-heading" tabindex="-1" class="font-headline text-base font-black text-inverse-surface">Screen Time vs. Responsibility Balance</h3>
-                <p class="text-xs text-on-surface-variant font-bold">Minutes earned through positive habits vs. redeemed media time</p>
+                <p class="text-xs text-on-surface-variant font-bold">Minutes earned with finished tasks, and minutes used in big games. Days without a record stay empty.</p>
               </div>
             </div>
             <div class="flex items-center gap-2 text-xs font-black shrink-0">
@@ -341,13 +357,13 @@ export function renderAnalyticsChartsSection(selectedKidId = 'all', timeframe = 
 
 /**
  * Aggregates daily completion percentage, streaks, earned minutes, and redeemed minutes
- * from store state across the requested timeframe.
+ * from store state across the requested timeframe. Only what is recorded: a day before the first
+ * kept log, a streak day before the current streak, and minutes used before they were kept are null.
  */
 export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
   const state = store.getState() || {};
   const heroes = state.heroes || (state.selectedHero ? [state.selectedHero] : []);
   const completionLogs = Array.isArray(state.taskCompletionLogs) ? state.taskCompletionLogs : [];
-  const ledgerLogs = Array.isArray(state.taskLedgerLogs) ? state.taskLedgerLogs : [];
 
   const daysCount = timeframe === '30d' ? 30 : 7;
   const targetKids = selectedKidId === 'all'
@@ -366,8 +382,8 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
 
   const screenTimeRate = Number(primaryKid.screenTimeRate) || 2;
   const currentStreak = selectedKidId === 'all'
-    ? Math.max(1, Math.round(heroes.reduce((acc, h) => acc + (Number(h.streak) || 1), 0) / Math.max(1, heroes.length)))
-    : Math.max(1, Number(primaryKid.streak) || 1);
+    ? Math.round(heroes.reduce((acc, h) => acc + (Number(h.streak) || 0), 0) / Math.max(1, heroes.length))
+    : Math.max(0, Number(primaryKid.streak) || 0);
 
   const dates = [];
   const completionRates = [];
@@ -379,17 +395,20 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
 
   // Single-pass O(C) bucketing of approved/completed completion logs by local YYYY-MM-DD key
   const dayBuckets = new Map();
+  let firstDay = null;
   for (let idx = 0; idx < completionLogs.length; idx++) {
     const log = completionLogs[idx];
     if (!log) continue;
+    // Any log, also another kid's or a refused one, shows that records were kept that day.
+    const dateKey = resolveLogLocalDateKey(log);
+    if (!dateKey) continue;
+    if (firstDay === null || dateKey < firstDay) firstDay = dateKey;
     if (selectedKidId !== 'all' && log.heroId && log.heroId !== selectedKidId) {
       continue;
     }
     if (log.status !== 'approved' && log.status !== 'completed') {
       continue;
     }
-    const dateKey = resolveLogLocalDateKey(log);
-    if (!dateKey) continue;
 
     let bucket = dayBuckets.get(dateKey);
     if (!bucket) {
@@ -400,16 +419,18 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
     bucket.points += Number(log.pointsAwarded) || 0;
   }
 
-  // Single-pass O(L) historical screen-time ledger check with early exit
-  const hasHistoricalScreenLedger = ledgerLogs.some((entry) => {
-    if (!entry?.action || !entry.action.toLowerCase().includes('screen')) return false;
-    if (selectedKidId !== 'all' && entry.kid && primaryKid.name && !entry.kid.includes(primaryKid.name)) return false;
-    return true;
-  });
-
   const expectedPerKid = 4; // Standard daily core routines (morning, brushing, learning, bedtime)
   const totalExpected = Math.max(1, expectedPerKid * targetKids.length);
-  const todayRedeemedBase = targetKids.reduce((acc, h) => acc + (Number(h.screenTimeUsedToday) || 0), 0);
+  const minutesRecord = screenMinutesRecord();
+  // Today's count on the kid's profile can be ahead of the record, and the other way round.
+  const todayText = new Date().toDateString();
+  const usedToday = (h) => (h.screenTimeUsageDate && h.screenTimeUsageDate !== todayText ? 0 : Number(h.screenTimeUsedToday) || 0);
+  const usedOn = (dateKey, isToday) => {
+    const kids = targetKids
+      .map((h) => (isToday ? Math.max(usedToday(h), screenMinutesOn(h.id, dateKey, minutesRecord) || 0) : screenMinutesOn(h.id, dateKey, minutesRecord)))
+      .filter((minutes) => minutes !== null);
+    return kids.length || isToday ? kids.reduce((sum, minutes) => sum + minutes, 0) : null;
+  };
 
   const now = new Date();
   const baseYear = now.getFullYear();
@@ -426,33 +447,14 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
       : `${month}/${day}`;
     dates.push(dateLabel);
 
-    const bucket = dayBuckets.get(formatLocalDateKey(d.getFullYear(), month, day));
-    const approvedCount = bucket ? bucket.count : 0;
+    const dateKey = formatLocalDateKey(d.getFullYear(), month, day);
+    const bucket = dayBuckets.get(dateKey);
+    const hasRecords = firstDay !== null && dateKey >= firstDay;
 
-    // Calculate completion %
-    let rate;
-    if (approvedCount > 0) {
-      rate = Math.min(100, Math.round((approvedCount / totalExpected) * 100));
-    } else {
-      // Deterministic streak-aligned baseline for days when logs are sparse
-      const dayOffsetFromToday = i;
-      if (dayOffsetFromToday < currentStreak) {
-        // Within active streak window: child has been consistent!
-        const variance = ((i * 13) % 15);
-        rate = Math.min(100, 85 + variance);
-      } else {
-        rate = Math.max(0, 40 - (dayOffsetFromToday * 5));
-      }
-    }
-    completionRates.push(rate);
+    completionRates.push(hasRecords ? Math.min(100, Math.round(((bucket?.count || 0) / totalExpected) * 100)) : null);
 
-    // Calculate cumulative streak progression
-    let dayStreak;
-    if (i < currentStreak) {
-      dayStreak = currentStreak - i;
-    } else {
-      dayStreak = Math.max(0, Math.floor((currentStreak - i) / 2));
-    }
+    // A streak of n days today was n - i days long i days ago. Older streaks aren't kept.
+    const dayStreak = i === 0 ? currentStreak : (i < currentStreak ? currentStreak - i : null);
     streaks.push(dayStreak);
 
     // Detect streak milestones
@@ -466,29 +468,12 @@ export function aggregateMetrics(selectedKidId = 'all', timeframe = '7d') {
       milestones.push({ name: '30d Legend', value: '30d 👑', coord: [dates.length - 1, dayStreak] });
     }
 
-    // Calculate responsibility earned minutes
-    let earned;
-    if (approvedCount > 0) {
-      earned = bucket.points * screenTimeRate;
-    } else {
-      earned = Math.round(rate * 0.45 * screenTimeRate);
-    }
+    const earned = hasRecords ? (bucket?.points || 0) * screenTimeRate : null;
     earnedMinutes.push(earned);
 
-    // Calculate screen time redeemed minutes
-    let redeemed;
-    if (i === 0) {
-      // Today: use actual live consumption
-      redeemed = todayRedeemedBase;
-      if (redeemed === 0 && earned > 20) redeemed = 15;
-    } else {
-      // Historical days: inspect ledger redemptions or estimate realistic consumption
-      redeemed = hasHistoricalScreenLedger
-        ? 30
-        : Math.min(dailyCap, Math.round(earned * 0.7));
-    }
+    const redeemed = usedOn(dateKey, i === 0);
     redeemedMinutes.push(redeemed);
-    netBalance.push(earned - redeemed);
+    netBalance.push(earned === null || redeemed === null ? null : earned - redeemed);
   }
 
   // If no milestone fell exactly on 3/7/14/30, pin current active peak streak milestone
@@ -545,7 +530,7 @@ export function getRoutineConsistencyOption({ dates, completionRates, streaks, m
       extraCssText: 'box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px);',
       formatter: (params) => {
         const date = params[0]?.axisValue || '';
-        let comp = 0, strk = 0;
+        let comp = null, strk = null;
         params.forEach(p => {
           if (p.seriesName.includes('Completion')) comp = p.value;
           if (p.seriesName.includes('Streak')) strk = p.value;
@@ -553,8 +538,8 @@ export function getRoutineConsistencyOption({ dates, completionRates, streaks, m
         return `
           <div style="font-weight:bold; font-size:11px; line-height: 1.6;">
             <div style="color:#d8e4f1; border-bottom:1px solid #2b3640; padding-bottom:4px; margin-bottom:4px;">${date}</div>
-            <div style="color:#54e98a;">✓ Routine Completion: <b>${comp}%</b></div>
-            <div style="color:#ffb961;">🔥 Active Streak: <b>${strk} Days</b></div>
+            <div style="color:#54e98a;">✓ Routine Completion: <b>${shown(comp, '%')}</b></div>
+            <div style="color:#ffb961;">🔥 Active Streak: <b>${shown(strk, ' Days')}</b></div>
             ${strk >= 3 ? `<div style="color:#fde047; margin-top:4px; font-size:10px;">⭐ Streak Chest Milestone Achieved!</div>` : ''}
           </div>
         `;
@@ -655,21 +640,21 @@ export function getScreenTimeBalanceOption({ dates, earnedMinutes, redeemedMinut
       extraCssText: 'box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.5); backdrop-filter: blur(8px);',
       formatter: (params) => {
         const date = params[0]?.axisValue || '';
-        let earned = 0, redeemed = 0;
+        let earned = null, redeemed = null;
         params.forEach(p => {
           if (p.seriesName.includes('Earned')) earned = p.value;
           if (p.seriesName.includes('Redeemed')) redeemed = p.value;
         });
-        const net = earned - redeemed;
+        const net = known(earned) && known(redeemed) ? earned - redeemed : null;
         return `
           <div style="font-weight:bold; font-size:11px; line-height: 1.6;">
             <div style="color:#d8e4f1; border-bottom:1px solid #2b3640; padding-bottom:4px; margin-bottom:4px;">${date}</div>
-            <div style="color:#54e98a;">+ Earned Responsibility: <b>${earned} min</b></div>
-            <div style="color:#f43f5e;">- Screen Time Redeemed: <b>${redeemed} min</b></div>
-            <div style="color:${net >= 0 ? '#a3d3ff' : '#f59e0b'}; border-top:1px solid #2b3640; margin-top:4px; padding-top:4px;">
-              Net Balance: <b>${net >= 0 ? '+' : ''}${net} min</b>
+            <div style="color:#54e98a;">+ Earned Responsibility: <b>${shown(earned, ' min')}</b></div>
+            <div style="color:#f43f5e;">- Screen Time Redeemed: <b>${shown(redeemed, ' min')}</b></div>
+            <div style="color:${net === null || net >= 0 ? '#a3d3ff' : '#f59e0b'}; border-top:1px solid #2b3640; margin-top:4px; padding-top:4px;">
+              Net Balance: <b>${net === null ? NOT_RECORDED : signed(net, ' min')}</b>
             </div>
-            ${redeemed >= dailyCap ? `<div style="color:#ffb4ab; margin-top:2px; font-size:10px;">⚠️ Reached Daily Cap (${dailyCap}m)</div>` : ''}
+            ${known(redeemed) && redeemed >= dailyCap ? `<div style="color:#ffb4ab; margin-top:2px; font-size:10px;">⚠️ Reached Daily Cap (${dailyCap}m)</div>` : ''}
           </div>
         `;
       }
@@ -868,7 +853,7 @@ export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', m
       pendingRenderMetrics.heroes === state.heroes &&
       pendingRenderMetrics.selectedHero === state.selectedHero &&
       pendingRenderMetrics.completionLogs === state.taskCompletionLogs &&
-      pendingRenderMetrics.ledgerLogs === state.taskLedgerLogs
+      pendingRenderMetrics.screenMinutes === screenMinutesRecord()
     ) {
       resolvedMetrics = pendingRenderMetrics.metrics;
     }
@@ -877,6 +862,10 @@ export function initAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d', m
   disposeAnalyticsCharts();
   registerActiveCanvas(disposeAnalyticsCharts);
   const generation = chartsGeneration;
+  const shownRecord = screenMinutesRecord();
+  refreshScreenMinutes().then(() => {
+    if (generation === chartsGeneration && screenMinutesRecord() !== shownRecord) updateAnalyticsCharts({ selectedKidId, timeframe });
+  });
   return loadEcharts()
     .then((echarts) => {
       if (generation === chartsGeneration) {
@@ -902,6 +891,8 @@ export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' 
   const routineEl = document.getElementById('chart-routine-consistency');
   const screenTimeEl = document.getElementById('chart-screentime-balance');
   if (!routineEl || !screenTimeEl) return false;
+  const metrics = aggregateMetrics(selectedKidId, timeframe);
+  refreshDataTables(metrics);
 
   const canReuseRoutine =
     routineChartInstance &&
@@ -913,12 +904,23 @@ export function updateAnalyticsCharts({ selectedKidId = 'all', timeframe = '7d' 
     (typeof screenTimeChartInstance.isDisposed !== 'function' || !screenTimeChartInstance.isDisposed());
 
   if (canReuseRoutine && canReuseScreenTime) {
-    const metrics = aggregateMetrics(selectedKidId, timeframe);
     routineChartInstance.setOption(getRoutineConsistencyOption(metrics.routine), { notMerge: true });
     screenTimeChartInstance.setOption(getScreenTimeBalanceOption(metrics.screenTime), { notMerge: true });
     return true;
   }
-  return initAnalyticsCharts({ selectedKidId, timeframe });
+  return initAnalyticsCharts({ selectedKidId, timeframe, metrics });
+}
+
+/** The numbers under the charts, and what a screen reader hears for the pictures. */
+function refreshDataTables({ routine, screenTime }) {
+  const put = (id, html) => {
+    const body = document.getElementById(id)?.querySelector?.('tbody');
+    if (body) body.innerHTML = html;
+  };
+  put('routine-daily-data-table', renderRoutineRows(routine));
+  put('screentime-daily-data-table', renderScreenTimeRows(screenTime));
+  document.getElementById('chart-routine-consistency')?.setAttribute?.('aria-label', buildRoutineConsistencyDescription(routine));
+  document.getElementById('chart-screentime-balance')?.setAttribute?.('aria-label', buildScreenTimeBalanceDescription(screenTime));
 }
 
 function drawAnalyticsCharts(echarts, { selectedKidId, timeframe, metrics = null }) {

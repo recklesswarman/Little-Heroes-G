@@ -11,7 +11,6 @@ async function runTests() {
   await import('./setup_mock_env.js');
 
   const { store } = await import('../src/state/store.js');
-  const { hanaBattle3DService } = await import('../src/services/hanaBattle3DService.js');
   const {
     renderBattleView,
     startBattle,
@@ -61,13 +60,9 @@ async function runTests() {
   assert.ok(sampledVillains.size >= 2, `Should rotate through multiple villains randomly (got ${sampledVillains.size})`);
   console.log(`  ✅ Random villain rotation sampled: ${[...sampledVillains].join(', ')}`);
 
-  // Explicit switch should update hanaBattle3DService and stick for session
-  const dummyCanvas = { getContext: () => ({ fillText: () => {}, measureText: () => ({ width: 50 }) }) };
   startBattle();
   const currentBossId = store.getSelectedBossId();
-  assert.ok(ROTATING_VILLAINS.includes(currentBossId), 'Active boss must be one of the 4 rotating villains');
-  assert.strictEqual(hanaBattle3DService.bossData.id, currentBossId, 'hanaBattle3DService must have the rotated boss active');
-  console.log(`  ✅ hanaBattle3DService correctly initialized with rotated villain "${currentBossId}"`);
+  assert.ok(ROTATING_VILLAINS.includes(currentBossId), 'Active boss must be one of the rotating villains');
 
   // --- Test 4: Equipped Weapon Synergy & Stat Multiplier ---
   console.log('\n--- Test 4: Equipped Weapon Synergy & Stat Multiplier ---');
@@ -78,45 +73,6 @@ async function runTests() {
   assert.strictEqual(combatWeapon.hasWeapon, true, 'Hero has combat weapon equipped');
   assert.strictEqual(combatWeapon.multiplier, 1.3, 'Laser toothbrush gives 1.3x (+30%) multiplier');
 
-  hanaBattle3DService.setEquippedWeapon(combatWeapon);
-  assert.strictEqual(hanaBattle3DService.weaponMultiplier, 1.3, 'hanaBattle3DService reflects 1.3x weapon multiplier');
-  assert.strictEqual(hanaBattle3DService.hasLaserEquipped, true, 'Laser equipped flag is true');
-
-  // Shield radius check
-  const baseSize = 30;
-  const tw = baseSize;
-  const weaponDefBoost = Math.min(1.45, Math.max(1.0, hanaBattle3DService.weaponMultiplier || 1.0));
-  const boostedShieldR = (tw * 0.95) * weaponDefBoost;
-  assert.ok(boostedShieldR > tw * 0.95, `Bubble shield radius is amplified (+30%) by weapon (${boostedShieldR})`);
-  console.log(`  ✅ Weapon multiplier (+30%) amplifies bubble shield radius: ${boostedShieldR.toFixed(1)}px`);
-
-  // --- Test 5: Warrior Teeth Army Front Line & Combo Counter-Attacks ---
-  console.log('\n--- Test 5: Warrior Teeth Army & Combo Counter-Attacks ---');
-  assert.strictEqual(hanaBattle3DService.warriorTeeth.length, 5, 'Warrior Teeth Army must have 5 teeth (Q1-Q4 + Captain)');
-  const captainTooth = hanaBattle3DService.warriorTeeth.find(t => t.isCaptain);
-  assert.ok(captainTooth, 'Captain tooth must exist');
-  assert.strictEqual(captainTooth.id, 'q5', 'Captain tooth is Q5 / Center');
-
-  // Cleanliness progression & Captain celebration trigger
-  hanaBattle3DService.updateState({
-    quadrantCleanliness: { q1: 100, q2: 100, q3: 100, q4: 100, q5: 100 },
-    isScrubbing: true,
-    cadenceScore: 80,
-    combo: 20,
-    combatWeapon: combatWeapon
-  });
-
-  assert.strictEqual(captainTooth.cleanPct, 100, 'Captain tooth is 100% clean');
-  assert.ok(captainTooth.cheerTimer > 0, 'Captain tooth triggers celebratory cheer timer');
-  console.log('  ✅ 100% quadrant cleanliness triggers gleaming armor and Captain cheering');
-
-  // Counter-attacks with combo
-  const initialProjectilesCount = hanaBattle3DService.counterAttackProjectiles.length;
-  hanaBattle3DService.triggerWarriorCounterAttack(20);
-  assert.ok(hanaBattle3DService.counterAttackProjectiles.length > initialProjectilesCount, 'Counter attack projectile was fired');
-  const firedP = hanaBattle3DService.counterAttackProjectiles[hanaBattle3DService.counterAttackProjectiles.length - 1];
-  assert.ok(firedP.damage > 3.5 * 1.3, `Combo 20 scales projectile damage higher than base: ${firedP.damage.toFixed(2)}`);
-  console.log(`  ✅ Combo 20 and weapon multiplier boosted counter-attack damage to ${firedP.damage.toFixed(2)}`);
 
   // --- Test 6: Final Modal (#colosseum-visit-hq-btn) does NOT double-award ---
   console.log('\n--- Test 6: Final Modal "#colosseum-visit-hq-btn" Reward Flow ---');
@@ -142,7 +98,7 @@ async function runTests() {
 
   const battleViewHtml = renderBattleView();
   assert.ok(battleViewHtml.includes('id="colosseum-visit-hq-btn"'), 'Modal must contain #colosseum-visit-hq-btn');
-  assert.ok(battleViewHtml.includes('VIEW TROPHY IN HERO HQ'), 'Button text must match');
+  assert.ok(battleViewHtml.includes('My trophy'), 'Button text must match');
 
   // Mock DOM click event on #colosseum-visit-hq-btn
   const domContainer = document.createElement('div');
@@ -158,25 +114,18 @@ async function runTests() {
   // happened above; clicking this button only closes the modal and navigates.
   visitHqBtn.click();
 
-  assert.strictEqual(hero.coins, coinsAfterCompletion, 'Clicking VIEW TROPHY IN HERO HQ must not award coins a second time');
-  assert.strictEqual(state.pendingApprovals.length, pendingApprovalsAfterCompletion, 'Clicking VIEW TROPHY IN HERO HQ must not submit a second pending approval');
+  assert.strictEqual(hero.coins, coinsAfterCompletion, 'Clicking My trophy must not award coins a second time');
+  assert.strictEqual(state.pendingApprovals.length, pendingApprovalsAfterCompletion, 'Clicking My trophy must not submit a second pending approval');
   assert.strictEqual(store.getBossColosseumState().isVictoryModalOpen, false, 'Clicking the button closes the victory modal');
 
   // Clean up DOM
   document.body.removeChild(domContainer);
   console.log('  ✅ Reward granted exactly once by completeToothbrushBattle(); the modal button only closes/navigates, no double-award');
 
-  // --- Test 7: Voice line replacement verification ---
-  console.log('\n--- Test 7: Coaching Voice Line Replacement ---');
-  const battleViewFileContent = (await import('fs')).readFileSync('src/views/BattleView.js', 'utf8');
-  assert.ok(!battleViewFileContent.includes('VIGOROUS CADENCE! You shattered the caramel barrier!'), 'Old coaching line must be removed');
-  assert.ok(battleViewFileContent.includes('ENAMEL POWER SURGE! You broke the sweet treat barrier!'), 'New coaching line must be present');
-  console.log('  ✅ Voice line correctly replaced with "ENAMEL POWER SURGE! You broke the sweet treat barrier!"');
-
   abandonBattleIfRunning();
 
   console.log('\n===============================================================');
-  console.log('🎉 ALL 7 AI TOOTHBRUSH BATTLE & WARRIOR TEETH TESTS PASSED! 🎉');
+  console.log('🎉 ALL TOOTHBRUSH BATTLE & PARENT REWARD TESTS PASSED! 🎉');
   console.log('===============================================================\n');
   process.exit(0);
 }

@@ -3,6 +3,7 @@ import { walletService } from '../services/walletService.js';
 import { ledgerClient } from '../services/ledgerClient.js';
 import { generateHouseholdCode } from '../utils/householdHeuristics.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
+import { starterListIds } from './starterLists.js';
 
 // Upper bound on the wait for createHousehold. It has to cover a Cloud Functions cold start:
 // giving up while the server still commits leaves this device in legacy mode on an
@@ -123,7 +124,8 @@ export async function provisionHousehold(store, {
             timeZone,
             deviceId,
             deviceLabel,
-            firstHero: firstHeroPayload
+            firstHero: firstHeroPayload,
+            starterLists: starterListIds(store.state)
           },
           {
             code: activeCode,

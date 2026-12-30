@@ -1,4 +1,4 @@
-import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove } from "firebase/firestore";
+import { doc, getDoc, setDoc, onSnapshot, updateDoc, deleteField, arrayRemove, arrayUnion } from "firebase/firestore";
 import { db, isFirebaseAvailable, ensureAuthReady } from "../config/firebase.js";
 import { auth } from "../config/firebase.js";
 import { store, HERO_STAMPED_FIELDS } from "../state/store.js";
@@ -1941,7 +1941,10 @@ class FirestoreSyncService {
         }
 
         writeBranches.push((async () => {
-          await this._setDoc(docRef, sanitized, { merge: true });
+          // Removed kids are only ever added: this tab may not know yet that another device removed one.
+          const { deletedHeroIds, ...toWrite } = sanitized;
+          if (deletedHeroIds?.length > 0) toWrite.deletedHeroIds = arrayUnion(...deletedHeroIds);
+          await this._setDoc(docRef, toWrite, { merge: true });
           this.recordFirestoreOps({ writes: 1 });
           if (!this.isQuotaExhausted()) {
             this._applyCommittedPatchToBaseline(
@@ -2560,6 +2563,10 @@ class FirestoreSyncService {
           joinSucceeded = true;
           if (uid) this._markConfirmedMembership(code, uid);
           return true;
+        }
+        if (res?.revoked && this._ledgerBootGen === bootGen && this.currentCode === code) {
+          // Signed out of the family while it was away. This also stops the retries.
+          store.handleDeviceRevoked();
         }
       } catch (err) {
         console.warn('[firestoreSync] _bootLedgerSync notice:', err?.code || err?.message || err);

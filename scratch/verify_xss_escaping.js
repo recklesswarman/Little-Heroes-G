@@ -8,7 +8,7 @@ import { PROFILE_THEMES } from '../src/data/profileThemesData.js';
 import { renderTopHeader } from '../src/components/TopHeader.js';
 import { PET_GEAR_CATALOG } from '../src/data/petGearStudioData.js';
 import { renderLandingAuthModal, attachLandingAuthModalListeners } from '../src/components/LandingAuthModal.js';
-import { renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
+import { abandonBattleIfRunning, renderBattleView, attachBattleListeners } from '../src/views/BattleView.js';
 import { renderShopView, attachShopListeners, setShopMode, setShopVisibleDigitalCount, resetShopViewState } from '../src/views/ShopView.js';
 import { renderPetSanctuaryView, attachPetSanctuaryListeners } from '../src/views/PetSanctuaryView.js';
 import {
@@ -191,41 +191,27 @@ col.victoryReward = null;
 col.isDefeatModalOpen = true;
 col.defeatInfo = { bossId: idCanary, bossName: nameCanary, bossAvatar: avatarCanary };
 
-const battleHtml = renderBattleView();
-assert(!battleHtml.includes(nameCanary), 'BattleView does not emit raw custom boss name markup in arena, switcher, or modals');
+const battleScreens = () => {
+  const start = renderBattleView();
+  document.body.innerHTML = start;
+  attachBattleListeners();
+  return start + document.getElementById('battle-hud').innerHTML;
+};
+col.isVictoryModalOpen = false;
+let battleHtml = battleScreens();
+document.getElementById('colosseum-defeat-retry-btn')?.click();
+col.isDefeatModalOpen = false;
+battleHtml += battleScreens();
+document.getElementById('battle-pick-villain-btn').click();
+battleHtml += document.getElementById('battle-hud').innerHTML;
+abandonBattleIfRunning();
+assert(!battleHtml.includes(nameCanary), 'BattleView does not emit raw custom boss name markup on any panel');
 assert(!battleHtml.includes(avatarCanary), 'BattleView does not emit raw custom boss emoji/avatar markup');
 assert(!battleHtml.includes(cleansedAvatarCanary), 'BattleView does not emit raw cleansedAvatar markup');
 assert(!battleHtml.includes('data-canary="img-attr'), 'BattleView rejects attribute-breaking cleansedImage URLs');
 assert(!battleHtml.includes('data-canary="boss-id'), 'BattleView escapes custom boss id attribute values');
 assert(!battleHtml.includes('onerror='), 'BattleView emits no inline onerror handlers');
 assert(battleHtml.includes(escapeHtml(nameCanary)), 'BattleView emits escaped custom boss name');
-assert(battleHtml.includes(escapeHtml(avatarCanary)), 'BattleView emits escaped custom boss avatar');
-assert(battleHtml.includes(escapeHtml(cleansedAvatarCanary)), 'BattleView falls back to escaped cleansedAvatar when cleansedImage is rejected');
-
-// Verify javascript: scheme is also rejected for cleansedImage
-store.state.parentCustomBosses[0].cleansedImage = 'javascript:alert(1)';
-const jsImgHtml = renderBattleView();
-assert(!jsImgHtml.includes('javascript:alert(1)'), 'BattleView rejects javascript: cleansedImage URLs');
-assert(!jsImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView omits victory <img> when cleansedImage is unsafe');
-
-// Verify valid cleansedImage renders an <img> and DOM error listener swaps to textContent fallback
-store.state.parentCustomBosses[0].cleansedImage = 'https://example.invalid/cleansed.png';
-const validImgHtml = renderBattleView();
-assert(validImgHtml.includes('id="victory-cleansed-boss-img"'), 'BattleView renders victory <img> for valid https:// cleansedImage');
-assert(validImgHtml.includes('src="https://example.invalid/cleansed.png"'), 'BattleView preserves valid https:// cleansedImage src');
-document.body.innerHTML = validImgHtml;
-attachBattleListeners();
-const victoryImg = document.getElementById('victory-cleansed-boss-img');
-const defeatImg = document.getElementById('defeat-boss-img');
-assert(Boolean(victoryImg && defeatImg), 'Victory and defeat modal images mount in DOM');
-victoryImg.dispatchEvent({ type: 'error' });
-defeatImg.dispatchEvent({ type: 'error' });
-const fallbackSpans = document.body.children.filter(el => el.tagName === 'SPAN' && el.className === 'text-5xl');
-assert(fallbackSpans.length === 2, 'Error listeners replace failed victory and defeat images with fallback <span> elements');
-assert(
-  fallbackSpans.every(span => !span.innerHTML),
-  'Fallback avatar spans are populated via textContent rather than innerHTML'
-);
 
 // Restore store state
 store.state.parentCustomBosses = originalCustomBosses;
@@ -579,7 +565,7 @@ assert(
   'renderRewardImage blocks attribute breakout in item.image'
 );
 assert(
-  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
+  canaryImgHtml.includes('src="/assets/rewards/laser_toothbrush.webp"'),
   'renderRewardImage falls back to category asset URL when item.image is rejected'
 );
 
@@ -641,8 +627,8 @@ const validBuiltinImgHtml = renderRewardImage({
   name: 'Laser Toothbrush'
 });
 assert(
-  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.svg"'),
-  'renderRewardImage preserves built-in /assets/rewards/*.svg images'
+  validBuiltinImgHtml.includes('src="/assets/rewards/laser_toothbrush.webp"'),
+  'renderRewardImage preserves built-in /assets/rewards/*.webp images'
 );
 
 console.log('\n--- 11. renderRewardModal validates image URLs and escapes icon names ---');

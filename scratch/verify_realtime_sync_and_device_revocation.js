@@ -267,7 +267,7 @@ pass("Auto-healing barrier successfully denies dashboard entry to revoked device
 // TEST 7: LandingAuthModal UI for Revoked Device
 // =========================================================================
 const modalHtmlRevoked = renderLandingAuthModal();
-assert(modalHtmlRevoked.includes('Device Logged Out by Parent'), "Modal must show parent revocation banner");
+assert(modalHtmlRevoked.includes('Signed out by a parent'), "Modal must show parent revocation banner");
 assert(!modalHtmlRevoked.includes('auth-resume-household-btn'), "Modal must hide 1-click Resume button for revoked device");
 assert(modalHtmlRevoked.includes('auth-enter-code-direct-btn'), "Modal must provide direct sync code input button");
 pass("LandingAuthModal renders clear revocation notice and requires re-entering household sync code");
@@ -342,6 +342,74 @@ assert.strictEqual(state.isDeviceRevoked, true, "Revoked device must NOT have re
 assert.strictEqual(state.isAuthenticated, false, "Revoked device must NOT auto-heal to authenticated");
 assert.strictEqual(state.householdSetupStep, 'auth', "Revoked device must remain strictly locked on 'auth' step");
 pass("Google OAuth auto-login is strictly blocked from bypassing the device revocation barrier");
+
+// =========================================================================
+// TEST 11b: A Parent Who Signs In Again Brings the Device Back, if the Server Agrees
+// =========================================================================
+{
+  const { ledgerClient } = await import('../src/services/ledgerClient.js');
+  const { persistentLink } = await import('../src/services/persistentLinkService.js');
+  const { lookupHouseholdForUser, establishPersistentLink } = persistentLink;
+  const { joinHouseholdWithInvite, joinHouseholdOnStart } = ledgerClient;
+  const parent = { uid: 'parent_google_uid_123', email: 'parent@example.com', displayName: 'Parent', isAnonymous: false };
+  const asked = [];
+  persistentLink.lookupHouseholdForUser = async () => ({ householdCode: 'HERO-4321' });
+  persistentLink.establishPersistentLink = async () => {};
+  ledgerClient.joinHouseholdOnStart = async () => ({ joined: true });
+
+  ledgerClient.joinHouseholdWithInvite = async (code, _invite, deviceId, _label, timeoutMs) => {
+    assert.ok(timeoutMs > 0 && timeoutMs <= 20000, 'A server that never answers must not keep the page waiting');
+    asked.push([code, deviceId]);
+    throw Object.assign(new Error('signed out'), { code: 'permission-denied', details: { reason: 'device_revoked' } });
+  };
+  await firebaseAuth.handleAuthUser(parent);
+  assert.deepStrictEqual(asked, [['HERO-4321', targetDeviceId]]);
+  assert.strictEqual(store.getState().isDeviceRevoked, true, 'The server said no, so the device stays out');
+  assert.strictEqual(store.getState().isAuthenticated, false);
+
+  assert.strictEqual(store.getAuthError(), '', 'Opening the page again is not an error');
+
+  // Someone who signs in and stays out reads why.
+  const reason = async () => {
+    store.clearAuthError();
+    await firebaseAuth._handleNewSignIn(parent);
+    return store.getAuthError();
+  };
+  assert.match(await reason(), /^parent@example\.com can't bring this device back/);
+  const { joinHouseholdWithInvite: refuse } = ledgerClient;
+  ledgerClient.joinHouseholdWithInvite = async () => { throw Object.assign(new Error('offline'), { code: 'unavailable' }); };
+  assert.match(await reason(), /Check the internet/);
+  ledgerClient.joinHouseholdWithInvite = refuse;
+  persistentLink.lookupHouseholdForUser = async () => null;
+  assert.match(await reason(), /^We found no family for parent@example\.com/);
+  persistentLink.lookupHouseholdForUser = async () => ({ householdCode: 'HERO-4321' });
+  store.clearAuthError();
+  asked.length = 1;
+
+  await firebaseAuth.handleAuthUser({ uid: 'anon', isAnonymous: true });
+  assert.strictEqual(asked.length, 1, "An anonymous sign-in doesn't even ask");
+
+  ledgerClient.joinHouseholdWithInvite = async () => ({ joined: true });
+  await firebaseAuth._handleNewSignIn(parent);
+  state = store.getState();
+  assert.strictEqual(store.getAuthError(), '');
+  assert.strictEqual(state.isDeviceRevoked, false, 'The device is back');
+  assert.strictEqual(state.revokedDeviceIds.includes(targetDeviceId), false);
+  assert.strictEqual(state.isAuthenticated, true);
+  assert.strictEqual(state.householdSetupStep, 'ready');
+  assert.strictEqual(state.household.syncCode, 'HERO-4321');
+
+  // Signed out again while its page was closed: the server says so at the next start.
+  firestoreSync.currentCode = null;
+  ledgerClient.joinHouseholdOnStart = async () => ({ joined: false, revoked: true });
+  await firebaseAuth.handleAuthUser(parent);
+  state = store.getState();
+  assert.strictEqual(state.isDeviceRevoked, true, 'The sign-in page shows what happened');
+  assert.strictEqual(state.householdSetupStep, 'auth');
+  Object.assign(persistentLink, { lookupHouseholdForUser, establishPersistentLink });
+  Object.assign(ledgerClient, { joinHouseholdWithInvite, joinHouseholdOnStart });
+  pass('A parent who signs in again brings a signed-out device back only when the server agrees');
+}
 
 // =========================================================================
 // TEST 12: Revoked Device Blocks Outgoing Cloud Pushes

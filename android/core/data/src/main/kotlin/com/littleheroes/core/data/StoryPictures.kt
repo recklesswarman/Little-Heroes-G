@@ -1,0 +1,72 @@
+package com.littleheroes.core.data
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.core.graphics.scale
+import java.io.ByteArrayOutputStream
+import java.util.Base64
+
+/** Every chapter has two pictures. [key] is the web's name for it, [field] where a saved story keeps it. */
+enum class StoryScene(internal val key: String, internal val field: String) {
+    Journey("scene_a", "imageUrl"),
+    BigMoment("scene_b", "imageUrlB"),
+}
+
+internal const val PAINT_PATH = "/api/story/illustration"
+
+/** The web's limit for one document is 900,000. This leaves room for the words. */
+internal const val MAX_PICTURES_LENGTH = 780_000
+
+/** What the server needs to paint [scene]. No names: the prompt describes how everyone looks. */
+internal fun paintingOf(story: Fields, act: Fields, scene: StoryScene, seed: Int): Fields {
+    val plan = act["scenePlan"].asFields()
+    val planned = (plan?.get("scenes") as? List<*>).orEmpty().mapNotNull { it.asFields() }.find { it.text("id") == scene.key }
+    val prompt = (planned?.text("detailedPrompt") ?: planned?.text("prompt")).orEmpty().replace(Regex("[\\p{Cc}<>{}`]"), " ").replace(Regex("\\s+"), " ").trim().take(1_900)
+    return mapOf(
+        "sessionId" to story["id"], "chapterNumber" to act["chapterNumber"], "chapterIndex" to act["chapterIndex"], "sceneType" to scene.key,
+        "realmId" to story["realmId"], "realmName" to story["realmName"], "prompt" to prompt.takeIf { it.isNotEmpty() },
+        // The server finds the moment to paint in the words when there is no plan.
+        "chapterText" to act["text"].takeIf { prompt.isEmpty() }, "seed" to (plan?.number("seed") ?: seed.toLong()),
+    ).filterValues { it != null }
+}
+
+private val inlinePicture = Regex("^data:image/(?:jpeg|png|webp);base64,(.+)$", RegexOption.DOT_MATCHES_ALL)
+
+/** The bytes of a painted picture. Null for a drawn stand-in, because the app has better ones. */
+internal fun paintedBytes(url: String?): ByteArray? = url?.let(inlinePicture::matchEntire)?.let {
+    try {
+        Base64.getDecoder().decode(it.groupValues[1].trim())
+    } catch (_: IllegalArgumentException) {
+        null
+    }
+}
+
+/** A picture of at most `side` pixels, with only the upper `part` of it. Null when it isn't a picture. */
+internal typealias Shrink = (bytes: ByteArray, side: Int, part: Float) -> String?
+
+/** Small enough that a story's eight pictures fit in one document. */
+internal const val PAGE_SIDE = 768
+
+internal fun shrinkPicture(bytes: ByteArray, side: Int, part: Float): String? {
+    val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+    val picture = if (part < 1f) Bitmap.createBitmap(whole, 0, 0, whole.width, (whole.height * part).toInt().coerceAtLeast(1)) else whole
+    val size = minOf(1f, side.toFloat() / maxOf(picture.width, picture.height))
+    val small = if (size < 1f) picture.scale((picture.width * size).toInt().coerceAtLeast(1), (picture.height * size).toInt().coerceAtLeast(1)) else picture
+    val out = ByteArrayOutputStream()
+    small.compress(Bitmap.CompressFormat.JPEG, QUALITY, out)
+    return "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(out.toByteArray())
+}
+
+private const val QUALITY = 75
+
+/** [story] with its [pictures] by chapter, as many as fit. */
+internal fun withPictures(story: Fields, pictures: Map<Pair<Int, StoryScene>, String>): Fields {
+    if (pictures.isEmpty()) return story
+    var room = MAX_PICTURES_LENGTH
+    val fitting = pictures.entries.sortedWith(compareBy({ it.key.first }, { it.key.second })).filter { (_, url) ->
+        (url.length <= room).also { if (it) room -= url.length }
+    }
+    return story + ("acts" to (story["acts"] as? List<*>).orEmpty().mapIndexed { index, act ->
+        act.asFields().orEmpty() + fitting.filter { it.key.first == index }.associate { it.key.second.field to it.value }
+    })
+}

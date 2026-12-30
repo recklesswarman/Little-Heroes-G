@@ -1,7 +1,6 @@
 // Playback checks for the shared Kokoro client (src/services/kokoroAudioClient.js) as used by
-// bedtime stories (storyAudioService.js) and battle hype lines (battleHypeAudioService.js).
-// The prepare/poll path is covered by verify_pi_voice_extras.mjs and verify_battle_hype_voice.mjs;
-// this file pins the Audio playback behaviour each caller had before the client was shared.
+// bedtime stories (storyAudioService.js). The prepare/poll path is covered by
+// verify_pi_voice_extras.mjs.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
@@ -50,7 +49,6 @@ URL.createObjectURL = () => {
 URL.revokeObjectURL = (url) => { revokedUrls.push(url); };
 
 const story = await import('../src/services/storyAudioService.js');
-const hype = await import('../src/services/battleHypeAudioService.js');
 const waitFor = async (predicate, timeoutMs = 1000) => {
   const deadline = Date.now() + timeoutMs;
   while (!predicate() && Date.now() < deadline) {
@@ -66,16 +64,13 @@ readyFetch.calls = [];
 
 await test('requests keep the same route, headers, timeout signal and voice field', async () => {
   story._resetStoryAudio();
-  hype._resetHypeAudio();
   readyFetch.calls.length = 0;
   await story.prepareStoryAudio('Once upon a time', { fetchImpl: readyFetch('a'.repeat(24)) });
-  await hype.prepareHypeAudio('Boom!', { fetchImpl: readyFetch('b'.repeat(24)) });
-  const [s, h] = readyFetch.calls;
-  assert.ok(s.url.endsWith('/api/local/story-audio') && h.url.endsWith('/api/local/story-audio'));
+  const [s] = readyFetch.calls;
+  assert.ok(s.url.endsWith('/api/local/story-audio'));
   assert.deepEqual(s.body, { text: 'Once upon a time' }, 'bedtime stories never send a voice');
-  assert.deepEqual(h.body, { text: 'Boom!', voice: hype.BATTLE_HYPE_VOICE });
   assert.equal(s.headers['Content-Type'], 'application/json');
-  assert.ok(s.hasSignal && h.hasSignal, 'requests carry the 15 s timeout signal');
+  assert.ok(s.hasSignal, 'requests carry the 15 s timeout signal');
 });
 
 await test('story: plays the clip via authenticated fetch + object URL, follows the words, ends with onEnded and a cleared highlight', async () => {
@@ -120,48 +115,6 @@ await test('story: stopping clears the highlight without calling onEnded', async
   await new Promise((resolve) => setTimeout(resolve, 10));
   assert.equal(ended, 0);
   assert.deepEqual(words, [[-1, '']]);
-});
-
-await test('hype: onStart after play starts, onEnded on end, error or a refused play', async () => {
-  hype._resetHypeAudio();
-  audios.length = 0;
-  wavFetches.length = 0;
-  await hype.prepareHypeAudio('Boom!', { fetchImpl: readyFetch('d'.repeat(24)) });
-  const events = [];
-  assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  await waitFor(() => audios.length >= 1 && events.includes('start'));
-  assert.ok(wavFetches[0].url.endsWith(`/api/local/story-audio/${'d'.repeat(24)}.wav`));
-  assert.ok(audios[0].src.startsWith('blob:kokoro-test-'));
-  audios[0].fire('ended');
-  assert.deepEqual(events, ['start', 'end']);
-
-  playResult = () => Promise.reject(new Error('autoplay blocked'));
-  events.length = 0;
-  assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start'), onEnded: () => events.push('end') }), true);
-  await waitFor(() => events.includes('end'));
-  assert.deepEqual(events, ['end'], 'a refused play ends the line so the PiP song is restored');
-  playResult = () => Promise.resolve();
-
-  events.length = 0;
-  playResult = () => undefined; // older browsers: play() returns nothing
-  assert.equal(hype.playHypeAudio('Boom!', { onStart: () => events.push('start') }), true);
-  await waitFor(() => events.includes('start'));
-  assert.deepEqual(events, ['start']);
-  playResult = () => Promise.resolve();
-  assert.equal(hype.playHypeAudio('Quiet line'), false);
-});
-
-await test('story and hype clients are separate: stopping one leaves the other playing', async () => {
-  audios.length = 0;
-  assert.equal(story.playStoryAudio('Once upon'), true);
-  assert.equal(hype.playHypeAudio('Boom!'), true);
-  await waitFor(() => audios.length >= 2);
-  const [storyAudio, hypeAudio] = audios;
-  hype.stopHypeAudio();
-  assert.equal(hypeAudio.paused, true);
-  assert.equal(storyAudio.paused, false);
-  story.stopStoryAudio();
-  assert.equal(storyAudio.paused, true);
 });
 
 await test('the shared client imports nothing that imports it back', () => {

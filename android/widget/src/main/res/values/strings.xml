@@ -1,0 +1,89 @@
+<resources>
+    <string name="widget_kid_name">A kid\'s day</string>
+    <string name="widget_kid_detail">Quests left today, points and brushing days for one kid.</string>
+    <string name="widget_parent_name">Waiting requests</string>
+    <string name="widget_parent_detail">Answer the kids\' requests and send them a message.</string>
+
+    <string name="widget_open">Open Little Heroes</string>
+    <string name="widget_updated_at">Updated at %s</string>
+    <string name="widget_updated_on">Updated %s</string>
+
+    <string name="widget_choose_kid">Choose a kid</string>
+    <string name="widget_good_morning">Good morning, %s!</string>
+    <string name="widget_hello">Hello, %s!</string>
+    <string name="widget_new_day">Open the app to see today\'s quests.</string>
+    <plurals name="widget_quests_left">
+        <item quantity="one">%d quest left today</item>
+        <item quantity="other">%d quests left today</item>
+    </plurals>
+    <plurals name="widget_quests_left_short">
+        <item quantity="one">%d left</item>
+        <item quantity="other">%d left</item>
+    </plurals>
+    <string name="widget_no_quests">No quests today</string>
+    <string name="widget_no_quests_short">No quests</string>
+    <string name="widget_all_done">All quests done!</string>
+    <string name="widget_all_done_short">All done!</string>
+    <plurals name="widget_points">
+        <item quantity="one">%s gold point</item>
+        <item quantity="other">%s gold points</item>
+    </plurals>
+    <plurals name="widget_brushing_days">
+        <item quantity="one">%d day in a row</item>
+        <item quantity="other">%d days in a row</item>
+    </plurals>
+    <plurals name="widget_brushing_days_spoken">
+        <item quantity="one">Brushed teeth %d day in a row</item>
+        <item quantity="other">Brushed teeth %d days in a row</item>
+    </plurals>
+    <string name="widget_brush">Brush</string>
+    <string name="widget_brush_spoken">Start the tooth brushing battle for %s</string>
+
+    <plurals name="widget_waiting">
+        <item quantity="one">%d waiting</item>
+        <item quantity="other">%d waiting</item>
+    </plurals>
+    <plurals name="widget_requests_waiting">
+        <item quantity="one">request waiting</item>
+        <item quantity="other">requests waiting</item>
+    </plurals>
+    <string name="widget_nothing_waiting">Nothing waiting</string>
+    <string name="widget_caught_up">All caught up. New requests from the kids show up here.</string>
+    <string name="widget_offline">You\'re offline. Approving works again with internet.</string>
+    <string name="widget_offline_short">You\'re offline.</string>
+    <string name="widget_message">Message</string>
+    <string name="widget_message_spoken">Send the kids a message</string>
+    <string name="widget_kid_then">%s,</string>
+    <string name="widget_plus_points">+%s points</string>
+    <string name="widget_minus_points">\u2212%s points</string>
+    <string name="widget_reject">Reject</string>
+    <string name="widget_approve">Approve</string>
+    <string name="widget_reject_spoken">Reject %1$s for %2$s</string>
+    <string name="widget_approve_spoken">Approve %1$s for %2$s</string>
+    <string name="widget_approve_all">Approve all %d</string>
+
+    <string name="widget_fridge_name">Fridge</string>
+    <string name="widget_fridge_detail">Chores, calendar, meals and the family challenge for the kid with this tablet.</string>
+    <string name="widget_done_of">%1$s of %2$s done</string>
+    <string name="widget_rest_waits">The rest waits for a parent.</string>
+    <string name="widget_waiting_word">waiting</string>
+    <string name="widget_chore_done">%s, done</string>
+    <string name="widget_chore_waiting">%s, waiting for a parent</string>
+    <string name="widget_chore_to_do">%s, to do</string>
+    <string name="widget_weather_now">%1$d°, %2$s</string>
+    <string name="widget_weather_high">Up to %1$d°, %2$s</string>
+    <string name="widget_next_up">Next up</string>
+    <string name="widget_meals">Meals</string>
+    <string name="widget_challenge">Family challenge</string>
+    <string name="widget_today">Today</string>
+    <string name="widget_tomorrow">Tomorrow</string>
+    <string name="widget_everyone">everyone</string>
+    <string name="widget_breakfast">Breakfast</string>
+    <string name="widget_lunch">Lunch</string>
+    <string name="widget_dinner">Dinner</string>
+    <string name="widget_snack">Snack</string>
+    <string name="widget_school_breakfast">School breakfast</string>
+    <string name="widget_school_lunch">School lunch</string>
+    <string name="widget_meal_today">%s today</string>
+    <string name="widget_meal_tomorrow">%s tomorrow</string>
+</resources>

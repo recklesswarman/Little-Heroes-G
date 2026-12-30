@@ -31,6 +31,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.isSensitiveData
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -45,6 +46,7 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.design.hideTypedText
 
 /** Codes are plain English letters, whatever language the device speaks. */
 private val CODE_LETTERS = Locale("en")
@@ -121,26 +123,7 @@ private fun JoinPage(model: SignInModel, email: String?) {
     BackHandler(onBack = model::useAnotherAccount)
     PageHeader(stringResource(R.string.join_title), detail = stringResource(R.string.join_detail))
     Form {
-        CodeField(
-            model.householdCode,
-            R.string.join_code,
-            if (model.showPairing) ImeAction.Next else ImeAction.Done,
-            onDone = model::join,
-            inputTransformation = InputTransformation.allCaps(CODE_LETTERS),
-        )
-        if (model.showPairing) {
-            CodeField(
-                model.pairingCode,
-                R.string.join_pairing,
-                ImeAction.Done,
-                onDone = model::join,
-                detail = stringResource(R.string.join_pairing_detail),
-            )
-        } else {
-            TextButton(onClick = model::openPairing) { Text(stringResource(R.string.join_have_pairing)) }
-        }
-        ProblemNotice(model.problem)
-        MainButton(stringResource(R.string.join_button), model::join, Modifier.fillMaxWidth(), busy = model.busy)
+        JoinFields(model, onJoin = model::join)
         if (email != null) {
             Text(
                 stringResource(R.string.join_signed_in_as, email),
@@ -149,6 +132,45 @@ private fun JoinPage(model: SignInModel, email: String?) {
             )
         }
         SideButton(stringResource(R.string.join_other_account), model::useAnotherAccount, enabled = !model.busy)
+    }
+}
+
+@Composable
+private fun JoinFields(model: SignInModel, onJoin: () -> Unit) {
+    CodeField(
+        model.householdCode,
+        R.string.join_code,
+        if (model.showPairing) ImeAction.Next else ImeAction.Done,
+        onDone = onJoin,
+        inputTransformation = InputTransformation.allCaps(CODE_LETTERS),
+    )
+    if (model.showPairing) {
+        CodeField(
+            model.pairingCode,
+            R.string.join_pairing,
+            ImeAction.Done,
+            onDone = onJoin,
+            detail = stringResource(R.string.join_pairing_detail),
+        )
+    } else {
+        TextButton(onClick = model::openPairing) { Text(stringResource(R.string.join_have_pairing)) }
+    }
+    ProblemNotice(model.problem)
+    MainButton(stringResource(R.string.join_button), onJoin, Modifier.fillMaxWidth(), busy = model.busy)
+}
+
+/** Puts a kids' tablet in the household, without anyone signing in. [onBack] changes who uses this device. */
+@Composable
+fun KidJoinFlow(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    val model = viewModel(key = "kid join") { SignInModel(services, AndroidCredentialSheet) }
+    val activity = LocalActivity.current
+    DisposableEffect(model) {
+        onDispose { if (activity?.isChangingConfigurations != true) model.clear() }
+    }
+    BackHandler(onBack = onBack)
+    ScrollingPage(modifier.fillMaxSize().safeDrawingPadding()) {
+        PageHeader(stringResource(R.string.kid_join_title), detail = stringResource(R.string.kid_join_detail), onBack = onBack)
+        Form { JoinFields(model, onJoin = model::joinAsKid) }
     }
 }
 
@@ -179,7 +201,9 @@ private fun PasswordField(state: TextFieldState, onDone: () -> Unit) {
     var visible by remember { mutableStateOf(false) }
     OutlinedSecureTextField(
         state,
-        Modifier.fillMaxWidth().semantics { contentType = ContentType.Password },
+        Modifier.fillMaxWidth()
+            .then(if (visible) Modifier else Modifier.hideTypedText(state))
+            .semantics { contentType = ContentType.Password },
         label = { Text(stringResource(R.string.signin_password)) },
         textObfuscationMode = if (visible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
@@ -203,7 +227,8 @@ private fun CodeField(
 ) {
     OutlinedTextField(
         state,
-        Modifier.fillMaxWidth(),
+        // The code stays readable, to check what was typed, but only to screen readers.
+        Modifier.fillMaxWidth().semantics { isSensitiveData = true },
         label = { Text(stringResource(label)) },
         supportingText = detail?.let { { Text(it) } },
         inputTransformation = inputTransformation,

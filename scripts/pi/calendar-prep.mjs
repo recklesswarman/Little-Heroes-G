@@ -7,6 +7,7 @@
 // Planner (shared/mealPlan.js), unless a parent turned that off in Parent Portal > Meal Planner.
 //
 //   GOOGLE_CALENDAR_ICS_URL  the calendar's secret iCal address (needed for the calendar part)
+//   GOOGLE_FAMILY_CALENDAR_ICS_URL  a second, optional calendar for the whole family
 //   HOUSEHOLD_CODES          the kids' names for "added for Nova", and the meal planner
 //   NTFY_URL / NTFY_TOPIC / NTFY_TOKEN   same as server.js
 //
@@ -79,14 +80,14 @@ export async function tomorrowLunchLine(state, { env = process.env, now = () => 
 
 /** Setup check: what the Fridge Display and the chores will see for the next week. */
 export async function runCalendarCheck({ env = process.env, fetchImpl = globalThis.fetch, fetchHouseholdImpl = fetchHousehold, now = () => Date.now(), log = console.log, heroes: knownHeroes } = {}) {
-  if (!getCalendarConfig(env).icsUrl) throw new Error('GOOGLE_CALENDAR_ICS_URL is not set in ~/apps/little-heroes.env.');
+  if (!getCalendarConfig(env).calendars.length) throw new Error('GOOGLE_CALENDAR_ICS_URL is not set in ~/apps/little-heroes.env.');
   const heroes = knownHeroes || await heroesFromEnv(env, fetchImpl, fetchHouseholdImpl);
   const plan = await createCalendarService({ env, fetchImpl, now }).plan(heroes, { days: 7 });
   const nameOf = (id) => heroes.find((h) => h.id === id)?.name || id;
   log(`Calendar OK. Kids: ${heroes.map((h) => h.name).join(', ') || '(none found, check HOUSEHOLD_CODES)'}`);
   log(`Next 7 days (${plan.events.length} events, all shown on the Fridge Display):`);
   for (const e of plan.events) {
-    const who = e.heroIds.length ? ` [${e.heroIds.map(nameOf).join(' & ')}]` : '';
+    const who = e.heroIds.length ? ` [${e.heroIds.map(nameOf).join(' & ')}]` : e.isFamily ? ' [everyone]' : '';
     log(`  ${e.day} ${e.time || 'all day'}  ${e.emoji} ${e.title}${who}`);
   }
   log(`Get-ready chores (${plan.prepTasks.length}):`);
@@ -95,7 +96,7 @@ export async function runCalendarCheck({ env = process.env, fetchImpl = globalTh
 }
 
 export async function runCalendarPrep({ env = process.env, dryRun = false, fetchImpl = globalThis.fetch, fetchHouseholdImpl = fetchHousehold, now = () => Date.now(), schoolMenu = getSchoolMenu } = {}) {
-  const hasCalendar = Boolean(getCalendarConfig(env).icsUrl);
+  const hasCalendar = getCalendarConfig(env).calendars.length > 0;
   if (!hasCalendar && !householdCodesFromEnv(env).length) {
     throw new Error('Set GOOGLE_CALENDAR_ICS_URL and/or HOUSEHOLD_CODES in ~/apps/little-heroes.env (Google Calendar > Settings > Secret address in iCal format).');
   }

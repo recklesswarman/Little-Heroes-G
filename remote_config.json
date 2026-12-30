@@ -1,0 +1,14 @@
+{
+  "parameters": {
+    "min_android_version_code": {
+      "defaultValue": { "value": "1" },
+      "description": "The oldest versionCode of the Android app that still works. An older app only shows that it needs an update.",
+      "valueType": "NUMBER"
+    },
+    "android_resting_areas": {
+      "defaultValue": { "value": "" },
+      "description": "Kid areas to close while something in them is broken, with commas: map, pets, shop, arcade, learning, stories, profile, herohq, brushing. Empty: all are open.",
+      "valueType": "STRING"
+    }
+  }
+}

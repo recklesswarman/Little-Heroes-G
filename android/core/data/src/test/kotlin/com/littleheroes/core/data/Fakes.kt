@@ -2,6 +2,7 @@ package com.littleheroes.core.data
 
 import com.google.firebase.functions.FirebaseFunctionsException
 import com.google.firebase.functions.FirebaseFunctionsException.Code
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
+import java.io.IOException
 import java.time.Instant
 import kotlin.coroutines.EmptyCoroutineContext
 
@@ -56,10 +58,15 @@ internal class FakeDocuments : Documents {
 
     fun put(path: String, vararg fields: Pair<String, Any?>) = saved.update { it + (path to mapOf(*fields)) }
 
-    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline) { all, cached ->
+    override fun watch(path: String, vararg only: String): Flow<Seen<Fields?>> = combine(saved, offline.also { WebHousehold.checkRead(path, only) }) { all, cached ->
         watchError(path)?.let { throw it }
-        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc[it] } }, cached)
+        Seen(all[path]?.let { doc -> if (only.isEmpty()) doc else only.associateWith { doc.at(it) } }, cached)
     }.trackListener(path)
+
+    var timesWaited = 0
+    override suspend fun waitUntilSent() {
+        timesWaited++
+    }
 
     /** True until the server answers, or without a connection. */
     val offline = MutableStateFlow(false)
@@ -78,7 +85,7 @@ internal class FakeDocuments : Documents {
             watchError(path)?.let { throw it }
             val filtered = all.filterKeys { it.substringBeforeLast('/') == path }
                 .map { (key, fields) -> Doc(key.substringAfterLast('/'), fields) }
-                .filter { where == null || it.fields[where.first] == where.second }
+                .filter { where == null || it.fields.at(where.first) == where.second }
             val ordered = if (orderBy == null) {
                 filtered.sortedBy { it.id }
             } else {
@@ -123,23 +130,63 @@ internal class FakeDocuments : Documents {
         forgotten++
     }
 
-    override suspend fun get(path: String): Fields? {
+    override suspend fun get(path: String, vararg only: String): Fields? {
+        WebHousehold.checkRead(path, only)
         getError(path)?.let { error -> throw error }
-        return saved.value[path]
+        val doc = saved.value[path]
+        return if (only.isEmpty()) doc else doc?.let { only.associateWith { name -> it.at(name) } }
     }
 
     override suspend fun merge(path: String, fields: Fields) {
+        WebHousehold.checkWrite(path, fields.keys)
         merged += path
-        saved.update { it + (path to it[path].orEmpty() + fields) }
+        saved.update { it + (path to it[path].orEmpty().mergedWith(fields)) }
     }
 
+    /** Firestore merges maps inside maps too. */
+    private fun Fields.mergedWith(changes: Fields): Fields = this + changes.mapValues { (key, value) ->
+        val before = this[key].asFields()
+        val after = value.asFields()
+        if (before != null && after != null) before.mergedWith(after) else value
+    }
+
+    /** While set, writes wait, as they do without a connection. */
+    var sent: CompletableDeferred<Unit>? = null
+    var updateError: Exception? = null
+
+    override suspend fun change(paths: List<String>, change: (List<Fields>) -> List<Fields>) {
+        updateError?.let { throw it }
+        val before = paths.map { saved.value[it] ?: throw HeroException(Reason.NoLongerThere) }
+        paths.zip(change(before)).forEach { (path, fields) -> update(path, fields) }
+    }
+
+    override suspend fun update(path: String, fields: Fields) {
+        updateError?.let { throw it }
+        sent?.await()
+        WebHousehold.checkWrite(path, fields.keys)
+        val after = fields.entries.fold(saved.value.getValue(path)) { doc, (name, value) -> doc.with(name.split('.'), value) }
+        saved.update { it + (path to after) }
+    }
+
+    private fun Fields.with(path: List<String>, value: Any?): Fields = this + (
+        path[0] to when {
+            path.size > 1 -> this[path[0]].asFields().orEmpty().with(path.drop(1), value)
+            value is Plus -> (number(path[0]) ?: 0) + value.amount
+            value is Also -> ((this[path[0]] as? List<*>).orEmpty() + value.items).distinct()
+            else -> value
+        }
+        )
+
     override suspend fun edit(path: String, field: String, edit: (Any?) -> Any?) {
+        WebHousehold.checkWrite(path, setOf(field))
         editError?.let { throw it }
         val before = saved.value.getValue(path)
         // Firestore runs a transaction again when someone else wrote in between.
-        edit(before[field])
-        saved.update { it + (path to before + (field to edit(before[field]))) }
+        edit(before.at(field))
+        saved.update { it + (path to before.with(field.split('.'), edit(before.at(field)))) }
     }
+
+    private fun Fields.at(field: String): Any? = field.split('.').fold(this as Any?) { value, key -> value.asFields()?.get(key) }
 }
 
 internal data class Call(val action: String, val code: String, val args: Fields)
@@ -167,11 +214,16 @@ internal class FakeSignIn(start: User?) : SignIn {
     override val user = MutableStateFlow(start)
     var error: Exception? = null
     override fun currentUser() = user.value
+    override suspend fun idToken() = user.value?.let { "token of ${it.uid}" }
     override suspend fun withEmail(email: String, password: String) {
         error?.let { throw it }
         user.value = User("uid_parent", email)
     }
     override suspend fun withGoogle(idToken: String) = withEmail("parent@example.com", "")
+    override suspend fun anonymously() {
+        error?.let { throw it }
+        user.value = User("uid_tablet", null)
+    }
     override suspend fun sendPasswordReset(email: String) {
         error?.let { throw it }
     }
@@ -185,9 +237,49 @@ internal class FakeDevice : DeviceStore {
     override val deviceLabel = "Test phone"
     override var membership: Membership? = Membership("uid_parent", "TESTFAM", isParent = true)
     override var wrongPins = WrongPins()
+    override var kidId: String? = null
+    private val seen = mutableMapOf<String, Instant>()
+    override fun newsSeen(kidId: String) = seen[kidId]
+    override fun setNewsSeen(kidId: String, until: Instant) {
+        seen[kidId] = until
+    }
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
+internal class FakeHelpers : QuestHelpers {
+    val uploaded = mutableListOf<String>()
+    var checked: Fields? = null
+    var error: Exception? = null
+    var answer: suspend () -> Fields? = { null }
+
+    override suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String {
+        error?.let { throw it }
+        uploaded += path
+        return PHOTOS + "o/1.jpg"
+    }
+
+    override suspend fun check(chore: Fields): Fields? {
+        checked = chore
+        return answer()
+    }
+
+    var asked: Fields? = null
+    var ideas: suspend () -> Fields? = { throw IOException() }
+
+    override suspend fun newQuests(about: Fields): Fields? {
+        asked = about
+        return ideas()
+    }
+
+    var chatted: Fields? = null
+    var chat: suspend () -> Fields? = { throw IOException() }
+
+    override suspend fun chat(message: Fields): Fields? {
+        chatted = message
+        return chat.invoke()
+    }
+}
+
 internal class Setup(
     private val test: TestScope,
     val documents: FakeDocuments = FakeDocuments(),
@@ -195,10 +287,21 @@ internal class Setup(
     val device: FakeDevice = FakeDevice(),
     val signIn: FakeSignIn = FakeSignIn(User("uid_parent", "Parent.One@example.com")),
     stopTimeoutMillis: Long = 0L,
+    web: PublicWeb = PublicWeb { throw IOException("No web in tests") },
+    homeServer: HomeServer = HomeServer { _, _, _ -> throw IOException("No server in tests") },
+    val outbox: MemoryOutbox = MemoryOutbox(),
+    val online: MutableStateFlow<Boolean> = MutableStateFlow(true),
+    val helpers: FakeHelpers = FakeHelpers(),
+    val fridge: MemoryFridge = MemoryFridge(),
+    updates: UpdateParts = UpdateParts(),
+    val played: MemoryPlayed = MemoryPlayed(),
 ) {
+    var timesAskedLater = 0
+
     val services = FirebaseHeroServices(
-        signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope,
-        EmptyCoroutineContext, ::now, stopTimeoutMillis,
+        signIn, documents, server, device, { "android:apk-key-hash:test" }, test.backgroundScope, helpers,
+        EmptyCoroutineContext, ::now, stopTimeoutMillis, web, homeServer, outbox, online,
+        sendLater = { timesAskedLater++ }, menus = web, fridgeStore = fridge, updateParts = updates, played = played,
     )
 
     init {

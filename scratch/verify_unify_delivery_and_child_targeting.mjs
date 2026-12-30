@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
 import { renderGiftCrateModal } from '../src/components/GiftCrateModal.js';
 import { renderParentStudioContent, setStudioCategoryForTest } from '../src/views/ParentStudioView.js';
-import { getBattleBoss, renderBattleView } from '../src/views/BattleView.js';
+import { abandonBattleIfRunning, attachBattleListeners, getBattleBoss, renderBattleView } from '../src/views/BattleView.js';
 import { WorldAdventureMapCanvas } from '../src/components/WorldAdventureMapCanvas.js';
 
 let passed = 0;
@@ -245,6 +245,17 @@ check('Toy habit_bounty stays hidden until target child completes streak and unl
 // ---------------------------------------------------------------------------
 // 4. Custom Boss targeted to Child A
 // ---------------------------------------------------------------------------
+// What the "Pick another villain" list shows to the kid on this tablet.
+function villainPickerHtml() {
+  abandonBattleIfRunning();
+  document.body.setMockHtml(renderBattleView());
+  attachBattleListeners();
+  document.getElementById('battle-pick-villain-btn').click();
+  const html = document.getElementById('battle-hud').innerHTML;
+  abandonBattleIfRunning();
+  return html;
+}
+
 check('Boss targeted to Child A appears only for Child A in Battle Arena and is hidden from Child B', () => {
   selectHero(childA.id);
   const boss = store.publishCustomAIBoss({
@@ -260,14 +271,14 @@ check('Boss targeted to Child A appears only for Child A in Battle Arena and is 
   // Child A sees the boss in store, getBattleBoss, and BattleView
   assert.ok(store.getParentCustomBosses().some((b) => b.id === boss.id), 'Child A sees custom boss from store');
   assert.equal(getBattleBoss(boss.id).id, boss.id, 'Child A can load custom boss in getBattleBoss');
-  const battleHtmlA = renderBattleView();
+  const battleHtmlA = villainPickerHtml();
   assert.ok(battleHtmlA.includes('Captain Bedtime Goblin'), 'BattleView renders Child A boss for Child A');
 
   // Child B does NOT see the boss
   selectHero(childB.id);
   assert.ok(!store.getParentCustomBosses().some((b) => b.id === boss.id), 'Child B does not see Child A boss from store');
   assert.notEqual(getBattleBoss(boss.id).id, boss.id, 'Child B cannot load Child A boss in getBattleBoss');
-  const battleHtmlB = renderBattleView();
+  const battleHtmlB = villainPickerHtml();
   assert.ok(!battleHtmlB.includes('Captain Bedtime Goblin'), 'BattleView hides Child A boss from Child B');
 });
 
@@ -402,8 +413,8 @@ check('Deleting custom snack or toy cleans up pendingGiftCrates, pendingBounties
   const st = store.getState();
   assert.ok(!st.pendingGiftCrates.some((x) => ['del_food_crate', 'del_toy_crate'].includes(x.item?.id)), 'pendingGiftCrates purged on delete');
   assert.ok(!st.pendingBounties.some((x) => ['del_food_bounty', 'del_toy_bounty'].includes(x.item?.id)), 'pendingBounties purged on delete');
-  assert.ok(!st.selectedHero.inventory.includes('del_toy_crate'), 'deleted toy purged from selectedHero.inventory');
-  assert.ok(!st.heroes.some((h) => (h.inventory || []).includes('del_toy_crate')), 'deleted toy purged from all heroes');
+  assert.ok(st.selectedHero.inventory.includes('del_toy_crate'), 'the kid keeps the toy they unwrapped');
+  assert.ok(st.deletedCustomItemIds.includes('del_toy_bounty') && !st.deletedCustomItemIds.includes('del_toy_crate'), 'only what nobody has is deleted');
 });
 
 // ---------------------------------------------------------------------------

@@ -1,14 +1,23 @@
-/** What the servers say about the Android app: its links, its passkeys and the oldest version that works. */
+/** What the servers say about the Android app: its links and its passkeys. And what its Remote Config switches start with. */
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { buildAssetLinks } from '../server/androidApp.js';
-import { ANDROID_CERT_SHA256, ANDROID_PACKAGE, MIN_ANDROID_VERSION_CODE } from '../shared/ledger/androidApp.js';
+import { ANDROID_CERT_SHA256, ANDROID_PACKAGE } from '../shared/ledger/androidApp.js';
 
 const gradle = readFileSync(new URL('../android/app/build.gradle.kts', import.meta.url), 'utf8');
 assert.equal(ANDROID_PACKAGE, gradle.match(/applicationId = "([^"]+)"/)[1], 'same app ID as the Android build');
-assert.ok(MIN_ANDROID_VERSION_CODE <= Number(gradle.match(/versionCode = (\d+)/)[1]), 'the current build must be allowed');
+
+const template = JSON.parse(readFileSync(new URL('../remote_config.json', import.meta.url), 'utf8'));
+const inApp = readFileSync(new URL('../android/core/data/src/main/res/xml/remote_config_defaults.xml', import.meta.url), 'utf8');
+assert.deepEqual(
+  Object.fromEntries(Object.entries(template.parameters).map(([key, parameter]) => [key, parameter.defaultValue.value])),
+  Object.fromEntries([...inApp.matchAll(/<key>(.*?)<\/key>\s*<value>(.*?)<\/value>/g)].map(([, key, value]) => [key, value])),
+  'the app starts with the same values as the template'
+);
+const oldest = Number(template.parameters.min_android_version_code.defaultValue.value);
+assert.ok(oldest <= Number(gradle.match(/versionCode = (\d+)/)[1]), 'the current build must be allowed');
 for (const fingerprint of ANDROID_CERT_SHA256) {
   assert.match(fingerprint, /^([0-9A-F]{2}:){31}[0-9A-F]{2}$/, 'fingerprints are written as keytool prints them');
 }
@@ -45,7 +54,6 @@ try {
   assert.equal(links.status, 200);
   assert.match(links.headers.get('content-type'), /^application\/json/);
   assert.deepEqual(await links.json(), buildAssetLinks());
-  assert.deepEqual(await (await get('/api/android/config')).json(), { minVersionCode: MIN_ANDROID_VERSION_CODE });
 } finally {
   child.kill('SIGKILL');
 }

@@ -9,8 +9,12 @@ import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
+import com.littleheroes.core.data.MissedChore
 import com.littleheroes.core.data.Reason
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -30,10 +34,19 @@ internal data class InboxState(
     val tooLate: List<ApprovalRequest> = emptyList(),
     /** Why the list can't be read right now. */
     val trouble: Reason? = null,
+    /** Chores the server refused. */
+    val missed: List<MissedChore> = emptyList(),
+    /** Ids of those whose answer is on its way. */
+    val answering: Set<String> = emptySet(),
+    /** Why the last such answer didn't arrive. */
+    val missedProblem: Pair<Reason, String?>? = null,
 )
 
-internal class InboxViewModel(services: HeroServices, private val queue: DecisionQueue) : ViewModel() {
-    val state: StateFlow<InboxState> = combine(
+internal class InboxViewModel(private val services: HeroServices, private val queue: DecisionQueue) : ViewModel() {
+    private val answering = MutableStateFlow(emptySet<String>())
+    private val missedProblem = MutableStateFlow<Pair<Reason, String?>?>(null)
+
+    private val requestsState = combine(
         services.inbox.requests.keepTrying(),
         services.family.kids.keepTrying(),
         queue.state,
@@ -46,7 +59,39 @@ internal class InboxViewModel(services: HeroServices, private val queue: Decisio
             tooLate = answers.tooLate,
             trouble = requests.trouble ?: kids.trouble,
         )
+    }
+
+    val state: StateFlow<InboxState> = combine(
+        requestsState,
+        services.inbox.missed.keepTrying(),
+        answering,
+        missedProblem,
+    ) { state, missed, sending, problem ->
+        state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem)
     }.stateIn(viewModelScope, WhileShown, InboxState())
+
+    fun count(chore: MissedChore) = answer(chore) { services.inbox.countMissed(it) }
+    fun remove(chore: MissedChore) = answer(chore) { services.inbox.removeMissed(it) }
+    fun dismissMissedProblem() {
+        missedProblem.value = null
+    }
+
+    /** On the scope that outlives the page, so leaving it doesn't cut the answer off. */
+    private fun answer(chore: MissedChore, send: suspend (MissedChore) -> Unit) {
+        if (chore.id in answering.value) return
+        answering.update { it + chore.id }
+        missedProblem.value = null
+        sendScope.launch {
+            try {
+                send(chore)
+            } catch (e: HeroException) {
+                // The parent closing the PIN screen is no problem to report.
+                if (e.reason != Reason.Cancelled) missedProblem.value = e.reason to e.serverMessage
+            } finally {
+                answering.update { it - chore.id }
+            }
+        }
+    }
 
     fun decide(requests: List<ApprovalRequest>, approve: Boolean, undoMillis: Long) = queue.decide(requests, approve, undoMillis)
     fun undo() = queue.undo()
