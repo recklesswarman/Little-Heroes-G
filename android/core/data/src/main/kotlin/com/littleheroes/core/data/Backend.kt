@@ -67,8 +67,8 @@ internal interface Documents {
 
 /** The web's helpers for quests: photos of finished ones, the check a parent gets as advice, and new ideas. */
 internal interface QuestHelpers {
-    /** Returns the address a parent's device can load. */
-    suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String
+    /** A JPEG, or a WebP when [path] ends in .webp. Returns the address a parent's device can load. */
+    suspend fun upload(path: String, picture: ByteArray, labels: Map<String, String>): String
 
     /** `verifyChoreSubmission` in functions/src/subagents.ts. */
     suspend fun check(chore: Fields): Fields?

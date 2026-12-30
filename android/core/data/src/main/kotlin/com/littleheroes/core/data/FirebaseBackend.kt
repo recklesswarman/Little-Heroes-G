@@ -45,11 +45,11 @@ internal class CloudQuestHelpers(private val storage: FirebaseStorage, private v
         storage.maxOperationRetryTimeMillis = 10_000
     }
 
-    override suspend fun upload(path: String, jpeg: ByteArray, labels: Map<String, String>): String {
-        val about = StorageMetadata.Builder().setContentType("image/jpeg")
+    override suspend fun upload(path: String, picture: ByteArray, labels: Map<String, String>): String {
+        val about = StorageMetadata.Builder().setContentType(if (path.endsWith(".webp")) "image/webp" else "image/jpeg")
         labels.forEach { (name, value) -> about.setCustomMetadata(name, value) }
         val file = storage.reference.child(path)
-        file.putBytes(jpeg, about.build()).await()
+        file.putBytes(picture, about.build()).await()
         return file.downloadUrl.await().toString()
     }
 
