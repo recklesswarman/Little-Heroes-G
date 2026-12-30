@@ -12,9 +12,11 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.aspectRatio
@@ -84,7 +86,9 @@ import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HqPlace
+import com.littleheroes.core.data.HqSpot
 import com.littleheroes.core.data.NewThing
+import com.littleheroes.core.data.Pet
 import com.littleheroes.core.data.PetNeed
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
@@ -99,7 +103,10 @@ import com.littleheroes.core.design.SideButton
 import com.littleheroes.core.kid.HeroPicture
 import com.littleheroes.core.data.GearPart
 import com.littleheroes.core.pictures.DressedPet
+import com.littleheroes.core.pictures.NightField
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.feature.brushing.BattleStill
+import com.littleheroes.feature.herohq.FurnitureInRoom
 import kotlinx.coroutines.launch
 import java.io.IOException
 
@@ -235,33 +242,38 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
         }
     }, preview = { ItemPreview(state, draft) }) {
         val pets = state.tryOn
-        if (draft.kind in BESIDE_A_PET && pets.size > 1) {
-            Choices(R.string.studio_try_on, 3, pets, { it.id == state.pet?.id }, { it.name }) { model.tryOn(it.id) }
-        }
+        if (draft.kind in BESIDE_A_PET && pets.size > 1) PetChips(pets, state.pet?.id, model::tryOn)
         if (draft.looks.isNotEmpty()) FourLooks(draft.looks)
         Said(state.note)
         Panel {
-            Text(draft.name, style = RowTitle)
-            Quiet(stringResource(draft.kind.words))
+            Column {
+                Text(draft.name, style = RowTitle)
+                Quiet(draft.what())
+            }
             if (draft.story.isNotBlank()) Text(draft.story, style = MaterialTheme.typography.bodyLarge)
             if (draft.voice.isNotBlank()) Quiet(stringResource(if (isVillain) R.string.studio_taunts else R.string.studio_says, draft.voice))
-            val bonus = when (draft.kind) {
-                StudioKind.Weapon, StudioKind.HeroGear, StudioKind.PetGear -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.help.words))
-                StudioKind.Toy -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.need.words))
-                StudioKind.Snack -> stringResource(R.string.studio_bonus, draft.tummy, stringResource(R.string.studio_tummy))
-                StudioKind.Badge, StudioKind.Trophy -> stringResource(R.string.studio_no_bonus)
-                else -> null
+            when (draft.kind) {
+                StudioKind.Weapon, StudioKind.HeroGear, StudioKind.PetGear -> Bonus(stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.help.words)))
+                StudioKind.Toy -> Bonus(stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.need.words)))
+                StudioKind.Snack -> FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(R.string.studio_tummy to draft.tummy, R.string.studio_energy to draft.energy, R.string.studio_joy to draft.happy)
+                        .filter { it.second > 0 }.forEach { (need, gives) -> Bonus(stringResource(R.string.studio_plus_of, stringResource(need), gives)) }
+                }
+                StudioKind.Badge, StudioKind.Trophy -> Quiet(stringResource(R.string.studio_no_bonus))
+                else -> Unit
             }
-            if (bonus != null) Text(bonus, color = MaterialTheme.colorScheme.tertiary, style = RowTitle.copy(fontSize = 15.sp))
-        }
-        if (isVillain) {
-            Counter(R.string.studio_reward, draft.coins.toString(), draft.coins > VILLAIN_COINS.first, draft.coins < VILLAIN_COINS.last) { up ->
-                model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
+            if (draft.kind == StudioKind.Snack) {
+                CounterRow(R.string.studio_servings, draft.servings.toString(), draft.servings > 1, draft.servings < 10) { up -> model.edit { copy(servings = servings + if (up) 1 else -1) } }
             }
-            Quiet(stringResource(R.string.studio_villain_how), Modifier.padding(horizontal = 4.dp))
-        } else {
-            Counter(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
+            if (isVillain) {
+                CounterRow(R.string.studio_reward, draft.coins.toString(), draft.coins > VILLAIN_COINS.first, draft.coins < VILLAIN_COINS.last) { up ->
+                    model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(VILLAIN_COINS)) }
+                }
+            } else {
+                CounterRow(R.string.studio_price, draft.coins.toString(), draft.coins > 10, draft.coins < 2000) { up -> model.edit { copy(coins = (coins + if (up) 10 else -10).coerceIn(10, 2000)) } }
+            }
         }
+        if (isVillain) Quiet(stringResource(R.string.studio_villain_how), Modifier.padding(horizontal = 4.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             SideButton(stringResource(R.string.studio_change), model::change, Modifier.weight(1f), enabled = !state.isBusy)
             if (state.isDrawn) SideButton(stringResource(R.string.studio_new_picture), model::newPicture, Modifier.weight(1f), enabled = !state.isBusy)
@@ -269,27 +281,100 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
     }
 }
 
+/** What it is and where it goes. */
+@Composable
+private fun NewThing.what() = when (kind) {
+    StudioKind.Weapon -> stringResource(R.string.studio_sub_weapon)
+    StudioKind.HeroGear -> stringResource(R.string.studio_sub_hero)
+    StudioKind.PetGear -> stringResource(R.string.studio_sub_pet, stringResource(place.words).lowercase())
+    StudioKind.Furniture -> stringResource(R.string.studio_sub_furniture)
+    StudioKind.Badge -> stringResource(R.string.studio_sub_badge)
+    StudioKind.Trophy -> stringResource(R.string.studio_sub_trophy)
+    StudioKind.Toy -> stringResource(R.string.studio_sub_toy)
+    else -> stringResource(kind.words)
+}
+
+@Composable
+private fun Bonus(text: String) = Text(
+    text, Modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape).padding(horizontal = 14.dp, vertical = 8.dp),
+    color = MaterialTheme.colorScheme.tertiary, style = RowTitle.copy(fontSize = 15.sp),
+)
+
 /** Pet gear is tried on a pet; a snack or a toy lies beside one. */
 private val BESIDE_A_PET = setOf(StudioKind.PetGear, StudioKind.Snack, StudioKind.Toy)
 
+/** The new thing in the place where the kids will see it. */
 @Composable
 private fun ItemPreview(state: StudioState, draft: NewThing) {
-    if (draft.picture.isNotEmpty() && draft.kind == StudioKind.HeroGear) return WithKid(state, draft)
-    if (draft.picture.isNotEmpty() && draft.kind in COLLECTIBLES) return OnTheShelf(draft)
+    if (draft.picture.isEmpty()) return Stage(draft, false)
     val pet = state.pet
-    if (draft.kind !in BESIDE_A_PET || pet == null || draft.picture.isEmpty()) return Stage(draft, false)
-    val isWorn = draft.kind == StudioKind.PetGear
-    val label = stringResource(if (isWorn) R.string.studio_on_pet else R.string.studio_with_pet, pet.name)
-    Column(
-        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp),
-        Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
-    ) {
-        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.Bottom) {
-            // GearPlace and GearPart name the same four places.
-            DressedPet(pet.picture, if (isWorn) mapOf(GearPart.valueOf(draft.place.name) to draft.picture) else emptyMap(), Modifier.size(200.dp))
-            if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
+    when (draft.kind) {
+        StudioKind.HeroGear -> WithKid(state, draft)
+        StudioKind.Badge, StudioKind.Trophy -> OnTheShelf(draft)
+        StudioKind.Weapon, StudioKind.Villain -> Scene(R.string.studio_in_the_battle, Alignment.TopStart) {
+            val isVillain = draft.kind == StudioKind.Villain
+            BattleStill(if (isVillain) draft.looks.ifEmpty { listOf(draft.picture) } else emptyList(), draft.picture.takeIf { !isVillain }, Modifier.fillMaxWidth().aspectRatio(1.16f))
         }
-        Text(label, style = RowTitle.copy(fontSize = 15.sp))
+        StudioKind.Furniture -> Scene(R.string.studio_in_hq, Alignment.BottomEnd) {
+            FurnitureInRoom(draft.hqPlace.spot, draft.picture, pet?.picture, Modifier.fillMaxWidth())
+        }
+        StudioKind.PetGear, StudioKind.Toy, StudioKind.Snack -> if (pet == null) Stage(draft, false) else OnTheField(draft, pet)
+    }
+}
+
+/** A place with its name on it. */
+@Composable
+private fun Scene(label: Int, at: Alignment, name: String? = null, content: @Composable BoxScope.() -> Unit) = Box(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)) {
+    content()
+    Text(
+        if (name == null) stringResource(label) else stringResource(label, name),
+        Modifier.align(at).padding(10.dp).background(Color(0xD9060E16), CircleShape).padding(horizontal = 14.dp, vertical = 6.dp),
+        color = Color.White, style = RowTitle.copy(fontSize = 14.sp),
+    )
+}
+
+/** Pet gear on the pet, or a toy or a snack beside it, on the field where the pets live. */
+@Composable
+private fun OnTheField(draft: NewThing, pet: Pet) {
+    val isWorn = draft.kind == StudioKind.PetGear
+    val (label, at) = when (draft.kind) {
+        StudioKind.Snack -> R.string.studio_eats to Alignment.TopStart
+        StudioKind.Toy -> R.string.studio_plays to Alignment.TopStart
+        else -> R.string.studio_on_pet to Alignment.BottomStart
+    }
+    Scene(label, at, pet.name) {
+        NightField()
+        Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), Arrangement.Center, Alignment.Bottom) {
+            if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
+            // GearPlace and GearPart name the same four places.
+            DressedPet(pet.picture, if (isWorn) mapOf(GearPart.valueOf(draft.place.name) to draft.picture) else emptyMap(), Modifier.size(176.dp))
+        }
+    }
+}
+
+private val HqPlace.spot
+    get() = when (this) {
+        HqPlace.Bed -> HqSpot.Bed
+        HqPlace.Desk -> HqSpot.Desk
+        HqPlace.PetLounge -> HqSpot.PetSpot
+        HqPlace.Rug -> HqSpot.Rug
+        HqPlace.Decor -> HqSpot.Light
+    }
+
+/** Small chips that switch the pet in the picture. Only the picture changes. */
+@Composable
+private fun PetChips(pets: List<Pet>, on: String?, onPick: (String) -> Unit) {
+    val name = stringResource(R.string.studio_try_on)
+    val colors = MaterialTheme.colorScheme
+    FlowRow(Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = name }, Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+        pets.forEach { pet ->
+            val isOn = pet.id == on
+            Box(
+                Modifier.heightIn(min = 48.dp).widthIn(min = 56.dp).clip(CircleShape).background(if (isOn) colors.tertiary else colors.surfaceContainerHighest)
+                    .selectable(isOn, role = Role.RadioButton) { onPick(pet.id) }.padding(horizontal = 16.dp),
+                Alignment.Center,
+            ) { Text(pet.name, color = if (isOn) colors.onTertiary else colors.onSurface, style = RowTitle.copy(fontSize = 15.sp), maxLines = 1) }
+        }
     }
 }
 
@@ -326,19 +411,31 @@ private fun WithKid(state: StudioState, draft: NewThing) {
                 Alignment.Center,
             ) { WebPicture(draft.picture, null, Modifier.size(70.dp)) }
         }
-        Text(label, style = RowTitle.copy(fontSize = 15.sp))
+        Text(label, Modifier.background(Color(0xD9060E16), CircleShape).padding(horizontal = 14.dp, vertical = 6.dp), color = Color.White, style = RowTitle.copy(fontSize = 14.sp))
     }
 }
 
-/** A badge or a trophy standing on the shelf it will stand on. */
+/** A badge or a trophy on the shelf it will stand on, between two places that are still free. */
 @Composable
-private fun OnTheShelf(draft: NewThing) = Column(
-    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
-    horizontalAlignment = Alignment.CenterHorizontally,
-) {
-    WebPicture(draft.picture, null, Modifier.size(150.dp))
-    Box(Modifier.fillMaxWidth(0.8f).height(8.dp).background(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small))
-    Quiet(stringResource(R.string.studio_on_shelf), Modifier.padding(top = 8.dp))
+private fun OnTheShelf(draft: NewThing) = Scene(R.string.studio_on_shelf, Alignment.BottomStart) {
+    Column(
+        Modifier.fillMaxWidth().background(Color(0xFF2A5E40)).padding(start = 16.dp, end = 16.dp, top = 48.dp, bottom = 60.dp),
+        Arrangement.spacedBy(10.dp), Alignment.CenterHorizontally,
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            FreePlace()
+            Box(Modifier.size(96.dp).background(Color(0x6B060E16), CircleShape).border(3.dp, MaterialTheme.colorScheme.primary, CircleShape), Alignment.Center) {
+                WebPicture(draft.picture, null, Modifier.size(70.dp))
+            }
+            FreePlace()
+        }
+        Box(Modifier.fillMaxWidth(0.9f).height(10.dp).background(Color(0xFFC98A4B), MaterialTheme.shapes.small))
+    }
+}
+
+@Composable
+private fun FreePlace() = Box(Modifier.size(76.dp).background(Color(0x6B060E16), CircleShape), Alignment.Center) {
+    Icon(painterResource(R.drawable.studio_plus), null, Modifier.size(24.dp), tint = Color.White)
 }
 
 /** Nothing more can be drawn for now, so a ready-made one is offered. The idea stays. */
@@ -588,7 +685,10 @@ private fun <T> Choices(@StringRes title: Int, columns: Int, all: List<T>, isOn:
 }
 
 @Composable
-private fun Counter(@StringRes title: Int, value: String, canLess: Boolean, canMore: Boolean, onTurn: (Boolean) -> Unit) = Panel {
+private fun Counter(@StringRes title: Int, value: String, canLess: Boolean, canMore: Boolean, onTurn: (Boolean) -> Unit) = Panel { CounterRow(title, value, canLess, canMore, onTurn) }
+
+@Composable
+private fun CounterRow(@StringRes title: Int, value: String, canLess: Boolean, canMore: Boolean, onTurn: (Boolean) -> Unit) {
     val name = stringResource(title)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(name, Modifier.weight(1f), style = RowTitle)
