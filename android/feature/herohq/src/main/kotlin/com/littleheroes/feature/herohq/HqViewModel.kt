@@ -34,7 +34,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 
 internal enum class HqPage { Home, Decorate, Trophies, Gear }
 
-internal enum class TrophyTab { Trophies, Treasures, Badges, Villains }
+internal enum class TrophyTab { Trophies, Shop, Treasures, Badges, Villains }
 
 /** What the pet is doing because of the kid. */
 internal enum class HqPlay { Nap, Bounce, Comfy, Rug, Hug }
@@ -59,11 +59,14 @@ internal data class HqChoices(
     val note: HqNote? = null,
 )
 
+/** Something that can stand on the shelf. */
+internal fun KidHq.shown(id: String?) = trophies.find { it.id == id } ?: collection.find { it.id == id }
+
 internal sealed interface HqUiState {
     data object Loading : HqUiState
     data object CantOpen : HqUiState
     data class Open(val hq: KidHq, val choices: HqChoices) : HqUiState {
-        val trophy get() = hq.trophies.find { it.id == choices.trophyId }
+        val trophy get() = hq.shown(choices.trophyId)
         val wantedFurniture get() = hq.furniture.find { it.id == choices.wantedId && !it.isOwned }
         val wantedWeapon get() = hq.weapons.find { it.id == choices.wantedId && !it.isOwned }
         val weapon get() = hq.weapons.find { it.isInUse }

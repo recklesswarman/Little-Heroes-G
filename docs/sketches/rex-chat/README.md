@@ -2,7 +2,7 @@
 
 The owner approved these screens on 28 December. They are boards 321 to 354 of the owner's sketch, which is private, so they are here as pictures. The rules and tests are in the task, #1029. All names and numbers are made up.
 
-The app's pages are 1280 x 800 on their side and 800 x 1280 upright. They also have to fit the phone (360 x 792 dp), which has no picture of its own: use the upright one as the base.
+The pictures are drawn at 1280 x 800 on their side and 800 x 1280 upright. These are the sizes of the drawings, not of the devices: a page has to fit [the devices](../README.md#the-devices). That includes the phone (360 x 792 dp), which has no picture of its own: use the upright one as the base.
 
 | Boards | Screen | What it does |
 |---|---|---|

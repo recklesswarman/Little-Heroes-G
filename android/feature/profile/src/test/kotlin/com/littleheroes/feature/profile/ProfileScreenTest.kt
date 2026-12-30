@@ -37,6 +37,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.flow.update
@@ -101,6 +102,7 @@ class ProfileScreenTest {
     }
 
     private fun savePicture(name: String, isInDialog: Boolean = false) {
+        compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { (if (isInDialog) compose.onNode(isDialog()) else compose.onNode(isRoot())).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -154,6 +156,23 @@ class ProfileScreenTest {
         compose.waitForIdle()
         savePicture("profile-look")
         assertTrue("${services.calls}", services.calls.any { "theme_frostpeak_guardian" in it })
+    }
+
+    @Test
+    fun heroGearIsWorn() {
+        services.kidShop.shop.update { shop ->
+            val cowl = shop.items.single { it.id == "cowl_hero" }
+            shop.copy(items = shop.items + cowl.copy(id = "toy3d_gear_firefighter_helmet", title = "Firefighter Helmet", xpPercent = 5))
+        }
+        show()
+        // The older gear's bonus is only words, so it isn't named.
+        compose.onNodeWithText("+20% Defense & Focus").assertDoesNotExist()
+        compose.onNodeWithText("+5% XP", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Hero Guardian Cowl").performScrollTo().performClick()
+        compose.waitForIdle()
+        savePicture("profile-gear")
+        assertTrue("${services.calls}", services.calls.any { "cowl_hero" in it })
+        compose.onNodeWithContentDescription("Wearing: Hero Guardian Cowl").assertExists()
     }
 
     @Test

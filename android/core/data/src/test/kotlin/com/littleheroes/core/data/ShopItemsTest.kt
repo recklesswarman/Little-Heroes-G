@@ -28,21 +28,11 @@ class ShopItemsTest {
             "armor_obsidian_plate", "boots_rocket_jump", "cape_meteor_blaze", "cape_shadow_wing", "seed26_petgear_brick_jetpack",
             "seed26_petgear_leaf_crown", "seed26_petgear_ocean_scarf",
         ),
-        // The older hero gear: the profile keeps what is worn, but nothing shows it or counts its bonus.
+        // The older hero gear: the profile shows what is worn, but its bonus is only words.
         "HeroWears" to setOf(
             "astro_belt", "cosmic_compass", "cowl_hero", "ember_ridge_helm", "golden_dragon_armor", "hero_cape", "neon_stride_boots",
             "phoenix_ember_wings", "scout_headband", "seed26_acc_compass_clip", "seed26_acc_hero_watch", "seed26_acc_sun_visor",
             "seed26_gear_explorer_cap", "seed26_gear_rocket_backpack", "seed26_gear_star_boots", "wizard_hat",
-        ),
-        // It is kept and shows "Yours" in the shop. The shelf in Hero HQ has only trophies that were won.
-        "Collect" to setOf(
-            "aqua_bubble_sticker", "bedtime_bravery_badge", "cosmic_explorer_badge", "cosmic_rocket", "emerald_streak_medal", "gem_trove",
-            "golden_champion_cup", "golden_dino_relic", "mint_knight_badge", "radiant_energy_orb", "rocket_badge", "rocket_speed_trophy",
-            "seed26_badges_brick_builder", "seed26_badges_model_maker", "seed26_badges_snack_scientist", "seed26_loot_mystery_brick_box",
-            "seed26_loot_starlight_toy_chest", "seed26_loot_treasure_food_crate", "seed26_stickers_brave_dragon",
-            "seed26_stickers_cuddle_turtle", "seed26_stickers_happy_dino", "seed26_trophies_golden_brick_tower",
-            "seed26_trophies_pet_parade", "seed26_trophies_toy_car_cup", "solar_ember_sticker", "star_crystal_crate", "star_trophy",
-            "starlight_dino", "trophy_plaque_phantom", "trophy_sugar_bandit", "trophy_sugarfang",
         ),
     )
 
@@ -86,12 +76,16 @@ class ShopItemsTest {
         ItemUse.PetWears -> builtInGear.getValue(item.id).let {
             it.text("statBonusType") in setOf("coin_boost", "xp_boost", "damage_boost") && (it.number("statBonusPercent") ?: 0) > 0
         }
-        // XP for the hero who wears it.
-        ItemUse.HeroWears -> heroGearXp(mapOf("equippedPetGear" to item.id), emptyMap()) > 0
+        // XP for the hero who wears it, and the profile says the same number.
+        ItemUse.HeroWears -> heroGearXp(mapOf("equippedPetGear" to item.id), emptyMap()).also { assertEquals(item.id, it, item.xpPercent) } > 0
         ItemUse.Toy, ItemUse.Look -> true
         ItemUse.Music -> battleWith("equippedGear" to mapOf("music" to item.id)).tune == item.id && File(public, "assets/music/${item.id}.webm").isFile
-        // Nothing in the app asks for these yet. Test the effect here when something does.
-        ItemUse.Collect -> false
+        // The kid can put it on the shelf in Hero HQ.
+        ItemUse.Collect -> {
+            documents.put("$HOME/inventory/hero_1__${item.id}", "ownerId" to "hero_1", "itemId" to item.id, "kind" to "digital_gear", "qty" to 1L)
+            services.kidHq.show("hero_1", item.id, 1)
+            services.kidHq.hq("hero_1").first().let { hq -> hq.shelf[1] == item.id && hq.collection.any { it.id == item.id && it.picture == item.picture } }
+        }
     }
 
     private suspend fun Setup.battleWith(vararg worn: Pair<String, Any?>): BrushingSetup {

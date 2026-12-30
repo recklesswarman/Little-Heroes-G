@@ -16,7 +16,8 @@ android {
         versionCode = 1
         // A phone only installs a higher number over a lower one, so each release gets the next.
         System.getenv("ANDROID_VERSION_CODE")?.toIntOrNull()?.let { versionCode = it }
-        versionName = "0.1.0"
+        // The name people see goes up with it: release 3 is "0.1.3".
+        versionName = "0.1.$versionCode"
     }
 
     // The app is in English only; this leaves out the libraries' other languages.

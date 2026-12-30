@@ -13,6 +13,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -39,13 +40,16 @@ class KidShopPetsHqTest {
         tab("Shop").performClick()
         tab("Family treats").assertIsSelected()
         compose.onRoot().savePicture("kid-shop-$shape")
+        compose.assertReachable("kid-shop-$shape")
         tab("Pets").performClick()
         tab("Care").assertIsSelected()
         compose.onRoot().savePicture("kid-pets-$shape")
+        compose.assertReachable("kid-pets-$shape")
         tab("Quests").performClick()
         compose.onNodeWithContentDescription("Hero HQ").performClick()
         compose.onNodeWithText("Trophy room").assertIsDisplayed()
         compose.onRoot().savePicture("kid-hq-$shape")
+        compose.assertReachable("kid-hq-$shape")
     }
 
     @Test
@@ -71,6 +75,7 @@ class KidShopPetsHqTest {
         compose.onNodeWithText("Dino Workout").assertIsDisplayed()
         compose.onAllNodesWithText("Quests").assertCountEquals(0)
         compose.onRoot().savePicture("kid-moves-started")
+        compose.assertReachable("kid-moves-started")
         compose.waitForIdle()
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         tab("Moves").assertIsSelected()

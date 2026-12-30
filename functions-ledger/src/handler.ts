@@ -1,4 +1,5 @@
 import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { starterLists, writeStarterLists } from "./starterChores";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -831,6 +832,8 @@ async function dispatchLedgerActionInner(
     const firstHero = args.firstHero as Record<string, unknown> | undefined;
     const nowTs = Timestamp.fromMillis(nowMs);
 
+    const starter = starterLists(args.starterLists);
+
     return db.runTransaction(async (tx) => {
       const hSnap = await tx.get(hRef);
       if (hSnap.exists) {
@@ -841,6 +844,7 @@ async function dispatchLedgerActionInner(
         syncCode: code,
         householdName: name,
         ledgerMode: "authoritative",
+        ...(starter ? { domainSyncMode: "subcollections" } : {}),
         parentUids: [auth.uid],
         ...(parentEmails.length > 0 ? { parentEmails } : {}),
         revokedDeviceIds: [],
@@ -861,6 +865,7 @@ async function dispatchLedgerActionInner(
         levelUpBonusTokens: curvesMod.HERO_LEVEL_UP_BONUS_TOKENS
       });
       tx.set(hRef.collection("ledger_config").doc("household"), { timeZone });
+      if (starter) writeStarterLists(tx, hRef, starter, nowIso);
 
       if (firstHero && firstHero.id) {
         const heroId = String(firstHero.id);
@@ -968,7 +973,10 @@ async function dispatchLedgerActionInner(
   // Items that are new in the app. An entry that is there stays exactly as it is: its price, and whether it is turned off.
   if (action === "addCatalogItems") {
     await requireParentSession(db, code, auth, nowMs);
-    const items = Array.isArray(args.items) ? args.items as Array<Record<string, unknown> | null> : [];
+    // Either `items` for the Shop or `furniture` for Hero HQ.
+    const kind = args.items === undefined && args.furniture !== undefined ? "hq_furniture" : "digital_gear";
+    const given = kind === "hq_furniture" ? args.furniture : args.items;
+    const items = Array.isArray(given) ? given as Array<Record<string, unknown> | null> : [];
     if (items.length === 0 || items.length > MAX_NEW_CATALOG_ITEMS) {
       throw new HttpsError("invalid-argument", `items must be a list of 1 to ${MAX_NEW_CATALOG_ITEMS}`);
     }
@@ -978,7 +986,7 @@ async function dispatchLedgerActionInner(
       if (!itemId || !title) throw new HttpsError("invalid-argument", "itemId and title required");
       const entry = {
         itemId,
-        kind: "digital_gear",
+        kind,
         title,
         costCoins: assertBoundedInt(item?.costCoins ?? 0, "costCoins"),
         costSparks: assertBoundedInt(item?.costSparks ?? 0, "costSparks"),
@@ -989,7 +997,7 @@ async function dispatchLedgerActionInner(
       };
       // Without a price every kid could take it for nothing.
       if (entry.costCoins + entry.costSparks === 0) throw new HttpsError("invalid-argument", "costCoins or costSparks required");
-      return [ids.catalogDocId("digital_gear", itemId), entry] as const;
+      return [ids.catalogDocId(kind, itemId), entry] as const;
     }));
     return db.runTransaction(async (tx) => {
       const found = await tx.getAll(...[...entries.keys()].map((docId) => hRef.collection("catalog").doc(docId)));

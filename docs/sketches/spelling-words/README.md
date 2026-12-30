@@ -2,7 +2,7 @@
 
 The owner approved these screens on 28 December. They are boards 355 to 389 of the owner's sketch, which is private, so they are here as pictures. The task is S1 in [ANDROID_TASKS.md](../../ANDROID_TASKS.md). All names and words are made up.
 
-Kid screens are 1280 x 800 on its side and 800 x 1280 upright. Parent screens are 412 x 906, a phone (their pictures are a little smaller). Where a page scrolls, a second picture ends in `-scrolled`.
+Kid screens are drawn at 1280 x 800 on its side and 800 x 1280 upright, parent screens at 412 x 906 (their pictures are a little smaller). These are the sizes of the drawings, not of the devices: a page has to fit [the devices](../README.md#the-devices). The parent's phone is 360 x 792 dp. Where a page scrolls, a second picture ends in `-scrolled`.
 
 ## How the kids' side works
 

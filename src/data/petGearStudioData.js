@@ -1,4 +1,5 @@
 import { formatStatBonusName } from './gearBonus.js';
+import { TOY_PET_GEAR } from './toyItems.js';
 // Pet Gear Studio & Runway Catalog Data
 // Defines equippable companion gear items across 4 categories:
 // Masks, Capes, Armor, Boots (with head/back/chest/feet aliases for compatibility).
@@ -352,7 +353,13 @@ export function normalizeGearSlot(slotKey) {
 export function getGearItem(socketOrCategory, gearId) {
   const norm = normalizeGearSlot(socketOrCategory);
   const list = PET_GEAR_CATALOG[norm] || [];
-  return list.find(item => item.id === gearId) || null;
+  return list.find(item => item.id === gearId) || getToyGear(norm).find(item => item.id === gearId) || null;
+}
+
+/** Pet clothes that only the Shop sells. The wardrobe shows them once a kid has them. */
+export function getToyGear(socketOrCategory) {
+  const norm = normalizeGearSlot(socketOrCategory);
+  return TOY_PET_GEAR.filter(item => normalizeGearSlot(item.socket) === norm);
 }
 
 export function getAllGearForSocket(socketOrCategory) {

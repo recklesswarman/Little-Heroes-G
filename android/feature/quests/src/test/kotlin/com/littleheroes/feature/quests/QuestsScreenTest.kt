@@ -64,6 +64,7 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -367,6 +368,7 @@ class QuestsScreenTest {
     }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
@@ -386,6 +388,13 @@ class QuestsScreenTest {
             compose.onNodeWithContentDescription(it).assertIsDisplayed()
         }
         compose.onNodeWithContentDescription("Answer with a heart").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-xhdpi", fontScale = 2f)
+    fun thePhoneInTheLargestText() {
+        show()
+        savePicture("quests-phone-largest-text")
     }
 
     @Test

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.PlayLock
 import com.littleheroes.core.data.Player
+import com.littleheroes.core.testing.assertReachable
 import kotlinx.coroutines.flow.update
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -59,6 +60,7 @@ class KidAppTest {
     @Config(qualifiers = SMALL_PHONE, fontScale = 1.5f)
     fun largeTextOnASmallPhoneStillReachesTheParentsButton() {
         compose.onRoot().savePicture("kid-home-small-large-text")
+        compose.assertReachable("kid-home-small-large-text")
         compose.onNodeWithContentDescription("Parents").assertIsDisplayed()
         tab("Arcade").assertIsDisplayed()
     }
@@ -86,11 +88,13 @@ class KidAppTest {
     private fun picturesOfRex(name: String) {
         compose.waitForIdle()
         compose.onRoot().savePicture("rex-quests-$name")
+        compose.assertReachable("rex-quests-$name")
         compose.onNodeWithContentDescription("Talk with Rex").performClick()
         saveScreenWithCard("rex-card-$name")
         compose.onNodeWithText("Talk with Rex").performClick()
         compose.onNodeWithText("What's left today?").assertExists()
         compose.onRoot().savePicture("rex-chat-$name")
+        compose.assertReachable("rex-chat-$name")
     }
 
     /** The card is a window of its own, so it is drawn over the page where the screen would have it. */
@@ -116,12 +120,14 @@ class KidAppTest {
         listOf("Quests", "Map", "Pets", "Shop", "Arcade").forEach { tab(it).assertIsDisplayed().assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp) }
         tab("Quests").assertIsSelected()
         compose.onRoot().savePicture(picture)
+        compose.assertReachable(picture)
     }
 
     @Test
     fun tabsStartOverAndBackEndsOnTheDailyScreen() {
         tab("Map").performClick()
         compose.onRoot().savePicture("kid-area-not-ready")
+        compose.assertReachable("kid-area-not-ready")
         tab("Shop").performClick()
         tab("Shop").assertIsSelected()
         compose.activityRule.scenario.recreate()
@@ -144,6 +150,7 @@ class KidAppTest {
         family.kid.players.player.value = Player.Nobody(listOf(family.kid.juniper, family.kid.otis))
         compose.onNodeWithText("Who is playing?").assertIsDisplayed()
         compose.onRoot().savePicture("kid-who-is-playing")
+        compose.assertReachable("kid-who-is-playing")
         compose.onNodeWithText("Otis").performClick()
         compose.onAllNodesWithText("Who is playing?").assertCountEquals(0)
         assertEquals(listOf("choose hero_2"), family.calls)
@@ -154,6 +161,7 @@ class KidAppTest {
         family.kid.players.player.value = Player.Nobody(listOf(first, second, first.copy(id = "hero_3", name = "Bartholomew"), second.copy(id = "hero_4", name = "Mo")))
         for (name in listOf("Juniper", "Otis", "Bartholomew", "Mo", "Parents")) compose.onNodeWithText(name).assertIsDisplayed()
         compose.onRoot().savePicture(picture)
+        compose.assertReachable(picture)
     }
 
     @Test
@@ -198,6 +206,7 @@ class KidAppTest {
         typePin()
         tab("More").assertIsSelected()
         compose.onRoot().savePicture("kid-details-on-the-parents-side")
+        compose.assertReachable("kid-details-on-the-parents-side")
         compose.onNodeWithText("Dragon Explorer", substring = true).assertExists()
         compose.onAllNodesWithText("Otis").assertCountEquals(0)
         back()

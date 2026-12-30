@@ -13,7 +13,7 @@ While the Android app is being built, the family can use the web app, the Androi
 | Users | Kids and parents, by role | One app that opens in kid mode or parent mode. Parent mode is designed for a phone first. |
 | Installing | Private link first | Kids' tablets use supervised Family Link accounts, so a parent allows the install (section 9). |
 | Early features | Push, offline, widgets, kid tablet mode | All four ship in the first two releases. |
-| Devices | OnePlus 13 (parent), Galaxy Tab A9+ and Galaxy Tab S10 (kids) | All run Android 16, and the phone is moving to Android 17. The A9+ (4 GB of memory) is the slower tablet, so it sets the speed target for games. Amazon Fire is out of scope. |
+| Devices | OnePlus 13 (parent), Galaxy Tab A9+ and Galaxy Tab S10 Lite (kids) | All run Android 16, and the phone is moving to Android 17. The A9+ (4 GB of memory) is the slower tablet, so it sets the speed target for games. Amazon Fire is out of scope. |
 | Wallet | Household already on the server-run wallet | The app supports only `ledgerMode: 'authoritative'`. The old sync rules are never ported. |
 | Look | Same style, tuned for Android | Same colors, characters and names; layouts redesigned for touch, phones and tablets. |
 | App identity | "Little Heroes", `com.littleheroes.app` | The ID is permanent once published. |
@@ -180,7 +180,7 @@ The web has 16 screens. Fifteen are rebuilt; the Fridge Display stays web-only b
 | Parent Portal | Four tabs: Inbox, Rewards, Security, More. More holds every other section | High (8,567 lines on the web today) |
 | Parent Studio | Compose, parents only | High |
 
-**Sketches:** [eight parent phone screens and seven kids' tablet screens](https://claude.ai/artifact/T5VQ9Uiq5CrF6YHSXsTjZg) (private to the owner until shared).
+**Sketches:** all 409 approved screens are in [sketches/README.md](sketches/README.md), with how to open them. The owner has the original.
 - *Parent Portal:* approved. New compared with the web: Undo after approving or rejecting, a Send a message page, one alerts and bedtime page, and Approve on the lock screen behind a fingerprint. For Undo, the app waits a few seconds before sending the decision, so nothing has to be reversed in the wallet.
 - *Kids' daily screen:* approved. Habits and chores share one Today list instead of two tabs, and Spark quests move to an Extra quests tab. Each quest has a large picture that reads itself aloud. The parent's latest message shows beside Rex, with a few emojis to answer it.
 - *Brushing battle:* approved. Same rules as the web: the length the parent picked (2 minutes by default), five parts (top right, top left, bottom right, bottom left, tongue), Magic Mirror with the camera or Hero Shield without it, coins right away and gold points after approval. The screen is simpler: a large timer, a picture of the mouth that shows where to brush, one Bubble blast button to attack, and Shield kept beside it. Deflect is gone: brushing blocks attacks, so kids never need a free hand. (The sketch still shows Bubble blast alone.)

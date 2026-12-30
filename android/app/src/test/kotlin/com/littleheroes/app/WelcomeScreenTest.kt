@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.Switches
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -35,6 +36,7 @@ class WelcomeScreenTest {
         compose.onNodeWithText("A kid").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Join your family").assertIsDisplayed()
         compose.onRoot().savePicture("kid-join")
+        compose.assertReachable("kid-join")
         compose.onNodeWithText("Back").assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("Who uses this device?").assertIsDisplayed()
         assertNull(DeviceRoleStore(compose.activity).role)
@@ -65,6 +67,7 @@ class WelcomeScreenTest {
         compose.onNodeWithText("Little Heroes needs an update").assertIsDisplayed()
         compose.onAllNodesWithText("A kid").assertCountEquals(0)
         compose.onRoot().savePicture("too-old")
+        compose.assertReachable("too-old")
         compose.onNodeWithText("Check again").performClick()
         compose.waitForIdle()
         assertEquals(1, family.calls.count { it == "refreshSwitches" })
@@ -85,6 +88,7 @@ class WelcomeScreenTest {
 
     private fun assertBothChoicesFit(name: String) {
         compose.onRoot().savePicture("welcome-$name")
+        compose.assertReachable("welcome-$name")
         compose.onNodeWithText("A kid").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("A parent").performScrollTo().assertIsDisplayed()
     }

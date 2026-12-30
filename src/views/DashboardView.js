@@ -9,7 +9,7 @@ import { walletFacade } from '../services/ledgerFacade.js';
 import { Sound } from '../audio/soundFacade.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
-import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { isChoreForHeroToday, dayKey } from '../../shared/todayRules.js';
 import { resolveEffectiveFocusHabits, matchFocusHabit } from '../../shared/heroPersonalization.js';
 import { getTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';

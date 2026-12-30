@@ -55,6 +55,9 @@ class FakeKidHq(buddy: Pet, private val record: (String) -> Unit) : KidHqReposit
                 Trophy("rookie_hero_crest", ""), Trophy("trophy_sugar_bandit", "", villainId = "sugar_bandit"),
                 Trophy("trophy_dance_star", "", 1), Trophy("trophy_habit_flame", "", 4), Trophy("trophy_chore_shield", "", 7),
             ),
+            collection = listOf(
+                Trophy("aqua_bubble_sticker", "$WEB_ORIGIN/assets/rewards/aqua_bubble_sticker.svg", title = "Splash Kingdom Bubble Sticker", description = "Sparkling holographic bubble sticker."),
+            ),
             treasures = listOf(
                 Treasure("forest_amber", "Ancient Forest Amber", "Rare", "fern_woods", "Whispering Fern Woods", true),
                 Treasure("amethyst_geode", "Prismatic Amethyst Geode", "Epic", "geode_cavern", "Crystal Geode Cavern", false),
@@ -66,9 +69,9 @@ class FakeKidHq(buddy: Pet, private val record: (String) -> Unit) : KidHqReposit
                 BrushingBadge("plaque_buster", "Plaque Buster", "Clean up the Plaque Kraken.", false),
             ),
             villains = listOf(
-                Villain("sugar_bandit", "Minty Sugar Buddy", "$WEB_ORIGIN/assets/bosses/sugar_bandit_v2_cleansed.jpg", 2, 94),
-                Villain("plaque_kraken", "Plaque Kraken", "$WEB_ORIGIN/assets/bosses/plaque_kraken.jpg", 0),
-                Villain("cavity_knight", "Cavity Knight", "$WEB_ORIGIN/assets/bosses/cavity_knight.jpg", 0),
+                Villain("sugar_bandit", "Minty Sugar Buddy", "$WEB_ORIGIN/assets/bosses/sugar_bandit_cleansed.webp", 2, 94),
+                Villain("plaque_kraken", "Plaque Kraken", "$WEB_ORIGIN/assets/bosses/plaque_kraken.webp", 0),
+                Villain("cavity_knight", "Cavity Knight", "$WEB_ORIGIN/assets/bosses/cavity_knight.webp", 0),
             ),
             weapons = listOf(
                 weapon("laser_toothbrush", "Laser Toothbrush Sword", 150).copy(isOwned = true, isInUse = true),

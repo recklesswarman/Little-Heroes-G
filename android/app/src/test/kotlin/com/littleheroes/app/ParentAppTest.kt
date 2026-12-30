@@ -1,5 +1,6 @@
 package com.littleheroes.app
 
+import com.littleheroes.core.testing.assertFits
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
@@ -23,6 +24,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.lifecycle.Lifecycle
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.testing.assertReachable
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -114,6 +116,7 @@ class ParentAppTest {
         compose.onNodeWithText("This isn't a parent account").assertIsDisplayed()
         compose.onAllNodesWithText("Security").assertCountEquals(0)
         compose.onRoot().savePicture("not-a-parent")
+        compose.assertReachable("not-a-parent")
         compose.onNodeWithText("Sign out").performClick()
         compose.onNodeWithText("Sign out on this device?").assertIsDisplayed()
     }
@@ -214,13 +217,25 @@ class ParentAppTest {
     @Config(qualifiers = SMALL_PHONE, fontScale = 1.5f)
     fun smallPhoneLargeTextPictures() = takePictures("small-phone-large-text")
 
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun largestTextPictures() = takePictures("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhonePictures() = takePictures("phone-wide")
+
     private fun takePictures(name: String) {
         ParentTab.entries.forEach { tab(compose.activity.getString(it.label)).assertIsDisplayed() }
         tab("More").performClick()
         compose.waitForIdle()
         compose.onRoot().savePicture("more-$name")
+        compose.assertReachable("more-$name")
+        compose.assertFits("more-$name")
         compose.onNodeWithText("Sign out").performScrollTo().assertIsDisplayed()
         compose.onRoot().savePicture("more-end-$name")
+        compose.assertReachable("more-end-$name")
+        compose.assertFits("more-end-$name")
     }
 
     private fun tab(label: String) = compose.onNode(hasText(label) and isSelectable())

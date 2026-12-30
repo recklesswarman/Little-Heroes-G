@@ -64,6 +64,7 @@ const handleBedtimeStoryRequest = lazyHandler('./server/geminiService.js', 'hand
 const handlePictureCheckRequest = lazyHandler('./server/geminiService.js', 'handlePictureCheckRequest');
 const requireImageAuth = lazyHandler('./server/imageGenService.js', 'requireImageAuth');
 const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js', 'handleStoryIllustrationRequest');
+const handleStudioPictureRequest = lazyHandler('./server/studioService.js', 'handleStudioPictureRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
 const handleStoryWeaverBooksRequest = lazyHandler('./server/storyweaverService.js', 'handleStoryWeaverBooksRequest');
@@ -256,6 +257,9 @@ app.post('/api/story/illustration', requireImageAuth, handleStoryIllustrationReq
 // a verified Firebase ID token via requireImageAuth so unauthenticated callers cannot exhaust
 // Cloudflare Workers AI quota; Parent Studio itself stays behind the Parent Portal PIN screen.
 app.post('/api/ai/image', requireImageAuth, handleStoryIllustrationRequest);
+// Reward studio: the picture of something a parent makes. The app sends the kind and the idea; the server builds the
+// prompt. Same sign-in and rate limit as the other pictures.
+app.post('/api/studio/picture', requireImageAuth, handleStudioPictureRequest);
 
 // StoryWeaver picture-book search proxy (CC BY 4.0 books, attribution kept in the view)
 app.get('/api/storyweaver/books', handleStoryWeaverBooksRequest);

@@ -77,6 +77,8 @@ data class KidItem(
     val costSparks: Long = 0,
     /** What it improves, in words, such as "+20% Hydro Blast Damage". */
     val bonus: String = "",
+    /** The XP percent that hero gear really gives. 0 for older gear, whose [bonus] is only words. */
+    val xpPercent: Int = 0,
     /** Main color of a look, as `#rrggbb`. */
     val color: String? = null,
     /** Who made it, when a parent did. */

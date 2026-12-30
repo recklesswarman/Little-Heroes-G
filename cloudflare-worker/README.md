@@ -53,12 +53,13 @@ would be public. Instead:
   CORS is only granted to those origins (never `*`).
 - **Daily cap:** 500 pictures per UTC day (`DAILY_SPEND_CAP`), booked before a model runs. Phoenix counts as 24 pictures
   and klein 9B as 14, because they cost that much more. After that the Worker answers 429 until midnight UTC. On the
-  Workers Paid plan this keeps a day under about $0.50 above the free allowance.
+  Workers Paid plan this keeps a day under about $0.75 above the free allowance (a klein 4B picture
+  with two reference pictures is the dearest, at up to 147 units).
 - **Rate limit:** 30 requests per 60 seconds per IP via the `RATE_LIMITER` binding in `wrangler.toml`.
 - **Guards:** only the four listed models are accepted and prompts are capped at 4000 characters.
 
 An `Origin` header can be forged by non-browser clients, so this limits casual abuse only; the
-real ceiling is the daily cap below, and on the Workers Free plan also the free Workers AI quota. For a stronger second layer, add a Cloudflare WAF
+real ceiling is the daily cap above, and on the Workers Free plan also the free Workers AI quota. For a stronger second layer, add a Cloudflare WAF
 rate-limiting rule for this Worker's route in the dashboard.
 
 If you previously deployed a version that used an `API_KEY` secret, remove it after deploying:
@@ -101,7 +102,7 @@ allowance story pictures share.
 
 ## ✏️ Edit, cutout and Phoenix (3D Studio)
 
-`GET /health` lists `features` (`reference-images`, `edit`, `item`, `cutout`, `phoenix`). The app hides the
+`GET /health` lists `features` (`reference-images`, `edit`, `item`, `cutout`, `phoenix`, `no-fallback`). The app hides the
 "Change it" and "Remove background" buttons when the Worker does not list them, so an older Worker keeps working.
 
 - **Edit** (`POST /` with `mode: "edit"`, `image` = PNG/JPEG/WebP data URI up to 2 MB, `prompt` = what to change,
@@ -112,6 +113,8 @@ allowance story pictures share.
 - **Cutout** (`cutout: true` on any request, or `POST /cutout { image }`): removes the background through the
   Cloudflare Images binding (`segment=foreground`, 512 px WebP). If it fails the original picture comes back with `cutout: false`.
   Needs `[images] binding = "IMAGES"` in `wrangler.toml` (already added); redeploy with `npx wrangler deploy`.
+- **No fallback** (`fallback: false`): only the requested model draws, square when klein gets no reference picture. The reward studio
+  uses it, so its pictures only ever come from klein 4B.
 - **Phoenix** (`model: "@cf/leonardo/phoenix-1.0"`): best for pictures that contain words.
 
 Tests: `node scratch/verify_worker_contract.mjs`.

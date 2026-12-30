@@ -1,5 +1,6 @@
 package com.littleheroes.feature.studio
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -41,9 +42,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36], qualifiers = PHONE)
 class RewardStudioTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -70,6 +73,7 @@ class RewardStudioTest {
         }
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     private fun find(text: String) = compose.onNodeWithText(text).performScrollTo()
@@ -95,6 +99,7 @@ class RewardStudioTest {
         savePicture("studio-$shape-3-look")
         press("Next: details")
         type("Name", "Speedy Visor")
+        type("Made by", "Grandma")
         pick("Speed")
         savePicture("studio-$shape-4-details")
         press("Next: give it")
@@ -108,6 +113,7 @@ class RewardStudioTest {
         assertEquals(listOf(StudioKind.PetGear, "Speedy Visor", "A glowing visor for fast heroes.", StudioWay.Shop, "hero_1"), listOf(made.kind, made.name, made.story, made.way, made.heroId))
         assertEquals(listOf(GearPlace.Feet, "#fbbf24", "stardust", GearHelp.Speed), listOf(made.place, made.color, made.glow, made.help))
         assertEquals("Woohoo! Rex loves this! Super hero power!", made.voice)
+        assertEquals("Grandma", made.madeBy)
         assertNull("it has its own picture", made.lookId)
         assertEquals(StudioLook.all.first { it.kind == StudioKind.PetGear }.coins + 10, made.coins)
     }
@@ -240,4 +246,14 @@ class RewardStudioTest {
         assertEquals("120 180", "${made.coins} ${made.seconds}")
         find("${made.name} waits in the brushing battle.")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun makesGearOnAPhoneWithLargestText() = makesGearForTheShop("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun makesGearOnAWiderPhone() = makesGearForTheShop("phone-wide")
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

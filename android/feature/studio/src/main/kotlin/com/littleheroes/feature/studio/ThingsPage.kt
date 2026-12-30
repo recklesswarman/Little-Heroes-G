@@ -4,6 +4,7 @@ import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -123,14 +125,22 @@ internal fun Quiet(text: String, modifier: Modifier = Modifier) =
 private fun Shelves(chosen: Shelf, onPick: (Shelf) -> Unit) {
     val name = stringResource(R.string.studio_show)
     val colors = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = name }, Arrangement.spacedBy(8.dp)) {
-        Shelf.entries.forEach { shelf ->
-            val isOn = shelf == chosen
-            Box(
-                Modifier.weight(1f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).background(if (isOn) colors.tertiary else colors.surfaceContainerHighest)
-                    .selectable(isOn, role = Role.RadioButton) { onPick(shelf) }.padding(4.dp),
-                Alignment.Center,
-            ) { Text(stringResource(shelf.words), color = if (isOn) colors.onTertiary else colors.onSurface, style = RowTitle) }
+    BoxWithConstraints(Modifier.fillMaxWidth().selectableGroup().semantics { contentDescription = name }) {
+        // In large text the four names don't fit side by side.
+        val columns = if (maxWidth / LocalDensity.current.fontScale < 280.dp) 2 else Shelf.entries.size
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Shelf.entries.chunked(columns).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    row.forEach { shelf ->
+                        val isOn = shelf == chosen
+                        Box(
+                            Modifier.weight(1f).heightIn(min = 48.dp).clip(MaterialTheme.shapes.medium).background(if (isOn) colors.tertiary else colors.surfaceContainerHighest)
+                                .selectable(isOn, role = Role.RadioButton) { onPick(shelf) }.padding(4.dp),
+                            Alignment.Center,
+                        ) { Text(stringResource(shelf.words), color = if (isOn) colors.onTertiary else colors.onSurface, style = RowTitle) }
+                    }
+                }
+            }
         }
     }
 }
@@ -156,9 +166,23 @@ private fun ThingRow(thing: StudioThing, kids: List<Kid>, isEnabled: Boolean, on
 private fun NotReceived(thing: StudioThing, kids: List<Kid>, isEnabled: Boolean, onGive: () -> Unit) {
     val names = kids.joinToString { it.name }
     val spoken = stringResource(R.string.studio_give_again_spoken, thing.name, names)
-    Row(Modifier.fillMaxWidth().padding(start = 68.dp, end = 12.dp, bottom = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-        Text(stringResource(R.string.studio_not_received, names), Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        FilledTonalButton(onGive, Modifier.heightIn(min = 48.dp).semantics { contentDescription = spoken }, enabled = isEnabled) { Text(stringResource(R.string.studio_give_again)) }
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(start = 68.dp, end = 12.dp, bottom = 10.dp)) {
+        val text = @Composable { modifier: Modifier -> Text(stringResource(R.string.studio_not_received, names), modifier, style = MaterialTheme.typography.bodyMedium) }
+        val button = @Composable {
+            FilledTonalButton(onGive, Modifier.heightIn(min = 48.dp).semantics { contentDescription = spoken }, enabled = isEnabled) { Text(stringResource(R.string.studio_give_again)) }
+        }
+        // In large text the button leaves no room for the names beside it.
+        if (maxWidth / LocalDensity.current.fontScale < 200.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                text(Modifier)
+                button()
+            }
+        } else {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                text(Modifier.weight(1f))
+                button()
+            }
+        }
     }
 }
 
