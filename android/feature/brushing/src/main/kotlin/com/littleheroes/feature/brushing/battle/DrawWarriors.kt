@@ -699,15 +699,18 @@ internal fun BattleEngine.duoDraw(c: Pen) {
     }
 }
 
-/** Beside the middle warrior, low enough to leave the villain's face free. Gone when the villain runs off. */
+/**
+ * In front of the gap beside the middle warrior and about as large as a warrior. A narrow one stands tall in the gap;
+ * a wide one is held below the faces. Gone when the villain runs off.
+ */
 internal fun BattleEngine.drawWeapon(c: Pen, win: Boolean) {
     val picture = weapon?.takeIf { it.ok } ?: return
     if (state.view == "away") return
     val p = tooth(2)
-    val size = 118 * p.s
-    val most = max(picture.width, picture.height)
-    val wide = size * picture.width / most
-    val high = size * picture.height / most
+    var size = min(180 * p.s / picture.width, 188 * p.s / picture.height)
+    if (picture.width * size > 70 * p.s) size = min(size, 98 * p.s / picture.height)
+    val wide = picture.width * size
+    val high = picture.height * size
     val bob = sin(g.t * 5 + 2.6) * 4 + if (win) abs(sin(g.t * 6 + 2)) * 30 else 0.0
-    c.drawImage(picture, p.x + 66 * p.s - wide / 2, p.y - 58 * p.s - high / 2 - bob, wide, high)
+    c.drawImage(picture, (p.x + tooth(3).x) / 2 - wide / 2, p.y + 118 * p.s - high - bob, wide, high)
 }
