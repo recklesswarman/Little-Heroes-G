@@ -26,7 +26,8 @@ name = "RATE_LIMITER"
 namespace_id = "1001"
 simple = { limit = 30, period = 60 }
 
-# Daily UTC image generation counter (tracks burn against the ~100-picture free daily allowance).
+# Daily UTC image generation counter: warnings against the ~100-picture free daily allowance, and the firm daily cap
+# (DAILY_SPEND_CAP in worker.js, 500 pictures; a variable of that name changes it).
 [[durable_objects.bindings]]
 name = "DAILY_IMAGE_COUNTER"
 class_name = "DailyImageCounter"

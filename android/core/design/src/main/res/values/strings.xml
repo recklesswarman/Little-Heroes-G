@@ -2,4 +2,17 @@
 <resources>
     <string name="design_back">Back</string>
     <string name="design_working">Working</string>
+    <!-- %s is what will be read aloud. -->
+    <string name="design_hear">Hear %s</string>
+    <string name="design_stop_reading">Stop reading</string>
+    <plurals name="design_points">
+        <item quantity="one">%d gold point</item>
+        <item quantity="other">%d gold points</item>
+    </plurals>
+    <plurals name="design_coins">
+        <item quantity="one">%d coin</item>
+        <item quantity="other">%d coins</item>
+    </plurals>
+    <string name="design_not_loaded">Still loading</string>
+    <string name="design_offline">No internet right now. You can keep going, and your quests are sent later.</string>
 </resources>

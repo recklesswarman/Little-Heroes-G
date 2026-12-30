@@ -18,6 +18,7 @@ import { renderTabList, attachTabListKeyboard, announceStatus } from '../utils/a
 import { mathVisualSvg } from '../../shared/mathVisuals.js';
 import { Sound } from '../audio/sfx.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
+import { kidSpelling } from '../spelling/spellingService.js';
 import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
 import { renderAccessibleImage } from '../utils/formFieldHelpers.js';
 import {
@@ -86,6 +87,14 @@ function buildOfflineGameSessionOptions(hero) {
     avoidTopics: personalization.avoidTopics,
     activePet: personalization.activePet
   };
+}
+
+let drawnSpellingCard = null;
+
+/** Null without a card: the parents switched Spelling Words off, or the profile isn't here yet. */
+function spellingCardText(spelling) {
+  if (!spelling?.settings.on) return null;
+  return spelling.week?.words.length ? `You know ${spelling.week.knows} of ${spelling.week.words.length} words from school` : 'Ask a grown-up to add your words from school';
 }
 
 export function abandonSession() {
@@ -365,6 +374,8 @@ function renderAdaptiveMasteryHub(hero) {
   const rankedSims = rankMathSims(PHET_SIMS, progress, mathTier, { autoAdaptive, now });
   const topSim = rankedSims[0] || PHET_SIMS[0];
   const practicedLettersCount = Array.isArray(hero?.practicedLetters) ? hero.practicedLetters.length : 0;
+  const spelling = kidSpelling(hero?.id);
+  drawnSpellingCard = spellingCardText(spelling);
   const phonicsDue = LETTER_SOUNDS_STANDARDS.some((code) => {
     const rec = getSkillRecord(progress, code);
     return (rec.nr > 0 && rec.nr <= now) || (rec.a > 0 && rec.m < 65);
@@ -448,7 +459,7 @@ function renderAdaptiveMasteryHub(hero) {
     <!-- MATCHED PRACTICE LABS & READING ROW -->
     <section class="space-y-3" data-purpose="matched-practice-labs">
       <h2 class="font-headline text-base sm:text-lg font-bold text-white">Matched Practice Labs &amp; Reading</h2>
-      <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="grid grid-cols-1 ${drawnSpellingCard ? 'sm:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3'} gap-4">
         <article class="bg-[#131d2e] border border-slate-800 hover:border-emerald-500/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors">
           <div>
             <div class="flex items-start justify-between gap-2">
@@ -463,6 +474,17 @@ function renderAdaptiveMasteryHub(hero) {
             Open Lab
           </button>
         </article>
+
+        ${drawnSpellingCard ? `
+        <article class="bg-[#131d2e] border border-slate-800 hover:border-sky-400/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors" data-purpose="spelling-words-card">
+          <div>
+            <h3 class="font-headline text-sm font-bold text-white">Spelling Words</h3>
+            <p class="text-xs text-slate-400 mt-1.5">${drawnSpellingCard}</p>
+          </div>
+          <button type="button" data-open-view="spelling_words" class="w-full min-h-[44px] py-2 px-3 rounded-xl bg-[#0d1526] hover:bg-sky-400/15 border border-slate-700 hover:border-sky-400/50 text-xs font-bold text-sky-300 transition-colors cursor-pointer">
+            Open Words
+          </button>
+        </article>` : ''}
 
         <article class="bg-[#131d2e] border border-slate-800 hover:border-amber-500/40 rounded-2xl p-4 flex flex-col justify-between gap-4 transition-colors">
           <div>
@@ -1584,7 +1606,9 @@ export function mount(root, { setMainContent } = {}) {
 
 export function update(_state, changedSlices, root, ctx) {
   if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
-    return;
+    // The kid's spelling words can arrive after the page was drawn. A game or an open stop isn't drawn over.
+    const isBusy = activeMiniGame || selectedModalWaypoint || selectedModalLandmark;
+    if (!changedSlices.has('wallet') || isBusy || spellingCardText(kidSpelling(store.getState().selectedHero?.id)) === drawnSpellingCard) return;
   }
   mount(root, ctx);
 }

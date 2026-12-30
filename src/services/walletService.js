@@ -17,6 +17,7 @@
  */
 
 import { CURRENCIES } from '../../shared/ledger/currencies.js';
+import { HABIT_GOALS_DOC } from '../../shared/ledger/habitGoals.js';
 import { catalogDocId } from '../../shared/ledger/ids.js';
 import { readLegacyBalance } from './ledgerFacade.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
@@ -104,6 +105,7 @@ const _inventoryByKey = new Map();    // `${heroId}__${itemId}` -> inventory doc
 const _petCatalogById = new Map();    // `pet:${petId}` -> catalog doc
 const _heroesById = new Map();        // heroId -> hero profile doc
 let _householdConfig = null;          // ledger_config/household doc (bedtime, time zone)
+let _habitGoals = null;               // ledger_config/habit_goals doc (goals for days in a row)
 const _membersByUid = new Map();      // uid -> member doc
 const _kidMessagesById = new Map();   // messageId -> kid message doc
 const _optimisticMessageReplies = new Map(); // messageId -> { reply, repliedAt, pending }
@@ -346,6 +348,11 @@ export function getPendingApprovals() {
 /** The household's settings doc, or null until the server has answered. */
 export function getHouseholdConfig() {
   return _householdConfig;
+}
+
+/** The family's goals for days in a row ({ goals }), or null until the server has answered. */
+export function getHabitGoals() {
+  return _habitGoals;
 }
 
 export function getMembers() {
@@ -1003,10 +1010,10 @@ function _attachListeners(normalized, token) {
     _registerHandle('heroes', _getStreamMonitor().superviseSnapshot('heroes', heroesSpec));
   }
 
-  // The household's settings doc (core boot: one bedtime for every kid)
-  if (typeof fsApi.doc === 'function') {
-    const configRef = fsApi.doc(activeDb, 'households', normalized, 'ledger_config', 'household');
-    _registerHandle('household_config', _getStreamMonitor().superviseSnapshot('household_config', {
+  // The household's settings doc (core boot: one bedtime for every kid) and its goals
+  const attachConfigDoc = (docId, stream, keep) => {
+    const configRef = fsApi.doc(activeDb, 'households', normalized, 'ledger_config', docId);
+    _registerHandle(stream, _getStreamMonitor().superviseSnapshot(stream, {
       attach: (onData, onErr) => fsApi.onSnapshot(configRef, onData, onErr),
       beforeReconnect: runBeforeReconnect,
       immediateFirstPermissionDenied: true,
@@ -1015,14 +1022,18 @@ function _attachListeners(normalized, token) {
         const data = snap?.data?.();
         // An empty answer from this device's own copy says nothing about the server.
         if (!data && snap?.metadata?.fromCache !== false) return;
-        _householdConfig = data || {};
+        keep(data || {});
         _notify();
       },
       onError: (err) => {
         if (_startToken !== token) return;
-        console.warn('[walletService] household_config listener error:', err?.code || err?.message);
+        console.warn(`[walletService] ${stream} listener error:`, err?.code || err?.message);
       }
     }));
+  };
+  if (typeof fsApi.doc === 'function') {
+    attachConfigDoc('household', 'household_config', (data) => { _householdConfig = data; });
+    attachConfigDoc(HABIT_GOALS_DOC, 'habit_goals', (data) => { _habitGoals = data; });
   }
 
   // 4, 5, 6 & 7. Inventory, Members, Kid Messages, and Pet Catalog are demand-gated; attach immediately only if already requested.
@@ -1094,6 +1105,7 @@ export function stop() {
   }
   _householdCode = null;
   _householdConfig = null;
+  _habitGoals = null;
   _status = 'idle';
   _hasServerWalletSnapshot = false;
   _hasServerApprovalSnapshot = false;
@@ -1131,9 +1143,11 @@ export function _injectSnapshotForTest({
   members = null,
   kidMessages = null,
   householdConfig = null,
+  habitGoals = null,
   fromCache = false
 } = {}) {
   if (householdConfig) _householdConfig = householdConfig;
+  if (habitGoals) _habitGoals = habitGoals;
   if (wallets) {
     for (const [heroId, data] of Object.entries(wallets)) {
       ingestWalletDoc(heroId, data);
@@ -1224,6 +1238,7 @@ export const walletService = {
   clearOptimisticApproval,
   getMembers,
   getHouseholdConfig,
+  getHabitGoals,
   removeMemberLocal,
   getKidMessages,
   getAllKidMessages,

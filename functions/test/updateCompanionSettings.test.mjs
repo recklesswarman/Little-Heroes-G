@@ -293,6 +293,15 @@ test("rejects invalid householdCode and heroId formats", async () => {
   }
 });
 
+test("accepts the letters the website's blocked topics keep", async () => {
+  const db = makeSeededDb();
+  const restrictedTopics = ["café ghosts", "año nuevo", "monster’s cave"];
+  const result = await handleUpdateCompanionSettings(db, { uid: "google_parent_uid", signInProvider: "google.com" }, {
+    householdCode: "FAM-1234", heroId: "hero_array_1", settings: { restrictedTopics },
+  }, NOW_MS);
+  assert.deepEqual(result.updated.restrictedTopics, restrictedTopics);
+});
+
 test("rejects unexpected settings keys and out-of-range or unsafe values", async () => {
   const db = makeSeededDb();
   const parentAuth = { uid: "google_parent_uid", signInProvider: "google.com" };

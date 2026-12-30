@@ -1,4 +1,5 @@
 import './_require_firestore_emulator.mjs'; // must stay first: refuses to run outside the emulator
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../shared/ledger/goldenVillain.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
@@ -126,6 +127,11 @@ async function run() {
     await assertFails(updateDoc(doc(kidDb, `households/${CODE}/wallets/hero_a`), { version: 999 }));
     await assertFails(setDoc(doc(kidDb, `households/${CODE}/ledger_transactions/fake_txn`), { txnId: 'fake_txn' }));
     await assertFails(getDoc(doc(kidDb, `households/${CODE}/private/parentAuth`)));
+    // Refused offline chores (#1059): members read, only the server writes.
+    await assertSucceeds(getDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(outsiderDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(getDoc(doc(unauthDb, `households/${CODE}/missed_chores/key-0000001`)));
+    await assertFails(setDoc(doc(kidDb, `households/${CODE}/missed_chores/key-0000001`), { status: 'counted' }));
 
     // heroes/{heroId}: member can update profile fields and valid profileFieldStamps,
     // cannot create/delete, cannot write LEDGER_HERO_FIELDS (including fieldStamps)
@@ -376,6 +382,29 @@ async function run() {
       args: { kind: 'digital_gear', itemId: 'spark_helm', title: 'Spark Helm', costSparks: 10 }
     }, { nowMs: BASE_NOW });
 
+    // New items of the app are added once, and never change what a parent chose.
+    const catalogRow = async (id) => (await adminDb.doc(`households/${CODE}/catalog/digital_gear:${id}`).get()).data();
+    const newItems = (auth, items) => dispatchLedgerAction(adminDb, auth, { action: 'addCatalogItems', code: CODE, args: { items } }, { nowMs: BASE_NOW });
+    await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+      action: 'upsertCatalog', code: CODE, args: { kind: 'digital_gear', itemId: 'old_cape', title: 'Old Cape', costCoins: 30, active: false }
+    }, { nowMs: BASE_NOW });
+    const asked = [['spark_helm', 77], ['old_cape', 77], ['new_boots', 120]].map(([itemId, costCoins]) => ({ itemId, title: itemId, costCoins }));
+    const kept = [await catalogRow('spark_helm'), await catalogRow('old_cape')];
+    // A parent unlocked this tablet earlier in this test. Without that, it is a kid's.
+    const session = adminDb.doc(`households/${CODE}/parent_sessions/${KID_AUTH.uid}`);
+    const unlockedBefore = (await session.get()).data();
+    await session.delete();
+    await assert.rejects(newItems(KID_AUTH, asked), (err) => err.code === 'permission-denied', 'a kid cannot add items to the shop');
+    if (unlockedBefore) await session.set(unlockedBefore);
+    assert.equal(await catalogRow('new_boots'), undefined);
+    // Two parents at once: the item is made by one of them.
+    const twice = await Promise.all([newItems(PARENT_AUTH, asked), newItems(PARENT_AUTH, asked)]);
+    assert.deepEqual(twice.flatMap(({ added }) => added), ['new_boots']);
+    assert.deepEqual(twice.map(({ turnedOff }) => turnedOff), [['old_cape'], ['old_cape']]);
+    assert.deepEqual([await catalogRow('spark_helm'), await catalogRow('old_cape')], kept);
+    assert.equal((await catalogRow('new_boots')).costCoins, 120);
+    console.log('  ✅ New shop items are added once, and changed or turned-off ones stay');
+
     // 6. Concurrency: 20 parallel recordActivity calls with same cycleId produce exactly 1 transaction
     const settledActs = await settleRacingCalls(
       'parallel recordActivity',
@@ -489,6 +518,25 @@ async function run() {
     }, { nowMs: BASE_NOW });
     assert.equal(afterVoid.wallet.balances.GOLD_POINTS, 40);
     assert.equal(afterVoid.wallet.held.GOLD_POINTS, 0);
+    // A parent's own account says no without an open session. Saying yes still needs one, and a kid's device may do neither.
+    // (The kid's device was unlocked with the PIN above, so both sessions are put aside.)
+    const sessionRefs = [PARENT_AUTH, KID_AUTH].map(({ uid }) => adminDb.doc(`households/${CODE}/parent_sessions/${uid}`));
+    const openSessions = await adminDb.getAll(...sessionRefs);
+    await Promise.all(sessionRefs.map((ref) => ref.delete()));
+    await dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'requestReward',
+      code: CODE,
+      args: { heroId: 'hero_b', rewardId: 'ice_cream', requestId: 'rew_no_pin' }
+    }, { nowMs: BASE_NOW });
+    const answerReward = (auth, action) => dispatchLedgerAction(adminDb, auth, { action, code: CODE, args: { requestId: 'rew_no_pin' } }, { nowMs: BASE_NOW });
+    await expectHttpsError(answerReward(PARENT_AUTH, 'approveReward'), 'approving without a session must be refused');
+    await expectHttpsError(answerReward(KID_AUTH, 'rejectReward'), 'a kid device must not reject');
+    await expectHttpsError(answerReward({ ...PARENT_AUTH, signInProvider: 'anonymous' }, 'rejectReward'), 'an anonymous sign-in must not reject');
+    const noPin = await answerReward(PARENT_AUTH, 'rejectReward');
+    assert.equal(noPin.wallet.balances.GOLD_POINTS, 40);
+    assert.equal(noPin.wallet.held.GOLD_POINTS, 0);
+    assert.equal((await answerReward(PARENT_AUTH, 'rejectReward')).alreadyDone, true, 'a second no changes nothing');
+    await Promise.all(openSessions.filter((s) => s.exists).map((s) => s.ref.set(s.data())));
     console.log('  ✅ Reward holds (capture & void) verified');
 
     // 9. Per-kid HQ furniture + Pet Sparks requires petId + clamped-at-0 denial + needsRedo cleared on next earn
@@ -560,6 +608,46 @@ async function run() {
       args: { heroId: 'hero_a', activityType: 'habit', activityId: 'morning_brush', cycleId: 'cyc_after_redo', petId: '1' }
     }, { nowMs: BASE_NOW + 180_000 });
     assert.equal(afterRedo.alreadyDone, true, 'no further payout the same day after the redo');
+
+    // The pet's clothes and the hero's gear are added together in the app. Whatever comes, the server
+    // pays its own amount and at most the rule's maxBuffPercent on top (#1034).
+    await adminDb.doc(`households/${CODE}/reward_rules/habit:gear_limit`).set({
+      ruleId: 'habit:gear_limit', activityType: 'habit', activityId: 'gear_limit', tokens: 0, xp: 100, sparks: 0, points: 0, maxBuffPercent: 50, active: true
+    });
+    for (const [day, percent, paid] of [[1, 12, 112], [2, 50, 150], [3, 62, 150], [4, 5000, 150]]) {
+      const worn = await dispatchLedgerAction(adminDb, KID_AUTH, {
+        action: 'recordActivity',
+        code: CODE,
+        args: { heroId: 'hero_b', activityType: 'habit', activityId: 'gear_limit', cycleId: `gear_${day}`, petId: '1', buffPercentXp: percent }
+      }, { nowMs: BASE_NOW + day * 86_400_000 });
+      const txn = (await adminDb.doc(`households/${CODE}/ledger_transactions/${worn.txnId}`).get()).data();
+      assert.equal(txn.delta.HERO_XP, paid, `${percent}% from clothes and gear pays ${paid} XP`);
+    }
+    console.log("  ✅ Clothes and hero gear together stay within the rule's limit");
+
+    // Pajamas and bedtime stories open again after "one more try" too, as often as a parent says so
+    await adminDb.doc(`households/${CODE}/reward_rules/pajamas_tidy`).set({
+      ruleId: 'pajamas_tidy', activityType: 'pajamas_tidy', tokens: 15, xp: 10, sparks: 0, points: 8, approvalGated: true, active: true
+    });
+    const tidyPajamas = (at) => dispatchLedgerAction(adminDb, KID_AUTH, {
+      action: 'recordActivity',
+      code: CODE,
+      args: { heroId: 'hero_a', activityType: 'pajamas_tidy', activityId: 'pajamas_tidy', taskId: 'pajamas_tidy', cycleId: 'pj_day', petId: '1' }
+    }, { nowMs: BASE_NOW + at });
+    const tries = [await tidyPajamas(200_000)];
+    assert.equal(tries[0].alreadyDone, false);
+    assert.equal((await tidyPajamas(201_000)).alreadyDone, true, 'a retry does not pay again');
+    for (const at of [210_000, 220_000, 230_000]) {
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, {
+        action: 'rejectTask',
+        code: CODE,
+        args: { requestId: tries.at(-1).requestId || `req_${tries.at(-1).txnId}` }
+      }, { nowMs: BASE_NOW + at });
+      tries.push(await tidyPajamas(at + 1_000));
+      assert.equal(tries.at(-1).alreadyDone, false, 'one more try opens the pajamas again');
+      assert.equal((await tidyPajamas(at + 2_000)).alreadyDone, true, 'but only once');
+    }
+    assert.equal(new Set(tries.map((t) => t.txnId)).size, 4, 'each try has its own record');
     console.log('  ✅ Per-kid HQ furniture, Pet Sparks petId guard, clamped-at-0 denial, and needsRedo lifecycle verified');
 
     // 10. Timezone daily cap: 11:30 pm vs 12:30 am America/New_York are different days!
@@ -605,6 +693,113 @@ async function run() {
     assert.equal(recDrift.ok, false, 'Reconcile must detect out-of-order createdAt txn with newer walletVersionAfter');
     assert.equal(recDrift.checkedCount, 1);
     console.log('  ✅ Incremental walletVersionAfter reconciliation catches out-of-order createdAt');
+
+    // Brushing waits for a parent once a day: yesterday's unanswered brush never stands in today's way.
+    {
+      const DAY = 24 * 3_600_000;
+      const MORNING = Date.parse('2026-12-07T13:00:00.000Z');
+      const brush = (day, cycle) => dispatchLedgerAction(adminDb, KID_AUTH, {
+        action: 'recordActivity',
+        code: CODE,
+        args: { heroId: 'hero_a', activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush', cycleId: cycle }
+      }, { nowMs: MORNING + day * DAY });
+      const answer = async (action, requestId, day) => {
+        const at = { nowMs: MORNING + day * DAY + 3_600_000 };
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at);
+        return dispatchLedgerAction(adminDb, PARENT_AUTH, { action, code: CODE, args: { requestId } }, at);
+      };
+      const wallet = async () => (await adminDb.doc(`households/${CODE}/wallets/hero_a`).get()).data();
+      await adminDb.doc(`households/${CODE}/reward_rules/toothbrush_battle`).set({
+        ruleId: 'toothbrush_battle', activityType: 'toothbrush_battle', tokens: 50, xp: 75, points: 15, dailyCap: 2, maxBuffPercent: 100, active: true
+      });
+      const requestOf = (result) => `req_${result.txnId}`;
+
+      const first = await brush(0, 'a');
+      assert.equal(first.alreadyDone, false);
+      const sameDay = await brush(0, 'b');
+      assert.equal(sameDay.alreadyDone, true, 'a second brush on the same day pays nothing while the first waits');
+
+      const second = await brush(1, 'c');
+      assert.equal(second.alreadyDone, false, "yesterday's unanswered brush does not block today's");
+      assert.notEqual(second.txnId, first.txnId);
+
+      const beforeGold = (await wallet()).balances.GOLD_POINTS;
+      await answer('approveTaskPoints', requestOf(first), 1);
+      await answer('approveTaskPoints', requestOf(second), 1);
+      await answer('approveTaskPoints', requestOf(second), 1);
+      const points = (await wallet()).balances.GOLD_POINTS - beforeGold;
+      assert.ok(points > 0 && points % 2 === 0, `both approvals pay once each, got ${points}`);
+      assert.equal((await brush(1, 'd')).alreadyDone, true, 'still once a day after the answers');
+
+      // Turned down the next day: that day's own brush is still paid once, not twice.
+      const third = await brush(2, 'e');
+      const fourth = await brush(3, 'f');
+      assert.equal(fourth.alreadyDone, false);
+      await answer('rejectTask', requestOf(third), 3);
+      assert.equal((await brush(3, 'g')).alreadyDone, true, "rejecting yesterday's brush does not reopen today's");
+      await answer('rejectTask', requestOf(fourth), 3);
+      assert.equal((await brush(3, 'h')).alreadyDone, false, "rejecting today's brush does reopen it");
+      console.log('  ✅ Brushing approvals are kept apart by day');
+    }
+
+    // Villains that a parent made have a rule of their own, for the coins alone.
+    {
+      const DAY = 86_400_000;
+      const MORNING = Date.parse('2026-12-14T13:00:00.000Z');
+      const at = (day) => ({ nowMs: MORNING + day * DAY });
+      const dayName = (day) => new Date(MORNING + day * DAY).toISOString().slice(0, 10);
+      const parentSaves = async (ruleId, rule, day) => {
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at(day));
+        await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'upsertRewardRules', code: CODE, args: { ruleId, activityType: 'toothbrush_battle', ...rule } }, at(day));
+      };
+      const allBattles = { tokens: 50, xp: 75, sparks: 15, points: 15, dailyCap: 2, maxBuffPercent: 50, approvalGated: true };
+      const ofVillain = (id, tokens, day) => parentSaves(`toothbrush_battle:${id}`, { ...allBattles, tokens }, day);
+      const walletOf = async (kid) => (await adminDb.doc(`households/${CODE}/wallets/${kid}`).get()).data();
+      /** The coins of one brush, without what a new level gives. */
+      const brush = async (kid, villain, taskId, day, golden = false) => {
+        const before = await walletOf(kid);
+        await dispatchLedgerAction(adminDb, KID_AUTH, {
+          action: 'recordActivity', code: CODE,
+          args: {
+            heroId: kid, petId: '1', activityType: 'toothbrush_battle', activityId: villain, taskId, cycleId: `${kid}_${villain}_${taskId}_${day}_${Math.random()}`,
+            metadata: { bossId: villain, combatStats: { goldenVillain: golden } }
+          }
+        }, at(day));
+        const after = await walletOf(kid);
+        return after.balances.HABIT_TOKENS - before.balances.HABIT_TOKENS - 50 * (after.heroLevel - before.heroLevel);
+      };
+      await parentSaves('toothbrush_battle', allBattles, 0);
+      for (const [id, tokens] of [['made_a', 90], ['made_b', 120], ['made_c', 20]]) await ofVillain(id, tokens, 0);
+
+      // Two brushes a day, however many villains there are, as with the built-in ones.
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', 0), 90, 'a homemade villain pays what the parent chose');
+      assert.equal(await brush('hero_a', 'made_b', 'morning_brush', 0), 0, 'another villain in the same morning pays nothing');
+      assert.equal(await brush('hero_a', 'made_b', 'bedtime_brush', 0), 120);
+      for (const villain of ['made_a', 'made_c', 'sugar_bandit', 'made_without_rule']) {
+        for (const brushTask of ['morning_brush', 'bedtime_brush', 'another_task']) assert.equal(await brush('hero_a', villain, brushTask, 0), 0, `${villain} at ${brushTask}: no third battle`);
+      }
+      assert.equal((await walletOf('hero_a')).activityCounts.toothbrush_battle.count, 2);
+
+      // Without a rule it pays what all battles pay. The rule that comes later pays the next brush, not this one again.
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 1), 50);
+      await ofVillain('made_later', 110, 1);
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 1), 0, 'a new rule does not pay the same brush twice');
+      assert.equal(await brush('hero_a', 'made_later', 'morning_brush', 2), 110);
+
+      // A golden one adds its 50, and only on a golden brush.
+      let golden = 3;
+      while (!isGoldenVillain(dayName(golden), 'morning_brush')) golden += 1;
+      let plain = golden + 1;
+      while (isGoldenVillain(dayName(plain), 'morning_brush')) plain += 1;
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', golden, true), 90 + GOLDEN_VILLAIN_BONUS_TOKENS);
+      assert.equal(await brush('hero_a', 'made_a', 'morning_brush', plain, true), 90);
+
+      // Brush together: the same villain pays both kids in full.
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'verifyParentPin', code: CODE, args: { pin: '4821' } }, at(plain + 1));
+      await dispatchLedgerAction(adminDb, PARENT_AUTH, { action: 'openWallet', code: CODE, args: { heroId: 'hero_mate', starting: {} } }, at(plain + 1));
+      assert.deepEqual([await brush('hero_a', 'made_b', 'bedtime_brush', plain + 1), await brush('hero_mate', 'made_b', 'bedtime_brush', plain + 1)], [120, 120]);
+      console.log('  ✅ Homemade villains pay their own coins, two brushes a day at most');
+    }
 
     // 12. revokeDevice removes read access immediately
     await dispatchLedgerAction(adminDb, PARENT_AUTH, {

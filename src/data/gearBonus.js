@@ -5,6 +5,7 @@ export function formatStatBonusName(type) {
     case 'damage_boost': return 'AR Boss Damage';
     case 'coin_boost': return 'Habit Coins';
     case 'xp_boost': return 'Quest XP';
+    case 'hero_xp': return 'XP';
     case 'speed_boost': return 'Runway & Habit Speed';
     case 'defense_boost': return 'Pet Defense & Vitality';
     case 'joy_boost': return 'Happiness & Joy';

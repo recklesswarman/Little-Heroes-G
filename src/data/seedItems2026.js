@@ -1,17 +1,17 @@
 // New Reward Shop items added 2026-11 (3 per catalog tab). Normal catalog entries merged by id on every device,
-// so they are easy to review or remove. Art comes from OpenMoji (emoji) and game-icons (iconId); there is no
-// placeholder 3D model. Palette rule: no pink or purple. Snacks are healthy.
+// so they are easy to review or remove. Each has its own picture, public/assets/rewards/<id>.webp.
+// Palette rule: no pink or purple. Snacks are healthy.
 
 import { SEED_THREE_D_ASSETS } from './seedThreeDAssets.js';
-import { REWARD_ASSET_MAP } from '../utils/rewardGraphics.js';
+import { getRewardAssetUrl } from '../utils/rewardGraphics.js';
 
-// Real 3D models for the Shop. The picture on the card is the model's rendered thumbnail; the detail view spins the model.
+// Items whose name and words come from the list of 3D models.
 const realWeapon = (assetId, rarity, price, percent) => {
   const a = SEED_THREE_D_ASSETS.find((x) => x.id === assetId);
   return base(`weapons_${assetId.replace('weapon_', '')}`, {
     name: a.name, desc: a.description, category: 'Weapons', subCategory: 'weapon', equipSlot: 'weapon', rarity, price,
     statBonusType: 'damage_boost', statBonusPercent: percent, statBonusLabel: `+${percent}% Sugar Bug Damage`,
-    emoji: a.emoji, modelUrl: a.modelUrl, image: a.thumbnail, credit: a.credit, voiceLine: a.defaultVoiceLine
+    emoji: a.emoji, voiceLine: a.defaultVoiceLine
   });
 };
 const realSnack = (assetId, price, joy) => {
@@ -19,7 +19,7 @@ const realSnack = (assetId, price, joy) => {
   return base(`snacks_${assetId.replace('food_', '')}`, {
     name: a.name, desc: a.description, category: 'Snacks', subCategory: 'food', rarity: 'common', price,
     statBonusType: 'joy_boost', statBonusPercent: joy, statBonusLabel: `+${joy} Joy`, usageType: 'multi_use', servingsMax: 3, maxServings: 3,
-    emoji: a.emoji, modelUrl: a.modelUrl, image: a.thumbnail, credit: a.credit, voiceLine: a.defaultVoiceLine
+    emoji: a.emoji, voiceLine: a.defaultVoiceLine
   });
 };
 
@@ -31,8 +31,8 @@ const base = (id, o) => ({
   renderGradient: o.gradient || 'from-cyan-900/60 via-slate-900 to-slate-950',
   isUnlocked: false,
   isSeeded: true,
-  // A drawn picture of its own where the emoji or icon would match another item's.
-  ...(REWARD_ASSET_MAP[`seed26_${id}`] ? { image: REWARD_ASSET_MAP[`seed26_${id}`], assetUrl: REWARD_ASSET_MAP[`seed26_${id}`] } : {}),
+  image: getRewardAssetUrl(`seed26_${id}`),
+  assetUrl: getRewardAssetUrl(`seed26_${id}`),
   ...o
 });
 
@@ -75,7 +75,6 @@ export const SEED_2026_ITEMS = [
   base('snacks_rainbow_carrots', { name: 'Rainbow Carrot Sticks', desc: 'Crunchy orange carrot sticks. Great for hungry companions.', category: 'Snacks', subCategory: 'food', rarity: 'common', price: 25, statBonusType: 'energy_boost', statBonusPercent: 25, statBonusLabel: '+25 Energy / Hunger', usageType: 'multi_use', servingsMax: 3, maxServings: 3, emoji: '🥕', voiceLine: 'Crunch crunch!' }),
   base('snacks_blueberry_stack', { name: 'Blueberry Stack', desc: 'A juicy stack of plump blueberries for a happy tummy.', category: 'Snacks', subCategory: 'food', rarity: 'common', price: 30, statBonusType: 'joy_boost', statBonusPercent: 30, statBonusLabel: '+30 Joy', usageType: 'multi_use', servingsMax: 3, maxServings: 3, emoji: '🍇', voiceLine: 'Berry good!' }),
   base('snacks_melon_moon', { name: 'Melon Moon Slice', desc: 'A cool, juicy melon slice shaped like the moon.', category: 'Snacks', subCategory: 'food', rarity: 'common', price: 35, statBonusType: 'energy_boost', statBonusPercent: 30, statBonusLabel: '+30 Energy / Hunger', usageType: 'multi_use', servingsMax: 3, maxServings: 3, emoji: '🍉', voiceLine: 'Cool and sweet!' }),
-  // Real 3D models (CC0, Kenney): spin them in the Shop detail view.
   realWeapon('weapon_foam_blaster_h', 'common', 110, 15),
   realWeapon('weapon_foam_blaster_a', 'common', 140, 20),
   realWeapon('weapon_foam_blaster_d', 'rare', 220, 25),

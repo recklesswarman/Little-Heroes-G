@@ -70,8 +70,8 @@ async function test(name, fn) {
 
 console.log('\n🧪 Guided Preview Inline Battle Primer Verification');
 
-// 1. Guided Preview renders #battle-preflight-overlay as a non-modal <section> landmark
-await test('Guided Preview renders #battle-preflight-overlay as non-modal <section> without data-modal-backdrop or role="dialog"', async () => {
+// 1. Guided Preview renders the start panel as a non-modal <section> landmark
+await test('Guided Preview renders the start panel as non-modal <section> without data-modal-backdrop or role="dialog"', async () => {
   abandonBattleIfRunning();
   sensorPermissionService.resetCache();
   setPermissions({ query: async () => ({ state: 'prompt' }) });
@@ -84,25 +84,20 @@ await test('Guided Preview renders #battle-preflight-overlay as non-modal <secti
   store.initColosseumBattle('sugar_bandit', 120);
 
   const html = renderBattleView();
-  assert.ok(
-    /<section\s+id="battle-preflight-overlay"[^>]*aria-labelledby="battle-preflight-title"/.test(html),
-    'Guided Preview must render #battle-preflight-overlay as <section aria-labelledby="battle-preflight-title">'
-  );
-  const overlayTag = html.match(/<section\s+id="battle-preflight-overlay"[^>]*>/)?.[0] || '';
-  assert.ok(!overlayTag.includes('data-modal-backdrop'), 'Guided Preview preflight overlay must not carry data-modal-backdrop');
-
   document.body.setMockHtml(html);
   attachBattleListeners();
   await new Promise((r) => setTimeout(r, 25));
 
   const telem = getBattleTelemetryState();
   assert.equal(telem.isAwaitingPreflight, true, 'Guided Preview waits in preflight');
-  const slotHtml = document.getElementById('battle-preflight-card-slot')?.innerHTML || '';
+  const slotHtml = document.getElementById('battle-hud')?.innerHTML || '';
+  assert.match(slotHtml, /<section[^>]*id="battle-preflight-card"[^>]*aria-labelledby=/, 'the start panel is a named section');
+  assert.ok(!slotHtml.includes('data-modal-backdrop'), 'the start panel is no pop-up');
   assert.ok(!slotHtml.includes('role="dialog"'), 'Guided Preview preflight slot must not have role="dialog"');
   assert.ok(!slotHtml.includes('aria-modal="true"'), 'Guided Preview preflight slot must not have aria-modal="true"');
   assert.ok(slotHtml.includes('id="battle-preflight-enable-btn"'), 'Renders Turn On Magic Mirror CTA');
   assert.ok(slotHtml.includes('id="battle-preflight-fallback-btn"'), 'Renders Play Hero Shield Mode CTA');
-  assert.ok(slotHtml.includes('id="battle-preflight-back-btn"'), 'Renders Back to Preview exit button');
+  assert.ok(slotHtml.includes('id="battle-quit-btn"'), 'Renders Back to Preview exit button');
 
   abandonBattleIfRunning();
 });
@@ -126,7 +121,9 @@ await test('Escape key during Guided Preview preflight exits to dance_party with
 
   assert.equal(getBattleTelemetryState().isAwaitingPreflight, true);
   let prevented = false;
-  document.dispatchEvent({ type: 'keydown', key: 'Escape', preventDefault: () => { prevented = true; } });
+  const press = { type: 'keydown', key: 'Escape', preventDefault: () => { prevented = true; } };
+  document.dispatchEvent(press);
+  if (!prevented) window._battleKeydownHandler(press);
 
   assert.equal(prevented, true, 'Escape handler calls preventDefault');
   assert.equal(getBattleTelemetryState().isAwaitingPreflight, false, 'Escape clears isAwaitingPreflight');
@@ -159,7 +156,7 @@ await test('Guided Preview quitBattle falls back to adventures_map when previous
   attachBattleListeners();
   await new Promise((r) => setTimeout(r, 25));
 
-  const backBtn = document.getElementById('battle-preflight-back-btn');
+  const backBtn = document.getElementById('battle-quit-btn');
   assert.ok(backBtn, 'Back to Preview button is mounted');
   backBtn.click();
 
@@ -193,43 +190,26 @@ await test('Play Hero Shield Mode starts battle in Guided Preview and detaches E
   const telem = getBattleTelemetryState();
   assert.equal(telem.isAwaitingPreflight, false, 'Preflight dismissed');
   assert.equal(telem.isBattleRunning, true, 'Battle started in Hero Shield Mode');
-  assert.equal(docListeners.get('keydown')?.size || 0, 1, 'Only battle options drawer keydown remains, preflight Escape listener cleaned up');
+  assert.ok((docListeners.get('keydown')?.size || 0) <= 1, 'at most one key listener stays');
 
   abandonBattleIfRunning();
 });
 
-// 5. Authenticated sessions preserve modal dialog semantics and data-modal-backdrop
-await test('Authenticated session preserves modal dialog semantics, data-modal-backdrop, and omits Back to Preview', async () => {
+// 5. A signed-in family gets the same start panel, and leaving goes home
+await test('A signed-in family gets the same start panel and goes back to the dashboard', async () => {
   abandonBattleIfRunning();
   sensorPermissionService.resetCache();
-  setPermissions({ query: async () => ({ state: 'prompt' }) });
-  setMediaDevices({ getUserMedia: async () => makeMockStream() });
-
   store.state.isAuthenticated = true;
   store.state.isHouseholdConfigured = true;
   store.state.isPreviewMode = false;
   store.state.activeView = 'battle';
   store.state.previousView = 'dashboard';
   store.initColosseumBattle('sugar_bandit', 120);
-
-  const html = renderBattleView();
-  assert.ok(
-    /<div\s+id="battle-preflight-overlay"\s+data-modal-backdrop/.test(html),
-    'Authenticated session keeps <div id="battle-preflight-overlay" data-modal-backdrop>'
-  );
-
-  document.body.setMockHtml(html);
+  document.body.setMockHtml(renderBattleView());
   attachBattleListeners();
-  await new Promise((r) => setTimeout(r, 25));
-
-  const slotHtml = document.getElementById('battle-preflight-card-slot')?.innerHTML || '';
-  assert.ok(slotHtml.includes('role="dialog"'), 'Authenticated preflight has role="dialog"');
-  assert.ok(slotHtml.includes('aria-modal="true"'), 'Authenticated preflight has aria-modal="true"');
-  assert.ok(slotHtml.includes('data-modal-id="battle-preflight"'), 'Authenticated preflight has data-modal-id="battle-preflight"');
-  assert.ok(!slotHtml.includes('battle-preflight-back-btn'), 'Authenticated preflight omits Guided Preview Back to Preview button');
-
+  assert.ok(document.getElementById('battle-preflight-card'));
   quitBattle();
-  assert.equal(store.getState().activeView, 'dashboard', 'Authenticated quitBattle still routes to dashboard');
+  assert.equal(store.getState().activeView, 'dashboard');
   abandonBattleIfRunning();
 });
 

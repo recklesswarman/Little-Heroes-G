@@ -30,6 +30,7 @@ import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,6 +54,7 @@ import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.littleheroes.core.data.Account
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.push.PushDestination
 import com.littleheroes.feature.inbox.InboxTab
 import com.littleheroes.feature.rewards.RewardsTab
 import com.littleheroes.feature.security.SecurityTab
@@ -68,25 +70,65 @@ enum class ParentTab(@param:StringRes val label: Int, @param:DrawableRes val ico
 private data class TabKey(val tab: ParentTab, val owner: String, val visit: Int = 0) : NavKey
 
 @Composable
-fun ParentTabs(services: HeroServices, account: Account.Ready, idleLock: IdleLock) {
+fun ParentTabs(
+    services: HeroServices,
+    account: Account.Ready,
+    idleLock: IdleLock,
+    onOpenKids: () -> Unit,
+    pushDestination: PushDestination? = null,
+    onConsumePush: () -> Unit = {},
+) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
-    TabFrame(owner = account.uid, securityVisit = timesLocked) { tab ->
+    val kid by rememberSaveable { mutableStateOf(idleLock.takeKidToShow()) }
+    TabFrame(
+        owner = account.uid,
+        securityVisit = timesLocked,
+        first = if (kid == null) ParentTab.Inbox else ParentTab.More,
+        toTab = when (pushDestination) {
+            is PushDestination.ParentInbox -> ParentTab.Inbox
+            is PushDestination.ParentSpelling, is PushDestination.ParentUpdates -> ParentTab.More
+            is PushDestination.KidQuests, is PushDestination.KidBrushing, is PushDestination.KidShop, null -> null
+        },
+        // For the spelling words and a new version, More still has to open the page.
+        onTabShown = { if (it == ParentTab.Inbox) onConsumePush() },
+    ) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(services)
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)
-            ParentTab.More -> MoreTab(services, account.email)
+            ParentTab.More -> MoreTab(
+                services,
+                account.email,
+                onOpenKids,
+                kidId = kid,
+                toSpelling = pushDestination == PushDestination.ParentSpelling,
+                toUpdates = pushDestination == PushDestination.ParentUpdates,
+                onAlertShown = onConsumePush,
+            )
         }
     }
 }
 
 /**
  * Tabs that each keep their place. Back goes to Inbox first, then leaves the app.
- * A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
+ * [toTab] is the one a tapped alert asks for. A higher [securityVisit] starts Security over, so a pairing code doesn't stay on show after locking.
  */
 @Composable
-internal fun TabFrame(owner: String, securityVisit: Int, content: @Composable (ParentTab) -> Unit) {
-    var tab by rememberSaveable { mutableStateOf(ParentTab.Inbox) }
+internal fun TabFrame(
+    owner: String,
+    securityVisit: Int,
+    first: ParentTab = ParentTab.Inbox,
+    toTab: ParentTab? = null,
+    onTabShown: (ParentTab) -> Unit = {},
+    content: @Composable (ParentTab) -> Unit,
+) {
+    var tab by rememberSaveable { mutableStateOf(first) }
+    LaunchedEffect(toTab) {
+        if (toTab != null) {
+            tab = toTab
+            onTabShown(toTab)
+        }
+    }
     val currentContent by rememberUpdatedState(content)
     val entries = ParentTab.entries.associateWith { each ->
         rememberDecoratedNavEntries(
@@ -127,7 +169,7 @@ internal fun TabFrame(owner: String, securityVisit: Int, content: @Composable (P
     }
 }
 
-private fun quickFade(): ContentTransform = fadeIn(tween(150)) togetherWith fadeOut(tween(150))
+internal fun quickFade(): ContentTransform = fadeIn(tween(150)) togetherWith fadeOut(tween(150))
 
 @Composable
 private fun BottomBar(current: ParentTab, onPick: (ParentTab) -> Unit) {
@@ -176,10 +218,14 @@ private fun SideRail(current: ParentTab, onPick: (ParentTab) -> Unit) {
 @Composable
 private fun TabIcon(tab: ParentTab) = Icon(painterResource(tab.icon), contentDescription = null)
 
-/** Shrinks a little when large text meets a small phone, but stays readable. */
+/** Shrinks when large text meets a small phone, down to 11 dp, so that the whole word stays. */
 @Composable
-private fun TabLabel(tab: ParentTab) = Text(
-    stringResource(tab.label),
-    maxLines = 1,
-    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
-)
+private fun TabLabel(tab: ParentTab) {
+    // 11 sp in very large text is already too wide for "Security".
+    val smallest = with(LocalDensity.current) { minOf(11.dp, 11.sp.toDp()).toSp() }
+    Text(
+        stringResource(tab.label),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
+    )
+}

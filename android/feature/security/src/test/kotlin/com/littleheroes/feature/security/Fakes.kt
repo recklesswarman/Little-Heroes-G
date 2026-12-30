@@ -18,13 +18,15 @@ import java.time.Instant
 
 internal class FakePasskeys(var here: String? = null) : PhonePasskeys {
     /** Null is a closed sheet. The shared fake calls its first passkey "key_1". */
-    var made: NewPasskey? = NewPasskey("key_1", "{}")
+    var made: PhonePasskey? = PhonePasskey("key_1", "{}")
+    var used: PhonePasskey? = null
     var problem: PasskeyProblem? = null
     override val phoneName = "Test phone"
-    override suspend fun create(activity: Context, requestJson: String): NewPasskey? {
+    override suspend fun create(activity: Context, requestJson: String): PhonePasskey? {
         problem?.let { throw PasskeyException(it) }
         return made
     }
+    override suspend fun use(activity: Context, requestJson: String) = used
     override suspend fun madeHere() = here
     override suspend fun rememberMadeHere(id: String?) {
         here = id

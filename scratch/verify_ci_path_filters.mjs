@@ -482,7 +482,7 @@ const extractEventPaths = (workflow, eventName) => {
     'ci.yml: changes job exposes android output',
     /outputs:[\s\S]*?\n\s+android:\s*\$\{\{\s*steps\.filter\.outputs\.android\s*\}\}/.test(changesJob)
   );
-  for (const filePath of ['android/app/build.gradle.kts', 'src/styles/theme.css']) {
+  for (const filePath of ['android/app/build.gradle.kts', 'src/styles/theme.css', 'public/assets/workout/coach.webm']) {
     check(`ci.yml: android=true case matches "${filePath}"`, matchesAndroid(filePath));
   }
   // Every web file the Android export really loads must run the Android job.
@@ -511,7 +511,10 @@ const extractEventPaths = (workflow, eventName) => {
   check(
     'ci.yml: android job is gated on its scope, runs tests, lint and builds, and holds no secrets',
     /android:\n\s+needs: changes\n\s+if: needs\.changes\.outputs\.android == 'true'/.test(ci) &&
-      androidJob.includes('./gradlew test lintDebug assembleDebug assembleRelease') &&
+      /tasks: test\n/.test(androidJob) &&
+      /tasks: lintDebug assembleDebug assembleRelease\n/.test(androidJob) &&
+      androidJob.includes('TASKS: ${{ matrix.tasks }}') &&
+      androidJob.includes('./gradlew "${tasks[@]}" --continue') &&
       !androidJob.includes('secrets.')
   );
   check(

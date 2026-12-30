@@ -1,4 +1,5 @@
-import { Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
+import { starterLists, writeStarterLists } from "./starterChores";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -29,7 +30,16 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
+import { handleSaveScreenMinutes } from "./screenMinutes";
+import { handleSaveSpelling } from "./spelling";
+import { handleRemoveChore, handleSaveChore, waitingRequestsFor } from "./chores";
+import {
+  answerHabit, closeClaim, countHabit, habitGoalsRef, handleRemoveHabitGoal, handleSetHabitGoal, hasGift, openGoals, planClaim, readClaim,
+  type OpenGoals
+} from "./habitGoals";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
+import { handleRemoveMissedChore, handleReportMissedChore, missedChoreId, readLogLine } from "./missedChores";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -43,6 +53,7 @@ import {
 import * as core from "./core/core.js";
 import * as ids from "./core/ids.js";
 import * as curvesMod from "./core/curves.js";
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from "./core/goldenVillain.js";
 import { playIsSpent, playRewardFor, playRewardRule } from "./core/playRewards.js";
 import * as currenciesMod from "./core/currencies.js";
 
@@ -56,7 +67,14 @@ export interface DispatchOptions {
   callerIp?: string | null;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
+  /**
+   * Set only by countMissedChore, never from a request: the refused chore a parent is counting.
+   * It may be older than MAX_LATE_MS and go past the day's limit.
+   */
+  parentCount?: { key: string };
 }
+
+const DEFAULT_TIME_ZONE = "America/New_York";
 
 function formatDayInTimeZone(nowMs: number, timeZone: string): string {
   try {
@@ -83,13 +101,13 @@ function assertBoundedInt(val: unknown, label: string, min = 0, max = MAX_BOUND)
  * When a chore was really done, for one sent later from an offline queue. Null means now.
  * A clock that runs fast is treated as now, so a chore is never credited to a future day.
  */
-function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
+function parseOccurredAtMs(raw: unknown, nowMs: number, maxLateMs: number = MAX_LATE_MS): number | null {
   if (raw === undefined || raw === null) return null;
   const ms = typeof raw === "string" ? Date.parse(raw) : NaN;
   if (!Number.isFinite(ms)) {
     throw new HttpsError("invalid-argument", "occurredAt must be an ISO date and time");
   }
-  if (nowMs - ms > MAX_LATE_MS) {
+  if (nowMs - ms > maxLateMs) {
     throw new HttpsError("invalid-argument", "occurredAt is too long ago");
   }
   return ms >= nowMs ? null : ms;
@@ -98,7 +116,7 @@ function parseOccurredAtMs(raw: unknown, nowMs: number): number | null {
 async function applyExtraWrites(
   tx: Transaction,
   hRef: FirebaseFirestore.DocumentReference,
-  extraWrites: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>
+  extraWrites: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown>; quiet?: boolean }>
 ) {
   for (const w of extraWrites) {
     const ref = hRef.collection(w.collection).doc(w.docId);
@@ -106,7 +124,7 @@ async function applyExtraWrites(
       tx.delete(ref);
     } else {
       tx.set(ref, w.data || {}, { merge: false });
-      const alert = w.collection === "approval_requests" ? approvalAlert(w.data || {}) : null;
+      const alert = w.collection === "approval_requests" && !w.quiet ? approvalAlert(w.data || {}) : null;
       if (alert) queueAlert(tx, hRef, alert, Date.parse(String(w.data?.resolvedAt ?? w.data?.createdAt)));
     }
   }
@@ -116,7 +134,7 @@ interface LedgerPlanSuccess {
   error?: undefined;
   txnDoc: Record<string, unknown>;
   walletAfter: Record<string, unknown>;
-  extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown> }>;
+  extraWrites?: Array<{ collection: string; docId: string; op: string; data?: Record<string, unknown>; quiet?: boolean }>;
 }
 
 type LedgerPlanResult =
@@ -145,6 +163,8 @@ interface RunIdempotentLedgerTransactionOptions<TCtx> {
   includeTxnDoc?: boolean;
   read: (tx: Transaction) => Promise<ReadLedgerTransactionResult<TCtx>>;
   plan: (prepared: PreparedLedgerTransaction<TCtx>) => LedgerPlanResult;
+  /** Writes to make when the transaction turns out to be there already. */
+  onAlreadyDone?: (tx: Transaction, prepared: PreparedLedgerTransaction<TCtx>) => void;
   afterWalletWrite?: (
     tx: Transaction,
     prepared: PreparedLedgerTransaction<TCtx>,
@@ -166,6 +186,7 @@ async function runIdempotentLedgerTransaction<TCtx>(
 
     const { txnId, txnRef, walletRef, existing, wSnap } = readRes;
     if (existing.exists) {
+      options.onAlreadyDone?.(tx, readRes);
       return { alreadyDone: true, wallet: wSnap.data(), txnId };
     }
     if (requireWallet && !wSnap.exists) {
@@ -205,7 +226,7 @@ function parseCurvesSnapshot(snap: FirebaseFirestore.DocumentSnapshot): readonly
 
 function parseTimeZoneSnapshot(snap: FirebaseFirestore.DocumentSnapshot): string {
   // Same default as the app (src/services/ledgerStoreBridge.js _tz) and the plan.
-  return String(snap.data()?.timeZone || "America/New_York");
+  return String(snap.data()?.timeZone || DEFAULT_TIME_ZONE);
 }
 
 async function countOwnedPetsAndSlots(
@@ -424,8 +445,13 @@ export async function reconcileWalletIncremental(
 
 const LEDGER_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "recordActivity", "approveTaskPoints", "rejectTask", "requestReward",
-  "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust"
+  "approveReward", "rejectReward", "purchase", "grantItem", "revokeItem", "consume", "spend", "adjust",
+  "setHabitGoal", "removeHabitGoal", "claimHabitGoal",
+  "reportMissedChore", "countMissedChore", "removeMissedChore"
 ]);
+
+/** At most this many items in one addCatalogItems call. */
+const MAX_NEW_CATALOG_ITEMS = 200;
 
 const LEDGER_AUTH_ACTIONS = new Set([
   "joinHousehold", "addParent", "removeParent", "revokeDevice", "getParentPinStatus", "verifyParentPin", "setParentPin",
@@ -434,16 +460,20 @@ const LEDGER_AUTH_ACTIONS = new Set([
 
 const LEDGER_PARENT_MONEY_ACTIONS = new Set([
   "openWallet", "closeWallet", "approveTaskPoints", "rejectTask",
-  "approveReward", "rejectReward", "revokeItem", "adjust"
+  "approveReward", "rejectReward", "revokeItem", "adjust", "setHabitGoal", "removeHabitGoal",
+  "countMissedChore", "removeMissedChore"
 ]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+// Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
+const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward", "removeMissedChore"]);
+
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
   if (LEDGER_AUTH_ACTIONS.has(action)) return "auth";
   if (LEDGER_FAMILY_ACTIONS.has(action)) return "family";
-  if (action === "createHousehold" || action === "upsertCatalog" || action === "upsertRewardRules") return "admin";
+  if (action === "createHousehold" || action === "upsertCatalog" || action === "addCatalogItems" || action === "upsertRewardRules") return "admin";
   return "unknown";
 }
 
@@ -588,6 +618,89 @@ async function executeLedgerAction(
   }
 }
 
+/** Why a chore sent late was refused, and what it pays, going by the household's own documents. */
+async function lookAtRefused(
+  tx: Transaction,
+  hRef: FirebaseFirestore.DocumentReference,
+  call: Record<string, unknown>,
+  lockKey: string,
+  nowMs: number
+): Promise<{ reason: "late" | "gone" | "waiting" | "day_limit" | "error"; coins: number; points: number; alsoThatDay: boolean }> {
+  const heroId = String(call.heroId);
+  const type = String(call.activityType);
+  const isHabitOrTask = type === "habit" || type === "task";
+  const rawId = String(call.activityId || call.taskId || type);
+  const activityId = isHabitOrTask ? ids.canonicalTaskId(rawId) : rawId;
+  const rules = hRef.collection("reward_rules");
+  const [specific, generic, lock, wallet, config] = await tx.getAll(
+    rules.doc(isHabitOrTask ? ids.rewardRuleDocId(type, activityId) : ids.rewardRuleItemDocId(type, activityId)),
+    rules.doc(ids.sanitizeIdSegment(type, "activityType")),
+    hRef.collection("activity_locks").doc(ids.activityLockDocId(heroId, lockKey)),
+    hRef.collection("wallets").doc(heroId),
+    hRef.collection("ledger_config").doc("household")
+  );
+  const doneAtMs = Date.parse(String(call.occurredAt));
+  const day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(config));
+  // A chore that can be done several times a day may have been paid for that day already.
+  // The day is in the transaction's ID.
+  const paidBefore = await tx.get(hRef.collection("ledger_transactions")
+    .where("heroId", "==", heroId).where("refs.activityId", "==", activityId));
+  const alsoThatDay = paidBefore.docs.some((txn) => txn.id.includes(`_${day}`));
+  const rule = specific.exists ? specific.data() : isHabitOrTask ? undefined : generic.data();
+  const play = playRewardFor(type, activityId);
+  if (!play && (!rule || rule.active === false)) return { reason: "gone", coins: 0, points: 0, alsoThatDay };
+  const coins = Number(rule?.tokens ?? play?.tokens) || 0;
+  const points = Number(rule?.points) || 0;
+  if (nowMs - doneAtMs > MAX_LATE_MS) return { reason: "late", coins, points, alsoThatDay };
+  const needsParent = Boolean(rule?.approvalGated) || points > 0;
+  // A brush waiting from an earlier day says nothing about this one, as in recordActivity.
+  const oldBrush = (lockKey === "morning_brush" || lockKey === "bedtime_brush") && String(lock.data()?.cycleId || "").slice(0, 10) < day;
+  if (needsParent && lock.exists && !oldBrush) return { reason: "waiting", coins, points, alsoThatDay };
+  const count = wallet.data()?.activityCounts?.[type];
+  const cap = Number(rule?.dailyCap ?? 20);
+  if (cap > 0 && count?.day >= day && Number(count.count) >= cap) return { reason: "day_limit", coins, points, alsoThatDay };
+  return { reason: "error", coins, points, alsoThatDay };
+}
+
+/** Records a refused chore as the parent who counts it, then approves it if it needs approval. */
+async function countMissedChore(
+  db: Firestore,
+  auth: AuthContext,
+  code: string,
+  args: Record<string, unknown>,
+  deviceId: string,
+  nowMs: number,
+  opts: DispatchOptions
+): Promise<Record<string, unknown>> {
+  const key = missedChoreId(args.key);
+  const hRef = householdRef(db, code);
+  const ref = hRef.collection("missed_chores").doc(key);
+  const report = (await ref.get()).data();
+  if (!report) throw new HttpsError("not-found", "That chore is no longer waiting");
+  if (report.status === "removed") throw new HttpsError("failed-precondition", "That chore was removed");
+  let result: Record<string, unknown> = { alreadyDone: true };
+  if (report.status === "open") {
+    if (report.expiresAt.toMillis() <= nowMs) throw new HttpsError("not-found", "That chore is no longer waiting");
+    result = await dispatchLedgerActionInner(
+      db, auth, "recordActivity", code, report.call, deviceId, nowMs, { ...opts, parentCount: { key } }
+    );
+  }
+  const answered = (await ref.get()).data();
+  if (answered?.status !== "counted") throw new HttpsError("failed-precondition", "That chore was removed");
+  // A second tap after a lost connection finishes the approval, which is its own transaction.
+  const requestId = answered.requestId;
+  if (requestId) {
+    const request = await hRef.collection("approval_requests").doc(String(requestId)).get();
+    if (request.data()?.status === "pending") {
+      await dispatchLedgerActionInner(db, auth, "approveTaskPoints", code, { requestId }, deviceId, nowMs, opts);
+      await hRef.collection("task_logs").doc(`compl_${key}`).get().then((log) => log.exists
+        ? log.ref.update({ status: "approved", approvedAt: new Date(nowMs).toISOString(), _domainUpdatedAt: new Date(nowMs).toISOString() })
+        : null);
+    }
+  }
+  return { ...result, counted: true, key };
+}
+
 async function dispatchLedgerActionInner(
   db: Firestore,
   auth: AuthContext,
@@ -652,6 +765,37 @@ async function dispatchLedgerActionInner(
   if (action === "setBedtime") {
     return handleSetBedtime(db, code, auth, args, nowMs);
   }
+  if (action === "saveParentSettings") {
+    return handleSaveParentSettings(db, code, auth, args, nowMs);
+  }
+  if (action === "saveKidLearning") {
+    return handleSaveKidLearning(db, code, auth, args, nowMs);
+  }
+  if (action === "saveSpelling") {
+    return handleSaveSpelling(db, code, auth, args, nowMs);
+  }
+  if (action === "saveScreenMinutes") {
+    return handleSaveScreenMinutes(db, code, auth, args, (timeZone) =>
+      formatDayInTimeZone(nowMs, timeZone || DEFAULT_TIME_ZONE));
+  }
+  if (action === "saveChore") {
+    return handleSaveChore(db, code, auth, args, nowMs);
+  }
+  if (action === "removeChore") {
+    const { kind, id } = await handleRemoveChore(db, code, auth, args, nowMs);
+    // Answered the usual way, so holds are released and the kid hears about it. Safe to run again.
+    const waiting = await waitingRequestsFor(db, code, kind, id);
+    for (const requestId of waiting) {
+      await dispatchLedgerAction(db, auth, { action: "rejectTask", code, args: { requestId } }, { nowMs });
+    }
+    return { removed: true, kind, id, rejected: waiting.length };
+  }
+  if (action === "saveKidProfile") {
+    return handleSaveKidProfile(db, code, auth, args, nowMs);
+  }
+  if (action === "logStorySafety") {
+    return handleLogStorySafety(db, code, auth, args, nowMs);
+  }
   if (action === "sendKidMessage") {
     return handleSendKidMessage(db, code, auth, args, nowMs);
   }
@@ -688,6 +832,8 @@ async function dispatchLedgerActionInner(
     const firstHero = args.firstHero as Record<string, unknown> | undefined;
     const nowTs = Timestamp.fromMillis(nowMs);
 
+    const starter = starterLists(args.starterLists);
+
     return db.runTransaction(async (tx) => {
       const hSnap = await tx.get(hRef);
       if (hSnap.exists) {
@@ -698,6 +844,7 @@ async function dispatchLedgerActionInner(
         syncCode: code,
         householdName: name,
         ledgerMode: "authoritative",
+        ...(starter ? { domainSyncMode: "subcollections" } : {}),
         parentUids: [auth.uid],
         ...(parentEmails.length > 0 ? { parentEmails } : {}),
         revokedDeviceIds: [],
@@ -718,6 +865,7 @@ async function dispatchLedgerActionInner(
         levelUpBonusTokens: curvesMod.HERO_LEVEL_UP_BONUS_TOKENS
       });
       tx.set(hRef.collection("ledger_config").doc("household"), { timeZone });
+      if (starter) writeStarterLists(tx, hRef, starter, nowIso);
 
       if (firstHero && firstHero.id) {
         const heroId = String(firstHero.id);
@@ -755,7 +903,11 @@ async function dispatchLedgerActionInner(
   if (LEDGER_MONEY_ACTIONS.has(action)) {
     const needsParentSession = LEDGER_PARENT_MONEY_ACTIONS.has(action) ||
       (action === "grantItem" && currenciesMod.PARENT_GRANT_REASONS.has(String(args.reason || "").trim()));
-    await requireLedgerAccess(db, code, auth, { requireParent: needsParentSession, nowMs });
+    await requireLedgerAccess(db, code, auth, {
+      requireParent: needsParentSession,
+      ownAccountIsEnough: LEDGER_NO_PIN_ACTIONS.has(action),
+      nowMs
+    });
   }
 
   // --- Parent-only catalog & reward_rules upserts ---
@@ -816,6 +968,46 @@ async function dispatchLedgerActionInner(
       }
     });
     return { saved: true, docId, entry };
+  }
+
+  // Items that are new in the app. An entry that is there stays exactly as it is: its price, and whether it is turned off.
+  if (action === "addCatalogItems") {
+    await requireParentSession(db, code, auth, nowMs);
+    // Either `items` for the Shop or `furniture` for Hero HQ.
+    const kind = args.items === undefined && args.furniture !== undefined ? "hq_furniture" : "digital_gear";
+    const given = kind === "hq_furniture" ? args.furniture : args.items;
+    const items = Array.isArray(given) ? given as Array<Record<string, unknown> | null> : [];
+    if (items.length === 0 || items.length > MAX_NEW_CATALOG_ITEMS) {
+      throw new HttpsError("invalid-argument", `items must be a list of 1 to ${MAX_NEW_CATALOG_ITEMS}`);
+    }
+    const entries = new Map(items.map((item) => {
+      const itemId = String(item?.itemId || "").trim();
+      const title = String(item?.title || "").trim().slice(0, 120);
+      if (!itemId || !title) throw new HttpsError("invalid-argument", "itemId and title required");
+      const entry = {
+        itemId,
+        kind,
+        title,
+        costCoins: assertBoundedInt(item?.costCoins ?? 0, "costCoins"),
+        costSparks: assertBoundedInt(item?.costSparks ?? 0, "costSparks"),
+        costPoints: 0,
+        active: true,
+        source: "new_item",
+        updatedAt: nowIso
+      };
+      // Without a price every kid could take it for nothing.
+      if (entry.costCoins + entry.costSparks === 0) throw new HttpsError("invalid-argument", "costCoins or costSparks required");
+      return [ids.catalogDocId(kind, itemId), entry] as const;
+    }));
+    return db.runTransaction(async (tx) => {
+      const found = await tx.getAll(...[...entries.keys()].map((docId) => hRef.collection("catalog").doc(docId)));
+      const missing = found.filter((snap) => !snap.exists);
+      for (const snap of missing) tx.create(snap.ref, entries.get(snap.id)!);
+      return {
+        added: missing.map((snap) => entries.get(snap.id)!.itemId),
+        turnedOff: found.filter((snap) => snap.data()?.active === false).map((snap) => entries.get(snap.id)!.itemId)
+      };
+    });
   }
 
   if (action === "upsertRewardRules") {
@@ -915,8 +1107,26 @@ async function dispatchLedgerActionInner(
         ctx.holds.forEach((d) => {
           tx.update(d.ref, { status: "voided", updatedAt: nowIso });
         });
+        // The website's own record of who was removed, so no device brings the kid back.
+        tx.update(
+          hRef,
+          "deletedHeroIds", FieldValue.arrayUnion(heroId),
+          new FieldPath("heroesMap", heroId), FieldValue.delete(),
+          "updatedAt", nowIso
+        );
       }
     });
+  }
+
+  // --- Chores refused after being done offline ---
+  if (action === "reportMissedChore") {
+    return handleReportMissedChore(db, code, auth, args, (tx, call, lockKey) => lookAtRefused(tx, hRef, call, lockKey, nowMs), nowMs);
+  }
+  if (action === "removeMissedChore") {
+    return handleRemoveMissedChore(db, code, args, nowMs);
+  }
+  if (action === "countMissedChore") {
+    return countMissedChore(db, auth, code, args, deviceId, nowMs, opts);
   }
 
   // --- Member earn/spend/hold/grant/consume actions ---
@@ -932,7 +1142,8 @@ async function dispatchLedgerActionInner(
     if (!heroId || !activityType || (!isHabitOrTask && !clientCycleId)) {
       throw new HttpsError("invalid-argument", "heroId, activityType, and cycleId are required");
     }
-    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs);
+    const parentCount = opts.parentCount;
+    const occurredAtMs = parseOccurredAtMs(args.occurredAt, nowMs, parentCount ? Infinity : MAX_LATE_MS);
     const doneAtMs = occurredAtMs ?? nowMs;
 
     const walletRef = hRef.collection("wallets").doc(heroId);
@@ -966,9 +1177,51 @@ async function dispatchLedgerActionInner(
       return own && (own.active === false || own.source !== "seed_v1") ? null : play;
     };
 
+    // Brushing is once a day. A brush still waiting for a parent from an earlier day, or
+    // turned down then, says nothing about today's.
+    const isDailyBrush = lockKey === "morning_brush" || lockKey === "bedtime_brush";
+    const isFromEarlierDay = (cycleId: unknown, day: string) =>
+      isDailyBrush && /^\d{4}-\d{2}-\d{2}/.test(String(cycleId || "")) && String(cycleId).slice(0, 10) < day;
+    const todaysRedo = (wallet: FirebaseFirestore.DocumentSnapshot, day: string) => {
+      const redo = (wallet.data()?.needsRedo || {})[lockKey];
+      return isDailyBrush && redo && !String(redo.requestId || "").includes(`_${day}`) ? undefined : redo;
+    };
+
+    // Habits, chores and brushing can count for a goal.
+    const goalsRef = isHabitOrTask || isBrushBattle ? habitGoalsRef(hRef) : null;
+
+    // Marked as counted in the same transaction that pays it.
+    const reportRef = parentCount ? hRef.collection("missed_chores").doc(parentCount.key) : null;
+    const answerReport = (
+      tx: Transaction,
+      logRef: FirebaseFirestore.DocumentSnapshot | null,
+      paid: { coins: number; xp: number; sparks: number; requestId: string | null }
+    ) => {
+      if (!reportRef) return;
+      tx.update(reportRef, { status: "counted", answeredAt: nowIso, requestId: paid.requestId, call: FieldValue.delete() });
+      if (logRef?.exists) {
+        tx.update(logRef.ref, {
+          coinsAwarded: paid.coins,
+          xpAwarded: paid.xp,
+          sparksAwarded: paid.sparks,
+          approvalRequestId: paid.requestId,
+          _domainUpdatedAt: nowIso
+        });
+      }
+    };
+    const nothingPaid = { coins: 0, xp: 0, sparks: 0, requestId: null };
+    let logLine: FirebaseFirestore.DocumentSnapshot | null = null;
+
     return runIdempotentLedgerTransaction(db, hRef, {
       includeTxnDoc: true,
+      onAlreadyDone: (tx) => answerReport(tx, null, nothingPaid),
       read: async (tx) => {
+        if (reportRef) {
+          const report = await tx.get(reportRef);
+          if (report.data()?.status !== "open") return earlyTransactionResult({ alreadyDone: true });
+          logLine = await readLogLine(tx, hRef, reportRef.id);
+        }
+        let goals: OpenGoals | null = null;
         let wSnap: FirebaseFirestore.DocumentSnapshot;
         let householdConfigSnap: FirebaseFirestore.DocumentSnapshot;
         let curvesSnap: FirebaseFirestore.DocumentSnapshot;
@@ -1010,6 +1263,17 @@ async function dispatchLedgerActionInner(
           genericSnap = wave1Snaps[5];
           specificSnap = includeSpecific ? wave1Snaps[6] : null;
           day = formatDayInTimeZone(doneAtMs, parseTimeZoneSnapshot(householdConfigSnap));
+
+          // Pajamas and stories also wait for a parent. After "one more try" the same
+          // cycle opens once more, as it does for chores. The lock is shared with other
+          // activities, so only a request that came from this very one counts.
+          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          if (existing.exists && redo?.rejectedAt && String(redo.requestId || "").startsWith(`req_${txnId}`)) {
+            cycleId = `${cycleId}_redo_${ids.sanitizeIdSegment(String(redo.rejectedAt), "rejectedAt")}`;
+            txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
+            txnRef = hRef.collection("ledger_transactions").doc(txnId);
+            existing = await tx.get(txnRef);
+          }
         } else {
           // Wave 1: fetch all upfront documents in a single batch.
           const wave1Refs: FirebaseFirestore.DocumentReference[] = [
@@ -1026,6 +1290,7 @@ async function dispatchLedgerActionInner(
               wave1Refs.push(specificRuleRef);
             }
           }
+          if (goalsRef) wave1Refs.push(goalsRef);
           const wave1Snaps = await tx.getAll(...wave1Refs);
           wSnap = wave1Snaps[0];
           householdConfigSnap = wave1Snaps[1];
@@ -1058,7 +1323,7 @@ async function dispatchLedgerActionInner(
           if (repeatSubmission) {
             cycleId = `${day}_${ids.sanitizeIdSegment(clientCycleId, "cycleId").slice(0, 60)}`;
           } else {
-            const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+            const redo = todaysRedo(wSnap, day);
             cycleId = redo?.requestId ? `${day}_redo_${ids.sanitizeIdSegment(String(redo.requestId), "requestId")}` : day;
             if (brushSlot) cycleId = `${cycleId}_${brushSlot}`;
             claimRef = hRef.collection("daily_claims").doc(ids.activityLockDocId(heroId, `${lockKey}__${day}`));
@@ -1067,19 +1332,24 @@ async function dispatchLedgerActionInner(
           txnId = ids.activityTxnId(heroId, activityType, activityId, cycleId);
           txnRef = hRef.collection("ledger_transactions").doc(txnId);
 
-          // Wave 2: fetch dependent txnRef and optional daily claim doc together.
-          if (claimRef) {
-            [existing, claimSnap] = await tx.getAll(txnRef, claimRef);
-          } else {
-            existing = await tx.get(txnRef);
-          }
+          // Wave 2: fetch dependent txnRef and optional daily claim doc together, and once
+          // per family what the takeover of its older goals needs.
+          const today = formatDayInTimeZone(nowMs, timeZone);
+          const [wave2Snaps, open] = await Promise.all([
+            claimRef ? tx.getAll(txnRef, claimRef) : tx.getAll(txnRef),
+            goalsRef ? openGoals(tx, hRef, wave1Snaps[wave1Snaps.length - 1], today, nowIso) : null
+          ]);
+          existing = wave2Snaps[0];
+          claimSnap = wave2Snaps[1] ?? null;
+          goals = open;
         }
 
         if (!existing.exists && claimSnap?.exists) {
           // Only a Needs Redo that came after today's claim reopens the habit.
-          const redo = (wSnap.data()?.needsRedo || {})[lockKey];
+          const redo = todaysRedo(wSnap, day);
           const reopenedByRedo = Boolean(redo) && claimSnap.data()?.cycleId !== cycleId;
           if (!reopenedByRedo) {
+            answerReport(tx, null, nothingPaid);
             return earlyTransactionResult({
               alreadyDone: true,
               alreadyPaidToday: true,
@@ -1097,6 +1367,7 @@ async function dispatchLedgerActionInner(
         };
         if (paidPlay && !existing.exists && playIsSpent(paidPlay, activityType, today)) {
           // Playing on after the day's last paid round is fine: it just pays nothing.
+          answerReport(tx, null, nothingPaid);
           return earlyTransactionResult({ alreadyDone: true, alreadyPaidToday: true, wallet: wSnap.data(), txnId });
         }
 
@@ -1106,7 +1377,7 @@ async function dispatchLedgerActionInner(
           walletRef,
           existing,
           wSnap,
-          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay }
+          ctx: { curvesSnap, lockSnap, specificSnap, genericSnap, claimRef, day, cycleId, paidPlay, goals }
         };
       },
       plan: ({ txnId, wSnap, ctx }) => {
@@ -1126,9 +1397,18 @@ async function dispatchLedgerActionInner(
         // Bonuses (streaks, pet gear, weekly challenges) arrive as what the app worked
         // out; the server turns them into a buff on the rule's own amount, capped by
         // the rule's maxBuffPercent, so a tablet can never pay more than that.
-        const rule: FirebaseFirestore.DocumentData = ctx.paidPlay
+        let rule: FirebaseFirestore.DocumentData = ctx.paidPlay
           ? playRewardRule(ctx.paidPlay, args)
           : ruleSnap?.data() || {};
+        // The app says it showed a golden villain; the bonus is paid only when this
+        // brush really is a golden one.
+        if (
+          brushSlot &&
+          (args.metadata as { combatStats?: { goldenVillain?: unknown } } | undefined)?.combatStats?.goldenVillain === true &&
+          isGoldenVillain(ctx.day, brushSlot)
+        ) {
+          rule = { ...rule, tokens: (Number(rule.tokens) || 0) + GOLDEN_VILLAIN_BONUS_TOKENS };
+        }
         const maxBuff = Math.max(0, Math.trunc(Number(rule.maxBuffPercent ?? 50)) || 0);
         const buffFor = (explicit: unknown, observed: unknown, base: unknown): number => {
           const fromArgs = Math.max(0, Math.trunc(Number(explicit)) || 0);
@@ -1153,17 +1433,33 @@ async function dispatchLedgerActionInner(
           buffPercentXp: buffFor(args.buffPercentXp, args.observedXp, rule.xp ?? 0),
           day: ctx.day,
           title: String(args.title || rawActivityId),
-          existingLock: ctx.lockSnap.exists ? ctx.lockSnap.data() : null,
+          existingLock: ctx.lockSnap.exists && !isFromEarlierDay(ctx.lockSnap.data()?.cycleId, ctx.day) ? ctx.lockSnap.data() : null,
           lockTaskId: brushSlot,
           photoProof,
           occurredAt: occurredAtMs === null ? null : new Date(occurredAtMs).toISOString(),
+          ignoreDailyCap: Boolean(parentCount),
           curves,
           txnId,
           now: nowIso,
-          actor: { uid: auth.uid, deviceId, role: "device" }
+          actor: { uid: auth.uid, deviceId, role: parentCount ? "parent" : "device" }
         });
       },
-      afterWalletWrite: (tx, { txnId, ctx }) => {
+      afterWalletWrite: (tx, { txnId, ctx }, res) => {
+        const requestId = res.extraWrites?.find((write) => write.collection === "approval_requests")?.docId ?? null;
+        const added = (res.txnDoc.delta ?? {}) as Record<string, number>;
+        answerReport(tx, logLine, {
+          coins: added.HABIT_TOKENS ?? 0, xp: added.HERO_XP ?? 0, sparks: added.PET_SPARKS ?? 0, requestId
+        });
+        // The parent counting it is the one the request would ask.
+        if (parentCount) {
+          res.extraWrites = res.extraWrites?.map((write) =>
+            write.collection === "approval_requests" ? { ...write, quiet: true } : write);
+        }
+        if (ctx.goals) {
+          countHabit(tx, hRef, ctx.goals, {
+            heroId, activityType, activityId: brushSlot || activityId, day: ctx.day, doneAtMs, requestId
+          }, nowIso);
+        }
         if (ctx.claimRef) {
           tx.set(ctx.claimRef, {
             heroId,
@@ -1192,9 +1488,9 @@ async function dispatchLedgerActionInner(
       read: async (tx) => {
         // Wave 1: fetch txn, approval request, and (for rejectTask) curves upfront.
         const wave1Refs: FirebaseFirestore.DocumentReference[] = action === "rejectTask"
-          ? [txnRef, reqRef, curvesRef]
-          : [txnRef, reqRef];
-        const [existing, reqSnap, curvesSnap] = await tx.getAll(...wave1Refs);
+          ? [txnRef, reqRef, habitGoalsRef(hRef), curvesRef]
+          : [txnRef, reqRef, habitGoalsRef(hRef)];
+        const [existing, reqSnap, goalsSnap, curvesSnap] = await tx.getAll(...wave1Refs);
 
         if (existing.exists) {
           const heroId = String(reqSnap.data()?.heroId || existing.data()?.heroId || "");
@@ -1218,7 +1514,7 @@ async function dispatchLedgerActionInner(
           wSnap = await tx.get(walletRef);
         }
 
-        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { reqData, earnTxn, curvesSnap } };
+        return { txnId, txnRef, walletRef, existing, wSnap, ctx: { reqData, earnTxn, curvesSnap, goalsSnap } };
       },
       plan: ({ wSnap, ctx }) => {
         const curves = action === "rejectTask"
@@ -1234,7 +1530,34 @@ async function dispatchLedgerActionInner(
           now: nowIso,
           actor: { uid: auth.uid, deviceId, role: "parent" }
         });
+      },
+      afterWalletWrite: (tx, { ctx }) => {
+        answerHabit(tx, hRef, ctx.goalsSnap, String(ctx.reqData.heroId), requestId, action === "approveTaskPoints", nowIso);
       }
+    });
+  }
+
+  if (action === "setHabitGoal" || action === "removeHabitGoal") {
+    const handle = action === "setHabitGoal" ? handleSetHabitGoal : handleRemoveHabitGoal;
+    return handle(db, hRef, args, (config) => formatDayInTimeZone(nowMs, parseTimeZoneSnapshot(config)), nowIso);
+  }
+
+  if (action === "claimHabitGoal") {
+    const heroId = String(args.heroId || "").trim();
+    const itemId = String(args.itemId || "").trim();
+    if (!heroId || !itemId) throw new HttpsError("invalid-argument", "heroId and itemId are required");
+
+    return runIdempotentLedgerTransaction(db, hRef, {
+      read: async (tx) => {
+        const claim = await readClaim(tx, hRef, heroId, itemId);
+        if ("txnId" in claim && hasGift(claim)) {
+          closeClaim(tx, hRef, heroId, claim, nowIso);
+          return earlyTransactionResult({ alreadyDone: true, wallet: claim.wSnap.data(), txnId: claim.txnId });
+        }
+        return claim;
+      },
+      plan: (claim) => planClaim(claim, { uid: auth.uid, deviceId, role: "device" }, nowIso),
+      afterWalletWrite: (tx, claim) => closeClaim(tx, hRef, heroId, claim, nowIso)
     });
   }
 

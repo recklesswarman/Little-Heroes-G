@@ -84,6 +84,28 @@ await check('edit without a usable image is a 400', async () => {
   assert.strictEqual(res.status, 400);
 });
 
+await check('item draws a square picture from up to 4 references, with the prompt as it is', async () => {
+  const log = [];
+  const refs = Array.from({ length: 5 }, () => dataUri(png()));
+  const res = await call({ AI: fakeAI({ [K4]: () => png(), [K9]: () => png() }, log) },
+    { prompt: 'a toy lamp', mode: 'item', quality: 'high', referenceImages: refs, format: 'json' });
+  const j = await res.json();
+  assert.deepStrictEqual([res.status, j.model, j.usedReferences, j.edited], [200, K4, 4, undefined]);
+  assert.strictEqual(log.length, 1);
+  const { body, contentType } = log[0].input.multipart;
+  const form = await new Response(body, { headers: { 'Content-Type': contentType } }).formData();
+  assert.deepStrictEqual([form.get('prompt'), form.get('width'), form.get('height')], ['a toy lamp', '1024', '1024']);
+  assert.ok(form.get('input_image_3') && !form.get('input_image_4'));
+});
+
+await check('item needs a reference (400) and has no fallback (502)', async () => {
+  const log = [];
+  const env = { AI: fakeAI({ '@cf/black-forest-labs/flux-1-schnell': () => png() }, log) };
+  assert.strictEqual((await call(env, { prompt: 'x', mode: 'item' })).status, 400);
+  assert.strictEqual((await call(env, { prompt: 'x', mode: 'item', referenceImages: [dataUri(png())] })).status, 502);
+  assert.deepStrictEqual(log.map(l => l.model), [K4]);
+});
+
 await check('cutout:true returns a webp with cutout:true; failure keeps the original with cutout:false', async () => {
   const cut = png(3000);
   const ok = await (await call({ AI: fakeAI({ [K4]: () => png() }), IMAGES: fakeImages(cut) },

@@ -330,6 +330,13 @@ testAssert(
 const purgeTargetId = 'wpn_astro_lance_9000';
 const deleteSuccess = store.deleteCustomAIWeapon(purgeTargetId);
 testAssert(deleteSuccess === true, 'deleteCustomAIWeapon returned true');
+testAssert(hero.inventory.includes(purgeTargetId), 'A kid keeps a weapon they own when a parent takes it back');
+testAssert(!store.getState().deletedCustomItemIds.includes(purgeTargetId), 'and it is not deleted while somebody owns it');
+// Once nobody has it, taking it back deletes it everywhere.
+for (const kid of [store.getState().selectedHero, ...store.getState().heroes]) {
+  if (Array.isArray(kid?.inventory)) kid.inventory = kid.inventory.filter((id) => ![purgeTargetId, 'Astro Meteor Lance'].includes(id));
+}
+testAssert(store.deleteCustomAIWeapon(purgeTargetId) === true, 'deleteCustomAIWeapon deletes a weapon nobody owns');
 
 // Verify local purge
 testAssert(

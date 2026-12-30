@@ -336,7 +336,7 @@ suite('Tier 1 - F1, F3, F4: Multi-Kid Filtering & Metric Aggregation');
       const earned = allMetrics.screenTime.earnedMinutes[i];
       const redeemed = allMetrics.screenTime.redeemedMinutes[i];
       const net = allMetrics.screenTime.netBalance[i];
-      if (net !== earned - redeemed) {
+      if (net !== (earned === null || redeemed === null ? null : earned - redeemed)) {
         netBalanceValid = false;
         break;
       }
@@ -627,9 +627,9 @@ suite('Tier 2: Boundary & Corner Cases');
       didThrow = true;
     }
     assert(!didThrow, 'aggregateMetrics handles completely empty completion logs without throwing');
-    assert(emptyMetrics && emptyMetrics.routine.completionRates.every(Number.isFinite), 'All completion rates are finite numbers (no NaN or Infinity)');
-    assert(emptyMetrics && emptyMetrics.screenTime.earnedMinutes.every(Number.isFinite), 'All earned minutes are finite numbers');
-    assert(emptyMetrics && emptyMetrics.screenTime.redeemedMinutes.every(Number.isFinite), 'All redeemed minutes are finite numbers');
+    assert(emptyMetrics && emptyMetrics.routine.completionRates.every(v => v === null), 'Without records no completion rate is made up');
+    assert(emptyMetrics && emptyMetrics.screenTime.earnedMinutes.every(v => v === null), 'Without records no earned minutes are made up');
+    assert(emptyMetrics && emptyMetrics.screenTime.redeemedMinutes.every((v, i, all) => (i === all.length - 1 ? v === 0 : v === null)), 'Only today has used minutes, and they are the real ones');
   } finally {
     store.state.heroes = origState.heroes;
     store.state.selectedHero = origState.selectedHero;

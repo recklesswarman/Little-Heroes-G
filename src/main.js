@@ -801,6 +801,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     case 'letter_sounds':
       viewSpec = lazyView('letter_sounds', 'renderLetterSoundsView', 'attachLetterSoundsListeners');
       break;
+    case 'spelling_words':
+      viewSpec = lazyView('spelling_words', 'renderSpellingWordsView', 'attachSpellingWordsListeners');
+      break;
     case 'math_lab':
       viewSpec = lazyView('math_lab', 'renderMathLabView', 'attachMathLabListeners');
       break;

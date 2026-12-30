@@ -34,4 +34,5 @@ dependencies {
     api(platform(libs.compose.bom))
     api(libs.compose.ui)
     api(libs.compose.material3)
+    implementation(libs.androidx.core)
 }

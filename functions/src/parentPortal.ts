@@ -65,7 +65,8 @@ const ALLOWED_SETTINGS_KEYS = new Set<keyof ParentSettings>([
   "interests",
   "readingLevel",
 ]);
-const RESTRICTED_TOPIC_RE = /^[A-Za-z0-9 _'-]{1,40}$/;
+// The same letters the website's cleanTopic() keeps (shared/storyEngine/controls.js).
+const RESTRICTED_TOPIC_RE = /^[\p{L}\p{N} _'’-]{1,40}$/u;
 const FOCUS_AREA_RE = /^[a-z0-9_-]{1,40}$/;
 const INTEREST_RE = /^[A-Za-z0-9 &'-]{1,24}$/;
 const MAX_DAILY_TURNS_MIN = 1;

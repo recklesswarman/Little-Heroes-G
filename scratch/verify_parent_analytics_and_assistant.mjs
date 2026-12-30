@@ -167,6 +167,27 @@ async function runAsyncTests() {
     assert(typeof metrics.screenTime.dailyCap === 'number', 'Daily cap must be a number');
   });
 
+  test('aggregateMetrics shows only what is recorded', () => {
+    const { heroes, taskCompletionLogs } = store.state;
+    const daysAgo = (n) => { const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - n); return d.toISOString(); };
+    try {
+      store.state.heroes = [{ id: 'h1', name: 'Juniper', streak: 2, screenTimeRate: 2, screenTimeUsedToday: 0 }];
+      store.state.taskCompletionLogs = [
+        { heroId: 'h1', status: 'approved', pointsAwarded: 20, completedAt: daysAgo(0) },
+        { heroId: 'h1', status: 'approved', pointsAwarded: 10, completedAt: daysAgo(3) }
+      ];
+      const { routine, screenTime } = aggregateMetrics('h1', '7d');
+      assert.deepStrictEqual(routine.completionRates, [null, null, null, 25, 0, 0, 25], 'Empty before the first record, 0% on a recorded day without tasks');
+      assert.deepStrictEqual(routine.streaks, [null, null, null, null, null, 1, 2]);
+      assert.deepStrictEqual(screenTime.earnedMinutes, [null, null, null, 20, 0, 0, 40]);
+      assert.deepStrictEqual(screenTime.redeemedMinutes, [null, null, null, null, null, null, 0], 'No used minutes are made up, also not for today');
+      const html = renderAnalyticsChartsSection('h1', '7d');
+      assert(html.includes('Not recorded') && !html.includes('null') && !html.includes('NaN'));
+    } finally {
+      Object.assign(store.state, { heroes, taskCompletionLogs });
+    }
+  });
+
   test('aggregateMetrics generates correct 30-day metrics with dataZoom enabled', () => {
     const metrics = aggregateMetrics('all', '30d');
     assert.strictEqual(metrics.routine.dates.length, 30, '30-day timeframe must yield exactly 30 dates');

@@ -21,7 +21,7 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
 const RETRY_MS = 5 * MINUTE_MS;
 /** New shop items wait this long, so several added together become one alert. */
 const SHOP_WAIT_MS = 5 * MINUTE_MS;
-const DEFAULT_TIME_ZONE = "America/New_York";
+export const DEFAULT_TIME_ZONE = "America/New_York";
 const MAX_ALERTS_PER_RUN = 200;
 const MAX_DEVICES = 100;
 export const DEFAULT_SWEEP_HOUSEHOLD_CONCURRENCY = 8;
@@ -30,7 +30,7 @@ export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
-  | "request" | "reply" // to parents
+  | "request" | "reply" | "spelling" | "app_update" | "missed" // to parents
   | "approved" | "redo" | "reward_approved" | "reward_rejected" | "shop" | "message"; // to kids
 
 export interface Alert {
@@ -38,21 +38,26 @@ export interface Alert {
   /** The kid it is for or about. Null on a kid alert means every kid. */
   heroId: string | null;
   kind: AlertKind;
-  /** The quest, reward, message or emoji it is about. */
+  /** The quest, reward, message or emoji it is about, or "" when the kind says it all. */
   text: string;
-  /** The approval request, shop item or message to open. */
+  /** The approval request, shop item or message to open. For app_update, the version's number. */
   refId: string;
 }
 
 export type SendPush = (message: FidMulticastMessage) => Promise<BatchResponse>;
 
+/** The number of the Android app's version that parents can download now, or null when that can't be read. */
+export type ReadAppVersion = () => Promise<number | null>;
+
 export interface DeliverAlertsOptions {
   groupConcurrency?: number;
+  readAppVersion?: ReadAppVersion;
 }
 
 export interface SweepAlertsOptions {
   householdConcurrency?: number;
   groupConcurrency?: number;
+  readAppVersion?: ReadAppVersion;
 }
 
 function normalizeConcurrency(value: number | undefined, fallback: number): number {
@@ -133,6 +138,15 @@ function requireInstallationId(raw: unknown): string {
   return id;
 }
 
+/** The version of the app on the device. Null from versions that don't say. */
+function readAppVersionArg(raw: unknown): number | null {
+  if (raw === undefined || raw === null) return null;
+  if (!Number.isSafeInteger(raw) || Number(raw) < 1) {
+    throw new HttpsError("invalid-argument", "appVersion must be a version number");
+  }
+  return Number(raw);
+}
+
 /** Signs a device up for alerts: a parent's phone, or the tablet of one kid. */
 export async function handleRegisterPush(
   db: Firestore,
@@ -152,6 +166,8 @@ export async function handleRegisterPush(
   const installationId = requireInstallationId(args.installationId);
   const hRef = householdRef(db, code);
   const heroId = role === "kid" ? String(args.heroId ?? "").trim() : null;
+  // Only parents install new versions, so a kid's tablet is never looked up by its version.
+  const appVersion = role === "parent" ? readAppVersionArg(args.appVersion) : null;
   if (role === "kid") {
     if (!heroId || heroId.includes("/")) throw new HttpsError("invalid-argument", "heroId is required");
     if (!(await hRef.collection("heroes").doc(heroId).get()).exists) {
@@ -162,6 +178,7 @@ export async function handleRegisterPush(
     uid: auth.uid,
     role,
     heroId,
+    ...(appVersion === null ? {} : { appVersion }),
     updatedAt: Timestamp.fromMillis(nowMs)
   });
   return { registered: true };
@@ -256,8 +273,17 @@ export async function deliverAlerts(
         latest = waiting[waiting.length - 1];
         count = open.data().count;
       }
+      if (latest.kind === "app_update") {
+        // The alert may have waited all night, and that version may be gone or replaced since.
+        const offered = await options.readAppVersion?.() ?? null;
+        const version = Math.max(...group.map((a) => Number(a.refId)));
+        if (offered !== null && offered !== version) return 0;
+        latest = { ...latest, refId: String(version) };
+        count = 1;
+      }
       const targets = devices.filter((d) => {
         const device = d.data();
+        if (latest.kind === "app_update" && !(device.appVersion < Number(latest.refId))) return false;
         return device.role === latest.to &&
           (latest.to === "parent" || latest.heroId === null || device.heroId === latest.heroId);
       });
@@ -332,9 +358,10 @@ export async function sweepAlerts(
   const codes = Array.from(new Set(due.docs.map((d) => d.ref.parent.parent!.id)));
   const householdConcurrency = normalizeConcurrency(options.householdConcurrency, DEFAULT_SWEEP_HOUSEHOLD_CONCURRENCY);
   const groupConcurrency = normalizeConcurrency(options.groupConcurrency, DEFAULT_ALERT_GROUP_CONCURRENCY);
+  const { readAppVersion } = options;
   const sentCounts = await mapWithConcurrency(codes, householdConcurrency, async (code): Promise<number> => {
     try {
-      return await deliverAlerts(db, code, nowMs, send, { groupConcurrency });
+      return await deliverAlerts(db, code, nowMs, send, { groupConcurrency, readAppVersion });
     } catch (err) {
       // One household's trouble must not hold up the others.
       logLedgerError("ledger_push_error", "Delivering alerts failed", { householdCode: code, error: errorSummary(err) });
@@ -347,14 +374,14 @@ export async function sweepAlerts(
 const sendWithFirebase: SendPush = (message) => getMessaging().sendEachForMulticast(message);
 
 /** Sends an alert as soon as it is queued. */
-export function createAlertTrigger(getDb: () => Firestore, send: SendPush = sendWithFirebase) {
+export function createAlertTrigger(getDb: () => Firestore, readAppVersion: ReadAppVersion, send: SendPush = sendWithFirebase) {
   return onDocumentCreated(
     { document: "households/{code}/push_queue/{id}", region: "us-central1", minInstances: 0, memory: "256MiB" },
     async (event) => {
       // Shop items and retries are not due yet; the sweep sends them.
       if (!event.data || event.data.data().dueAt.toMillis() > Date.now()) return;
       const code = String(event.params.code);
-      await runLedgerTriggerWithTrace("ledgerSendAlert", event, () => deliverAlerts(getDb(), code, Date.now(), send), {
+      await runLedgerTriggerWithTrace("ledgerSendAlert", event, () => deliverAlerts(getDb(), code, Date.now(), send, { readAppVersion }), {
         completionEvent: "ledger_push_complete",
         errorEvent: "ledger_push_error",
         fields: { householdCode: code }
@@ -363,7 +390,7 @@ export function createAlertTrigger(getDb: () => Firestore, send: SendPush = send
   );
 }
 
-export function createAlertSweepJob(getDb: () => Firestore, send: SendPush = sendWithFirebase) {
+export function createAlertSweepJob(getDb: () => Firestore, readAppVersion: ReadAppVersion, send: SendPush = sendWithFirebase) {
   return onSchedule(
     {
       schedule: "every 5 minutes",
@@ -374,7 +401,7 @@ export function createAlertSweepJob(getDb: () => Firestore, send: SendPush = sen
       timeoutSeconds: ALERT_SWEEP_TIMEOUT_SECONDS
     },
     async () => {
-      await runLedgerScheduledWithTrace("ledgerAlertSweep", () => sweepAlerts(getDb(), Date.now(), send), {
+      await runLedgerScheduledWithTrace("ledgerAlertSweep", () => sweepAlerts(getDb(), Date.now(), send, { readAppVersion }), {
         errorEvent: "ledger_push_error",
         errorMessage: "Alert sweep failed",
         summarize: () => null
