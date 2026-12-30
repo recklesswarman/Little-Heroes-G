@@ -39,6 +39,7 @@ import com.littleheroes.core.data.BrushingVillain
 import com.littleheroes.core.data.SongSettings
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.feature.brushing.battle.AssetArt
 import com.littleheroes.feature.brushing.battle.BattleData
 import com.littleheroes.feature.brushing.battle.BattleEngine
@@ -164,6 +165,7 @@ class BrushingScreenTest {
     }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         // Pictures load on another thread, and are there in the next drawing.
         repeat(12) {
             if (it % 4 == 3) seconds(0, moves = true)

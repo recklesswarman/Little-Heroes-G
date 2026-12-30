@@ -28,6 +28,7 @@ import androidx.compose.ui.test.performTextInput
 import com.littleheroes.core.contract.StoryVoice
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.core.voice.NoVoiceException
 import com.littleheroes.core.voice.StorySpeaker
 import kotlinx.coroutines.awaitCancellation
@@ -77,6 +78,7 @@ class StoryPagesTest {
         compose.onNode(hasText(text) and isSelectable() and hasAnyAncestor(hasContentDescription(group)))
 
     private fun picture(name: String) {
+        compose.assertReachable(name)
         compose.waitForIdle()
         val dialog = ShadowDialog.getLatestDialog()?.takeIf { it.isShowing }?.window?.decorView
         val bitmap = if (dialog == null) {

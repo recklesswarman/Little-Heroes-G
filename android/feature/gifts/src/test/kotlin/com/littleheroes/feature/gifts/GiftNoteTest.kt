@@ -26,6 +26,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -67,6 +68,7 @@ class GiftNoteTest {
     private fun press(text: String) = compose.onNodeWithText(text).performClick().also { compose.waitForIdle() }
 
     private fun savePicture(name: String, isWindow: Boolean = true) {
+        compose.assertReachable(name)
         repeat(8) {
             Thread.sleep(60)
             shadowOf(Looper.getMainLooper()).idle()

@@ -24,6 +24,7 @@ import com.littleheroes.core.data.Recorded
 import com.littleheroes.core.data.WorkoutDay
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import java.time.Duration
 import java.time.LocalDate
@@ -79,6 +80,7 @@ class WorkoutScreenTest {
     private val recorded get() = hero.calls.filter { it.startsWith("record ") }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         // Pictures load on another thread.
         repeat(8) {
             Thread.sleep(60)

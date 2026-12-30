@@ -37,6 +37,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import java.io.File
 import kotlin.math.abs
 import kotlinx.coroutines.flow.update
@@ -74,6 +75,7 @@ class ExplorePageTest {
     }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }

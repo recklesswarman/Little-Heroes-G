@@ -43,6 +43,7 @@ import com.littleheroes.core.kid.KidNavigator
 import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import com.littleheroes.feature.learning.math.MathLabPage
 import com.littleheroes.feature.learning.math.MathLabViewModel
 import com.littleheroes.feature.learning.quiz.LearningGame
@@ -139,6 +140,7 @@ class LearningScreenTest {
     private fun QuizViewModel.finish() = repeat(quiz.queue.size - quiz.at) { right() }
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         repeat(6) {
             Thread.sleep(50)
             idle(100)

@@ -7,6 +7,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import com.littleheroes.core.testing.assertFits
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,6 +52,7 @@ class KidTabletsTest {
     private fun check(page: String) {
         compose.waitForIdle()
         compose.onRoot().savePicture(page)
+        compose.assertReachable(page)
         compose.assertFits(page)
     }
 
@@ -87,6 +89,7 @@ class ParentTabletsTest {
             compose.onNode(hasText(name) and isSelectable()).performClick()
             compose.waitForIdle()
             compose.onRoot().savePicture("parent-$name-$tablet")
+            compose.assertReachable("parent-$name-$tablet")
             compose.assertFits("parent-$name-$tablet")
         }
     }

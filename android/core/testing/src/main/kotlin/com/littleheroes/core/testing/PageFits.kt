@@ -35,10 +35,28 @@ fun SemanticsNodeInteractionsProvider.assertFits(page: String, mayBeShortened: L
             faults += "text is cut off: \"$text\""
         }
     }
+    faults += controlFaults()
+    if (faults.isNotEmpty()) throw AssertionError("$page doesn't fit:\n" + faults.joinToString("\n"))
+}
+
+/**
+ * Fails when something a finger or TalkBack can use has no spoken name, or is smaller than 48 dp.
+ * What is scrolled out of sight is left alone.
+ */
+fun SemanticsNodeInteractionsProvider.assertReachable(page: String) {
+    val faults = controlFaults()
+    if (faults.isNotEmpty()) throw AssertionError("$page can't be used by everyone:\n" + faults.joinToString("\n"))
+}
+
+private fun SemanticsNodeInteractionsProvider.controlFaults(): Set<String> {
+    val faults = linkedSetOf<String>()
     for (node in onAllNodes(anything).fetchSemanticsNodes()) {
-        if (node.config.getOrNull(SemanticsActions.OnClick) == null) continue
+        val isControl = controls.any { it in node.config }
+        if (!isControl) continue
         if (node.isScrolledSideways() || node.boundsInRoot.height <= 0f) continue
         val name = node.config.toString()
+        if (!node.hasSpokenName()) faults += "no spoken name at ${node.boundsInRoot}: $name"
+        if (SemanticsActions.OnClick !in node.config) continue
         if (node.boundsInRoot.width < node.size.width - 1) faults += "cut off at a side: $name"
         // Part of it is above or below the screen.
         if (node.boundsInRoot.height < node.size.height - 1) continue
@@ -46,8 +64,14 @@ fun SemanticsNodeInteractionsProvider.assertFits(page: String, mayBeShortened: L
         val touch = node.touchBoundsInRoot
         if (touch.width < smallest || touch.height < smallest) faults += "smaller than 48 dp: $name"
     }
-    if (faults.isNotEmpty()) throw AssertionError("$page doesn't fit:\n" + faults.joinToString("\n"))
+    return faults
 }
+
+private val controls = listOf(SemanticsActions.OnClick, SemanticsActions.SetText, SemanticsActions.SetProgress)
+
+private fun SemanticsNode.hasSpokenName(): Boolean =
+    config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.isNotBlank() } ||
+        config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().any { it.isNotBlank() }
 
 // A field scrolls what is typed in it, so only fixed text can be cut off.
 private fun SemanticsNode.isInAField(): Boolean =

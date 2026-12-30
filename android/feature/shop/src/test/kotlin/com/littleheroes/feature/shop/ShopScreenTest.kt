@@ -40,6 +40,7 @@ import com.littleheroes.core.data.KidShopRepository
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.assertReachable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.update
@@ -100,6 +101,7 @@ class ShopScreenTest {
     private fun assertShown(text: String) = compose.onNodeWithText(text).assertIsDisplayed()
 
     private fun savePicture(name: String) {
+        compose.assertReachable(name)
         // Pictures load on another thread.
         repeat(8) {
             Thread.sleep(60)

@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import com.littleheroes.core.testing.assertReachable
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,6 +32,7 @@ class KidArcadeTest {
         button("Arcade").performClick()
         compose.onNodeWithText("40 minutes of play left").assertIsDisplayed()
         compose.onRoot().savePicture("kid-arcade")
+        compose.assertReachable("kid-arcade")
         button("Memory Match").performClick()
         button("Play").performClick()
         compose.onNodeWithText("Turn over two cards.").assertIsDisplayed()
