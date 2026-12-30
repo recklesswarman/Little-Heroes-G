@@ -159,7 +159,7 @@ export function renderGiftCrateModal() {
             </button>
 
             <h2 id="gift-crate-modal-title" class="text-2xl font-black text-white mt-6 mb-1">
-              Surprise from Mom & Dad!
+              A surprise for you!
             </h2>
             <p class="text-slate-300 text-sm max-w-xs mb-6">
               A special 3D creation was crafted just for you! Tap the gift box to unlock it!

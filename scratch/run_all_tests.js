@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const SCRATCH_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRATCH_DIR, '..');
@@ -107,6 +107,9 @@ if (listOnly) {
 // dropped so a developer's shell setting can't leak into the suite.
 const childEnv = { ...process.env, LITTLE_HEROES_OFFLINE_TESTS: '1' };
 delete childEnv.LITTLE_HEROES_LIVE_FIREBASE;
+// Nor the rest of the internet: the guard refuses every connection that leaves this computer.
+const offlineGuard = pathToFileURL(path.join(SCRATCH_DIR, '_offline_guard.mjs')).href;
+childEnv.NODE_OPTIONS = `${childEnv.NODE_OPTIONS || ''} --import ${offlineGuard}`.trim();
 const formatDuration = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${ms}ms`);
 
 function runScript(file) {
