@@ -5,7 +5,9 @@
  * Generates 3D Pixar / Claymation storybook illustrations using Cloudflare's free Workers AI
  * (Up to 100,000 requests/day).
  *
- * Access control: there is NO shared secret. A key sent from a browser is public, so instead
+ * Text: POST /text runs Gemma 4 for our own servers, which send the TEXT_API_SECRET secret. It has its own daily stop.
+ *
+ * Access control for pictures: there is NO shared secret. A key sent from a browser is public, so instead
  * POST requests must come from an allowed Origin (ALLOWED_ORIGINS, comma-separated, exact match)
  * and are rate limited per IP (RATE_LIMITER binding, see wrangler.toml). An Origin header can be
  * forged by non-browser clients, so this limits casual abuse; the free-tier quota is the ceiling.
@@ -263,6 +265,120 @@ const MODEL_COST = { [PHOENIX]: 24, [FLUX2_KLEIN_9B]: 14 };
 
 export class DailyCapError extends Error {}
 
+// Text (POST /text): Gemma 4, for our own servers only. An Origin header can be forged, which is too weak for open
+// prompts, so the caller sends the TEXT_API_SECRET secret. Without that secret on the Worker the route is off.
+const TEXT_MODEL = "@cf/google/gemma-4-26b-a4b-it";
+// The firm daily stop for all texts together, apart from the pictures' cap: 45,000 neurons are about $0.50.
+const DAILY_TEXT_NEURONS = 45000;
+const TEXT_DEFAULT_TOKENS = 800;
+const TEXT_MAX_TOKENS = 5000; // a whole bedtime story; thinking is off, so all of it is answer
+const TEXT_MAX_MESSAGES = 60;
+// Neurons per million tokens, for the estimate booked before the model runs.
+const TEXT_INPUT_NEURONS = 9091;
+const TEXT_OUTPUT_NEURONS = 27273;
+const TEXT_PICTURE_TOKENS = 1200; // generous for one picture
+
+/** Compares two strings in a time that does not tell how much of them matched. */
+async function sameSecret(given, expected) {
+  const digest = async (s) => new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(s)));
+  const [a, b] = await Promise.all([digest(given), digest(expected)]);
+  let differences = 0;
+  for (let i = 0; i < a.length; i++) differences |= a[i] ^ b[i];
+  return differences === 0;
+}
+
+/** The request for the model, or { error }. Pictures are taken only as base64 data URIs: the Worker fetches nothing. */
+export function buildTextInput(body) {
+  const { messages, tools, temperature } = body;
+  if (!Array.isArray(messages) || !messages.length || messages.length > TEXT_MAX_MESSAGES) return { error: `messages must be a list of 1 to ${TEXT_MAX_MESSAGES}` };
+  let chars = 0;
+  let pictures = 0;
+  for (const message of messages) {
+    if (!message || typeof message !== "object" || !["system", "user", "assistant", "tool"].includes(message.role)) return { error: "every message needs a role" };
+    const parts = Array.isArray(message.content) ? message.content : [{ type: "text", text: message.content ?? "" }];
+    for (const part of parts) {
+      if (part?.type === "text" && typeof part.text === "string") chars += part.text.length;
+      else if (part?.type === "image_url" && /^data:image\/(jpeg|png|webp);base64,/i.test(part.image_url?.url || "")) pictures += 1;
+      else return { error: "content must be text, or a picture as a base64 data URI" };
+    }
+    if (message.tool_calls) chars += JSON.stringify(message.tool_calls).length;
+  }
+  if (tools !== undefined && !Array.isArray(tools)) return { error: "tools must be a list" };
+  if (tools) chars += JSON.stringify(tools).length;
+  const asked = Math.floor(Number(body.max_completion_tokens));
+  const maxTokens = asked > 0 ? Math.min(asked, TEXT_MAX_TOKENS) : TEXT_DEFAULT_TOKENS;
+  const tokensIn = Math.ceil(chars / 3) + pictures * TEXT_PICTURE_TOKENS;
+  return {
+    estimate: Math.ceil((tokensIn * TEXT_INPUT_NEURONS + maxTokens * TEXT_OUTPUT_NEURONS) / 1e6),
+    input: {
+      messages,
+      max_completion_tokens: maxTokens,
+      temperature: Number.isFinite(temperature) ? Math.min(2, Math.max(0, temperature)) : 0.7,
+      chat_template_kwargs: { enable_thinking: false },
+      ...(tools?.length ? { tools } : {}),
+      ...(body.response_format?.type === "json_object" ? { response_format: { type: "json_object" } } : {})
+    }
+  };
+}
+
+/** What the answer cost, as Cloudflare says, or from its token counts. Null when it says neither. */
+function neuronsUsed(result) {
+  const usage = result?.usage;
+  if (Number.isFinite(usage?.neurons)) return usage.neurons;
+  if (!Number.isFinite(usage?.prompt_tokens) || !Number.isFinite(usage?.completion_tokens)) return null;
+  return (usage.prompt_tokens * TEXT_INPUT_NEURONS + usage.completion_tokens * TEXT_OUTPUT_NEURONS) / 1e6;
+}
+
+/** Adds to today's text neurons. With a `cap`, only if it fits. Null when the counter can't answer. */
+async function countNeurons(env, date, neurons, cap) {
+  const counter = env.DAILY_IMAGE_COUNTER;
+  if (!counter || typeof counter.idFromName !== "function") return null;
+  try {
+    const resp = await counter.get(counter.idFromName(date)).fetch("https://daily-counter.internal/neurons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ date, neurons, cap })
+    });
+    return resp.ok ? await resp.json() : null;
+  } catch (err) {
+    logEvent("warn", "text_cap_unreadable", { message: String(err && err.message ? err.message : err).slice(0, 200) });
+    return null;
+  }
+}
+
+/** POST /text. The most it can cost is booked first and corrected after; a failed try stays booked. */
+async function handleText(request, env, respond) {
+  const secret = typeof env.TEXT_API_SECRET === "string" ? env.TEXT_API_SECRET.trim() : "";
+  if (!secret) return respond(json({ error: "Text is not set up." }, 503), "text_not_set_up");
+  const given = (request.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
+  if (!(await sameSecret(given, secret))) return respond(json({ error: "Unauthorized" }, 401), "text_unauthorized");
+  const read = await readJsonBody(request);
+  if (read.tooLarge) return respond(json({ error: "Request body is too large" }, 413), "request_too_large");
+  const asked = buildTextInput(read.body);
+  if (asked.error) return respond(json({ error: asked.error }, 400), "invalid_text_request");
+
+  const date = utcDateKey();
+  const configured = Math.floor(Number(env.DAILY_TEXT_NEURONS));
+  const booked = await countNeurons(env, date, asked.estimate, configured > 0 ? configured : DAILY_TEXT_NEURONS);
+  if (!booked) return respond(json({ error: "Text is not available." }, 503), "text_cap_unreadable");
+  if (!booked.ok) {
+    return respond(json({ error: "No more texts today. Please try again tomorrow." }, 429, {
+      "Retry-After": String(Math.ceil((86_400_000 - (Date.now() % 86_400_000)) / 1000))
+    }), "text_daily_cap_reached");
+  }
+  let result;
+  try {
+    result = await env.AI.run(TEXT_MODEL, asked.input);
+  } catch (err) {
+    return respond(json({ error: "Failed to write the text" }, 502), "text_failed", {
+      message: String(err && err.message ? err.message : err).slice(0, 300)
+    });
+  }
+  const neurons = neuronsUsed(result);
+  if (neurons !== null) await countNeurons(env, date, neurons - asked.estimate);
+  return respond(json({ result }, 200, { "Cache-Control": "no-store" }), "text_written", { neurons: neurons ?? asked.estimate });
+}
+
 /**
  * Runs a model only after its cost is booked for today. Every try is booked, failed ones too. A counter that can't
  * answer refuses as well: better no picture than a bill without a limit.
@@ -357,6 +473,16 @@ export class DailyImageCounter {
         const ok = spent + cost <= cap;
         if (ok) await this.state.storage.put(`spent:${date}`, spent + cost);
         return json({ ok, spent: ok ? spent + cost : spent, cap }, 200);
+      }
+
+      if (url.pathname === "/neurons") {
+        const neurons = Number(body.neurons) || 0;
+        const cap = Number(body.cap) || 0;
+        const spent = Number((await this.state.storage.get(`neurons:${date}`)) || 0);
+        const ok = !cap || spent + neurons <= cap;
+        const total = ok ? Math.max(0, spent + neurons) : spent;
+        if (ok) await this.state.storage.put(`neurons:${date}`, total);
+        return json({ ok, spent: total }, 200);
       }
 
       const limit = Number.isFinite(Number(body.limit)) && Number(body.limit) > 0
@@ -913,6 +1039,11 @@ export default {
         referenceModel: FLUX2_KLEIN,
         features: FEATURES.filter(f => f !== "cutout" || !!(env && env.IMAGES))
       }, ready ? 200 : 503, corsHeaders), "health_check");
+    }
+
+    // Text for our own servers: no CORS, and a secret instead of the Origin list.
+    if (request.method === "POST" && url.pathname === "/text") {
+      return handleText(request, env || {}, respond);
     }
 
     // Only allow POST requests to / or /generate

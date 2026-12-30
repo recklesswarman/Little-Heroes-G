@@ -69,6 +69,18 @@ npx wrangler secret delete API_KEY
 
 ---
 
+## ✍️ Text for our own servers (`POST /text`)
+Runs `@cf/google/gemma-4-26b-a4b-it` with thinking off. It is not for browsers: no CORS, and every call needs
+`Authorization: Bearer <TEXT_API_SECRET>`.
+
+- **Set the secret:** `npx wrangler secret put TEXT_API_SECRET` in this folder (or the dashboard, Variables and Secrets).
+  The servers that call the route need the same value under the same name. Never commit it. Without it: `503`.
+- **Body:** `messages` (roles `system`, `user`, `assistant`, `tool`; text, or pictures as base64 data URIs), and
+  optionally `tools`, `temperature`, `max_completion_tokens` (800, at most 5000), `response_format: {"type":"json_object"}`.
+- **Answer:** `{ "result": <the model's answer, with usage> }`.
+- **Daily stop:** 45,000 neurons per UTC day (about $0.50), apart from the pictures' cap, then `429`. The most a call can
+  cost is booked before it runs and corrected from `usage.neurons` after.
+
 ## 🧪 Testing Your Worker
 
 ```bash
