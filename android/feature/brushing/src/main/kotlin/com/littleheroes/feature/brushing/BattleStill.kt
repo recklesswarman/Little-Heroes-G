@@ -43,6 +43,8 @@ fun BattleStill(villain: List<String>, weapon: String?, modifier: Modifier = Mod
     Canvas(modifier.clipToBounds().clearAndSetSemantics {}) {
         if (art.loaded < 0) return@Canvas // Reading it draws the stage again when a picture arrives.
         engine.fit(size.width.toDouble(), size.height.toDouble())
+        // One step puts the villain in its place.
+        if (engine.g.t == 0.0) engine.tick(0.05)
         val scale = (size.width / engine.W).toFloat()
         drawIntoCanvas {
             art.hasChip = it.nativeCanvas.isHardwareAccelerated
