@@ -454,9 +454,9 @@ jobs:
           import base64, glob, io, os, tarfile
           from PIL import Image
           sets = {
-              'pics1': ['song-wide', 'play-wide', 'song-s10', 'play-s10', 'small-play-wide', 'small-play-s10'],
-              'pics2': ['song-tall', 'play-tall', 'small-play-tall', 'small-opening-wide'],
-              'pics3': ['song-phone-upright', 'play-phone-upright', 'song-phone', 'play-phone', 'small-opening-phone-upright', 'small-play-phone-upright'],
+              'pics1': ['small-play-wide', 'small-play-s10'],
+              'pics2': ['small-play-phone-upright', 'small-opening-s10', 'small-opening-tall'],
+              'pics3': [],
           }
           out = io.BytesIO()
           with tarfile.open(fileobj=out, mode='w') as tar:
@@ -469,7 +469,7 @@ jobs:
                   if max(picture.size) > 900:
                       picture.thumbnail((800, 800))
                   data = io.BytesIO()
-                  picture.save(data, 'WEBP', quality=48, method=6)
+                  picture.save(data, 'WEBP', quality=40, method=6)
                   info = tarfile.TarInfo(name + '.webp')
                   info.size = data.tell()
                   data.seek(0)
