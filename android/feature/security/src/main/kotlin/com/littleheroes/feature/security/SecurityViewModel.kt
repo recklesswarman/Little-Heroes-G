@@ -37,6 +37,7 @@ internal data class SecurityState(
 internal sealed interface Question {
     data class LogOut(val device: FamilyDevice) : Question
     data class RemovePasskey(val passkey: Passkey) : Question
+    data object FingerprintOff : Question
 }
 
 internal class SecurityViewModel(private val services: HeroServices, private val phone: PhonePasskeys) : ViewModel() {
@@ -106,7 +107,12 @@ internal class SecurityViewModel(private val services: HeroServices, private val
         return true
     }
 
-    fun turnFingerprintOff() = fingerprint {
+    /** It may also be the website's passkey, or another device's, so this asks first. */
+    fun askFingerprintOff() {
+        if (!_state.value.fingerprintBusy) ask(Question.FingerprintOff)
+    }
+
+    private fun turnFingerprintOff() = fingerprint {
         val id = _state.value.madeHere ?: return@fingerprint
         remove(id)
         phone.rememberMadeHere(null)
@@ -155,6 +161,7 @@ internal class SecurityViewModel(private val services: HeroServices, private val
                 remove(question.passkey.id)
                 null
             }
+            Question.FingerprintOff -> turnFingerprintOff()
         }
     }
 
