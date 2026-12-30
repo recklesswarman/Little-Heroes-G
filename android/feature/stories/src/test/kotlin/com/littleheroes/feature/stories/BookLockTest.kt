@@ -1,6 +1,7 @@
 package com.littleheroes.feature.stories
 
 import android.net.Uri
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import androidx.core.net.toUri
@@ -52,6 +53,13 @@ class BookLockTest {
         override fun hasGesture() = true
         override fun getMethod() = "GET"
         override fun getRequestHeaders() = emptyMap<String, String>()
+    }
+
+    /** A WebView that wraps its content gives its page no height. */
+    @Test
+    fun aBookKnowsHowHighItsPageIs() {
+        val size = bookView(RuntimeEnvironment.getApplication()).layoutParams
+        assertEquals(MATCH_PARENT to MATCH_PARENT, size.width to size.height)
     }
 
     @Test
