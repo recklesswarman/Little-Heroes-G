@@ -64,7 +64,7 @@ import {
   getDigitalRewardsCatalog
 } from './petFallbacks.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
-import { dropEmptyBonus, formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
+import { bonusChoices, dropEmptyBonus, formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
@@ -4226,17 +4226,6 @@ class Store {
     if (!gear) {
       return { ok: false, error: 'Gear item not found.' };
     }
-    const validBonusTypes = new Set([
-      'coin_boost',
-      'xp_boost',
-      'hero_xp',
-      'defense_boost',
-      'damage_boost',
-      'speed_boost',
-      'joy_boost',
-      'energy_boost',
-      'hygiene_boost'
-    ]);
     const previous = {
       costCoins: gear.costCoins,
       statBonusPercent: gear.statBonusPercent !== undefined ? gear.statBonusPercent : 15,
@@ -4278,7 +4267,7 @@ class Store {
     let nextBonusType = previous.statBonusType;
     if (updates.statBonusType !== undefined) {
       const candidate = String(updates.statBonusType || '').trim();
-      if (!validBonusTypes.has(candidate)) {
+      if (!bonusChoices(gear).includes(candidate)) {
         return {
           ok: false,
           field: 'statBonusType',
@@ -6568,6 +6557,7 @@ class Store {
     const deliveryMethod = gearItem.deliveryMethod || 'instant_gift';
     const targetChildProfile = gearItem.targetChildProfile || 'all';
     const craftedBy = String(gearItem.craftedBy || '').trim();
+    const statBonusType = gearItem.statBonusType || (socket === 'feet' ? 'coin_boost' : socket === 'head' ? 'damage_boost' : 'xp_boost');
 
     const gear = this._cleanItem({
       ...gearItem,
@@ -6582,9 +6572,9 @@ class Store {
       deliveryMethod,
       targetChildProfile,
       craftedBy,
-      statBonusType: gearItem.statBonusType || (socket === 'feet' ? 'speed_boost' : socket === 'chest' ? 'defense_boost' : socket === 'head' ? 'damage_boost' : 'xp_boost'),
+      statBonusType,
       statBonusPercent: Number(gearItem.statBonusPercent) || 25,
-      statBonusLabel: gearItem.statBonusLabel || `+${gearItem.statBonusPercent || 25}% ${formatStatBonusName(gearItem.statBonusType)}`,
+      statBonusLabel: gearItem.statBonusLabel || `+${gearItem.statBonusPercent || 25}% ${formatStatBonusName(statBonusType)}`,
       costCoins: Number(gearItem.costCoins || gearItem.coinPrice) || 150,
       createdAt: gearItem.createdAt || new Date().toISOString()
     }, 'gear');

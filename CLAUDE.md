@@ -52,7 +52,7 @@
   and don't bump a `CACHE_NAME`: the precache manifest is content-hashed, so any
   changed file ships a new worker, which deletes outdated caches
   (`cleanupOutdatedCaches`), activates immediately (`skipWaiting` +
-  `clientsClaim`) and reloads open tabs (`registerType: 'autoUpdate'`).
+  `clientsClaim`) and reloads open tabs at a quiet moment (`src/pwa/quietReload.js`, `registerType: 'autoUpdate'`).
   `APP_BUILD_VERSION` in `index.html` is stamped at build time from
   `%VITE_APP_BUILD_VERSION%` (package version + git commit, see
   `computeBuildVersion` in `vite.config.js`). Keep the defensive diagnostic

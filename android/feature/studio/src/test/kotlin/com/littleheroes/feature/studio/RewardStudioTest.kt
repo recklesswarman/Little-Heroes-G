@@ -146,10 +146,13 @@ class RewardStudioTest {
         find("+8% XP")
         find("On Juniper's hero")
         savePicture("studio-hero-gear")
+        pick("Change")
+        pick("Comet Cloak")
+        press("Done")
         press("Publish to the shop")
         val made = family.studio.given.single()
         assertEquals(listOf(StudioKind.HeroGear, 200L, 8), listOf(made.kind, made.coins, made.percent))
-        assertEquals(listOf("Star Sweeper Cape", "For heroes who tidy at the speed of light.", "Look at me go!"), listOf(made.name, made.story, made.voice))
+        assertEquals(listOf("Comet Cloak", "For heroes who tidy at the speed of light.", "Look at me go!"), listOf(made.name, made.story, made.voice))
     }
 
     @Test
@@ -183,6 +186,7 @@ class RewardStudioTest {
         open()
         press("Furniture")
         pick(look.name)
+        savePicture("studio-furniture")
         pick("Change")
         pick("Rug")
         press("Done")
@@ -203,6 +207,11 @@ class RewardStudioTest {
         open()
         press("Weapon")
         pick(StudioLook.all.first { it.kind == StudioKind.Weapon }.name)
+        // The villain is a large picture, read on another thread.
+        Thread.sleep(3000)
+        savePicture("studio-weapon-first")
+        Thread.sleep(3000)
+        savePicture("studio-weapon")
         press("Gift")
         gone("Which habit?")
         pick("For a habit")
