@@ -64,7 +64,7 @@ import {
   getDigitalRewardsCatalog
 } from './petFallbacks.js';
 import { PROFILE_THEMES } from '../data/profileThemesData.js';
-import { formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
+import { dropEmptyBonus, formatStatBonusName, gearBonusLabel, hasBuiltInBonus } from '../data/gearBonus.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { ROUTINES, HABIT_ISLANDS } from '../constants/routines.js';
 import { getCurrentWeeklyChallenge } from '../data/weeklyChallengesData.js';
@@ -2512,6 +2512,8 @@ class Store {
           costCoins: existing.costCoins ?? catItem.costCoins,
           price: existing.price ?? existing.costCoins ?? catItem.price ?? catItem.costCoins
         };
+        // Older gear lost the promises that did nothing. A family's saved copy may still have them.
+        if (!catItem.statBonusType) dropEmptyBonus(stateObj.digitalGear[existingIdx]);
       }
     });
 
@@ -4289,8 +4291,11 @@ class Store {
     }
 
     gear.costCoins = nextCostCoins;
-    gear.statBonusPercent = nextBonusPercent;
-    gear.statBonusType = nextBonusType;
+    // A new price must not give a bonus to an item that has none.
+    if (gear.statBonusType || updates.statBonusPercent !== undefined || updates.statBonusType !== undefined) {
+      gear.statBonusPercent = nextBonusPercent;
+      gear.statBonusType = nextBonusType;
+    }
     if (nextBonusPercent !== previous.statBonusPercent || nextBonusType !== previous.statBonusType) {
       gear.statBonusLabel = gearBonusLabel(gear);
     }
