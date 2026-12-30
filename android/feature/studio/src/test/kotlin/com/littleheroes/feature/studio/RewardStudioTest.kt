@@ -131,6 +131,33 @@ class RewardStudioTest {
     fun makesGearForTheShopOnATablet() = makesGearForTheShop("tablet")
 
     @Test
+    fun makesHeroGearWithoutAReadyMadeLook() {
+        open()
+        press("Hero gear")
+        gone("Ready-made")
+        draw("a comet cape")
+        find("+8% XP")
+        savePicture("studio-hero-gear")
+        press("Publish to the shop")
+        val made = family.studio.given.single()
+        assertEquals(listOf(StudioKind.HeroGear, 200L, 8), listOf(made.kind, made.coins, made.percent))
+    }
+
+    @Test
+    fun makesATrophyFromTheSameTile() {
+        open()
+        press("Badge or trophy")
+        pick("Trophy")
+        draw("a golden toothbrush cup")
+        find("No bonus, just for the shelf")
+        find("On the Hero HQ shelf")
+        savePicture("studio-trophy")
+        press("Publish to the shop")
+        val made = family.studio.given.single()
+        assertEquals(listOf(StudioKind.Trophy, 200L), listOf(made.kind, made.coins))
+    }
+
+    @Test
     fun givesReadyMadeFurnitureAndTriesAgain() {
         val look = StudioLook.all.last { it.kind == StudioKind.Furniture }
         open()

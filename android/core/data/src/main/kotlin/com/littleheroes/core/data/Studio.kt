@@ -3,14 +3,19 @@ package com.littleheroes.core.data
 import kotlinx.coroutines.flow.Flow
 
 /** What a parent can make for the kids. [list] is where the household keeps them, and [soldAs] how the shop sells them. */
-/** [asked] is what the server's picture route calls it. */
-enum class StudioKind(internal val list: String, internal val soldAs: String?, internal val asked: String) {
+/** [asked] is what the server's picture route calls it, and [category] tells apart kinds that share a list. */
+enum class StudioKind(internal val list: String, internal val soldAs: String?, internal val asked: String, internal val category: String? = null) {
     Weapon("parentCustomWeapons", "digital_gear", "weapon"),
+    HeroGear("parentCustomHeroGear", "digital_gear", "hero_gear", "Hero Gear"),
     PetGear("parentCustomGear", "digital_gear", "pet_gear"),
+    Badge("parentCustomCollectibles", "digital_gear", "badge", "Badges"),
+    Trophy("parentCustomCollectibles", "digital_gear", "trophy", "Trophies"),
     Furniture("parentCustomFurniture", "hq_furniture", "furniture"),
     Toy("parentCustomToys", "digital_gear", "pet_toy"),
     Snack("parentCustomFood", "digital_gear", "snack"),
-    Villain("parentCustomBosses", null, "villain"),
+    Villain("parentCustomBosses", null, "villain");
+
+    internal fun holds(saved: Fields) = category == null || saved.text("category") == category
 }
 
 /** What came of asking for a picture. There is no stand-in: a failure says why. */
@@ -32,13 +37,17 @@ object StudioPrices {
 
     private val prices = mapOf(
         StudioKind.Weapon to listOf(120L, 220L, 340L, 460L),
+        StudioKind.HeroGear to listOf(120L, 200L, 300L, 400L),
         StudioKind.PetGear to listOf(180L, 220L, 300L, 380L),
+        StudioKind.Badge to listOf(90L, 150L, 220L, 300L),
+        StudioKind.Trophy to listOf(120L, 200L, 300L, 380L),
         StudioKind.Furniture to listOf(80L, 120L, 160L, 220L),
         StudioKind.Toy to listOf(60L, 90L, 120L, 160L),
         StudioKind.Snack to listOf(25L, 30L, 40L, 50L),
     )
     private val bonuses = mapOf(
         StudioKind.Weapon to listOf(10, 15, 20, 25),
+        StudioKind.HeroGear to listOf(5, 8, 10, 12),
         StudioKind.PetGear to listOf(5, 10, 15, 20),
         StudioKind.Toy to listOf(20, 20, 25, 30),
         StudioKind.Snack to listOf(25, 30, 35, 40),

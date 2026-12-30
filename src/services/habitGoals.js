@@ -14,7 +14,9 @@ const STUDIO_LISTS = {
   parentCustomGear: 'gear',
   parentCustomFurniture: 'furniture',
   parentCustomToys: 'toy',
-  parentCustomFood: 'food'
+  parentCustomFood: 'food',
+  parentCustomHeroGear: 'gear',
+  parentCustomCollectibles: 'gear'
 };
 
 export const GOAL_HABITS = Object.freeze([

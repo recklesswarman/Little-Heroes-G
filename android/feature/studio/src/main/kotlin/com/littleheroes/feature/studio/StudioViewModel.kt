@@ -3,6 +3,7 @@ package com.littleheroes.feature.studio
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.littleheroes.core.contract.KidWords
+import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
@@ -84,11 +85,11 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     }
 
     fun start(kind: StudioKind) {
-        val look = StudioLook.all.first { it.kind == kind }
+        val look = StudioLook.all.firstOrNull { it.kind == kind }
         // The same when giving it is tried again.
         val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
-        val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look.coins, heroId = null)
-        _state.update { it.copy(step = Step.Idea, draft = draft.from(look).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
+        val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look?.coins ?: 0, heroId = null)
+        _state.update { it.copy(step = Step.Idea, draft = (look?.let(draft::from) ?: draft).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(
@@ -96,14 +97,20 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         place = look.place, help = look.help, hqPlace = look.hqPlace, need = look.need, shape = look.shape, lookId = look.id,
     )
 
+    /** A badge or a trophy, chosen with the idea. */
+    fun switchTo(kind: StudioKind) = _state.update { it.copy(draft = it.draft?.copy(kind = kind)?.suggested()) }
+
     fun pick(look: StudioLook) = _state.update { it.copy(step = Step.Item, draft = it.draft?.from(look)?.suggested(), isDrawn = false, problems = emptyMap(), note = null) }
 
     /** The shop's price and bonus for its kind, which the parent can still change. */
     private fun NewThing.suggested(): NewThing {
         val price = StudioPrices.price(kind) ?: return this
         val bonus = StudioPrices.bonus(kind)
-        return if (kind == StudioKind.Snack) copy(coins = price, tummy = bonus ?: tummy, energy = 0, happy = 0)
-        else copy(coins = price, percent = bonus ?: percent)
+        return when (kind) {
+            StudioKind.Snack -> copy(coins = price, tummy = bonus ?: tummy, energy = 0, happy = 0)
+            StudioKind.HeroGear -> copy(coins = price, percent = bonus ?: percent, help = GearHelp.Xp)
+            else -> copy(coins = price, percent = bonus ?: percent)
+        }
     }
 
     fun tryOn(petId: String) = _state.update { it.copy(petId = petId) }
@@ -252,7 +259,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     }
 
     private companion object {
-        val WEB_NAMES = mapOf(StudioKind.PetGear to "gear", StudioKind.Snack to "food", StudioKind.Villain to "boss")
+        val WEB_NAMES = mapOf(StudioKind.PetGear to "gear", StudioKind.HeroGear to "herogear", StudioKind.Snack to "food", StudioKind.Villain to "boss")
 
         /** The words of the ready-made one don't fit any more. Rex's line is the web's own, without the name, which can still change. */
         fun NewThing.withOwn(picture: String, idea: String) =

@@ -411,9 +411,11 @@ private fun hitBonus(hero: Fields, household: Fields): Int {
 /** getHeroGearXp in src/state/store.js: the XP percent of what the hero wears. The profile has its title, as the web saves it. */
 internal fun heroGearXp(hero: Fields, household: Fields): Int {
     val worn = hero.text("equippedPetGear") ?: return 0
-    val known = shopGear.find { worn == it.text("id") || worn == it.text("title") } ?: return 0
-    // A parent can change the percent.
-    val gear = known + byId(household["digitalGear"])[known.text("id")].orEmpty().filterValues { it != null }
+    val known = shopGear.find { worn == it.text("id") || worn == it.text("title") }
+    val made = byId(household["digitalGear"])
+    // A parent can change the percent, and make gear of their own.
+    val gear = known?.let { it + made[it.text("id")].orEmpty().filterValues { value -> value != null } }
+        ?: made.values.find { worn == it.text("id") || worn == it.text("title") } ?: return 0
     return xpOf(gear)
 }
 

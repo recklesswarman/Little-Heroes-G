@@ -131,7 +131,7 @@ fun GiftBox(scope: KidScope, gift: Gift, onClose: () -> Unit) {
             }
         }
         val (place, words) = when (gift.kind) {
-            StudioKind.Weapon, StudioKind.Furniture -> KidArea.HeroHq to R.string.gifts_see_hq
+            StudioKind.Weapon, StudioKind.Furniture, StudioKind.HeroGear, StudioKind.Badge, StudioKind.Trophy -> KidArea.HeroHq to R.string.gifts_see_hq
             StudioKind.Toy -> KidArea.Pets to R.string.gifts_play
             StudioKind.Snack -> KidArea.Pets to R.string.gifts_feed
             else -> KidArea.Pets to R.string.gifts_see_pets

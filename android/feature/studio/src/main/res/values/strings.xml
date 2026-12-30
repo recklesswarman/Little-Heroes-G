@@ -176,4 +176,12 @@
     <string name="studio_limit_looks">Use a ready-made look now</string>
     <string name="studio_later">Try again later</string>
     <string name="studio_use_look">Use this look</string>
+    <string name="studio_hero_gear">Hero gear</string>
+    <string name="studio_hero_gear_for">Something your kid\'s hero wears.</string>
+    <string name="studio_badge">Badge</string>
+    <string name="studio_trophy">Trophy</string>
+    <string name="studio_collectible">Badge or trophy</string>
+    <string name="studio_collectible_for">For the shelf in Hero HQ.</string>
+    <string name="studio_no_bonus">No bonus, just for the shelf</string>
+    <string name="studio_on_shelf">On the Hero HQ shelf</string>
 </resources>

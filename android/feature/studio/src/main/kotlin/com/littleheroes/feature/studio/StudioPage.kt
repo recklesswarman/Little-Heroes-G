@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -99,6 +100,11 @@ import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.launch
 import java.io.IOException
 
+/** One tile makes both. */
+private val COLLECTIBLES = listOf(StudioKind.Badge, StudioKind.Trophy)
+
+private val StudioKind.icon get() = KINDS.getValue(if (this in COLLECTIBLES) StudioKind.Badge else this).icon
+
 /** Parents make something just for their kids. Handles its own Back inside. */
 @Composable
 fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modifier = Modifier) {
@@ -133,11 +139,13 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
     }
 }
 
-private class KindWords(@param:StringRes val about: Int, @param:DrawableRes val icon: Int)
+private class KindWords(@param:StringRes val about: Int, @param:DrawableRes val icon: Int, @param:StringRes val title: Int? = null)
 
 private val KINDS = mapOf(
     StudioKind.Weapon to KindWords(R.string.studio_weapon_for, R.drawable.studio_weapon),
+    StudioKind.HeroGear to KindWords(R.string.studio_hero_gear_for, R.drawable.studio_hero_gear),
     StudioKind.PetGear to KindWords(R.string.studio_pet_gear_for, R.drawable.studio_gear),
+    StudioKind.Badge to KindWords(R.string.studio_collectible_for, R.drawable.studio_trophy, R.string.studio_collectible),
     StudioKind.Furniture to KindWords(R.string.studio_furniture_for, R.drawable.studio_furniture),
     StudioKind.Toy to KindWords(R.string.studio_toy_for, R.drawable.studio_toy),
     StudioKind.Snack to KindWords(R.string.studio_snack_for, R.drawable.studio_snack),
@@ -153,7 +161,7 @@ private fun KindsPage(state: StudioState, model: StudioViewModel, onBack: () -> 
         Surface(shape = MaterialTheme.shapes.large, color = MaterialTheme.colorScheme.surfaceContainer) {
             Column(Modifier.fillMaxWidth().clickable(role = Role.Button) { model.start(kind) }.heightIn(min = 112.dp).padding(16.dp), Arrangement.spacedBy(6.dp)) {
                 Icon(painterResource(words.icon), null, Modifier.size(32.dp), tint = MaterialTheme.colorScheme.tertiary)
-                Text(stringResource(kind.words), style = RowTitle)
+                Text(stringResource(words.title ?: kind.words), style = RowTitle)
                 Quiet(stringResource(words.about))
             }
         }
@@ -180,10 +188,14 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
         MainButton(stringResource(R.string.studio_make), model::make, Modifier.weight(1f), enabled = state.idea.isNotBlank())
     }) {
         Said(state.note)
+        if (draft.kind in COLLECTIBLES) Choices(R.string.studio_collectible, 2, COLLECTIBLES, { it == draft.kind }, { stringResource(it.words) }, model::switchTo)
         Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
         Quiet(stringResource(R.string.studio_make_how), Modifier.padding(horizontal = 4.dp))
-        Heading(R.string.studio_ready)
-        Choices(R.string.studio_ready, 2, StudioLook.all.filter { it.kind == draft.kind }, { false }, { it.name }, model::pick)
+        val looks = StudioLook.all.filter { it.kind == draft.kind }
+        if (looks.isNotEmpty()) {
+            Heading(R.string.studio_ready)
+            Choices(R.string.studio_ready, 2, looks, { false }, { it.name }, model::pick)
+        }
     }
 }
 
@@ -221,9 +233,10 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
             if (draft.story.isNotBlank()) Text(draft.story, style = MaterialTheme.typography.bodyLarge)
             if (draft.voice.isNotBlank()) Quiet(stringResource(if (isVillain) R.string.studio_taunts else R.string.studio_says, draft.voice))
             val bonus = when (draft.kind) {
-                StudioKind.Weapon, StudioKind.PetGear -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.help.words))
+                StudioKind.Weapon, StudioKind.HeroGear, StudioKind.PetGear -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.help.words))
                 StudioKind.Toy -> stringResource(R.string.studio_bonus, draft.percent, stringResource(draft.need.words))
                 StudioKind.Snack -> stringResource(R.string.studio_bonus, draft.tummy, stringResource(R.string.studio_tummy))
+                StudioKind.Badge, StudioKind.Trophy -> stringResource(R.string.studio_no_bonus)
                 else -> null
             }
             if (bonus != null) Text(bonus, color = MaterialTheme.colorScheme.tertiary, style = RowTitle.copy(fontSize = 15.sp))
@@ -257,6 +270,8 @@ private val GearPlace.on
 
 @Composable
 private fun ItemPreview(state: StudioState, draft: NewThing) {
+    if (draft.picture.isNotEmpty() && draft.kind == StudioKind.HeroGear) return WithKid(state, draft)
+    if (draft.picture.isNotEmpty() && draft.kind in COLLECTIBLES) return OnTheShelf(draft)
     val pet = state.pet
     if (draft.kind !in BESIDE_A_PET || pet == null || draft.picture.isEmpty()) return Stage(draft, false)
     val isWorn = draft.kind == StudioKind.PetGear
@@ -276,23 +291,51 @@ private fun ItemPreview(state: StudioState, draft: NewThing) {
     }
 }
 
+/** Hero gear beside the picture of the kid it is for. */
+@Composable
+private fun WithKid(state: StudioState, draft: NewThing) {
+    val kid = state.kids.find { it.id == draft.heroId } ?: state.kids.firstOrNull()
+    val picture = kid?.avatarUrl
+    if (kid == null || picture.isNullOrBlank()) return Stage(draft, false)
+    Row(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+        Arrangement.spacedBy(16.dp, Alignment.CenterHorizontally), Alignment.CenterVertically,
+    ) {
+        WebPicture(picture, kid.name, Modifier.size(120.dp).clip(CircleShape))
+        Box(Modifier.size(132.dp).background(MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f), CircleShape), Alignment.Center) { WebPicture(draft.picture, null, Modifier.size(104.dp)) }
+    }
+}
+
+/** A badge or a trophy standing on the shelf it will stand on. */
+@Composable
+private fun OnTheShelf(draft: NewThing) = Column(
+    Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    WebPicture(draft.picture, null, Modifier.size(150.dp))
+    Box(Modifier.fillMaxWidth(0.8f).height(8.dp).background(MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small))
+    Quiet(stringResource(R.string.studio_on_shelf), Modifier.padding(top = 8.dp))
+}
+
 /** Nothing more can be drawn for now, so a ready-made one is offered. The idea stays. */
 @Composable
-private fun LimitPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) =
+private fun LimitPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) {
+    val looks = StudioLook.all.filter { it.kind == draft.kind }
     Frame(stringResource(R.string.studio_new, stringResource(draft.kind.words).lowercase()), onBack, modifier, foot = {
         SideButton(stringResource(R.string.studio_later), model::later, Modifier.weight(1f))
-        MainButton(stringResource(R.string.studio_use_look), { state.look?.let(model::pick) }, Modifier.weight(1f), enabled = state.look != null)
+        if (looks.isNotEmpty()) MainButton(stringResource(R.string.studio_use_look), { state.look?.let(model::pick) }, Modifier.weight(1f), enabled = state.look != null)
     }) {
         Panel {
             Text(stringResource(R.string.studio_limit_title), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
             Quiet(stringResource(R.string.studio_limit_detail))
         }
         if (state.idea.isNotBlank()) Panel { Text(state.idea, style = MaterialTheme.typography.bodyLarge) }
+        if (looks.isEmpty()) return@Frame
         Heading(R.string.studio_limit_looks)
         val colors = MaterialTheme.colorScheme
         val title = stringResource(R.string.studio_limit_looks)
         Box(Modifier.selectableGroup().semantics { contentDescription = title }) {
-            Tiles(StudioLook.all.filter { it.kind == draft.kind }, if (LocalDensity.current.fontScale >= 1.5f) 2 else 3) { look ->
+            Tiles(looks, if (LocalDensity.current.fontScale >= 1.5f) 2 else 3) { look ->
                 val on = look.id == state.look?.id
                 Column(
                     Modifier.fillMaxWidth().heightIn(min = 112.dp).clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerHighest)
@@ -306,6 +349,7 @@ private fun LimitPage(state: StudioState, draft: NewThing, model: StudioViewMode
             }
         }
     }
+}
 
 @Composable
 private fun ChangePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_change_title), onBack, modifier, foot = {
@@ -323,7 +367,8 @@ private fun ChangePage(state: StudioState, draft: NewThing, model: StudioViewMod
             Choices(R.string.studio_helps, 3, GearHelp.entries, { it == draft.help }, { stringResource(it.words) }) { model.edit { copy(help = it) } }
             Percent(R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
         }
-        StudioKind.Weapon -> Percent(R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
+        StudioKind.Weapon, StudioKind.HeroGear -> Percent(R.string.studio_power, draft.percent, 5..50) { model.edit { copy(percent = it) } }
+        StudioKind.Badge, StudioKind.Trophy -> Unit
         StudioKind.Furniture -> {
             Heading(R.string.studio_goes)
             Choices(R.string.studio_goes, 2, HqPlace.entries, { it == draft.hqPlace }, { stringResource(it.words) }) { model.edit { copy(hqPlace = it) } }
@@ -470,7 +515,7 @@ private fun Stage(draft: NewThing, isPainting: Boolean) {
     Box(Modifier.fillMaxWidth().heightIn(min = 180.dp).clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer), Alignment.Center) {
         Box(Modifier.size(164.dp).background(glow.copy(alpha = 0.22f), CircleShape))
         if (draft.picture.isEmpty()) {
-            Icon(painterResource(KINDS.getValue(draft.kind).icon), null, Modifier.size(84.dp), tint = glow)
+            Icon(painterResource(draft.kind.icon), null, Modifier.size(84.dp), tint = glow)
         } else {
             WebPicture(draft.picture, null, Modifier.size(150.dp))
         }

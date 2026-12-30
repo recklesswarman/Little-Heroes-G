@@ -365,9 +365,32 @@ class StudioTest {
 
     @Test
     fun `the suggested prices and bonuses are the shop's own`() {
-        assertEquals(listOf(220L, 220L, 120L, 90L, 30L, null), StudioKind.entries.map { StudioPrices.price(it) })
-        assertEquals(listOf(15, 10, null, 20, 30, null), StudioKind.entries.map { StudioPrices.bonus(it) })
+        assertEquals(listOf(220L, 200L, 220L, 150L, 200L, 120L, 90L, 30L, null), StudioKind.entries.map { StudioPrices.price(it) })
+        assertEquals(listOf(15, 8, 10, null, null, null, 20, 30, null), StudioKind.entries.map { StudioPrices.bonus(it) })
         assertEquals(listOf(460L, 380L), listOf(StudioPrices.price(StudioKind.Weapon, 3), StudioPrices.price(StudioKind.PetGear, 3)))
+    }
+
+    @Test
+    fun `hero gear is sold, and gives its XP when it is worn`() = runTest {
+        val setup = home()
+        val cape = blade.copy(id = "parent_herogear_1", kind = StudioKind.HeroGear, name = "Comet Cape", percent = 8, help = GearHelp.Xp)
+        setup.services.studio.give(cape)
+        val saved = setup.list("parentCustomHeroGear").first()
+        assertEquals(listOf("Hero Gear", "hero_xp", 8L), listOf(saved["category"], saved["statBonusType"], saved["statBonusPercent"]))
+        assertEquals("parent_herogear_1", setup.gear().first()["id"])
+        val household = setup.documents.saved.value.getValue(HOME)
+        assertEquals(8, heroGearXp(mapOf("equippedPetGear" to "Comet Cape"), household))
+        assertEquals(0, heroGearXp(mapOf("equippedPetGear" to "Another Cape"), household))
+    }
+
+    @Test
+    fun `badges and trophies share a list and stay apart`() = runTest {
+        val setup = home()
+        setup.services.studio.give(blade.copy(id = "parent_badge_1", kind = StudioKind.Badge, name = "Kind Helper"))
+        setup.services.studio.give(blade.copy(id = "parent_trophy_1", kind = StudioKind.Trophy, name = "Big Cup"))
+        assertEquals(listOf("Trophies", "Badges"), setup.list("parentCustomCollectibles").map { it["category"] })
+        val made = setup.services.studio.things.first().filter { it.kind == StudioKind.Badge || it.kind == StudioKind.Trophy }
+        assertEquals(setOf(StudioKind.Badge to "Kind Helper", StudioKind.Trophy to "Big Cup"), made.map { it.kind to it.name }.toSet())
     }
 
     @Test
@@ -388,7 +411,8 @@ class StudioTest {
         assertEquals(look.picture, saved["image"])
         assertTrue(saved.text("modelUrl")!!.isNotEmpty())
         assertTrue(setup.helpers.uploaded.isEmpty())
-        assertEquals(StudioKind.entries.toSet(), StudioLook.all.map { it.kind }.toSet())
+        val withoutLooks = setOf(StudioKind.HeroGear, StudioKind.Badge, StudioKind.Trophy)
+        assertEquals(StudioKind.entries.toSet() - withoutLooks, StudioLook.all.map { it.kind }.toSet())
         assertTrue(StudioLook.all.all { (it.picture.isNotEmpty() || it.kind == StudioKind.PetGear) && it.name.isNotEmpty() && it.percent in 5..50 })
     }
 

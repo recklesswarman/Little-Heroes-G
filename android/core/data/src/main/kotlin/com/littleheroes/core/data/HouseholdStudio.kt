@@ -283,7 +283,7 @@ internal class HouseholdStudio(
         const val DRAWINGS = 3
         /** A painted thing, which stands on other pictures. */
         const val THING_SIDE = 512
-        val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
+        val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.distinct().toTypedArray()
 
         val StudioKind.boxCategory get() = when (this) {
             StudioKind.Weapon -> "weapon"
@@ -295,11 +295,11 @@ internal class HouseholdStudio(
 
         /** Nobody owns a villain, so it can't be missing. */
         fun giftsIn(household: Fields): List<Fields> =
-            StudioKind.entries.filter { it != StudioKind.Villain }.flatMap { household["stateSnapshot.${it.list}"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
+            StudioKind.entries.filter { it != StudioKind.Villain }.map { it.list }.distinct().flatMap { household["stateSnapshot.$it"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
 
         fun thingsIn(household: Fields): List<StudioThing> {
             val deleted = (household[DELETED] as? List<*>).orEmpty().toSet()
-            return StudioKind.entries.flatMap { kind -> household["stateSnapshot.${kind.list}"].items().map { kind to it } }
+            return StudioKind.entries.flatMap { kind -> household["stateSnapshot.${kind.list}"].items().filter(kind::holds).map { kind to it } }
                 .filter { (_, saved) -> saved.text("id") !in deleted && saved.text("deliveryMethod") != TAKEN_BACK }
                 .sortedByDescending { (_, saved) -> saved.time("createdAt") }
                 .mapNotNull { (kind, saved) -> thing(kind, saved) }
@@ -346,6 +346,11 @@ internal class HouseholdStudio(
                 "shieldHp" to 8L, "shieldMilestones" to listOf(70L, 30L), "shieldName" to "Sugar Shield", "attackName" to "Sugar Wave Blast",
                 "taunt" to KidWords.tidy(voice), "battleDurationSec" to seconds.toLong(), "attackType" to "caramel_bomb", "focusQuadrant" to "all", "emoji" to "👾", "isCustom" to true,
             )
+            StudioKind.HeroGear -> mapOf(
+                "category" to "Hero Gear", "statBonusType" to "hero_xp", "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% Quest XP",
+                "voiceLine" to KidWords.tidy(voice), "icon" to "shield",
+            )
+            StudioKind.Badge, StudioKind.Trophy -> mapOf("category" to kind.category, "voiceLine" to KidWords.tidy(voice), "icon" to "trophy")
             StudioKind.PetGear -> mapOf(
                 "category" to "Pet Gear", "socket" to place.key, "targetPetSocket" to place.key, "meshArchetype" to shape, "defaultColor" to color, "primaryColor" to color,
                 "secondaryColor" to "#fbbf24", "aura" to glow, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% ${help.label}",
