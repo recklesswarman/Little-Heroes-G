@@ -8,9 +8,12 @@ import { ensureGeminiClient } from './geminiService.js';
 
 export const kidsUseGemma = (env = process.env) => String(env.KIDS_TEXT_AI || '').trim().toLowerCase() === 'gemma';
 
-/** A client like GoogleGenAI's, or null. A parent's own Google key is not used while Gemma writes. */
-export async function ensureKidsAiClient(overrideKey = null, env = process.env) {
-  return kidsUseGemma(env) ? createGemmaClient({ env, timeoutMs: 90_000 }) : ensureGeminiClient(overrideKey);
+/**
+ * A client like GoogleGenAI's, or null. A parent's own Google key is not used while Gemma writes. A child waits for
+ * most answers, so a call gives up after 20 seconds; only a whole story is given longer.
+ */
+export async function ensureKidsAiClient(overrideKey = null, env = process.env, { timeoutMs = 20_000 } = {}) {
+  return kidsUseGemma(env) ? createGemmaClient({ env, timeoutMs }) : ensureGeminiClient(overrideKey);
 }
 
 /** Whether there is a model to ask at all. */

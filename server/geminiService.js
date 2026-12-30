@@ -342,7 +342,7 @@ export const handleBedtimeStoryRequest = createBedtimeStoryHandler({
     // getGeminiClient() returns a client even with no API key; without a key there is no model, so skip
     // straight to the offline weaver instead of making calls that can only fail.
     if (!hasKidsAi(process.env, body?.apiKey)) return null;
-    const aiClient = await ensureKidsAiClient(body?.apiKey);
+    const aiClient = await ensureKidsAiClient(body?.apiKey, process.env, { timeoutMs: 90_000 });
     return aiClient && (kidsUseGemma() || aiClient._apiKey) ? aiClient : null;
   },
   getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
