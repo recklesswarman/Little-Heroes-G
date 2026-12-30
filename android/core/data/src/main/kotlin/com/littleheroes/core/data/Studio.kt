@@ -2,20 +2,27 @@ package com.littleheroes.core.data
 
 import kotlinx.coroutines.flow.Flow
 
+/** The website's list for gear. Hero gear, badges and trophies are kept in it too, told apart by their category. */
+private const val GEAR_LIST = "parentCustomGear"
+
 /** What a parent can make for the kids. [list] is where the household keeps them, and [soldAs] how the shop sells them. */
 /** [asked] is what the server's picture route calls it, and [category] tells apart kinds that share a list. */
 enum class StudioKind(internal val list: String, internal val soldAs: String?, internal val asked: String, internal val category: String? = null) {
     Weapon("parentCustomWeapons", "digital_gear", "weapon"),
-    HeroGear("parentCustomHeroGear", "digital_gear", "hero_gear", "Hero Gear"),
-    PetGear("parentCustomGear", "digital_gear", "pet_gear"),
-    Badge("parentCustomCollectibles", "digital_gear", "badge", "Badges"),
-    Trophy("parentCustomCollectibles", "digital_gear", "trophy", "Trophies"),
+    HeroGear(GEAR_LIST, "digital_gear", "hero_gear", "Hero Gear"),
+    PetGear(GEAR_LIST, "digital_gear", "pet_gear"),
+    Badge(GEAR_LIST, "digital_gear", "badge", "Badges"),
+    Trophy(GEAR_LIST, "digital_gear", "trophy", "Trophies"),
     Furniture("parentCustomFurniture", "hq_furniture", "furniture"),
     Toy("parentCustomToys", "digital_gear", "pet_toy"),
     Snack("parentCustomFood", "digital_gear", "snack"),
     Villain("parentCustomBosses", null, "villain");
 
-    internal fun holds(saved: Fields) = category == null || saved.text("category") == category
+    /** Pet gear holds what is in its list and isn't one of the others. */
+    internal fun holds(saved: Fields): Boolean {
+        val of = saved.text("category")
+        return if (category != null) of == category else list != GEAR_LIST || entries.none { it.category == of && of != null }
+    }
 }
 
 /** What came of asking for a picture. There is no stand-in: a failure says why. */

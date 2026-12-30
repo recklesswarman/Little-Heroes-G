@@ -89,7 +89,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         // The same when giving it is tried again.
         val id = "parent_${WEB_NAMES[kind] ?: kind.name.lowercase()}_${now()}"
         val draft = NewThing(id, kind, "", "", "", "", "", StudioWay.Gift, look?.coins ?: 0, heroId = null)
-        _state.update { it.copy(step = Step.Idea, draft = (look?.let(draft::from) ?: draft).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
+        _state.update { it.copy(step = Step.Idea, draft = (look?.let { draft.from(it) } ?: draft).suggested(), idea = "", isDrawn = false, problems = emptyMap(), note = null) }
     }
 
     private fun NewThing.from(look: StudioLook) = copy(

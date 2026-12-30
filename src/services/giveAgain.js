@@ -5,7 +5,7 @@ import { walletService } from './walletService.js';
 import { ignoreExpectedError } from './telemetryService.js';
 import { kidsNotHolding, kidsWithoutGift, wrapAgain } from '../utils/giftDelivery.js';
 
-const LISTS = { parentCustomWeapons: 'weapon', parentCustomGear: 'gear', parentCustomFurniture: 'furniture', parentCustomToys: 'toy', parentCustomFood: 'food', parentCustomHeroGear: 'gear', parentCustomCollectibles: 'gear' };
+const LISTS = { parentCustomWeapons: 'weapon', parentCustomGear: 'gear', parentCustomFurniture: 'furniture', parentCustomToys: 'toy', parentCustomFood: 'food' };
 
 /**
  * The inventory, or the ledger entries where this field has this value. From the server alone: an old copy could
