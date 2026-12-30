@@ -26,6 +26,9 @@ internal val builtInPets: Map<String, Fields> by lazy {
 /** Servings one buy of a shop snack gives. The server uses the same list. */
 private val snackServings: Fields by lazy { fromJson(WebData.load("snack_servings")).asFields().orEmpty() }
 
+/** Port of servingsPerBuy in shared/ledger/currencies.js. */
+private fun servings(id: String): Long = snackServings.number(id) ?: if (id.startsWith("toy3d_snack_")) 3 else 0
+
 /** Every kid starts with this look (src/state/heroDefaults.js). */
 private const val FIRST_LOOK = "theme_dragon_emerald"
 internal const val FIRST_PET = "1"
@@ -250,8 +253,8 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
 
     val title = known.text("title") ?: known.text("name") ?: price.text("title") ?: id
     val slot = if (use == ItemUse.PetWears) petSlot(known.text("targetPetSocket") ?: known.text("equipSlot") ?: known.text("subcategory")) else null
-    // Port of servingsPerBuy in shared/ledger/currencies.js. Without servings, the server sells it once.
-    val perBuy = if (use == ItemUse.Feed) (price.number("servingsPerPurchase") ?: snackServings.number(id) ?: 0).coerceIn(0, 999).toInt() else 0
+    // Without servings, the server sells it once.
+    val perBuy = if (use == ItemUse.Feed) (price.number("servingsPerPurchase") ?: servings(id)).coerceIn(0, 999).toInt() else 0
     val left = if (use == ItemUse.Feed) stuff.left(id) else 0
     val isEatenUp = use == ItemUse.Feed && perBuy == 0 && isOwned && left == 0
     if (isEatenUp) return null

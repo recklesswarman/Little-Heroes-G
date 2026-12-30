@@ -54,6 +54,27 @@ const accessory = (id, rarity, price, seconds, name, desc) => item(`acc_${id}`, 
   voiceLine: `Wow, the ${name}! Now your Minty Shield lasts longer, hero!`
 });
 
+// Eaten by the pet in three bites, so a kid can buy it again (servingsPerBuy in shared/ledger/currencies.js knows them by id).
+const NEEDS = { hunger: 'Full Tummy', energy: 'Energy', joy: 'Joy' };
+const snack = (id, rarity, price, need, amount, name, desc) => item(`snack_${id}`, 'Snacks', 'food', rarity, price, name, desc, {
+  usageType: 'multi_use', servingsMax: 3, maxServings: 3,
+  statBonusType: `${need}_boost`, statBonusPercent: amount, statBonusLabel: `+${amount} ${NEEDS[need]}`,
+  voiceLine: `Yum, ${name}! Your pet will love it, hero!`
+});
+
+// Plays in the brushing battle, one at a time. Each has a tune of its own (battleTunes.js).
+const music = (id, rarity, price, name, desc) => item(`music_${id}`, 'Music', 'music_track', rarity, price, name, desc, {
+  equipSlot: 'music',
+  voiceLine: `New tune! ${name} will play in your next battle, hero!`
+});
+
+// The pet plays with it and gets joy, as often as it likes.
+const petToy = (id, rarity, price, joy, name, desc) => item(`toy_${id}`, 'Pet Toys', 'toy', rarity, price, name, desc, {
+  statRefillType: 'joy', statRefillTarget: 'joy', statRefillAmount: joy,
+  statBonusType: 'joy_boost', statBonusPercent: joy, statBonusLabel: `+${joy} Joy`,
+  voiceLine: `Wow, the ${name}! Your pet wants to play with it right away, hero!`
+});
+
 export const TOY_ITEMS = [
   weapon('rubber_duck_splasher', 'common', 120, 10, 'Rubber Duck Splasher', 'A yellow duck that sprays water from its beak.'),
   weapon('fluffy_mop_lance', 'common', 120, 10, 'Fluffy Mop Lance', 'A long blue handle with a soft white mop on top.'),
@@ -94,7 +115,54 @@ export const TOY_ITEMS = [
   accessory('walkie_talkie', 'rare', 160, 1, 'Walkie-Talkie', 'An orange walkie-talkie with a short antenna.'),
   accessory('penguin_umbrella', 'epic', 260, 2, 'Penguin Umbrella', 'An open umbrella that looks like a penguin.'),
   accessory('dragon_gloves', 'epic', 260, 2, 'Dragon Gloves', 'Green gloves with small orange claws.'),
-  accessory('crystal_tooth_shield', 'legendary', 360, 3, 'Crystal Tooth Shield', 'A round shield of clear blue crystal with a tooth.')
+  accessory('crystal_tooth_shield', 'legendary', 360, 3, 'Crystal Tooth Shield', 'A round shield of clear blue crystal with a tooth.'),
+  snack('crunchy_apple', 'common', 25, 'hunger', 25, 'Crunchy Apple', 'A red apple with a green leaf.'),
+  snack('orange_slices', 'common', 25, 'energy', 25, 'Orange Slices', 'Three juicy orange slices.'),
+  snack('pea_pod', 'common', 25, 'hunger', 25, 'Pea Pod', 'An open green pod with round peas.'),
+  snack('cucumber_coins', 'common', 25, 'joy', 25, 'Cucumber Coins', 'A little stack of cucumber slices.'),
+  snack('pear', 'common', 25, 'hunger', 25, 'Pear', 'A yellow-green pear with a brown stem.'),
+  snack('watermelon_star', 'rare', 30, 'joy', 30, 'Watermelon Star', 'A piece of watermelon cut like a star.'),
+  snack('cheese_moon', 'rare', 30, 'energy', 30, 'Cheese Moon', 'A yellow cheese shaped like a half moon.'),
+  snack('little_sandwich', 'rare', 30, 'hunger', 30, 'Little Sandwich', 'A small sandwich with cheese and salad.'),
+  snack('fruit_rainbow', 'epic', 40, 'joy', 35, 'Fruit Rainbow', 'Fruit pieces laid out like a rainbow.'),
+  snack('golden_pineapple', 'legendary', 50, 'energy', 40, 'Golden Pineapple', 'A shiny golden pineapple with green leaves.'),
+  music('jungle_drums', 'common', 80, 'Jungle Drums', 'A wooden drum with a green leaf pattern.'),
+  music('marching_feet', 'common', 80, 'Marching Feet', 'Two red boots on a small drum.'),
+  music('beach_ukulele', 'common', 80, 'Beach Ukulele', 'A light wooden ukulele with a yellow sun.'),
+  music('banjo_hop', 'common', 80, 'Banjo Hop', 'A round banjo with an orange strap.'),
+  music('robot_dance', 'rare', 120, 'Robot Dance', 'A silver robot with headphones.'),
+  music('pirate_sea_song', 'rare', 120, 'Pirate Sea Song', 'A red accordion with a small anchor.'),
+  music('dino_stomp', 'rare', 120, 'Dino Stomp', 'A green dinosaur on a drum.'),
+  music('night_train', 'rare', 120, 'Night Train', 'A dark blue train with yellow windows.'),
+  music('space_synth', 'epic', 160, 'Space Synth', 'A small white keyboard with colorful keys.'),
+  music('hero_parade', 'legendary', 200, 'Hero Parade', 'A golden tuba with a red flag.'),
+  petToy('star_ball', 'common', 60, 20, 'Star Ball', 'A blue ball with yellow stars and an orange stripe.'),
+  petToy('squeaky_bone', 'common', 60, 20, 'Squeaky Bone', 'A teal rubber bone.'),
+  petToy('jump_rope', 'common', 60, 20, 'Jump Rope', 'A red rope with yellow handles.'),
+  petToy('yarn_ball', 'common', 60, 20, 'Yarn Ball', 'A round ball of green yarn.'),
+  petToy('wind_up_mouse', 'rare', 90, 20, 'Wind-Up Mouse', 'A gray mouse with a golden key.'),
+  petToy('flying_disc', 'rare', 90, 20, 'Flying Disc', 'An orange disc with a smiling face.'),
+  petToy('bubble_machine', 'rare', 90, 20, 'Bubble Machine', 'A small blue box that blows bubbles.'),
+  petToy('toy_train', 'rare', 90, 20, 'Toy Train', 'A red engine with two little wagons.'),
+  petToy('remote_control_car', 'epic', 120, 25, 'Remote Control Car', 'A green car with big black wheels.'),
+  petToy('bouncy_castle', 'legendary', 160, 30, 'Bouncy Castle', 'A small yellow and blue castle to jump in.')
 ];
 
 export const TOY_PET_GEAR = TOY_ITEMS.filter((i) => i.category === 'Pet Gear');
+
+// Furniture for the room in Hero HQ. The server sells it as `hq_furniture` (src/data/heroHQData.js has the older pieces).
+export const TOY_FURNITURE = [
+  ['moon_lamp', 'decor', 80, '🌙', 'nightlight_toggle', 'Toggle Moon Light', 'Moon Lamp', 'A yellow crescent moon on a navy base.'],
+  ['cloud_rug', 'rug', 80, '☁️', 'rug', 'Roll on the Cloud', 'Cloud Rug', 'A soft white rug shaped like a cloud.'],
+  ['pillow_fort', 'petLounge', 80, '🏕️', 'pet_nap', 'Hide in the Fort', 'Pillow Fort', 'Blue and orange pillows built into a small cave.'],
+  ['crayon_desk', 'desk', 80, '🖍️', 'hologram_spin', 'Draw a Picture', 'Crayon Desk', 'A wooden desk with legs like big crayons.'],
+  ['race_car_bed', 'bed', 120, '🏎️', 'sleep', 'Take a Hero Snooze', 'Race Car Bed', 'A red bed shaped like a race car.'],
+  ['pond_rug', 'rug', 120, '🐸', 'rug', 'Hop on the Lily Pads', 'Pond Rug', 'A round blue rug with green lily pads.'],
+  ['fish_tank', 'decor', 120, '🐠', 'nightlight_toggle', 'Light Up the Tank', 'Fish Tank', 'A round tank with two orange fish.'],
+  ['hammock', 'petLounge', 120, '🏝️', 'pet_nap', 'Swing Together', 'Hammock', 'A striped green hammock between two posts.'],
+  ['explorer_desk', 'desk', 160, '🌍', 'hologram_spin', 'Plan a Trip', 'Explorer Desk', 'A desk with a globe, a map and a lamp.'],
+  ['pirate_ship_bed', 'bed', 220, '⛵', 'sleep', 'Sail to Dreamland', 'Pirate Ship Bed', 'A wooden ship with a white sail and a soft mattress.']
+].map(([id, slot, costCoins, emoji, interactiveType, actionPrompt, name, desc]) => ({
+  id: `toy3d_furniture_${id}`, name, slot, desc, icon: emoji, emoji, costCoins, interactiveType, actionPrompt,
+  themeId: 'dino_treehouse', thumbnail: `${PICTURES}/furniture_${id}.webp`, waitsForServer: true, ledgerKind: 'hq_furniture'
+}));

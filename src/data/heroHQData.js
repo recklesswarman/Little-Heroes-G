@@ -3,6 +3,7 @@ import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
 // Contains Room Themes, Furniture across 5 placement slots, and Trophy generation logic.
 
 import { SECRET_SHRINES } from './worldMapData.js';
+import { TOY_FURNITURE } from './toyItems.js';
 
 export const ROOM_THEMES = [
   {
@@ -471,7 +472,8 @@ export const FURNITURE_ITEMS = [
     credit: file.startsWith('kenney/')
       ? { author: 'Kenney', license: 'CC0', sourceUrl: 'https://kenney.nl' }
       : { author: 'Little Heroes', license: 'own work' }
-  }))
+  })),
+  ...TOY_FURNITURE
 ];
 
 export function getHQTheme(themeId) {
