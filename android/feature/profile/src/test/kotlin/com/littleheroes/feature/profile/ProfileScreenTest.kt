@@ -157,6 +157,23 @@ class ProfileScreenTest {
     }
 
     @Test
+    fun heroGearIsWorn() {
+        services.kidShop.shop.update { shop ->
+            val cowl = shop.items.single { it.id == "cowl_hero" }
+            shop.copy(items = shop.items + cowl.copy(id = "toy3d_gear_firefighter_helmet", title = "Firefighter Helmet", xpPercent = 5))
+        }
+        show()
+        // The older gear's bonus is only words, so it isn't named.
+        compose.onNodeWithText("+20% Defense & Focus").assertDoesNotExist()
+        compose.onNodeWithText("+5% XP", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("Hero Guardian Cowl").performScrollTo().performClick()
+        compose.waitForIdle()
+        savePicture("profile-gear")
+        assertTrue("${services.calls}", services.calls.any { "cowl_hero" in it })
+        compose.onNodeWithContentDescription("Wearing: Hero Guardian Cowl").assertExists()
+    }
+
+    @Test
     fun anotherPetComesAlong() {
         show()
         tap("Switch pet")

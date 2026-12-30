@@ -116,6 +116,24 @@ class KidHqTest {
     }
 
     @Test
+    fun `a badge from the shop stands on the shelf`() = runTest {
+        val setup = Setup(this).family()
+        for (id in listOf("mint_knight_badge", "star_trophy", "goggles_aviator")) {
+            setup.documents.put("$HOME/catalog/digital_gear:$id", "kind" to "digital_gear", "itemId" to id, "costCoins" to 10L)
+        }
+        assertEquals(emptyList<Trophy>(), setup.hq().collection)
+        for (id in listOf("mint_knight_badge", "goggles_aviator")) {
+            setup.documents.put("$HOME/inventory/hero_1__$id", "ownerId" to "hero_1", "itemId" to id, "kind" to "digital_gear", "qty" to 1L)
+        }
+        val badge = setup.hq().collection.single()
+        assertEquals("mint_knight_badge", badge.id)
+        assertTrue(badge.title!!.isNotEmpty() && badge.picture.isNotEmpty())
+        setup.services.kidHq.show("hero_1", badge.id, 1)
+        setup.services.kidHq.show("hero_1", "star_trophy", 2)
+        assertEquals("only what the kid has", listOf("rookie_hero_crest", "mint_knight_badge", null, null), setup.hq().shelf)
+    }
+
+    @Test
     fun `resting pays until the day's limit`() = runTest {
         val setup = Setup(this).family()
         val bed = setup.hq().placed(HqSpot.Bed)!!

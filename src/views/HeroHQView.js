@@ -9,6 +9,7 @@ import { speakRex } from '../services/voiceService.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
+import { getShopCollection } from '../data/collectibles.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
 import { TOY_FURNITURE } from '../data/toyItems.js';
 import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
@@ -93,6 +94,15 @@ export function teardownHeroHQView() {
   selectedArtifactId = null;
 }
 
+/** What can stand on the shelf: the trophies that were won, then what the kid got in the Shop. */
+function trophiesToShow(state, stats) {
+  const won = getTrophiesForDisplay(state, stats);
+  return [...won, ...getShopCollection(state, won)];
+}
+
+const renderTrophyPicture = (trophy) =>
+  trophy.item ? renderRewardImage(trophy.item, 'w-full h-full object-contain drop-shadow-sm', '') : escapeHtml(trophy.emoji);
+
 export function resolveHeroHQViewModel(state = store.getState()) {
   const safeState = state || {};
   const hero = safeState.selectedHero || {};
@@ -171,7 +181,7 @@ export function renderHeroHQView() {
   const hqStats = typeof store.getHeroHQProgressionStats === 'function'
     ? store.getHeroHQProgressionStats(hero?.id)
     : null;
-  const trophies = getTrophiesForDisplay(state, hqStats);
+  const trophies = trophiesToShow(state, hqStats);
   const featuredTrophies = [0, 1, 2, 3].map(slotIdx => {
     const tId = featuredTrophyIds[slotIdx];
     return tId ? trophies.find(t => t.id === tId) || null : null;
@@ -284,7 +294,7 @@ export function renderHeroHQView() {
                   <div class="absolute -top-4 w-10 sm:w-12 h-16 bg-linear-to-b from-yellow-300/20 to-transparent blur-[2px] pointer-events-none rounded-full"></div>
                   <!-- Trophy 3D Icon & Pedestal -->
                   <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-0.5 shadow-[0_0_15px_rgba(234,179,8,0.4)] border-2 border-yellow-200 flex items-center justify-center text-xl sm:text-3xl animate-pulse" aria-hidden="true">
-                    ${escapeHtml(trophy.emoji)}
+                    ${renderTrophyPicture(trophy)}
                   </div>
                   <!-- Mini Plaque -->
                   <div class="mt-1.5 px-1.5 sm:px-2 py-0.5 rounded-lg bg-black/60 border border-yellow-400/40 text-[9px] sm:text-[10px] leading-tight font-black text-amber-200 text-center line-clamp-2 break-words w-full max-w-[74px] sm:max-w-[110px]">
@@ -854,7 +864,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
   const hqStats = typeof store.getHeroHQProgressionStats === 'function'
     ? store.getHeroHQProgressionStats(hero?.id)
     : null;
-  const trophies = getTrophiesForDisplay(state, hqStats);
+  const trophies = trophiesToShow(state, hqStats);
   const featuredIds = featuredTrophyIds || ['rookie_hero_crest'];
   const defeatedBossIds = store.getBossColosseumState?.()?.bossesDefeated || [];
   const bossTrophyCaseCount = HYGIENE_BOSSES.filter((b) => defeatedBossIds.includes(b.id)).length;
@@ -1074,7 +1084,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             if (trophy) {
               return `
                 <button type="button" class="btn-reset no-squish flex flex-col items-center bg-white/5 border border-amber-400/40 rounded-xl p-1.5 cursor-pointer hover:border-amber-300 transition-colors hq-inspect-from-showcase-btn" data-trophy-id="${escapeHtml(trophy.id)}">
-                  <span class="text-2xl" aria-hidden="true">${escapeHtml(trophy.emoji)}</span>
+                  <span class="text-2xl w-8 h-8 flex items-center justify-center" aria-hidden="true">${renderTrophyPicture(trophy)}</span>
                   <span class="text-[8px] font-bold text-amber-200 truncate max-w-[50px] mt-0.5">${escapeHtml(trophy.title)}</span>
                   <span class="text-[7px] text-muted-accessible font-bold">#${slotIdx + 1}</span>
                   <span class="sr-only">, inspect trophy</span>
@@ -1110,7 +1120,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             <div class="bg-surface-container border border-white/10 hover:border-amber-400/60 rounded-2xl p-3 flex items-center justify-between gap-2.5 transition-all">
               <button type="button" class="btn-reset no-squish flex items-center gap-2.5 min-w-0 cursor-pointer hq-inspect-from-showcase-btn text-left flex-1 rounded-xl" data-trophy-id="${escapeHtml(trophy.id)}">
                 <div class="w-12 h-12 rounded-xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} border border-amber-200 flex items-center justify-center text-2xl shrink-0 shadow-sm" aria-hidden="true">
-                  ${escapeHtml(trophy.emoji)}
+                  ${renderTrophyPicture(trophy)}
                 </div>
                 <div class="flex flex-col min-w-0">
                   <h5 class="font-headline text-sm font-black text-white truncate">${escapeHtml(trophy.title)}</h5>
@@ -1151,7 +1161,7 @@ function renderTrophyModal(trophy, state) {
       <div class="relative">
         <div class="absolute -inset-3 bg-radial from-amber-400/40 via-transparent to-transparent rounded-full blur-md"></div>
         <div class="relative w-24 h-24 rounded-3xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-1 shadow-2xl border-4 border-amber-200 flex items-center justify-center text-6xl">
-          ${escapeHtml(trophy.emoji)}
+          ${renderTrophyPicture(trophy)}
         </div>
       </div>
 
@@ -1163,7 +1173,7 @@ function renderTrophyModal(trophy, state) {
           ${escapeHtml(trophy.title)}
         </h3>
         <span class="text-xs text-on-surface-variant font-bold">
-          Achieved: ${escapeHtml(trophy.dateEarned)}
+          ${trophy.item ? '' : 'Achieved: '}${escapeHtml(trophy.dateEarned)}
         </span>
       </div>
 
@@ -1663,7 +1673,7 @@ export function attachHeroHQListeners() {
     el.addEventListener('click', () => {
       const trophyId = el.getAttribute('data-inspect-trophy-id');
       const curState = store.getState();
-      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
+      const trophies = trophiesToShow(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       selectedTrophyForModal = trophies.find(t => t.id === trophyId) || null;
       Sound.sparkle();
       store.notify();
@@ -1827,7 +1837,7 @@ export function attachHeroHQListeners() {
       e.stopPropagation();
       const trophyId = btn.getAttribute('data-trophy-id');
       const curState = store.getState();
-      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
+      const trophies = trophiesToShow(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       const trophy = trophies.find(t => t.id === trophyId);
       if (trophy) {
         targetPinSlot = null;

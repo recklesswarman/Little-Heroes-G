@@ -74,7 +74,8 @@ private val sky = Color(0xFF5FD4EC)
 
 internal fun drawing(name: String) = "file:///android_asset/hq/$name.svg"
 internal fun Furniture.art() = if (id in drawnFurniture) drawing(id) else picture.orEmpty()
-internal fun Trophy.art() = if (id in drawnTrophies) drawing(id) else picture
+/** Something from the shop has its own picture, also when a villain's trophy has the same id. */
+internal fun Trophy.art() = if (title == null && id in drawnTrophies) drawing(id) else picture
 
 /** A place in the room, on the sheet it was drawn on. */
 private class Place(val x: Int, val y: Int, val width: Int, val height: Int)
@@ -159,7 +160,7 @@ private fun Shelf(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
     fun spot(i: Int) = Modifier.at(Place(plan.firstPrize + i * plan.step, plan.prizeTop, plan.prize, plan.prize), scale)
     val shape = RoundedCornerShape(scale * 26)
     hq.shelf.forEachIndexed { i, id ->
-        val trophy = hq.trophies.find { it.id == id }
+        val trophy = hq.shown(id)
         val words = if (trophy == null) stringResource(R.string.hq_put_trophy) else trophyName(trophy)
         if (trophy == null && model == null) return@forEachIndexed
         val press = if (model == null) Modifier else Modifier.press(words) {

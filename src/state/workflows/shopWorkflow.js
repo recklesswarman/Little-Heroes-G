@@ -12,6 +12,7 @@ import { speakCompanion } from '../../services/voiceFacade.js';
 import { HABIT_COINS } from '../../utils/userCopy.js';
 import { reportError, ignoreExpectedError } from '../../services/telemetryService.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { isCollectible } from '../../data/collectibles.js';
 
 const confetti = safeConfetti;
 const _getPetGearCatalog = () => getCatalog('petGearStudio')?.PET_GEAR_CATALOG || {};
@@ -365,10 +366,18 @@ export function buyDigitalGear(store, gearId) {
     return { success: true, item, isNew: true };
   }
 
-  // 3. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
+  // 3. BADGES, TROPHIES, STICKERS & LOOT stand on the shelf in Hero HQ. What the hero and the pet wear stays on.
+  const isForShelf = isCollectible(item);
+
+  // 4. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
   // The hero wears these, so the pet keeps its own clothes.
   const isOnlyForHero = item.statBonusType === 'hero_xp';
   const isGearOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
+  if (isGearOwned && isForShelf) {
+    Sound.sparkle();
+    store.showReward('It is yours!', `Put the ${item.title || item.name} on your shelf in Hero HQ.`, 0, 0, item.image);
+    return { success: true, item, alreadyOwned: true };
+  }
   if (isGearOwned) {
     hero.equippedPetGear = item.title || item.name;
     store.state.equippedPetGear = item.title || item.name;
@@ -402,11 +411,13 @@ export function buyDigitalGear(store, gearId) {
   deductDualBalances();
   hero.inventory.push(item.id);
   if (item.title) hero.inventory.push(item.title);
-  hero.equippedPetGear = item.title || item.name;
   store.state.inventory = [...hero.inventory];
-  store.state.equippedPetGear = item.title || item.name;
+  if (!isForShelf) {
+    hero.equippedPetGear = item.title || item.name;
+    store.state.equippedPetGear = item.title || item.name;
+  }
 
-  if (!isOnlyForHero && (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted)) {
+  if (!isOnlyForHero && !isForShelf && (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted)) {
     const targetSocket = item.targetPetSocket || item.subcategory || item.socket || 'head';
     store.equipPetStudioGear(activePetId, targetSocket, item.id);
     const _petGearCat = _getPetGearCatalog();
