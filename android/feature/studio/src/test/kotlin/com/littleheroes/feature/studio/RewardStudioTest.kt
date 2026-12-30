@@ -209,6 +209,8 @@ class RewardStudioTest {
         pick(StudioLook.all.first { it.kind == StudioKind.Weapon }.name)
         // The villain is a large picture, read on another thread.
         Thread.sleep(3000)
+        savePicture("studio-weapon-first")
+        Thread.sleep(3000)
         savePicture("studio-weapon")
         press("Gift")
         gone("Which habit?")
