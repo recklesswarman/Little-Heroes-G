@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.littleheroes.core.data.MagicEgg
+import com.littleheroes.core.data.GearPart
 import com.littleheroes.core.data.Pet
 import com.littleheroes.core.data.PetNeeds
 import com.littleheroes.core.data.PetSnack
@@ -69,7 +70,8 @@ import com.littleheroes.core.pictures.KidCards
 import com.littleheroes.core.pictures.KidColors
 import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.Money
-import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.DressedPet
+import com.littleheroes.core.pictures.worn
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidText
@@ -99,7 +101,7 @@ private fun Scene(state: PetsUiState.Open, model: PetsViewModel) {
         val isNarrow = maxWidth < 640.dp
         Box(Modifier.heightIn(min = 396.dp).height(IntrinsicSize.Min)) {
             NightField()
-            Animal(pet, state.choices, 340.dp, Modifier.align(Alignment.TopCenter).offset(x = (-25).dp))
+            Animal(pet, state.page.gear.worn(), state.choices, 340.dp, Modifier.align(Alignment.TopCenter).offset(x = (-25).dp))
             Column(Modifier.fillMaxWidth().padding(14.dp), Arrangement.spacedBy(14.dp)) {
                 Row(Modifier.weight(1f)) {
                     Column(Modifier.width(if (isNarrow) 180.dp else 212.dp), Arrangement.SpaceBetween) {
@@ -139,7 +141,7 @@ private fun PhoneScene(state: PetsUiState.Open, model: PetsViewModel) {
                         Turn(stringResource(R.string.pets_turn_right), R.drawable.pets_right, Modifier) { model.turn(left = false) }
                     }
                 }
-                Animal(pet, state.choices, size, Modifier.align(Alignment.Bottom))
+                Animal(pet, state.page.gear.worn(), state.choices, size, Modifier.align(Alignment.Bottom))
             }
         }
         FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
@@ -162,7 +164,7 @@ private fun PhoneScene(state: PetsUiState.Open, model: PetsViewModel) {
 
 /** The pet leans, rolls or hops for a moment. With animations off it changes at once. */
 @Composable
-private fun Animal(pet: Pet, choices: Choices, size: Dp, modifier: Modifier) {
+private fun Animal(pet: Pet, wears: Map<GearPart, String>, choices: Choices, size: Dp, modifier: Modifier) {
     var isMoving by remember { mutableStateOf(false) }
     LaunchedEffect(choices.moodCount) {
         if (choices.moodCount == 0) return@LaunchedEffect
@@ -175,8 +177,8 @@ private fun Animal(pet: Pet, choices: Choices, size: Dp, modifier: Modifier) {
     val up by animateFloatAsState(if (mood == PetMood.Whistle || mood == PetMood.New) -22f else 0f, spring(0.4f, 400f), label = "up")
     val side by animateFloatAsState(if (mood == PetMood.Play) 26f else 0f, spring(0.5f, 300f), label = "side")
     Box(modifier.size(size).petGround(pet.picture, size / 10)) {
-        PetPicture(
-            pet.picture,
+        DressedPet(
+            pet.picture, wears,
             Modifier.matchParentSize().graphicsLayer {
                 translationX = side.dp.toPx()
                 translationY = up.dp.toPx()

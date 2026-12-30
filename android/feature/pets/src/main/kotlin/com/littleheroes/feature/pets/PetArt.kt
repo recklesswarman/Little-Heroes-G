@@ -28,6 +28,7 @@ import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.isCutOut
 import com.littleheroes.core.pictures.WebPicture
+import com.littleheroes.core.pictures.gearPicture
 
 /** Behind a pet's picture, which has a dark edge of its own. */
 private val petBack = Color(0xFF0D1826)
@@ -46,17 +47,10 @@ internal fun MagicEgg.art(tapsLeft: Int) = Art.Thing(drawn("egg_${tapsLeft.coerc
 internal val sponge = Art.Thing(drawn("sponge"))
 internal fun PetToy.art() = Art.Thing(picture)
 
-/** The app's own drawings, for things the web has only a sign for. */
+/** The app's own drawings, for snacks the web has only a sign for. */
 private val drawnSnacks = setOf("glacier_mint_pop", "forge_pretzel", "dune_date_cluster", "moonlit_pear")
-private val drawnGear = setOf(
-    "cowl_hero", "crown_golden_horn", "goggles_aviator", "tiara_phoenix", "visor_cyber_tech",
-    "cape_classic", "wings_meteor", "jetpack_boosters", "cloak_moonlight",
-    "collar_titan", "plate_golden_crest", "harness_power_gem", "exosuit_cyber_plate",
-    "boots_speed_neon", "bands_sparkle_ankle", "pads_lava_stomp", "boots_quantum_striders",
-)
-
 internal fun PetSnack.art() = Art.Thing(if (id in drawnSnacks) drawn(id) else picture)
-internal fun PetGear.art() = Art.Thing(if (id in drawnGear) drawn(id) else picture)
+internal fun PetGear.art() = Art.Thing(gearPicture(this))
 
 /** The words beside it say what it is. */
 @Composable
