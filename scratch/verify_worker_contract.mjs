@@ -141,5 +141,27 @@ await check('/cutout from a disallowed origin is refused', async () => {
   assert.strictEqual(res.status, 403);
 });
 
+const FLUX = '@cf/black-forest-labs/flux-1-schnell';
+await check('fallback:false uses only the requested model, drawn square; without it the chain stays', async () => {
+  const log = [];
+  const env = { AI: fakeAI({ [FLUX]: () => png(), [K9]: () => png() }, log) };
+  const only = await call(env, { prompt: 'a toy hat', model: K4, fallback: false, format: 'json' });
+  assert.strictEqual(only.status, 502);
+  assert.deepStrictEqual(log.map(l => l.model), [K4]);
+  const sent = await new Response(log[0].input.multipart.body, { headers: { 'Content-Type': log[0].input.multipart.contentType } }).formData();
+  assert.deepStrictEqual([sent.get('width'), sent.get('height')], ['1024', '1024']);
+
+  log.length = 0;
+  const reference = dataUri(png());
+  assert.strictEqual((await call(env, { prompt: 'a toy hat', model: K4, fallback: false, referenceImages: [reference], format: 'json' })).status, 502);
+  assert.deepStrictEqual(log.map(l => l.model), [K4], 'klein is tried once, and nothing else');
+
+  log.length = 0;
+  const usual = await (await call(env, { prompt: 'a toy hat', model: K4, format: 'json' })).json();
+  assert.strictEqual(usual.model, FLUX);
+  assert.deepStrictEqual(log.map(l => l.model), [K4, FLUX]);
+});
+
+
 if (failed) { console.error(`${failed} worker contract check(s) failed`); process.exit(1); }
 console.log('worker contract: all passed');
