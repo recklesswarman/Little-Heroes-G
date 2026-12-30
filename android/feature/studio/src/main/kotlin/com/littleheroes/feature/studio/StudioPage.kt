@@ -51,7 +51,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -96,7 +95,8 @@ import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
-import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.data.GearPart
+import com.littleheroes.core.pictures.DressedPet
 import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -261,15 +261,6 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
 /** Pet gear is tried on a pet; a snack or a toy lies beside one. */
 private val BESIDE_A_PET = setOf(StudioKind.PetGear, StudioKind.Snack, StudioKind.Toy)
 
-/** Where each part is on a pet picture, as a share of its height and width. One place for all pets until each has its own. */
-private val GearPlace.on
-    get() = when (this) {
-        GearPlace.Head -> BiasAlignment(0f, -1f)
-        GearPlace.Back -> BiasAlignment(0.7f, -0.1f)
-        GearPlace.Chest -> BiasAlignment(0f, 0.25f)
-        GearPlace.Feet -> BiasAlignment(0f, 1f)
-    }
-
 @Composable
 private fun ItemPreview(state: StudioState, draft: NewThing) {
     if (draft.picture.isNotEmpty() && draft.kind == StudioKind.HeroGear) return WithKid(state, draft)
@@ -283,10 +274,8 @@ private fun ItemPreview(state: StudioState, draft: NewThing) {
         Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.Bottom) {
-            Box(Modifier.size(200.dp)) {
-                PetPicture(pet.picture, Modifier.fillMaxSize())
-                if (isWorn) WebPicture(draft.picture, null, Modifier.size(84.dp).align(draft.place.on))
-            }
+            // GearPlace and GearPart name the same four places.
+            DressedPet(pet.picture, if (isWorn) mapOf(GearPart.valueOf(draft.place.name) to draft.picture) else emptyMap(), Modifier.size(200.dp))
             if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
         }
         Text(label, style = RowTitle.copy(fontSize = 15.sp))

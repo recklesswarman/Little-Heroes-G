@@ -62,7 +62,8 @@ import com.littleheroes.core.pictures.KidPill
 import com.littleheroes.core.pictures.KidTab
 import com.littleheroes.core.pictures.KidTabs
 import com.littleheroes.core.pictures.Money
-import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.DressedPet
+import com.littleheroes.core.pictures.worn
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.kidText
@@ -87,7 +88,7 @@ internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(14.dp)) {
                 Box(Modifier.fillMaxWidth().height(minOf(side, 262.dp)).clip(RoundedCornerShape(28.dp))) {
                     NightField()
-                    PetPicture(state.buddy.picture, Modifier.matchParentSize().petGround(state.buddy.picture, 20.dp))
+                    DressedPet(state.buddy.picture, state.page.gear.worn(), Modifier.matchParentSize().petGround(state.buddy.picture, 20.dp))
                 }
                 Column(Modifier.selectableGroup(), Arrangement.spacedBy(10.dp)) {
                     for (parts in GearPart.entries.chunked(if (side < 210.dp) 1 else 2)) {
@@ -111,7 +112,7 @@ internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
 private fun PhoneDress(state: PetsUiState.Open, model: PetsViewModel) = Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(28.dp))) {
         NightField()
-        PetPicture(state.buddy.picture, Modifier.matchParentSize().petGround(state.buddy.picture, 12.dp))
+        DressedPet(state.buddy.picture, state.page.gear.worn(), Modifier.matchParentSize().petGround(state.buddy.picture, 12.dp))
     }
     Row(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
         for (part in GearPart.entries) SmallPartCard(part, state, model, Modifier.weight(1f))
