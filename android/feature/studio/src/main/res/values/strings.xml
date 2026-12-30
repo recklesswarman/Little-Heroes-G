@@ -206,4 +206,45 @@
     <string name="studio_started">%1$d of 4 looks are drawn</string>
     <string name="studio_throw_away">Throw it away</string>
     <string name="studio_go_on">Go on with it</string>
+    <string name="studio_need_idea">Need an idea?</string>
+    <string-array name="studio_ideas_weapon">
+        <item>A bubble foam blaster</item>
+        <item>A sword made of starlight</item>
+        <item>A giant toothbrush hammer</item>
+    </string-array>
+    <string-array name="studio_ideas_hero_gear">
+        <item>A cape made of clouds</item>
+        <item>Boots with tiny rockets</item>
+        <item>A helmet shaped like a shark</item>
+    </string-array>
+    <string-array name="studio_ideas_pet_gear">
+        <item>A crown made of stars</item>
+        <item>Goggles for flying</item>
+        <item>A backpack shaped like a turtle</item>
+    </string-array>
+    <string-array name="studio_ideas_shelf">
+        <item>A golden toothbrush</item>
+        <item>A star for being kind</item>
+        <item>A cup full of rainbows</item>
+    </string-array>
+    <string-array name="studio_ideas_furniture">
+        <item>A rocket bed</item>
+        <item>A tree house desk</item>
+        <item>A lamp shaped like the moon</item>
+    </string-array>
+    <string-array name="studio_ideas_toy">
+        <item>A bouncy planet ball</item>
+        <item>A squeaky dinosaur</item>
+        <item>A kite shaped like a fish</item>
+    </string-array>
+    <string-array name="studio_ideas_snack">
+        <item>A crunchy moon apple</item>
+        <item>A carrot rocket</item>
+        <item>A banana boat</item>
+    </string-array>
+    <string-array name="studio_ideas_villain">
+        <item>A grumpy chocolate block</item>
+        <item>A sneaky lollipop</item>
+        <item>A sticky toffee blob</item>
+    </string-array>
 </resources>

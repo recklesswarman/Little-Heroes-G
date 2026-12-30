@@ -38,6 +38,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -59,6 +60,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -244,9 +246,18 @@ private fun IdeaForm(state: StudioState, draft: NewThing, model: StudioViewModel
         }
     }
     if (draft.kind in COLLECTIBLES) Choices(R.string.studio_collectible, 2, COLLECTIBLES, { it == draft.kind }, { stringResource(it.words) }, model::switchTo)
-    Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
+    // The box keeps its own letters, so it starts afresh when an idea is put into it.
+    var put by rememberSaveable { mutableIntStateOf(0) }
+    key(put) {
+        Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
+    }
     buttons?.invoke(ideaButtons(state, model))
     Quiet(stringResource(R.string.studio_make_how), Modifier.padding(horizontal = 4.dp))
+    Heading(R.string.studio_need_idea)
+    Chips(stringArrayResource(draft.kind.ideas).toList()) {
+        model.typeIdea(it)
+        put++
+    }
     val looks = StudioLook.all.filter { it.kind == draft.kind }
     if (looks.isNotEmpty()) {
         Heading(R.string.studio_ready)
@@ -277,9 +288,13 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
             SideButton(stringResource(R.string.studio_gift_button), model::gift, enabled = !state.isBusy, icon = R.drawable.studio_gift)
             MainButton(stringResource(R.string.studio_sell_it), model::publish, Modifier.weight(1f), busy = state.isBusy)
         }
-    }, preview = { ItemPreview(state, draft) }) {
-        val pets = state.tryOn
-        if (draft.kind in BESIDE_A_PET && pets.size > 1) PetChips(pets, state.pet?.id, model::tryOn)
+    }, preview = { isWide ->
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ItemPreview(state, draft, isWide)
+            val pets = state.tryOn
+            if (draft.kind in BESIDE_A_PET && pets.size > 1) PetChips(pets, state.pet?.id, model::tryOn)
+        }
+    }) {
         state.versions?.let { both ->
             Choices(R.string.drawing_which, 2, listOf(true, false), { it == (draft.picture == both.solid.picture) }, { stringResource(if (it) R.string.drawing_solid else R.string.drawing_flat) }, model::show)
         }
@@ -346,7 +361,7 @@ private val BESIDE_A_PET = setOf(StudioKind.PetGear, StudioKind.Snack, StudioKin
 
 /** The new thing in the place where the kids will see it. */
 @Composable
-private fun ItemPreview(state: StudioState, draft: NewThing) {
+private fun ItemPreview(state: StudioState, draft: NewThing, isWide: Boolean) {
     if (draft.picture.isEmpty()) return Stage(draft, false)
     val pet = state.pet
     when (draft.kind) {
@@ -359,7 +374,7 @@ private fun ItemPreview(state: StudioState, draft: NewThing) {
         StudioKind.Furniture -> Scene(R.string.studio_in_hq, Alignment.BottomEnd) {
             FurnitureInRoom(draft.hqPlace.spot, draft.picture, pet?.picture, Modifier.fillMaxWidth())
         }
-        StudioKind.PetGear, StudioKind.Toy, StudioKind.Snack -> if (pet == null) Stage(draft, false) else OnTheField(draft, pet)
+        StudioKind.PetGear, StudioKind.Toy, StudioKind.Snack -> if (pet == null) Stage(draft, false) else OnTheField(draft, pet, isWide)
     }
 }
 
@@ -376,7 +391,7 @@ private fun Scene(label: Int, at: Alignment, name: String? = null, content: @Com
 
 /** Pet gear on the pet, or a toy or a snack beside it, on the field where the pets live. */
 @Composable
-private fun OnTheField(draft: NewThing, pet: Pet) {
+private fun OnTheField(draft: NewThing, pet: Pet, isWide: Boolean) {
     val isWorn = draft.kind == StudioKind.PetGear
     val (label, at) = when (draft.kind) {
         StudioKind.Snack -> R.string.studio_eats to Alignment.TopStart
@@ -385,13 +400,26 @@ private fun OnTheField(draft: NewThing, pet: Pet) {
     }
     Scene(label, at, pet.name) {
         NightField()
-        Row(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 12.dp), Arrangement.Center, Alignment.Bottom) {
-            if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
+        // A tablet has the room to show it large.
+        Row(Modifier.fillMaxWidth().padding(top = if (isWide) 40.dp else 24.dp, bottom = if (isWide) 24.dp else 12.dp), Arrangement.Center, Alignment.Bottom) {
+            if (!isWorn) WebPicture(draft.picture, null, Modifier.size(if (isWide) 140.dp else 96.dp))
             // GearPlace and GearPart name the same four places.
-            DressedPet(pet.picture, if (isWorn) mapOf(GearPart.valueOf(draft.place.name) to draft.picture) else emptyMap(), Modifier.size(176.dp))
+            DressedPet(pet.picture, if (isWorn) mapOf(GearPart.valueOf(draft.place.name) to draft.picture) else emptyMap(), Modifier.size(if (isWide) 260.dp else 176.dp))
         }
     }
 }
+
+private val StudioKind.ideas
+    get() = when (this) {
+        StudioKind.Weapon -> R.array.studio_ideas_weapon
+        StudioKind.HeroGear -> R.array.studio_ideas_hero_gear
+        StudioKind.PetGear -> R.array.studio_ideas_pet_gear
+        StudioKind.Badge, StudioKind.Trophy -> R.array.studio_ideas_shelf
+        StudioKind.Furniture -> R.array.studio_ideas_furniture
+        StudioKind.Toy -> R.array.studio_ideas_toy
+        StudioKind.Snack -> R.array.studio_ideas_snack
+        StudioKind.Villain -> R.array.studio_ideas_villain
+    }
 
 private val HqPlace.spot
     get() = when (this) {
@@ -402,9 +430,9 @@ private val HqPlace.spot
         HqPlace.Decor -> HqSpot.Light
     }
 
-/** Other names for the new thing. */
+/** Words to tap: other names for the new thing, or ideas. */
 @Composable
-private fun NameChips(names: List<String>, onPick: (String) -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
+private fun Chips(names: List<String>, onPick: (String) -> Unit) = FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp), Arrangement.spacedBy(8.dp)) {
     names.forEach { name ->
         Box(
             Modifier.heightIn(min = 48.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHighest)
@@ -537,7 +565,7 @@ private fun ChangePage(state: StudioState, draft: NewThing, model: StudioViewMod
     var picks by rememberSaveable { mutableIntStateOf(0) }
     key(picks) { Field(R.string.studio_name, draft.name, 80, state.problems[Words.Name]) { model.edit(Words.Name) { copy(name = it) } } }
     val others = state.names.filter { it != draft.name }
-    if (others.isNotEmpty()) NameChips(others) { name ->
+    if (others.isNotEmpty()) Chips(others) { name ->
         model.edit(Words.Name) { copy(name = name) }
         picks++
     }
@@ -668,21 +696,21 @@ private val GoalHabit.words
 internal fun Frame(
     title: String, onBack: (() -> Unit)?, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null,
     /** On a tablet it stands on the left, and above the rest otherwise. */
-    preview: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+    preview: (@Composable (isWide: Boolean) -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = BoxWithConstraints(modifier.fillMaxSize().imePadding()) {
     val isWide = preview != null && maxWidth >= 840.dp && LocalDensity.current.fontScale < 1.5f
     Column(Modifier.fillMaxSize()) {
         if (isWide) {
             PageHeader(title, onBack = onBack)
             Row(Modifier.weight(1f).padding(horizontal = 16.dp), Arrangement.spacedBy(24.dp)) {
-                Column(Modifier.weight(0.56f).verticalScroll(rememberScrollState())) { preview?.invoke() }
+                Column(Modifier.weight(0.56f).verticalScroll(rememberScrollState())) { preview?.invoke(true) }
                 Column(Modifier.weight(0.44f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp), content = content)
             }
         } else {
             ScrollingPage(Modifier.weight(1f)) {
                 PageHeader(title, onBack = onBack)
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
-                    preview?.invoke()
+                    preview?.invoke(false)
                     content()
                 }
             }
@@ -757,9 +785,10 @@ private fun CounterRow(@StringRes title: Int, value: String, canLess: Boolean, c
     val name = stringResource(title)
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(name, Modifier.weight(1f), style = RowTitle)
-        FilledTonalIconButton({ onTurn(false) }, Modifier.size(48.dp), canLess) { Icon(painterResource(R.drawable.studio_minus), stringResource(R.string.studio_less, name), Modifier.size(20.dp)) }
+        val quiet = IconButtonDefaults.filledTonalIconButtonColors(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
+        FilledTonalIconButton({ onTurn(false) }, Modifier.size(48.dp), canLess, MaterialTheme.shapes.medium, quiet) { Icon(painterResource(R.drawable.studio_minus), stringResource(R.string.studio_less, name), Modifier.size(20.dp)) }
         Text(value, Modifier.widthIn(min = 56.dp).semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle, textAlign = TextAlign.Center)
-        FilledTonalIconButton({ onTurn(true) }, Modifier.size(48.dp), canMore) { Icon(painterResource(R.drawable.studio_plus), stringResource(R.string.studio_more, name), Modifier.size(20.dp)) }
+        FilledTonalIconButton({ onTurn(true) }, Modifier.size(48.dp), canMore, MaterialTheme.shapes.medium, quiet) { Icon(painterResource(R.drawable.studio_plus), stringResource(R.string.studio_more, name), Modifier.size(20.dp)) }
     }
 }
 
