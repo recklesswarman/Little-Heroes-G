@@ -4,8 +4,8 @@ For the team that builds it. The Claude team drew the screens and does not build
 
 ## 0. Read first
 
-- **Status of the pictures.** The owner approved all of them: 416 to 433 to be built, and then 434 to 448 ("good", 30 December). The price and bonus table in section 6 is a separate question and is not approved yet.
-- **Ask before building** (the usual rule: prices, rewards, rules and live settings go to the lead and the owner first): sections 6 and 11.
+- **Status of the pictures.** The owner approved all of them: 416 to 433 to be built, and then 434 to 448 ("good", 30 December). The owner also approved the price and bonus table in section 6 (30 December).
+- **Ask before building** (the usual rule: prices, rewards, rules and live settings go to the lead and the owner first): section 11.
 - **Standing rules.** Kids see nothing until the parent taps Publish (or Gift, or Set the goal). Only the server writes coins, prices and what a kid owns. A photo of a person never leaves the device. No bells. No pink or purple. The repository is public: made-up test content only. The website has the last priority.
 - Numbers, names and pet names in the pictures are examples.
 
@@ -131,7 +131,7 @@ A parent's villain has one `image` today (`BrushingVillain.picture`; web `Battle
 ## 6. Name, story, bonus and price
 
 - **Name, story and voice line** come from Gemma 4 on Cloudflare, not Gemini (lead's decision; Gemini's terms don't allow apps that under-18s are likely to use). New server route; three name suggestions (422). Everything goes through `KidWords` and the blocked topics, and the voice line with `isSpoken = true`. If it fails, keep today's fallback (name from the first words of the idea).
-- **Bonus and price never come from a model.** Proposed table, taken from the owner's approved list for the 120 new items (**needs the lead's and the owner's yes for parent-made items**). The four steps are cheapest to best; start at the second.
+- **Bonus and price never come from a model.** The table, taken from the owner's approved list for the 120 new items (**approved by the owner for parent-made items, 30 December**). The four steps are cheapest to best; start at the second.
 
 | Kind | Price | Bonus |
 |---|---|---|
@@ -144,7 +144,7 @@ A parent's villain has one `image` today (`BrushingVillain.picture`; web `Battle
 | Furniture | 80, 120, 160, 220 | none |
 | Pet toy | 60, 90, 120, 160 | joy +20, +20, +25, +30 |
 
-The pictures don't all follow the table: they show example prices, furniture with "+5 comfort" (425), toys as both "+8 joy" (423) and "+25% joy" (437), and today's snack defaults (35, 20, 20). Follow what the lead and owner approve, and word the toy line one way.
+The pictures don't all follow the table: they show example prices, furniture with "+5 comfort" (425), toys as both "+8 joy" (423) and "+25% joy" (437), and today's snack defaults (35, 20, 20). Follow the table, and word the toy line one way.
 
 ## 7. The drawing's safety
 
@@ -177,7 +177,7 @@ In this order, and **in doubt, or when a check can't run, nothing is sent** (419
 
 ## 11. Open questions for the lead and the owner
 
-1. Yes to the price and bonus table (section 6), including XP on parent-made hero gear.
+1. Answered: yes to the price and bonus table (section 6), including XP on parent-made hero gear.
 2. The Gemini terms question from the #1034 research is still unanswered.
 3. The weekly new items (#1037, boards 397 to 404) reuse these routes and checks, but run with no person there: post the server plan to the lead first.
 
