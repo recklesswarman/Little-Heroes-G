@@ -435,6 +435,23 @@ jobs:
         run: |
           read -ra tasks <<< "${TASKS}"
           ./gradlew "${tasks[@]}" --continue
+      # The pages as the tests draw them (made-up family), for whoever reviews the change.
+      - name: Keep the test pictures
+        if: always() && matrix.part == 'tests'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-screenshots
+          path: android/**/build/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Keep the lint reports
+        if: failure() && matrix.part != 'tests'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint
+          path: android/**/build/reports/lint-results-*.txt
+          if-no-files-found: ignore
+          retention-days: 3
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
