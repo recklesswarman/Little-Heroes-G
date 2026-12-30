@@ -84,7 +84,7 @@ private fun LevelButtons(shown: KidLevel, saving: Boolean, onPick: (LearningLeve
                 LearningLevel.entries.forEach { button(it, Modifier.fillMaxWidth()) }
             }
         } else {
-            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 LearningLevel.entries.forEach { button(it, Modifier.weight(1f).fillMaxHeight()) }
             }
         }
@@ -100,7 +100,7 @@ private fun LevelButton(level: LearningLevel, isOn: Boolean, enabled: Boolean, m
             .clip(MaterialTheme.shapes.medium)
             .background(if (isOn) colors.primary else colors.surfaceContainerHighest)
             .selectable(isOn, enabled = enabled, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 8.dp),
+            .padding(horizontal = 2.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

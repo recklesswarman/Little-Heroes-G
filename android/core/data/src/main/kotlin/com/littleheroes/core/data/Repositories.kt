@@ -106,6 +106,15 @@ interface InboxRepository {
     /** Newest first. */
     val messages: Flow<List<KidMessage>>
 
+    /** Chores the server refused, the longest ago first. */
+    val missed: Flow<List<MissedChore>> get() = flowOf(emptyList())
+
+    /** Pays it after all. */
+    suspend fun countMissed(chore: MissedChore) {}
+
+    /** Drops it, and nothing is paid. */
+    suspend fun removeMissed(chore: MissedChore) {}
+
     /** [more] is how many answers follow this one, for the unlock screen. */
     suspend fun approve(request: ApprovalRequest, more: Int = 0)
     suspend fun reject(request: ApprovalRequest, more: Int = 0)

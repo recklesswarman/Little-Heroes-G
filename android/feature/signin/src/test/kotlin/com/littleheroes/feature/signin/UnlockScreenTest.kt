@@ -1,5 +1,6 @@
 package com.littleheroes.feature.signin
 
+import com.littleheroes.core.testing.assertFits
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
@@ -260,6 +261,7 @@ class UnlockScreenTest {
         type("12")
         compose.onNodeWithText("5").assertHeightIsAtLeast(48.dp).assertWidthIsAtLeast(48.dp)
         compose.onNode(isDialog()).savePicture("unlock-$name")
+        compose.assertFits("unlock-$name")
         compose.onNodeWithText("Use fingerprint").performScrollTo().assertIsDisplayed()
     }
 
@@ -276,4 +278,14 @@ class UnlockScreenTest {
     }
 
     private fun type(pin: String) = pin.forEach { compose.onNodeWithText(it.toString()).performScrollTo().performClick() }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun phoneWithLargestText() = takePicture("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = takePicture("phone-wide")
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

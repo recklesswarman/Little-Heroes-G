@@ -10,6 +10,8 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { TOY_FURNITURE } from '../data/toyItems.js';
+import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
 import {
   ROOM_THEMES,
   FURNITURE_SLOTS,
@@ -338,7 +340,7 @@ export function renderHeroHQView() {
           
           <!-- Center Floor Rug Backdrop (Decorative ellipse beneath elevated companion stage) -->
           <div aria-hidden="true" class="absolute w-80 sm:w-96 h-36 sm:h-44 rounded-[60px] bg-linear-to-r from-amber-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-white/20 shadow-inner flex flex-col items-center justify-center pointer-events-none">
-            ${rugItem.modelUrl ? renderInlineModel(rugItem, { style: 'width:150px;height:80px;background:transparent;pointer-events:none;', controls: false }) : ''}
+            ${rugItem.modelUrl ? renderInlineModel(rugItem, { style: 'width:150px;height:80px;background:transparent;pointer-events:none;', controls: false }) : renderRoomPicture(rugItem, 'h-28 w-60')}
           </div>
 
           <!-- Elevated Companion Pet Stage & Flanking 4-Category Gear Spotlights -->
@@ -459,9 +461,7 @@ export function renderHeroHQView() {
                 ${isNapping ? `
                   <div class="absolute -top-6 text-xl animate-bounce" aria-hidden="true">💤💤💤</div>
                 ` : ''}
-                ${bedItem.modelUrl ? `
-                  ${renderInlineModel(bedItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(bedItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110" aria-hidden="true">
                     ${escapeHtml(bedItem.icon || bedItem.emoji)}
                   </div>
@@ -481,9 +481,7 @@ export function renderHeroHQView() {
                 ${isBouncing ? `
                   <div class="absolute -top-7 text-xl animate-ping" aria-hidden="true">🤸💥</div>
                 ` : ''}
-                ${petLoungeItem.modelUrl ? `
-                  ${renderInlineModel(petLoungeItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(petLoungeItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isBouncing ? 'animate-spin' : ''}" aria-hidden="true">
                     ${escapeHtml(petLoungeItem.icon || petLoungeItem.emoji)}
                   </div>
@@ -500,9 +498,7 @@ export function renderHeroHQView() {
             <!-- Slot 3: MISSION DESK & WORKSTATION (Center-Right) -->
             <button type="button" id="hq-slot-desk" class="btn-reset no-squish flex flex-col items-center cursor-pointer group transition-transform hover:-translate-y-1 w-full rounded-3xl" title="${escapeHtml(deskItem.name)} - Tap for hologram!">
               <div class="relative w-full max-w-[140px] h-28 sm:h-32 rounded-3xl bg-surface-container/80 backdrop-blur-xs border-2 ${isHologramActive ? 'border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.4)]' : 'border-white/30'} flex flex-col items-center justify-center p-2 text-center group-hover:border-cyan-400 transition-all">
-                ${deskItem.modelUrl ? `
-                  ${renderInlineModel(deskItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(deskItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isHologramActive ? 'animate-pulse' : ''}" aria-hidden="true">
                     ${escapeHtml(deskItem.icon || deskItem.emoji)}
                   </div>
@@ -519,7 +515,7 @@ export function renderHeroHQView() {
             <!-- Slot 4: DECOR & NIGHTLIGHT LAMP (Right) -->
             <button type="button" id="hq-slot-decor" class="btn-reset no-squish flex flex-col items-center cursor-pointer group transition-transform hover:-translate-y-1 w-full rounded-3xl" title="${escapeHtml(decorItem.name)} - Tap to toggle nightlight!">
               <div class="relative w-full max-w-[140px] h-28 sm:h-32 rounded-3xl bg-surface-container/80 backdrop-blur-xs border-2 ${isNight ? 'border-yellow-400 shadow-[0_0_25px_rgba(250,204,21,0.5)]' : 'border-white/30'} flex flex-col items-center justify-center p-2 text-center group-hover:border-yellow-400 transition-all">
-                ${decorItem.modelUrl ? renderInlineModel(decorItem, { controls: false }) : `<div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 animate-pulse" aria-hidden="true">
+                ${renderRoomItem(decorItem) || `<div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 animate-pulse" aria-hidden="true">
                   ${escapeHtml(decorItem.icon || decorItem.emoji)}
                 </div>`}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
@@ -616,7 +612,7 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
             const isCleansed = Boolean(entry && entry.cleansedCount > 0);
             const imgSrc = safeAssetImageUrl(
               isCleansed ? (boss.cleansedImage || boss.image) : boss.image,
-              isCleansed ? '/assets/bosses/sugar_bandit_v2_cleansed.jpg' : '/assets/bosses/sugar_bandit_v2.jpg'
+              isCleansed ? '/assets/bosses/sugar_bandit_cleansed.webp' : '/assets/bosses/sugar_bandit.webp'
             );
             const bestMs = entry?.bestSpeedScrubMs;
             const bestSecStr = (typeof bestMs === 'number' && Number.isFinite(bestMs) && bestMs > 0)
@@ -766,8 +762,19 @@ function renderThemesGrid(heroHQ) {
   }).join('');
 }
 
+/** The newer furniture has a picture and no model. */
+function renderRoomPicture(item, size) {
+  const src = item.thumbnail ? safeImageUrl(item.thumbnail, '') : '';
+  return src ? `<img src="${escapeHtml(src)}" alt="" class="${size} object-contain pointer-events-none" />` : '';
+}
+
+function renderRoomItem(item) {
+  return item.modelUrl ? renderInlineModel(item, { controls: false }) : renderRoomPicture(item, 'h-14 sm:h-16 w-full transition-transform group-hover:scale-110');
+}
+
 function renderFurnitureGrid(slotId, viewModel) {
-  const items = getFurnitureForSlot(slotId).filter((item) => store.isHQFurnitureOwnedByHero(store.state.selectedHero?.id, item.id) || store.isShopItemVisibleToHero(item));
+  const items = getFurnitureForSlot(slotId).filter((item) => store.isHQFurnitureOwnedByHero(store.state.selectedHero?.id, item.id)
+    || (store.isShopItemVisibleToHero(item) && isInFamilyShop(item)));
   const resolved = viewModel && viewModel.heroHQ ? viewModel : resolveHeroHQViewModel(store.getState());
   const selectedHeroId = resolved.heroId;
   const heroHQ = resolved.heroHQ;
@@ -1241,7 +1248,7 @@ function renderWeaponModal(state, equippedWeapon) {
   const allWeapons = [
     ...DIGITAL_REWARDS_CATALOG.filter(item => item.category === 'Weapons'),
     ...(state.digitalGear || []).filter(item => item.category === 'Weapons' && !DIGITAL_REWARDS_CATALOG.some(d => d.id === item.id))
-  ];
+  ].filter(item => heroInventory.includes(item.id) || isInFamilyShop(item));
 
   return `
   <div id="hq-weapon-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
@@ -1340,6 +1347,7 @@ function renderWeaponModal(state, equippedWeapon) {
 }
 
 export function attachHeroHQListeners() {
+  lookForNewItems([...(store.getState().digitalGear || []), ...TOY_FURNITURE]);
   // Cleanse Album Boss Rematch Buttons
   document.querySelectorAll('[data-rematch-boss-id]').forEach(btn => {
     btn.addEventListener('click', (e) => {

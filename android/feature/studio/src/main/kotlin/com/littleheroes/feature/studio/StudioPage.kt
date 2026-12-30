@@ -50,6 +50,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringArrayResource
@@ -380,8 +381,10 @@ private fun <T> Tiles(all: List<T>, columns: Int, tile: @Composable (T) -> Unit)
 private fun <T> Choices(@StringRes title: Int, columns: Int, all: List<T>, isOn: (T) -> Boolean, text: @Composable (T) -> String, onPick: (T) -> Unit) {
     val name = stringResource(title)
     val colors = MaterialTheme.colorScheme
+    // Half as many side by side in very large text, so that no name is cut.
+    val across = if (LocalDensity.current.fontScale >= 1.5f) (columns + 1) / 2 else columns
     Box(Modifier.selectableGroup().semantics { contentDescription = name }) {
-        Tiles(all, columns) { one ->
+        Tiles(all, across) { one ->
             val on = isOn(one)
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 52.dp).clip(MaterialTheme.shapes.medium).background(if (on) colors.tertiary else colors.surfaceContainerHighest)

@@ -29,6 +29,7 @@
     <string name="area_profile">My profile</string>
     <string name="area_hero_hq">Hero HQ</string>
     <string name="area_brushing">Brushing battle</string>
+    <string name="area_rex">Rex</string>
     <string name="loading">Loading</string>
 
     <string name="not_parent_title">This isn\'t a parent account</string>

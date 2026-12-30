@@ -3,21 +3,22 @@ package com.littleheroes.core.contract
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 
-/** Checks words that a parent writes and a kid will see or hear. Port of `guardCompanionReply` in shared/storyEngine/companionGuard.js. */
+/** Checks words that a parent writes and a kid will see or hear. Port of shared/storyEngine/companionGuard.js. */
 object KidWords {
-    enum class Problem {
-        Empty,
+    /** [reason] is the web's code for it, which is all that the parent's safety log keeps. */
+    enum class Problem(val reason: String) {
+        Empty("empty"),
 
         /** On the web's list of words that no story for small kids has. */
-        Blocked,
+        Blocked("blocked-term"),
 
         /** The family doesn't want to talk about it. */
-        Topic,
-        Link,
-        Instruction,
+        Topic("avoid-topic"),
+        Link("link"),
+        Instruction("instruction-text"),
 
         /** Read out loud, it would sound cut off. */
-        Unfinished,
+        Unfinished("too-short"),
     }
 
     private val blocked by lazy {
@@ -29,6 +30,8 @@ object KidWords {
     private const val EMOJI = "[\\x{2600}-\\x{27BF}\\x{2B00}-\\x{2BFF}\\x{1F000}-\\x{1FAFF}]"
     private val sentenceEnd = Regex("([.!?\\u2026](?:[\\s\"'\\u201d\\u2019)*\\]]|\\uFE0F|$EMOJI)*|$EMOJI\\uFE0F?|\\*)$")
 
+    private const val LONGEST_ANSWER = 600
+
     fun tidy(text: String): String = text.replace(Regex("\\p{Cc}"), " ").replace(MealRules.SPACES, " ").trim()
 
     /** Null when kids may see [text]. With [isSpoken] it has to be a whole sentence. */
@@ -37,12 +40,30 @@ object KidWords {
         return when {
             body.isEmpty() -> Problem.Empty
             blocked.containsMatchIn(body) -> Problem.Blocked
-            blockedTopics.any { it.trim().length > 1 && body.contains(it.trim(), ignoreCase = true) } -> Problem.Topic
+            isAbout(body, blockedTopics) -> Problem.Topic
             link.containsMatchIn(body) -> Problem.Link
             instruction.containsMatchIn(body) -> Problem.Instruction
             isSpoken && (body.split(' ').size < 3 || !sentenceEnd.containsMatchIn(body)) -> Problem.Unfinished
             else -> null
         }
+    }
+
+    /** `guardChildMessage`: only what a parent blocked, and orders to the helper, keep a kid's own words from being sent. */
+    fun messageProblem(text: String, blockedTopics: List<String>): Problem? = when {
+        isAbout(text, blockedTopics) -> Problem.Topic
+        instruction.containsMatchIn(text) -> Problem.Instruction
+        else -> null
+    }
+
+    private fun isAbout(text: String, topics: List<String>) = topics.any { it.trim().length > 1 && text.contains(it.trim(), ignoreCase = true) }
+
+    /** A long answer ends after a whole sentence, if there is one. */
+    fun shortened(text: String): String {
+        val body = tidy(text)
+        if (body.length <= LONGEST_ANSWER) return body
+        val cut = body.take(LONGEST_ANSWER)
+        val end = listOf(". ", "! ", "? ").maxOf(cut::lastIndexOf)
+        return if (end > 80) cut.take(end + 1) else cut.trim()
     }
 
     /** The first word that is on the list, to tell the parent which one it is. */

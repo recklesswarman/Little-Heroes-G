@@ -19,7 +19,10 @@ import {
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { getGoldPointsDisplay, getHabitCoinsDisplay } from '../components/TopHeader.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { TOY_FURNITURE } from '../data/toyItems.js';
+import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
+import { playWithPetToy } from '../state/workflows/shopWorkflow.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   attachTwoTapConfirm,
   formatPurchaseConfirmLabel,
@@ -80,6 +83,14 @@ export function getDigitalFilterGroup(item) {
   }
   // Fallback so custom/unknown parent-crafted items are never orphaned
   return 'hero_pet';
+}
+
+const isToy = (item) => item.subCategory === 'toy' || ['Pet Toys', 'Toys', 'toy'].includes(item.category) || Boolean(item.toyType);
+
+function renderPlayButton(item) {
+  return `<button type="button" data-play-toy-id="${escapeHtml(item.id)}" class="shop-play-toy-btn relative z-10 min-h-[44px] bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-headline text-xs font-black px-3.5 py-2 rounded-xl border border-emerald-300 chunky-btn-sm active:scale-95 shadow-sm flex items-center gap-1">
+    <span>🎾</span> <span>Play with ${getCompanionCopy(store.getActivePet?.()).shortNameHtml}</span>
+  </button>`;
 }
 
 export function matchesDigitalFilter(item, filterId = selectedDigitalFilter) {
@@ -229,9 +240,9 @@ export function renderShopView() {
   const recentlyUnlocked = Array.isArray(hero.recentlyUnlocked)
     ? hero.recentlyUnlocked
     : (state.recentlyUnlocked || []);
-  const digitalGear = typeof store.getShopCatalog === 'function'
+  const digitalGear = (typeof store.getShopCatalog === 'function'
     ? store.getShopCatalog({ hero, visibleOnly: true })
-    : [...(state.digitalGear || [])];
+    : [...(state.digitalGear || [])]).filter(isInFamilyShop);
 
   const currentShopSeason = store.getEffectiveSeason();
   const profileThemes = (state.profileThemes || []).filter((t) => !t.seasonId || t.seasonId === currentShopSeason);
@@ -522,7 +533,7 @@ export function renderShopView() {
                 const heroInventory = Array.isArray(hero.inventory) ? hero.inventory : (state.inventory || []);
                 const isWeapon = item.category === 'Weapons' || item.subCategory === 'weapon' || item.subcategory === 'weapon';
                 const isFood = item.category === 'Snacks' || item.subCategory === 'food' || item.usageType === 'single_use' || item.usageType === 'multi_use';
-                const isCustomToy = item.subCategory === 'toy' || item.category === 'Pet Toys' || item.category === 'Toys' || item.category === 'toy' || Boolean(item.toyType);
+                const isCustomToy = isToy(item);
                 const isBadgeOrTrophy = item.category === 'Badges' || item.category === 'Trophies' || item.category === 'Stickers';
 
                 // Servings count for consumables
@@ -673,9 +684,7 @@ export function renderShopView() {
                           `
                           : isCustomToy && isOwned
                           ? `
-                          <span class="bg-primary/20 text-primary font-headline text-xs font-black px-4 py-2 rounded-xl border border-primary/40 inline-flex items-center gap-1">
-                            <span>🎾</span> Unlocked
-                          </span>
+                          ${renderPlayButton(item)}
                         `
                           : isBadgeOrTrophy && isOwned
                           ? `
@@ -1000,7 +1009,7 @@ function renderShopItemInspectModal(item, hero, state) {
                 ${escapeHtml(shortageLabel)}
               </button>
             `}
-          ` : `
+          ` : isToy(item) && isOwned ? renderPlayButton(item) : `
             ${isEquipped ? `
               <span class="bg-primary/20 text-primary font-headline text-xs font-black px-4 py-2.5 rounded-xl border border-primary/40 inline-block">
                 Equipped
@@ -1028,6 +1037,7 @@ function renderShopItemInspectModal(item, hero, state) {
 }
 
 export function attachShopListeners() {
+  lookForNewItems([...(store.getState().digitalGear || []), ...TOY_FURNITURE]);
   bindTabList('shop-mode-switcher', {
     tabSelector: '.shop-mode-tab',
     onSelect: (tabEl) => {
@@ -1160,6 +1170,14 @@ export function attachShopListeners() {
       e.stopPropagation();
       const id = btn.getAttribute('data-feed-snack-id');
       store.feedPetConsumableSnack(id);
+      inspectingShopItem = null;
+    });
+  });
+
+  document.querySelectorAll('.shop-play-toy-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      playWithPetToy(store, btn.getAttribute('data-play-toy-id'));
       inspectingShopItem = null;
     });
   });

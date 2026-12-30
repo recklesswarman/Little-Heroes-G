@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,6 +36,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.littleheroes.core.data.KidProfile
@@ -46,6 +48,9 @@ import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
 import com.littleheroes.core.design.PointsAndCoins
 import com.littleheroes.core.design.isPhoneWindow
+
+/** Optional Rex button shown in kid headers when Rex chat is ready. */
+val LocalKidHeaderRex = staticCompositionLocalOf<(@Composable (KidScope) -> Unit)?> { null }
 
 /**
  * A page with its title and the kid's points and coins. It keeps the same edges everywhere. The first page of a tab
@@ -89,6 +94,7 @@ fun KidPage(
             end = {
                 actions()
                 KidBalance(scope)
+                LocalKidHeaderRex.current?.invoke(scope)
                 if (onBack == null) ParentsButton(scope)
             },
         )
@@ -134,6 +140,7 @@ fun KidHomeHeader(scope: KidScope, modifier: Modifier = Modifier) {
         end = {
             hq()
             PointsAndCoins(wallet?.goldPoints, wallet?.coins)
+            LocalKidHeaderRex.current?.invoke(scope)
             ParentsButton(scope)
         },
     )
@@ -179,6 +186,7 @@ private fun PhoneHeader(scope: KidScope, start: @Composable RowScope.() -> Unit,
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(Modifier.weight(1f), Arrangement.spacedBy(12.dp), Alignment.CenterVertically, start)
             if (isOneRow) balance()
+            LocalKidHeaderRex.current?.invoke(scope)
             if (hasParentsButton) ParentsButton(scope)
         }
         if (!isOneRow) balance()
@@ -205,8 +213,9 @@ fun PlayTime.words(): String = when (lock) {
 @Composable
 fun KidAvatar(kid: KidProfile, modifier: Modifier = Modifier, size: Dp = 60.dp) {
     val colors = MaterialTheme.colorScheme
-    // It keeps its size with large text, because the circle does too.
-    val letter = with(LocalDensity.current) { KidType.title.copy(fontSize = (size * 0.46f).toSp(), lineHeight = size.toSp()) }
+    // It keeps its size with large text, because the circle does too. The line's height is a share of
+    // the letter's: two sizes of their own in sp are scaled differently, and the letter slips down.
+    val letter = with(LocalDensity.current) { KidType.title.copy(fontSize = (size * 0.46f).toSp(), lineHeight = (1 / 0.46f).em) }
     Box(modifier.size(size).clip(CircleShape).background(colors.tertiary).clearAndSetSemantics {}, contentAlignment = Alignment.Center) {
         Text(kid.name.take(1).uppercase(), color = colors.surface, style = letter)
         kid.avatarUrl?.let { HeroPicture(it, Modifier.fillMaxSize()) }

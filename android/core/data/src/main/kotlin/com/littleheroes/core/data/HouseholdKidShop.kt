@@ -26,6 +26,9 @@ internal val builtInPets: Map<String, Fields> by lazy {
 /** Servings one buy of a shop snack gives. The server uses the same list. */
 private val snackServings: Fields by lazy { fromJson(WebData.load("snack_servings")).asFields().orEmpty() }
 
+/** Port of servingsPerBuy in shared/ledger/currencies.js. */
+private fun servings(id: String): Long = snackServings.number(id) ?: if (id.startsWith("toy3d_snack_")) 3 else 0
+
 /** Every kid starts with this look (src/state/heroDefaults.js). */
 private const val FIRST_LOOK = "theme_dragon_emerald"
 internal const val FIRST_PET = "1"
@@ -133,8 +136,7 @@ internal class HouseholdKidShop(
                 var fed: PetNeeds? = null
                 heroErrors {
                     documents.edit(profile, "petSanctuary") { saved ->
-                        // The same for every shop snack, as on the web.
-                        val needs = needsAt(saved, petId, now()).plus(tummy = 35, happy = 20, energy = 15)
+                        val needs = needsAt(saved, petId, now()) + (item.snackGives ?: anySnack)
                         fed = needs
                         withNeeds(saved, petId, needs, now())
                     }
@@ -251,8 +253,8 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
 
     val title = known.text("title") ?: known.text("name") ?: price.text("title") ?: id
     val slot = if (use == ItemUse.PetWears) petSlot(known.text("targetPetSocket") ?: known.text("equipSlot") ?: known.text("subcategory")) else null
-    // Port of servingsPerBuy in shared/ledger/currencies.js. Without servings, the server sells it once.
-    val perBuy = if (use == ItemUse.Feed) (price.number("servingsPerPurchase") ?: snackServings.number(id) ?: 0).coerceIn(0, 999).toInt() else 0
+    // Without servings, the server sells it once.
+    val perBuy = if (use == ItemUse.Feed) (price.number("servingsPerPurchase") ?: servings(id)).coerceIn(0, 999).toInt() else 0
     val left = if (use == ItemUse.Feed) stuff.left(id) else 0
     val isEatenUp = use == ItemUse.Feed && perBuy == 0 && isOwned && left == 0
     if (isEatenUp) return null
@@ -280,7 +282,22 @@ private fun gearItem(id: String, kind: String, known: Fields, price: Fields, stu
         perBuy = perBuy,
         ledgerKind = kind,
         petSlot = slot,
+        snackGives = if (use == ItemUse.Feed) snackGives(known) else null,
     )
+}
+
+private val anySnack = PetNeeds(tummy = 35, clean = 0, happy = 20, energy = 15)
+
+/** The same for every snack, and the bonus on its card on top. Port of snackGives in src/state/workflows/shopWorkflow.js. */
+private fun snackGives(snack: Fields): PetNeeds {
+    val bonus = (snack.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt()
+    return when (snack.text("statBonusType")) {
+        "hunger_boost" -> anySnack.plus(tummy = bonus)
+        "hygiene_boost" -> anySnack.plus(clean = bonus)
+        "joy_boost" -> anySnack.plus(happy = bonus)
+        "energy_boost" -> anySnack.plus(energy = bonus)
+        else -> anySnack
+    }
 }
 
 private fun lookItem(id: String, known: Fields, price: Fields, stuff: Stuff) = KidItem(

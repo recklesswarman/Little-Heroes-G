@@ -57,6 +57,7 @@ import {
 import { ledgerClient } from '../services/ledgerClient.js';
 import { walletService } from '../services/walletService.js';
 import { addMissingRewardRules, dropRewardRule, saveRewardAmount } from '../services/rewardRules.js';
+import { addNewShopItems } from '../services/newShopItems.js';
 import { firestoreSync, getDeviceFriendlyName, getDeviceIcon, isQuotaExhaustedGlobal } from '../services/firestoreSyncService.js';
 import { usableHouseholdCode } from '../utils/householdHeuristics.js';
 import { PARENT_INVITES_ENABLED } from '../config/parentInvites.js';
@@ -64,7 +65,7 @@ import { persistentLink } from '../services/persistentLinkService.js';
 import { cloudFunctionsService } from '../services/cloudFunctionsService.js';
 import { householdAvoidTopics } from '../services/companionSafety.js';
 import { matchesAvoidTopic } from '../../shared/storyEngine/safety.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   MAX_HERO_INTERESTS,
   MAX_HERO_INTEREST_LENGTH,
@@ -297,6 +298,7 @@ const DIGITAL_SHOP_CATEGORIES = [
 const VALID_STAT_BONUS_TYPES = new Set([
   'coin_boost',
   'xp_boost',
+  'hero_xp',
   'defense_boost',
   'damage_boost',
   'speed_boost',
@@ -449,6 +451,7 @@ function renderDigitalGearCard(g) {
         controlHtml: `<select id="statbonus-type-${escapeHtml(g.id)}" data-statbonus-type-id="${escapeHtml(g.id)}"${invalidType ? ` aria-invalid="true" aria-describedby="${escapeHtml(feedbackId)}"` : ''} class="pricing-statbonus-type-select w-full min-h-[44px] bg-surface-container-lowest border ${invalidType ? 'border-error' : 'border-surface-container-highest'} rounded-xl px-3 py-2 text-xs font-bold text-inverse-surface focus:border-primary">
           <option value="coin_boost" ${bonusType === 'coin_boost' ? 'selected' : ''}>🪙 Extra Coin Drops</option>
           <option value="xp_boost" ${bonusType === 'xp_boost' ? 'selected' : ''}>⭐ Adventure XP Multiplier</option>
+          ${bonusType === 'hero_xp' ? '<option value="hero_xp" selected>⭐ XP While the Hero Wears It</option>' : ''}
           <option value="defense_boost" ${bonusType === 'defense_boost' ? 'selected' : ''}>🛡️ Defense &amp; Armor</option>
           <option value="damage_boost" ${bonusType === 'damage_boost' ? 'selected' : ''}>⚔️ AR Toothbrush Damage</option>
           <option value="speed_boost" ${bonusType === 'speed_boost' ? 'selected' : ''}>⚡ Quest Speed Haste</option>
@@ -8659,6 +8662,7 @@ export function mount(root, { setMainContent } = {}) {
   }
   attachParentPortalListeners();
   addMissingRewardRules();
+  addNewShopItems();
 }
 
 export function update(_state, changedSlices, root, ctx) {

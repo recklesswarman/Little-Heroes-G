@@ -58,6 +58,9 @@ internal class CloudQuestHelpers(private val storage: FirebaseStorage, private v
 
     override suspend fun newQuests(about: Fields): Fields? =
         functions.getHttpsCallable("generateDailyMicroQuests").call(about).await().getData().asFields()
+
+    override suspend fun chat(message: Fields): Fields? =
+        functions.getHttpsCallable("chatWithPet").call(message).await().getData().asFields()
 }
 
 internal class FirestoreDocuments(private val open: () -> FirebaseFirestore) : Documents {

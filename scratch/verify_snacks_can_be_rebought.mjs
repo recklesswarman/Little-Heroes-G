@@ -7,11 +7,11 @@ import { plan } from '../shared/ledger/core.js';
 
 const isSnack = (item) => item.category === 'Snacks' || item.subCategory === 'food' || /^(single|multi)_use$/.test(item.usageType || '');
 const servings = (item) => (item.usageType === 'single_use' ? 1 : item.maxServings);
-assert.deepEqual(
-  { ...SNACK_SERVINGS },
-  Object.fromEntries(DIGITAL_REWARDS_CATALOG.filter(isSnack).map((i) => [i.id, servings(i)])),
-  'the ledger knows every snack in the Shop, with the servings the Shop shows'
-);
+const snacks = DIGITAL_REWARDS_CATALOG.filter(isSnack);
+for (const item of DIGITAL_REWARDS_CATALOG) {
+  assert.equal(servingsPerBuy(item.id), isSnack(item) ? servings(item) : 0, `the ledger knows ${item.id} with the servings the Shop shows`);
+}
+assert.deepEqual(Object.keys(SNACK_SERVINGS).filter((id) => !snacks.some((i) => i.id === id)), [], 'every snack on the list is sold');
 assert.equal(servingsPerBuy('constructor'), 0);
 assert.equal(servingsPerBuy('flame_kibble_bowl', { servingsPerPurchase: 6 }), 6, "a parent's own number wins");
 

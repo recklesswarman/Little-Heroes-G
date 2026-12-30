@@ -263,6 +263,30 @@ class HouseholdQuestsTest {
     }
 
     @Test
+    fun `hero gear adds XP to the pet's, and no coins`() = runTest {
+        suspend fun asked(worn: String?, changed: List<Map<String, Any?>> = emptyList(), clothes: String? = null): Pair<Any?, Any?> {
+            val setup = plays(
+                family("digitalGear" to changed).apply {
+                    put(
+                        "$HOME/heroes/hero_1", "id" to "hero_1", "name" to "Juniper", "activePetId" to "1", "equippedPetGear" to worn,
+                        "equippedPetGearMap" to mapOf("1" to mapOf("masks" to clothes)),
+                    )
+                    put("$HOME/inventory/i1", "ownerId" to "hero_1", "kind" to "digital_gear", "itemId" to "goggles_aviator", "qty" to 1L)
+                },
+            )
+            val quests = setup.services.kid.quests
+            quests.finish(quests.today.first().first { it.id == "clean_toys" })
+            return setup.server.last("recordActivity").args.let { it["buffPercentTokens"] to it["buffPercentXp"] }
+        }
+        val (coins, pet) = asked(null, clothes = "goggles_aviator")
+        assertEquals("the goggles of the pet", 15, pet)
+        assertEquals(coins to 15 + 8, asked("Butterfly Wings", clothes = "goggles_aviator"))
+        assertEquals(coins to 15, asked("Wizard Hat", clothes = "goggles_aviator"))
+        val more = listOf(mapOf("id" to "toy3d_gear_butterfly_wings", "statBonusPercent" to 20L))
+        assertEquals("a parent changed it", coins to 15 + 20, asked("Butterfly Wings", more, clothes = "goggles_aviator"))
+    }
+
+    @Test
     fun `habits count once a day, other chores can be done again`() {
         fun quest(id: String, isHabit: Boolean) = Quest(id, id, "", isHabit, 0, 0, false, QuestState.Done)
         assertFalse(quest("drink_water", true).canFinish)

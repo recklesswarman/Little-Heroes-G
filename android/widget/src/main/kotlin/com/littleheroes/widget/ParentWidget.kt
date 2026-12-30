@@ -83,7 +83,7 @@ internal fun ParentContent(news: WidgetNews, now: Instant) {
             MessageButton(GlanceModifier, context.hasLargeText)
         }
         when {
-            !news.isLive && count > 0 -> Tidings(R.drawable.widget_offline, context.getString(R.string.widget_offline), context.updatedAt(parent.seenAt, now), isGood = false)
+            !news.isLive && count > 0 -> Tidings(R.drawable.widget_offline, context.getString(if (context.hasHugeText) R.string.widget_offline_short else R.string.widget_offline), context.updatedAt(parent.seenAt, now), isGood = false)
             count == 0 -> Tidings(R.drawable.widget_check, context.getString(R.string.widget_caught_up), context.updatedAt(parent.seenAt, now), isGood = true)
             else -> {
                 Spacer(GlanceModifier.height(6.dp))

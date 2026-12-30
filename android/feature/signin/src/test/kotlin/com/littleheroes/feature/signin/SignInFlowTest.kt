@@ -1,5 +1,6 @@
 package com.littleheroes.feature.signin
 
+import com.littleheroes.core.testing.assertFits
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
@@ -259,11 +260,13 @@ class SignInFlowTest {
         signInButton().performClick()
         compose.waitForIdle()
         compose.onNode(isRoot()).savePicture("signin-$name")
+        compose.assertFits("signin-$name")
         compose.onNodeWithText("Forgot password?").performScrollTo().assertIsDisplayed()
         family.failWith = null
         signInButton().performScrollTo().assertHeightIsAtLeast(48.dp).performClick()
         compose.onNodeWithText("I have a pairing code").performScrollTo().performClick()
         compose.onNode(isRoot()).savePicture("join-$name")
+        compose.assertFits("join-$name")
         compose.onNodeWithText("Use another account").performScrollTo().assertIsDisplayed()
     }
 
@@ -292,4 +295,14 @@ class SignInFlowTest {
         compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.waitForIdle()
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun phoneWithLargestText() = takePictures("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = takePictures("phone-wide")
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

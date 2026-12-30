@@ -80,6 +80,18 @@ class WidgetContentTest {
     }
 
     @Test
+    @Config(fontScale = 2f)
+    fun `very large text without a connection shows a sign and the time, and TalkBack hears the sentence`() {
+        listOf(KidWidget.WIDE, KidWidget.SMALL).forEach { size ->
+            kid(size, news = NEWS.copy(isLive = false)) {
+                shows("3 left", "Brush")
+                hides("Updated at")
+                onNode(hasContentDescription("Updated at")).assertExists()
+            }
+        }
+    }
+
+    @Test
     fun `after signing out only the app's name is left`() {
         kid(news = WidgetNews(isParentDevice = true)) { shows("Open Little Heroes"); hides("Juniper", "Brush") }
         parent(news = WidgetNews(isParentDevice = true)) { shows("Open Little Heroes"); hides("waiting", "Message") }
