@@ -53,6 +53,7 @@ A page has to fit these devices, whatever size its sketch has:
 | 390 to 396 | [Parent: App updates](app-updates/pictures.md), [notes](app-updates/README.md) | `feature/updates` |
 | 397 to 404 | [Parent: weekly shop items](weekly-items/pictures.md), [notes](weekly-items/README.md) | not built yet (#1037) |
 | 405 to 409 | [Kids: goals for days in a row](habit-goals/pictures.md), [notes](habit-goals/README.md) | `feature/quests`, `feature/gifts` |
+| 416 to 448 | [Parent: the new reward studio](ai-studio/README.md), [how to build it](ai-studio/HANDOFF.md) | not built yet (#1034) |
 
 More pictures: [widgets](widgets), and the finished pages on a phone and a small tablet: [phone-menu](phone-menu), [phone-pages](phone-pages), [small-tablet](small-tablet), [spelling-app](spelling-app), [spelling-website](spelling-website).
 
@@ -69,7 +70,7 @@ The newer decision counts, not the picture. All of them are in #1057, section 9.
 | 284 | Without "Easy font" |
 | 289, 292 | Without "Remove the example kids" and "Start a new one" |
 | 305 to 307 | Without "Rex starts by himself", "Try talking with Rex" and "Save voices offline" |
-| 315 to 320 | The reward studio gets new screens with **Publish** as the main button (#1034). They aren't drawn yet |
+| 315 to 320 | The reward studio gets new screens with **Publish** as the main button (#1034): [416 to 448](ai-studio/README.md) |
 
 ## The owner's own copy
 
@@ -77,7 +78,7 @@ The owner has the original, and it opens only for them. No agent has to wait for
 
 ## A new screen
 
-1. The next free number is **410**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
+1. The next free number is **449**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
 2. Show it to the owner, in the owner's copy or as pictures, and **wait for the yes**.
 3. Then add the pictures here, in the group's folder, with a line on what it does, and build it.
 
