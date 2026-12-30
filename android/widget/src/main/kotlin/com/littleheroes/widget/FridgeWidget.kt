@@ -107,16 +107,19 @@ internal fun FridgeContent(news: WidgetNews, picture: Bitmap?, now: Instant) {
 
 @Composable
 private fun Header(fridge: FridgeNews, note: String?) {
+    // Beside the weather, "Updated at" is cut short at the largest text. There it gets the whole width.
+    val isBelow = LocalContext.current.hasHugeText
     Row(GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(GlanceModifier.defaultWeight()) {
             val pattern = if (LocalSize.current.width >= FridgeWidget.WIDE.width) "EEEE, MMMM d" else "EEE, MMM d"
             Words(LocalDate.parse(fridge.kid.day).format(DateTimeFormatter.ofPattern(pattern, Locale.US)), 17.sp, isBold = true)
-            if (note != null) Words(note, 13.sp, Look.soft)
+            if (note != null && !isBelow) Words(note, 13.sp, Look.soft)
         }
         // Yesterday's forecast says nothing about today.
         val weather = fridge.plans?.takeIf { it.day == fridge.kid.day }?.weather
         weather?.let { LocalContext.current.inWords(it) }?.let { Words("${weather.emoji} $it", 14.sp, Look.soft) }
     }
+    if (note != null && isBelow) Words(note, 13.sp, Look.soft)
 }
 
 private fun Context.inWords(weather: WeatherNews): String? {
