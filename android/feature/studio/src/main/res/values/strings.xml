@@ -78,9 +78,8 @@
     </plurals>
     <string name="studio_idea_label">What should it be?</string>
     <string name="studio_idea_example">A glowing visor for super-fast heroes</string>
-    <string name="studio_photo">Use a photo</string>
     <string name="studio_make">Make it</string>
-    <string name="studio_make_how">Make it uses AI to draw your idea. For a child\'s drawing, take a photo of it and use that: the photo itself becomes the picture and isn\'t sent to any AI.</string>
+    <string name="studio_make_how">AI makes the picture, the name and the story. You check it all before your kids see anything.</string>
     <string name="studio_make_limit">No more pictures for now. Try again later or tomorrow, or pick something ready-made.</string>
     <string name="studio_make_failed">The picture couldn\'t be made. Try again, or pick something ready-made.</string>
     <string name="studio_ready">Ready-made</string>

@@ -27,6 +27,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
+import java.util.Base64
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -253,11 +254,16 @@ internal class HouseholdStudio(
             draft = Unfinished(household, words, used, listOf(one))
             keepDraft(draft)
         }
+        return withLooks(draft)
+    }
+
+    /** The looks that [draft] is missing, drawn from its first one. */
+    private suspend fun withLooks(draft: Unfinished): Painting {
         val one = draft.looks.first()
         val reference = paintedBytes(one)?.let { withContext(background) { thingPicture(it, REFERENCE_SIDE, shrink) } } ?: return Painting.Failed
         var looks = draft.looks
         for (look in looks.size + 1..VILLAIN_LOOKS) {
-            when (val next = paintOnce(StudioKind.Villain, idea, draft.seed, look, reference)) {
+            when (val next = paintOnce(StudioKind.Villain, draft.idea, draft.seed, look, reference)) {
                 is Painting.Made -> looks = looks + next.picture
                 null -> return Painting.Failed
                 else -> return next
@@ -267,25 +273,39 @@ internal class HouseholdStudio(
         return Painting.Made(one, looks)
     }
 
+    /** The drawing's own oddities, such as stars beside it, may stay, so the picture isn't checked as a painted thing is. */
+    override suspend fun paintDrawing(kind: StudioKind, idea: String, drawing: ByteArray): Painting {
+        val seed = Random.nextInt(1, Int.MAX_VALUE)
+        val sheet = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(drawing)
+        val answer = paintOnce(kind, idea, seed, drawing = sheet) ?: return Painting.Failed
+        if (kind != StudioKind.Villain || answer !is Painting.Made) return answer
+        val household = (account.value as? Account.Ready)?.householdCode.orEmpty()
+        val draft = Unfinished(household, KidWords.tidy(idea).take(300).ifEmpty { "a silly germ monster" }, seed, listOf(answer.picture))
+        keepDraft(draft)
+        return withLooks(draft)
+    }
+
     /** Null when the picture came but can't be used. */
-    private suspend fun paintOnce(kind: StudioKind, idea: String, seed: Int, look: Int = 1, reference: String? = null): Painting? {
+    private suspend fun paintOnce(kind: StudioKind, idea: String, seed: Int, look: Int = 1, reference: String? = null, drawing: String? = null): Painting? {
         val words = KidWords.tidy(idea).take(300)
-        if (KidWords.problem(words) != null) return Painting.Failed
+        // A drawing can speak for itself.
+        if (KidWords.problem(words) != null && !(drawing != null && words.isEmpty())) return Painting.Failed
         val answer = try {
             val token = heroErrors { idToken() } ?: return Painting.Offline
             val topics = withTimeoutOrNull(10_000) { blockedTopics.first() }.orEmpty()
             // The server writes the prompt.
             val body = mapOf("kind" to kind.asked, "idea" to words, "seed" to seed, "avoidTopics" to topics) +
-                (if (reference == null) emptyMap() else mapOf("look" to look, "reference" to reference))
+                (if (reference == null) emptyMap() else mapOf("look" to look, "reference" to reference)) +
+                (if (drawing == null) emptyMap() else mapOf("drawing" to drawing))
             val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
-            server.send(STUDIO_PICTURE_PATH, headers, toJson(body).toString())
+            server.send(if (drawing == null) STUDIO_PICTURE_PATH else STUDIO_DRAWING_PATH, headers, toJson(body).toString())
         } catch (_: IOException) {
             return Painting.Offline
         } catch (e: HeroException) {
             return if (e.reason == Reason.Offline) Painting.Offline else Painting.Failed
         }
         return when (answer.status) {
-            200 -> painted(answer.body, isChecked = look == 1)
+            200 -> painted(answer.body, isChecked = look == 1 && drawing == null)
             429 -> Painting.Limit
             503 -> Painting.Offline
             else -> Painting.Failed
@@ -330,7 +350,9 @@ internal class HouseholdStudio(
         return withContext(background) { if (!isChecked || isGoodThing(bytes)) thingPicture(bytes, THING_SIDE, shrink)?.let { Painting.Made(it) } else null }
     }
 
-    override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
+    override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) {
+        thingPicture(photo, THING_SIDE) { bytes, _, part -> shrink(bytes, PICTURE_SIDE, part) }
+    }
 
     private suspend fun currentKids(): List<String> =
         withTimeoutOrNull(10_000) { kids.first() }?.map { it.id } ?: throw HeroException(Reason.Offline)
@@ -393,7 +415,7 @@ internal class HouseholdStudio(
         const val BATTLE = "toothbrush_battle"
         val RULE_FIELDS = listOf("xp", "sparks", "petXp", "points", "dailyCap", "maxBuffPercent", "approvalGated", "active")
         val FIRST_BATTLE_RULE: Fields = mapOf("xp" to 75L, "sparks" to 15L, "points" to 15L, "dailyCap" to 2L, "approvalGated" to true)
-        /** A photo of a drawing. */
+        /** A drawing with its paper. */
         const val PICTURE_SIDE = 384
         /** The first drawing and two more. */
         const val DRAWINGS = 3

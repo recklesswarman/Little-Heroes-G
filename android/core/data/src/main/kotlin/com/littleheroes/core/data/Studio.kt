@@ -186,7 +186,13 @@ interface StudioRepository {
 
     suspend fun dropVillainDraft()
 
-    /** A photo of a drawing, made small. It goes only to the family's own folder, when the thing is given. */
+    /**
+     * Asks the family's own server to make a toy of a kid's [drawing], a small JPEG. The caller has made sure that it is a
+     * drawing, and that nothing of the camera's data is left in it. [idea] may be empty.
+     */
+    suspend fun paintDrawing(kind: StudioKind, idea: String, drawing: ByteArray): Painting
+
+    /** A picture of a drawing, made small. It goes only to the family's own folder, when the thing is given. */
     suspend fun pictureOf(photo: ByteArray): String?
 
     /** Topics the family doesn't want to talk about. */

@@ -147,7 +147,7 @@ export function buildStudioDrawingPrompt({ kind, idea }) {
   const what = idea || DRAWN[kind];
   return `Image 0 is a child's drawing: ${what}. Turn exactly this drawing into a real toy ${subject}: keep its outline, its proportions, every color where it is, its lines, and all its odd and crooked details; do not correct or add anything. ` +
     `Soft 3D vinyl toy ${subject}, smooth matte plastic, rounded chunky shapes, rich clean colors, soft even studio light from the upper left, front view as in the drawing, whole ${subject} visible and centered with a wide margin, plain light gray background, no paper, no pedestal, no text, no letters, no people. ` +
-    `Only this one ${subject}, nobody holds it. No pink, no purple.`;
+    `Only this one ${subject}, nobody holds it.`;
 }
 
 /**
