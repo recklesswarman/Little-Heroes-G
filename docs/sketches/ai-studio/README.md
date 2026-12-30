@@ -3,7 +3,7 @@
 Boards 416 to 448, for app version 4. Everything in them is made up: names, prices, pets and items. **How to build them: [HANDOFF.md](HANDOFF.md).**
 
 - **416 to 433:** the owner saw these and told the team to have the screens built (30 December).
-- **434 to 448:** drawn after that. The owner asked for all sketches to be drawn and handed over, and has not commented on these yet.
+- **434 to 448:** drawn after that. The owner said they are good (30 December).
 
 `Tab A9+` is 1280 x 800 dp, `Tab S10` is 1408 x 880 dp, the phone is 360 x 792 dp.
 

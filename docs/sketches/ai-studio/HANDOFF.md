@@ -4,7 +4,7 @@ For the team that builds it. The Claude team drew the screens and does not build
 
 ## 0. Read first
 
-- **Status of the pictures.** The owner saw 416 to 433 and told the team to have them built. 434 to 448 were drawn after that and the owner has not commented on them.
+- **Status of the pictures.** The owner approved all of them: 416 to 433 to be built, and then 434 to 448 ("good", 30 December). The price and bonus table in section 6 is a separate question and is not approved yet.
 - **Ask before building** (the usual rule: prices, rewards, rules and live settings go to the lead and the owner first): sections 6 and 11.
 - **Standing rules.** Kids see nothing until the parent taps Publish (or Gift, or Set the goal). Only the server writes coins, prices and what a kid owns. A photo of a person never leaves the device. No bells. No pink or purple. The repository is public: made-up test content only. The website has the last priority.
 - Numbers, names and pet names in the pictures are examples.
@@ -178,9 +178,8 @@ In this order, and **in doubt, or when a check can't run, nothing is sent** (419
 ## 11. Open questions for the lead and the owner
 
 1. Yes to the price and bonus table (section 6), including XP on parent-made hero gear.
-2. Does the owner want to see 434 to 448 before they are built?
-3. The Gemini terms question from the #1034 research is still unanswered.
-4. The weekly new items (#1037, boards 397 to 404) reuse these routes and checks, but run with no person there: post the server plan to the lead first.
+2. The Gemini terms question from the #1034 research is still unanswered.
+3. The weekly new items (#1037, boards 397 to 404) reuse these routes and checks, but run with no person there: post the server plan to the lead first.
 
 Not drawn: approving from a phone alert (not asked for).
 
