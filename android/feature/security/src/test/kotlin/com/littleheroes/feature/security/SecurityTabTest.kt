@@ -97,6 +97,12 @@ class SecurityTabTest {
         show()
         compose.onNodeWithText("Fingerprint unlock").assertIsOff().performClick()
         compose.onNodeWithText("Fingerprint unlock").assertIsOn().performClick()
+        compose.onNodeWithText("Turn off fingerprint unlock?").assertIsDisplayed()
+        compose.onNodeWithText("If the website or another device uses the same one", substring = true).assertIsDisplayed()
+        picture("security-fingerprint-off")
+        compose.onNodeWithText("Cancel").performClick()
+        compose.onNodeWithText("Fingerprint unlock").assertIsOn().performClick()
+        tapInDialog("Turn off")
         compose.onNodeWithText("Fingerprint unlock").assertIsOff()
     }
 

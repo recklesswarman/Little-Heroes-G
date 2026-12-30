@@ -142,7 +142,8 @@ class ViewModelTest {
         phone.here = "mine"
         val model = security()
         assertEquals(listOf("other"), model.state.value.otherPasskeys.map { it.id })
-        model.turnFingerprintOff()
+        model.askFingerprintOff()
+        model.answerYes()
         advanceUntilIdle()
         assertEquals(listOf("removePasskey mine"), calls.filter { it.startsWith("removePasskey") })
         assertFalse(model.state.value.fingerprintOn)
@@ -151,12 +152,27 @@ class ViewModelTest {
     }
 
     @Test
+    fun turningItOffAsksFirst() = runTest {
+        family.existing = listOf(Passkey("mine", "OnePlus 13", null))
+        phone.here = "mine"
+        val model = security()
+        model.askFingerprintOff()
+        assertEquals(Question.FingerprintOff, model.state.value.asking)
+        model.answerNo()
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), calls.filter { it.startsWith("removePasskey") })
+        assertTrue(model.state.value.fingerprintOn)
+        assertEquals("mine", phone.here)
+    }
+
+    @Test
     fun aFailedRemovalKeepsItOnAndShowsTheServersReason() = runTest {
         family.existing = listOf(Passkey("mine", "OnePlus 13", null))
         phone.here = "mine"
         val model = security()
         family.fake.failWith = Reason.Refused
-        model.turnFingerprintOff()
+        model.askFingerprintOff()
+        model.answerYes()
         advanceUntilIdle()
         assertTrue(model.state.value.fingerprintOn)
         assertEquals("mine", phone.here)
