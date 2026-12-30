@@ -18,6 +18,7 @@ import com.littleheroes.feature.brushing.battle.BattleState
 import com.littleheroes.feature.brushing.battle.CanvasPen
 import com.littleheroes.feature.brushing.battle.Voice
 import com.littleheroes.feature.brushing.battle.battleTypeface
+import com.littleheroes.feature.brushing.battle.draw
 import kotlin.random.Random
 
 /**
