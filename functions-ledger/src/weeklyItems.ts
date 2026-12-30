@@ -591,7 +591,7 @@ async function answerOne(db: Firestore, code: string, week: string, part: Part, 
     const saved = savedItem(id, item, image, new Date(nowMs).toISOString());
     const list = part === "furniture" ? mapOf(household.data()?.stateSnapshot).parentCustomFurniture : household.data()?.digitalGear;
     if (Buffer.byteLength(JSON.stringify(household.data() ?? {})) > HOUSEHOLD_MAX) {
-      throw new HttpsError("resource-exhausted", "The shop is full. Take some older things out of it first.");
+      throw new HttpsError("failed-precondition", "The shop is full. Take some older things out of it first.");
     }
     const next = [saved, ...listOf(list).filter((other) => mapOf(other).id !== id)];
     tx.update(hRef, part === "furniture" ? { "stateSnapshot.parentCustomFurniture": next } : { digitalGear: next });
@@ -634,19 +634,19 @@ export async function handleRemakeWeeklyItem(db: Firestore, code: string, auth: 
   const part = requirePart(args.part);
   const hRef = householdRef(db, code);
   const ai = tools.ai();
-  if (!ai) throw new HttpsError("unavailable", "Pictures can't be made right now");
+  if (!ai) throw new HttpsError("failed-precondition", "Pictures can't be made right now");
   // Counted before it is drawn, so two taps at once can't go past the limit.
   const item = await changeSeries(db, hRef, week, (series) => {
     const found = series.items[part];
     if (found?.status !== "waiting") throw new HttpsError("failed-precondition", "This item was already answered");
-    if (found.remakes >= MAX_REMAKES) throw new HttpsError("resource-exhausted", "This item was made again often enough");
+    if (found.remakes >= MAX_REMAKES) throw new HttpsError("failed-precondition", "This item was made again often enough");
     found.remakes += 1;
     return { ...found };
   });
   const drawn = await tools.draw(item, randomInt(1, 2_147_483_000), ai);
   if ("problem" in drawn) {
-    if (drawn.problem === "limit") throw new HttpsError("resource-exhausted", "No more pictures today");
-    throw new HttpsError("unavailable", "The new picture didn't work out. The old one is still there.");
+    if (drawn.problem === "limit") throw new HttpsError("failed-precondition", "No more pictures today");
+    throw new HttpsError("failed-precondition", "The new picture didn't work out. The old one is still there.");
   }
   const file = draftPath(code, week, part, randomBytes(4).toString("hex"));
   await tools.files.save(file, drawn.picture);

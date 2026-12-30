@@ -159,7 +159,7 @@ Antigravity's half of G1: a table of what works today, ways to automate the chec
 
 ### G3. A themed series of new shop items every week (#1037)
 
-Approved on 28 December, pictures in [sketches/weekly-items](sketches/weekly-items/README.md). After G1, for version 4. Saturday the parent picks a theme, Sunday the items are made, and only what the parent approves goes into the shop.
+Approved on 28 December, pictures in [sketches/weekly-items](sketches/weekly-items/README.md). After G1, for version 4. Saturday the parent picks a theme, Sunday the items are made, and only what the parent approves goes into the shop. Built: where things are kept is at the end of [ANDROID_APP_PLAN.md](ANDROID_APP_PLAN.md).
 
 ### S2 to S4: what the parent pages still needed
 

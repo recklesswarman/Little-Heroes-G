@@ -170,9 +170,9 @@ try {
   assert.equal(Buffer.from(again.item.picture.split(',')[1], 'base64').toString(), 'a new badge');
   assert.ok(!stored.has(oldFile));
   answer = () => ({ problem: 'bad' });
-  for (let i = 1; i < MAX_REMAKES; i++) await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'unavailable');
+  for (let i = 1; i < MAX_REMAKES; i++) await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'failed-precondition');
   drawings = [];
-  await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'resource-exhausted');
+  await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'failed-precondition');
   assert.equal(drawings.length, 0);
   assert.equal((await series(WEEK)).items.badge.status, 'waiting', 'the old picture stays');
 
