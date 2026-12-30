@@ -1,16 +1,15 @@
-// Weekly seed refresh: reads a few allow-listed pages, asks Gemini to distill them into abstract
+// Weekly seed refresh: reads a few allow-listed pages, asks Gemma to distill them into abstract
 // one-line story sparks, validates every spark with cleanSeed(), and rewrites
 // shared/storyEngine/seedPoolReviewed.js. The workflow then opens a PR so a human reviews each new
 // seed before it ships. Nothing here runs while a child is waiting for a story.
 //
-//   GEMINI_API_KEY=... node scripts/refresh-story-seeds.mjs
-// Without a key it prints a notice and exits 0 (the shipped pool keeps working).
-import { cleanApiKey, isPlainApiKey, describeApiKeyProblems } from './key-diagnostics.mjs';
+//   TEXT_API_SECRET=... node scripts/refresh-story-seeds.mjs
+// Without the secret it prints a notice and exits 0 (the shipped pool keeps working).
 import { readFileSync, writeFileSync, existsSync, appendFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { execFileSync } from 'node:child_process';
-import { GoogleGenAI } from '@google/genai';
+import { createGemmaClient } from '../shared/ai/gemma.js';
 import { makeGeminiGenerate } from '../shared/storyEngine/gemini.js';
 import { CLEAN_SEED_POOL, seasonOf, SEED_KINDS, SEASONS } from '../shared/storyEngine/seeds.js';
 import { REVIEWED_SEEDS } from '../shared/storyEngine/seedPoolReviewed.js';
@@ -30,25 +29,17 @@ const log = (...a) => console.log('[seeds]', ...a);
 const summary = [];
 const note = (line) => { log(line); summary.push(line); };
 
-// A pasted secret often carries a trailing newline, spaces or quotes; those break the request headers
-// ("Headers.append" errors) and used to make the whole run look like a quiet success with nothing added.
-const API_KEY = cleanApiKey(process.env.GEMINI_API_KEY);
-if (!API_KEY) {
-  log('GEMINI_API_KEY is not set: skipping the refresh. The shipped seed pool keeps working.');
+const client = createGemmaClient();
+if (!client) {
+  log('TEXT_API_SECRET is not set: skipping the refresh. The shipped seed pool keeps working.');
   process.exit(0);
-}
-if (!isPlainApiKey(API_KEY)) {
-  console.error('[seeds] GEMINI_API_KEY is set but is not a plain API key (it should be one line of letters, digits, "-", "_" and at most one "." with no spaces, quotes or line breaks). Re-create the secret in Settings > Secrets > Actions and paste only the key.');
-  // Counts and category names only: the value itself, and every character of it, stays out of the log.
-  for (const line of describeApiKeyProblems(process.env.GEMINI_API_KEY).lines) console.error(`[seeds]   ${line}`);
-  process.exit(1);
 }
 if (REVIEWED_SEEDS.length >= MAX_REVIEWED) {
   log(`Reviewed pool already has ${REVIEWED_SEEDS.length} seeds (limit ${MAX_REVIEWED}): nothing to do.`);
   process.exit(0);
 }
 
-const rawGenerate = makeGeminiGenerate(new GoogleGenAI({ apiKey: API_KEY }), { model: process.env.GEMINI_STORY_MODEL || undefined });
+const rawGenerate = makeGeminiGenerate(client, { model: 'gemma', feature: 'story_seeds' });
 let modelCalls = 0;
 let modelFailures = 0;
 const generate = async (...args) => {
@@ -111,7 +102,7 @@ for (const source of SOURCES) {
     try {
       if (!isPathAllowed(robots, new URL(url).pathname)) { note(`- ${url}: disallowed by robots.txt; skipped`); continue; }
       const text = textWindow(htmlToText(await fetchLimited(url, 'text/html,text/plain')), week + i);
-      const fresh = mergeCandidates(allSeeds, parseCandidates(await generate(buildDistillPrompt(source.kind, text), { json: true, temperature: 0.9, maxOutputTokens: 800 })),
+      const fresh = mergeCandidates(allSeeds, parseCandidates(await generate(buildDistillPrompt(source.kind, text), { temperature: 0.9, maxOutputTokens: 800 })),
         { kind: source.kind, source: source.name });
       add(fresh, url);
       if (fresh.length) kindsFed.add(source.kind);
@@ -119,21 +110,20 @@ for (const source of SOURCES) {
   }
 }
 
-// 2) Backup: Gemini Google Search grounding, only for kinds the allow-list added nothing for.
+// 2) Backup, only for kinds the allow-list added nothing for: the model starts from a theme instead of a page.
 for (const kind of SEED_KINDS) {
   if (kindsFed.has(kind)) continue;
   const season = kind === 'seasonal' ? seasonOf(new Date()) : 'any';
-  const ask = {
-    nature: 'gentle nature or science wonders that could spark a calm bedtime story',
-    folk: 'old folk-tale story shapes (patterns only) that could spark a calm bedtime story',
-    seasonal: `calm, cozy ${season} moments that could spark a bedtime story`,
-    shape: 'classic plot shapes from well-loved children\'s picture books and shows (the pattern only, never names, characters or wording)'
+  const theme = {
+    nature: 'Gentle wonders of nature and science.',
+    folk: 'The shapes of old folk tales: the pattern only.',
+    seasonal: `Calm, cozy ${season} moments.`,
+    shape: 'Classic plot shapes of picture books for small children: the pattern only.'
   }[kind];
   try {
-    const prompt = `Use Google Search to research ${ask} for children aged 3-8.\nThen invent up to 5 NEW story sparks inspired by what you found. Each spark: exactly one plain sentence of at most 100 characters; abstract (no character, place, brand or show names, no quotes, numbers or web addresses); only the first word capitalized; gentle and safe; original wording.\nReturn ONLY a JSON array of strings.`;
-    const fresh = mergeCandidates(allSeeds, parseCandidates(await generate(prompt, { grounded: true, temperature: 0.9, maxOutputTokens: 800 })), { kind, season, source: 'search' });
-    add(fresh, `search (${kind})`);
-  } catch (err) { note(`- search (${kind}): ${err.message}`); }
+    const fresh = mergeCandidates(allSeeds, parseCandidates(await generate(buildDistillPrompt(kind, theme), { temperature: 0.9, maxOutputTokens: 800 })), { kind, season, source: 'theme' });
+    add(fresh, `theme (${kind})`);
+  } catch (err) { note(`- theme (${kind}): ${err.message}`); }
 }
 
 // 3) Manual seeds a person typed: one per line, "kind|season|sentence"; # starts a comment.
@@ -153,10 +143,10 @@ if (existsSync(MANUAL_FILE)) {
   }
 }
 
-// Every model call failing means the key, model name or network is broken, not that there was nothing new:
+// Every model call failing means the secret, the Worker or the network is broken, not that there was nothing new:
 // fail the run so it shows red instead of looking like a quiet week.
 if (modelCalls > 0 && modelFailures === modelCalls) {
-  console.error(`[seeds] All ${modelCalls} model calls failed (see the run notes above). Check the GEMINI_API_KEY secret and the model name.`);
+  console.error(`[seeds] All ${modelCalls} model calls failed (see the run notes above). Check the TEXT_API_SECRET secret and the image Worker's /text.`);
   process.exit(1);
 }
 if (!added.length) { log('No new seeds this week.'); process.exit(0); }
