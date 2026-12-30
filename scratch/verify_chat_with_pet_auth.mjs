@@ -70,6 +70,8 @@ async function loadPetCompanionModule() {
       'const { CHAT_SAFETY_SETTINGS, TECHNICAL_REASONS, cleanTopics, describeReplyShape, companionSafetyRule, guardChildMessage, guardCompanionReply, safeCompanionLine } = __deps.companionGuard;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/petPersonas["'];?/g,
       'const { resolvePetPersona } = __deps.petPersonas;')
+    .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/kidsAi["'];?/g,
+      "const GEMMA_MODEL = ''; const gemmaClientOrOff = () => null; const kidsAiSecrets = () => ['GEMINI_API_KEY']; const kidsUseGemma = () => false;")
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/logging["'];?/g,
       'const { errorSummary, extractRequestIdFromHeaders, getActiveTraceContext, logInfo, logSecurityEvent, logWarn } = __deps.logging;')
     .replace(/import\s+\{[\s\S]*?\}\s+from\s+["']\.\/storyEngine\/geminiUsage["'];?/g,

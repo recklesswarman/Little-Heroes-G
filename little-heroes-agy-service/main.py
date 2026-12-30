@@ -46,6 +46,12 @@ from logging_config import (
     trace_var,
 )
 
+from agents.kid_words import unfit_reason
+from agents.pet_catalog import (
+    extract_hero_personalization,
+    resolve_companion,
+    sanitize_child_name,
+)
 from agents import (
     chat_with_rex,
     get_battle_coach_advice,
@@ -580,6 +586,27 @@ async def _compute_ready():
     return JSONResponse(status_code=200 if all_ok else 503, content=payload)
 
 
+def check_reply(result, app_state: dict, pet_id: str):
+    """Instructions alone aren't enough: the finished reply passes the word list and the parent's topics."""
+    topics = extract_hero_personalization(app_state)["avoidTopics"]
+    reason = unfit_reason(result.reply, topics) or unfit_reason(
+        result.story_chapter, topics
+    )
+    if not reason:
+        return result
+    log_json(
+        "WARNING", "rex_reply_replaced", message="Rex reply replaced", reason=reason
+    )
+    pet = resolve_companion(pet_id)
+    name = sanitize_child_name((app_state.get("hero") or {}).get("name"), "Little Hero")
+    line = (
+        f"{pet['shortName']} would love to talk about something cozy and fun, {name}!"
+    )
+    return result.model_copy(
+        update={"reply": line, "story_chapter": None, "suggested_action": None}
+    )
+
+
 @app.post("/api/rex/chat", response_model=RexChatResponse)
 async def rex_chat(
     req: RexChatRequest,
@@ -630,6 +657,7 @@ async def rex_chat(
                 status_code=503,
                 detail="Rex companion service unavailable",
             )
+        result = check_reply(result, app_state, effective_pet_id)
         return RexChatResponse(
             reply=result.reply,
             emotion=result.emotion,

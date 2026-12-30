@@ -37,6 +37,11 @@ env:
   # - variable: TEXT_API_SECRET
   #   secret: TEXT_API_SECRET
   #   availability: [RUNTIME]
+  # With the secret set, this moves Rex, stories, word meanings, the fridge fact and picture checks to Gemma.
+  # Remove it (or set `google`) to go back.
+  # - variable: KIDS_TEXT_AI
+  #   value: gemma
+  #   availability: [RUNTIME]
 
   # Parent chore/reward alerts: the server's /api/notify posts to the family Pi's ntfy
   # through Tailscale Funnel. Publish-only token for the little-heroes topic, kept server-side.
