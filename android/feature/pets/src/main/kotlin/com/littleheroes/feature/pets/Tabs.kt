@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -89,6 +90,7 @@ internal fun DressTab(state: PetsUiState.Open, model: PetsViewModel) {
                 Box(Modifier.fillMaxWidth().height(minOf(side, 262.dp)).clip(RoundedCornerShape(28.dp))) {
                     NightField()
                     DressedPet(state.buddy.picture, state.page.gear.worn(), Modifier.matchParentSize().petGround(state.buddy.picture, 20.dp))
+                    WearsIt(state)
                 }
                 Column(Modifier.selectableGroup(), Arrangement.spacedBy(10.dp)) {
                     for (parts in GearPart.entries.chunked(if (side < 210.dp) 1 else 2)) {
@@ -113,11 +115,23 @@ private fun PhoneDress(state: PetsUiState.Open, model: PetsViewModel) = Column(v
     Box(Modifier.fillMaxWidth().height(170.dp).clip(RoundedCornerShape(28.dp))) {
         NightField()
         DressedPet(state.buddy.picture, state.page.gear.worn(), Modifier.matchParentSize().petGround(state.buddy.picture, 12.dp))
+        WearsIt(state)
     }
     Row(Modifier.selectableGroup(), Arrangement.spacedBy(8.dp)) {
         for (part in GearPart.entries) SmallPartCard(part, state, model, Modifier.weight(1f))
     }
     KidCards(state.gearOfPart, 140.dp) { gear -> GearCard(gear, gear.id == state.gear?.id) { model.pick(gear) } }
+}
+
+/** Says so when the pet wears something in the chosen place. */
+@Composable
+private fun BoxScope.WearsIt(state: PetsUiState.Open) {
+    if (state.page.gear.none { it.part == state.choices.part && it.isWorn }) return
+    Text(
+        stringResource(R.string.pets_wears_it, state.buddy.name),
+        Modifier.align(Alignment.BottomStart).padding(10.dp).background(Color(0xD609141E), RoundedCornerShape(50)).padding(horizontal = 14.dp, vertical = 6.dp),
+        Color.White, style = kidTitle(14.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+    )
 }
 
 /** What the pet wears there. Its name is for TalkBack; it is also on the card below. */

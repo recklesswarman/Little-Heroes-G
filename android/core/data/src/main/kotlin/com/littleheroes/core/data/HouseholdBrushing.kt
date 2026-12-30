@@ -113,6 +113,7 @@ internal class HouseholdBrushing(
             shieldBonus = shieldBonus(hero, owned, household),
             hitBonus = hitBonus(hero, household),
             weapon = weaponPicture(hero, household),
+            weaponName = weaponPicture(hero, household)?.let { weaponOf(hero, household).run { text("title") ?: text("name") } },
             tune = hero["equippedGear"].asFields()?.text("music")?.takeIf { it in BattleTunes.rounds },
             floss = household.asks(kid, "floss") && !household.did(kid, "floss"),
             rinse = household.asks(kid, "mouthwash"),

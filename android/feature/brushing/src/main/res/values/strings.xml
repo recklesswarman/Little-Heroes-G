@@ -164,4 +164,5 @@
         <item quantity="one">%1$d more day for %2$d bonus coins</item>
         <item quantity="other">%1$d more days for %2$d bonus coins</item>
     </plurals>
+    <string name="brushing_your_weapon">Your %1$s</string>
 </resources>

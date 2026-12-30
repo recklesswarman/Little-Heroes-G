@@ -124,6 +124,8 @@ class BrushingTest {
         assertTrue(held("seed26_weapons_brick_saber")!!.startsWith("https://"))
         val made = mapOf("id" to "custom_1", "name" to "Foam Fan", "image" to "https://example.com/fan.webp")
         assertEquals("https://example.com/fan.webp", held("custom_1", "parentCustomWeapons" to listOf(made)))
+        val setup = setup("equippedWeapon" to "custom_1", household = mapOf("parentCustomWeapons" to listOf(made)))
+        assertEquals("Foam Fan", setup.brushing.setup.first().weaponName)
     }
 
     @Test
