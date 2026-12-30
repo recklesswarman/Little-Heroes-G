@@ -52,7 +52,8 @@ private fun SemanticsNodeInteractionsProvider.controlFaults(): Set<String> {
     val faults = linkedSetOf<String>()
     for (node in onAllNodes(anything).fetchSemanticsNodes()) {
         val isControl = controls.any { it in node.config }
-        if (!isControl) continue
+        // Left out for TalkBack on purpose, next to a button that does the same.
+        if (!isControl || SemanticsProperties.HideFromAccessibility in node.config) continue
         if (node.isScrolledSideways() || node.boundsInRoot.height <= 0f) continue
         val name = node.config.toString()
         if (!node.hasSpokenName()) faults += "no spoken name at ${node.boundsInRoot}: $name"

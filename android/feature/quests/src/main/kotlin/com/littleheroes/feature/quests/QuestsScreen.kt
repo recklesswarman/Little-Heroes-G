@@ -53,6 +53,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.hideFromAccessibility
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -216,7 +217,7 @@ private fun QuestCard(quest: Quest, isFinishing: Boolean, pictureHeight: Int, mo
         Box(Modifier.fillMaxWidth().height(pictureHeight.dp).clip(RoundedCornerShape(20.dp))) {
             Image(
                 QuestPicture.of(quest.id, quest.title).image, null,
-                Modifier.fillMaxSize().clickable { voice.speak(words) }.clearAndSetSemantics {},
+                Modifier.fillMaxSize().clickable { voice.speak(words) }.semantics { hideFromAccessibility() },
                 contentScale = ContentScale.Crop,
             )
             ReadAloudButton(words, Modifier.align(Alignment.BottomEnd).padding(6.dp), stringResource(R.string.quests_hear, quest.title))

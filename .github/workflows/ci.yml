@@ -435,11 +435,6 @@ jobs:
         run: |
           read -ra tasks <<< "${TASKS}"
           ./gradlew "${tasks[@]}" --continue
-      - name: TEMPORARY print test failures
-        if: failure()
-        working-directory: android
-        run: |
-          find . -path '*test-results*' -name '*.xml' -exec awk '/<testcase /{t=$0} /<failure /{print "FAILCASE " FILENAME " :: " t; p=1; n=0} p&&!/^[[:space:]]*at /{print; n++} /<\/failure>/{p=0} n>30{p=0}' {} +
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:
