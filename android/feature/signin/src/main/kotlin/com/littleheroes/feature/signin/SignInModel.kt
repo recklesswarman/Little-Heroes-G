@@ -77,11 +77,15 @@ internal class SignInModel(private val services: HeroServices, private val sheet
         showPairing = true
     }
 
-    fun join() {
+    fun join() = joinWith(services.account::joinHousehold)
+
+    fun joinAsKid() = joinWith(services.account::joinAsKid)
+
+    private fun joinWith(join: suspend (code: String, pairingToken: String?) -> Unit) {
         val code = householdCode.text.filterNot(Char::isWhitespace).toString().uppercase()
         val token = pairingCode.text.filterNot(Char::isWhitespace).toString()
         if (!HOUSEHOLD_CODE.matches(code)) return complain(R.string.join_bad_code)
-        attempt(::joinWords) { services.account.joinHousehold(code, token.ifEmpty { null }) }
+        attempt(::joinWords) { join(code, token.ifEmpty { null }) }
     }
 
     fun useAnotherAccount() = attempt({ null }) {

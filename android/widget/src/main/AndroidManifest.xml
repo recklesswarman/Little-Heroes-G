@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <receiver
+            android:name=".KidWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_kid_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_kid" />
+        </receiver>
+        <!-- Off until a parent has signed in on this device, so a kids' tablet never offers it (HomeWidgets.offer). -->
+        <receiver
+            android:name=".ParentWidgetReceiver"
+            android:enabled="false"
+            android:exported="true"
+            android:label="@string/widget_parent_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_parent" />
+        </receiver>
+        <!-- Switched off on a parent's device, in the same place. -->
+        <receiver
+            android:name=".FridgeWidgetReceiver"
+            android:exported="true"
+            android:label="@string/widget_fridge_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_fridge" />
+        </receiver>
+        <activity
+            android:name=".window.WidgetWindowActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LittleHeroes.WidgetWindow"
+            android:windowSoftInputMode="adjustResize" />
+        <!-- The launcher opens it when a kid's widget is added. It only ever shows the kids' names. -->
+        <activity
+            android:name=".window.KidPickActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LittleHeroes.WidgetWindow">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

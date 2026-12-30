@@ -32,6 +32,9 @@
     <string name="join_bad_code">That isn\'t a household code. It has 4 to 32 letters and numbers.</string>
     <string name="join_wrong">That didn\'t work. Check the household code. Your household may also need a new pairing code.</string>
 
+    <string name="kid_join_title">Join your family</string>
+    <string name="kid_join_detail">This part is for a parent. Enter the household code from the Parent Portal. This phone remembers it.</string>
+
     <string name="unlock_title">Enter your parent PIN</string>
     <string name="unlock_detail">It unlocks changes for 20 minutes.</string>
     <string name="unlock_button">Unlock</string>
@@ -54,14 +57,37 @@
     <string name="unlock_for_reject">This rejects “%s”.</string>
     <string name="unlock_for_message">This sends your message to the kids.</string>
     <string name="unlock_for_new_reward">This adds the reward “%s”.</string>
+    <string name="unlock_for_thing">This makes “%s” for the kids.</string>
+    <string name="unlock_for_gift_again">This gives “%s” again.</string>
     <string name="unlock_for_change">This changes “%s”.</string>
     <string name="unlock_for_removal">This removes “%s”.</string>
     <string name="unlock_for_bedtime">This changes bedtime.</string>
+    <string name="unlock_for_level">This changes the learning level for %s.</string>
+    <string name="unlock_for_screen_time">This changes screen time for %s.</string>
+    <string name="unlock_for_internet">This opens the tablet internet controls.</string>
+    <string name="unlock_for_report">This sends the weekly report.</string>
+    <string name="unlock_for_songs">This changes the brushing songs.</string>
+    <string name="unlock_for_stories">This changes the story controls.</string>
+    <string name="unlock_for_rex">This changes Rex\'s settings.</string>
+    <string name="unlock_for_update">This looks for a new version of the app.</string>
+    <string name="unlock_for_spelling">This changes the spelling words for %s.</string>
+    <string name="unlock_for_story_voice">This changes who reads to %s.</string>
+    <string name="unlock_for_kid_stories">This changes the stories for %s.</string>
     <string name="unlock_for_pin">This changes the parent PIN.</string>
     <string name="unlock_for_pair">This makes a pairing code for a new device.</string>
     <string name="unlock_for_device">This signs out “%s”.</string>
     <string name="unlock_for_passkey">This adds fingerprint unlock.</string>
     <string name="unlock_for_passkey_removal">This removes a passkey.</string>
+    <string name="unlock_for_add_parent">This adds %s as a parent.</string>
+    <string name="unlock_for_remove_parent">This removes %s as a parent.</string>
+    <string name="unlock_for_remove_kid">This removes %s and their balances.</string>
+    <string name="unlock_for_add_kid">This adds %s.</string>
+    <string name="unlock_for_kid">This changes settings for %s.</string>
+    <string name="unlock_for_chore">This saves the task %s.</string>
+    <string name="unlock_for_chore_removal">This deletes the task %s.</string>
+    <string name="unlock_for_routines">This changes brushing and timer settings.</string>
+    <string name="unlock_for_balance">This changes what %s has.</string>
+    <string name="unlock_for_parent_side">This opens the parent side.</string>
     <string name="unlock_for_other">A change is waiting for your PIN.</string>
     <plurals name="unlock_more">
         <item quantity="one">%d more change is waiting too.</item>

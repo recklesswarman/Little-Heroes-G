@@ -6,6 +6,7 @@ import com.google.firebase.auth.FirebaseAuthInvalidCredentialsException
 import com.google.firebase.auth.FirebaseAuthInvalidUserException
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.functions.FirebaseFunctionsException
+import com.google.firebase.storage.StorageException
 import kotlinx.coroutines.CancellationException
 import java.io.IOException
 
@@ -24,6 +25,14 @@ internal fun Exception.toHeroException(): HeroException = when (this) {
     is FirebaseFunctionsException -> HeroException(ledgerReason(this), message, this)
     is FirebaseFirestoreException -> HeroException(firestoreReason(code), message, this)
     is FirebaseNetworkException, is IOException -> HeroException(Reason.Offline, cause = this)
+    is StorageException -> HeroException(
+        when (errorCode) {
+            StorageException.ERROR_RETRY_LIMIT_EXCEEDED -> Reason.Offline
+            StorageException.ERROR_NOT_AUTHENTICATED, StorageException.ERROR_NOT_AUTHORIZED -> Reason.NotAllowed
+            else -> if (cause is IOException) Reason.Offline else Reason.Unknown
+        },
+        cause = this,
+    )
     is FirebaseTooManyRequestsException -> HeroException(Reason.TooManyTries, cause = this)
     is FirebaseAuthInvalidUserException ->
         HeroException(if (errorCode == "ERROR_USER_DISABLED") Reason.NotAllowed else Reason.WrongSecret, cause = this)
@@ -81,6 +90,13 @@ private val alreadyAnswered = Regex("""(?:request is not pending|hold is not aut
 /** "approved", "rejected", "captured" or "voided", when that is why the server refused. */
 internal val HeroException.earlierAnswer: String?
     get() = serverMessage?.let { alreadyAnswered.find(it) }?.groupValues?.get(1)
+
+/** From functions-ledger/src/settings.ts: "The topic list is full (20)". */
+private val listFull = Regex("""^The \w+ list is full \(""")
+
+/** Another phone may have filled the list since this one last saw it. */
+val HeroException.isListFull: Boolean
+    get() = reason == Reason.Refused && serverMessage?.let { listFull.containsMatchIn(it) } == true
 
 /** The parent session is missing or over. Entering the PIN again helps; for other refusals it doesn't. */
 internal val HeroException.isSessionEnded: Boolean

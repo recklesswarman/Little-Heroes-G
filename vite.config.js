@@ -523,8 +523,9 @@ function pwaPlugin(basePath) {
         {
           // Content-hashed lazy JS/CSS chunks emitted by Vite under assets/ --
           // cache on first visit so visited screens reopen offline without
-          // precaching every lazy view upfront.
-          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname),
+          // precaching every lazy view upfront. The .txt file is the list of
+          // real words for Spelling Words.
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && (/\/assets\/[^/]+\.(?:js|css)$/i.test(url.pathname) || /\/assets\/english-[^/]+\.txt$/i.test(url.pathname)),
           handler: 'CacheFirst',
           options: {
             cacheName: 'lh-app-chunks',
@@ -557,7 +558,7 @@ function pwaPlugin(basePath) {
         {
           // 3D models, sounds and images under public/ -- cache-first so the
           // bathroom / bedtime screens work offline after one online visit.
-          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.(?:splinecode|glb|gltf|hdr|mp3|wav|ogg|png|jpg|jpeg|webp|svg|gif)$/i.test(url.pathname),
+          urlPattern: ({ url, sameOrigin }) => sameOrigin && /\.(?:splinecode|glb|gltf|hdr|mp3|webm|wav|ogg|png|jpg|jpeg|webp|svg|gif)$/i.test(url.pathname),
           handler: 'CacheFirst',
           options: {
             cacheName: 'lh-media',
@@ -740,7 +741,7 @@ export default defineConfig({
                 if (/[\\/]index\.html$/.test(id)) {
                   return false;
                 }
-                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/]memberAuthClient\.js$|data[\\/]petsData\.js$)/.test(id)) {
+                if (/[\\/]src[\\/](?:main\.js$|styles[\\/]index\.css$|voiceLab[\\/]|config[\\/]firebase\.js$|services[\\/](?:memberAuthClient|familyCalendarService)\.js$|utils[\\/]visibilityInterval\.js$|data[\\/]petsData\.js$)/.test(id)) {
                   return false;
                 }
                 if (/[\\/]shared[\\/](?:petPersonas\.js|heroContextPayload\.js)$/.test(id)) {

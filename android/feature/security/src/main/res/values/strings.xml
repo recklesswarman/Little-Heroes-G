@@ -23,7 +23,7 @@
     <string name="security_fingerprint_not_yet">Fingerprint unlock isn\'t available yet. Your PIN still works.</string>
     <string name="security_fingerprint_no_place">This phone has nowhere to save a passkey. Set up a screen lock and a password manager in Android\'s settings, then try again. Your PIN still works.</string>
     <string name="security_fingerprint_interrupted">Android stopped before it was done. Try again.</string>
-    <string name="security_fingerprint_already">This phone can already use a passkey you made before, so fingerprint unlock should work here. To start again, remove it from the list on this page first.</string>
+    <string name="security_fingerprint_already">This phone already has a passkey from before, but it couldn\'t be used just now. Try again, or remove it under Your other passkeys below and turn this on again. Your PIN still works.</string>
     <string name="security_passkeys">Your other passkeys</string>
     <string name="security_passkeys_detail">These also unlock the Parent Portal with a fingerprint.</string>
     <string name="security_passkey_added">Added %1$s</string>

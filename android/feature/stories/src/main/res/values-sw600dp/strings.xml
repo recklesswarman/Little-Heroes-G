@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same words on a tablet. -->
+<resources>
+    <string name="book_offline_detail">Your saved bedtime stories still open. Try the book again when the tablet is online.</string>
+    <string name="tell_later">Your coins come when the tablet is online.</string>
+</resources>

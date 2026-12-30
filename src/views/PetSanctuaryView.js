@@ -11,7 +11,7 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
-import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
+import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, getToyGear, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import {
   EXPEDITION_BIOMES,
   EXPEDITION_DURATIONS,
@@ -887,6 +887,10 @@ function renderBathDrawer(pet, needs) {
 // -----------------------------------------------------------------------------
 // DRAWER 3: HERO WARDROBE DRAWER (4 CATEGORIES: MASKS, CAPES, ARMOR, BOOTS)
 // -----------------------------------------------------------------------------
+const gearPicture = (item) => (item.assetUrl
+  ? `<img src="${escapeHtml(safeImageUrl(item.assetUrl))}" alt="" loading="lazy" class="w-full h-full object-contain p-0.5" />`
+  : '');
+
 function renderWardrobeDrawer(pet, equippedGear) {
   const categories = [
     { id: 'masks', name: 'Masks', icon: 'masks', legacyKey: 'head' },
@@ -896,7 +900,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
   ];
 
   const activeCategory = safeWardrobeCategory(selectedWardrobeCategory);
-  const availableItems = PET_GEAR_CATALOG[activeCategory] || [];
+  const availableItems = [...(PET_GEAR_CATALOG[activeCategory] || []), ...getToyGear(activeCategory).filter((item) => store.isGearOwned(item))];
   const buffs = calculateActiveGearBuffs(equippedGear);
 
   return `
@@ -930,7 +934,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   hasItem ? `${halo.bg} border ${halo.border}` : 'bg-surface-container border border-surface-container-highest/60'
                 }">
                   ${hasItem ? `
-                    ${renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
+                    ${gearPicture(itemData) || renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
                   ` : `
                     ${renderIcon('add', { className: 'text-lg text-on-surface-variant/40' })}
                   `}
@@ -1014,7 +1018,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                 }">
                   <div class="flex items-center gap-3 min-w-0 flex-1">
                     <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                      ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
+                      ${(isOwned && gearPicture(item)) || renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                     </div>
                     <div class="flex flex-col min-w-0">
                       <div class="flex items-center gap-1.5">
@@ -1578,6 +1582,7 @@ function renderRosterDrawer(activePet) {
         ${filteredPets.map(pet => {
           const isOwned = store.isPetUnlocked(pet.id);
           const isActive = isOwned && String(pet.id) === String(activePet.id);
+          const petPrice = typeof store.getPetPrice === 'function' ? store.getPetPrice(pet.id) : PET_PRICE_COINS;
           const archetype = getPetArchetype(pet);
           const level = store.getPetLevel(pet.id);
           const levelData = getPetLevelData(level);
@@ -1660,15 +1665,15 @@ function renderRosterDrawer(activePet) {
                     ${renderIcon('egg', { className: 'text-xs' })}
                     <span>In a magic egg</span>
                   </span>
-                ` : heroCoins >= PET_PRICE_COINS ? `
+                ` : heroCoins >= petPrice ? `
                   <button 
                     type="button"
                     class="unlock-sanctuary-pet-btn min-h-[44px] px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider border-b-2 border-amber-700 active:scale-95 transition-all inline-flex items-center gap-1 shadow-xs shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
-                    data-cost-coins="${PET_PRICE_COINS}"
+                    data-cost-coins="${petPrice}"
                   >
                     ${renderIcon('lock_open', { className: 'text-xs' })}
-                    <span data-confirm-label>UNLOCK ${PET_PRICE_COINS} 🪙</span>
+                    <span data-confirm-label>UNLOCK ${petPrice} 🪙</span>
                   </button>
                 ` : `
                   <button 
@@ -1676,10 +1681,10 @@ function renderRosterDrawer(activePet) {
                     disabled
                     class="unlock-sanctuary-pet-btn btn-disabled-surface min-h-[44px] px-3 py-1.5 rounded-xl font-black text-[11px] tracking-wider inline-flex items-center gap-1 shrink-0"
                     data-pet-id="${escapeHtml(pet.id)}"
-                    data-cost-coins="${PET_PRICE_COINS}"
+                    data-cost-coins="${petPrice}"
                   >
                     ${renderIcon('lock', { className: 'text-xs' })}
-                    <span>Need ${Math.max(0, PET_PRICE_COINS - heroCoins)} more 🪙</span>
+                    <span>Need ${Math.max(0, petPrice - heroCoins)} more 🪙</span>
                   </button>
                 `}
                 </div>
@@ -1962,7 +1967,7 @@ export function attachPetSanctuaryListeners() {
 
         const lines = [
           `${petName} returned from ${biomeName}!`,
-          `🪙 +${coinsAwarded} Habit Coins • ⭐ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
+          `🪙 +${coinsAwarded} Habit Coins • ✨ +${xpAwarded} Hero XP • ⚡ +${petTrainingXp} Pet Training XP`
         ];
         if (rewards.artifactDropped) {
           const rarity = rewards.artifactDropped.rarity ? ` (${rewards.artifactDropped.rarity})` : '';
@@ -2113,7 +2118,8 @@ export function attachPetSanctuaryListeners() {
   document.querySelectorAll('.unlock-sanctuary-pet-btn').forEach(btn => {
     if (btn.disabled) return;
     const petId = btn.getAttribute('data-pet-id');
-    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? PET_PRICE_COINS));
+    const fallbackPrice = petId && typeof store.getPetPrice === 'function' ? store.getPetPrice(petId) : PET_PRICE_COINS;
+    const costCoins = Math.max(0, safeNumber(btn.getAttribute('data-cost-coins') ?? fallbackPrice));
     attachTwoTapConfirm(
       btn,
       () => {

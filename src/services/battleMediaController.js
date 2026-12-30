@@ -1,15 +1,22 @@
 import { Sound } from '../audio/sfx.js';
 import { ignoreExpectedError } from './telemetryService.js';
-import { renderIcon, renderIconButton } from '../utils/icon.js';
+import { renderIconButton } from '../utils/icon.js';
+import { STARTER_BATTLE_VIDEOS, pickBattleVideoId } from '../data/battleVideos.js';
 
-// Curated kid-brushing songs from other channels. These are standard YouTube
+// The starter brushing songs, used when the battle isn't given the household's
+// own list (parentSettings.battleVideos). These are standard YouTube
 // embeds, so ads always remain possible -- that's outside what this app can
 // control -- but using bare video IDs (no playlist/radio params) at least
 // keeps autoplay from wandering into an unrelated "Up Next" video.
-export const BATTLE_VIDEO_IDS = ['gdcn9KbNTQY', 'wCio_xVlgQ0', '3X4Udn7lbuY', 'Ek7SaRfqvB4'];
+export const BATTLE_VIDEO_IDS = STARTER_BATTLE_VIDEOS.map((v) => v.id);
+const LAST_VIDEO_KEY = 'littleheroes_last_battle_video';
+
+const SONG_VOLUME_KEY = 'littleheroes_battle_song_volume';
 
 export const BATTLE_VIDEO_DUCK_VOLUME = 25;
 export const BATTLE_VIDEO_NORMAL_VOLUME = 100;
+// What the mute button goes back to when the slider was all the way down.
+export const BATTLE_VIDEO_UNMUTE_VOLUME = 50;
 export const YOUTUBE_API_LOAD_TIMEOUT_MS = 4000;
 
 let battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
@@ -19,14 +26,27 @@ let isPipMounted = false;
 let isPipPlaying = false;
 let isPipLocalMuted = false;
 let musicEnabled = true;
-let userPausedPip = false;
-let isBattleActive = false;
+let isHeld = false;
+let isDucked = false;
+let songVolume = readSongVolume();
 let youtubeApiLoadTimeoutId = null;
 let youtubeApiLoadAttemptId = 0;
 let activeFallbackCallback = null;
-let activeSkipIntroCallback = null;
+let onSongChange = null;
 let lastAutoResumeAttemptAt = 0;
 const AUTO_RESUME_COOLDOWN_MS = 4000;
+
+// How loud the song is, from 0 to 100. Remembered on this device.
+function readSongVolume() {
+  try {
+    const saved = globalThis.localStorage?.getItem(SONG_VOLUME_KEY);
+    const volume = saved ? Number(saved) : NaN;
+    return volume >= 0 && volume <= 100 ? Math.round(volume) : BATTLE_VIDEO_NORMAL_VOLUME;
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.readSongVolume', err);
+    return BATTLE_VIDEO_NORMAL_VOLUME;
+  }
+}
 
 function getYtPlayingState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PLAYING) ?? 1;
@@ -36,19 +56,6 @@ function getYtPausedState() {
   return (typeof window !== 'undefined' && window.YT?.PlayerState?.PAUSED) ?? 2;
 }
 
-function getYtEndedState() {
-  return (typeof window !== 'undefined' && window.YT?.PlayerState?.ENDED) ?? 0;
-}
-
-// The procedural rhythm stands in whenever the battle is on, music is wanted and
-// the PiP song isn't audibly playing (still loading, autoplay blocked, offline,
-// muted by the user, or finished). The PiP's PLAYING event stops it again when
-// unmuted, so the two tracks never overlap.
-function startStandInRhythmIfWanted() {
-  if (isBattleActive && musicEnabled && !userPausedPip && (!isPipPlaying || isPipEffectivelyMuted())) {
-    Sound.startBattleRhythm();
-  }
-}
 
 function isKnownOffline() {
   return typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -61,26 +68,19 @@ function clearYouTubeApiLoadTimeout() {
   }
 }
 
-function pickBattleVideoId() {
-  const pool = battleVideoRemainingIds.length ? battleVideoRemainingIds : BATTLE_VIDEO_IDS;
-  return pool[Math.floor(Math.random() * pool.length)];
+// Random, but not the song this device played last time (when there is another).
+function pickNextBattleVideoId() {
+  let lastId = null;
+  try { lastId = localStorage.getItem(LAST_VIDEO_KEY); } catch (err) { ignoreExpectedError('battleMediaController.readLastVideo', err); }
+  const id = pickBattleVideoId(battleVideoRemainingIds, lastId);
+  try { if (id) localStorage.setItem(LAST_VIDEO_KEY, id); } catch (err) { ignoreExpectedError('battleMediaController.saveLastVideo', err); }
+  return id;
 }
 
-function syncPipToggleIcon(playing) {
-  if (typeof document === 'undefined') return;
-  const icon = document.getElementById('battle-video-pip-toggle-icon');
-  if (icon) icon.textContent = playing ? 'pause' : 'play_arrow';
-  const btn = document.getElementById('battle-video-pip-toggle');
-  if (btn && typeof btn.setAttribute === 'function') {
-    const label = playing ? 'Pause battle song' : 'Play battle song';
-    btn.setAttribute('aria-pressed', playing ? 'true' : 'false');
-    btn.setAttribute('aria-label', label);
-    btn.setAttribute('title', label);
-  }
-}
+const YT_ENDED = 0;
 
 function isPipEffectivelyMuted() {
-  return Boolean(Sound?.isMuted?.() || isPipLocalMuted);
+  return Boolean(Sound?.isMuted?.() || isPipLocalMuted || songVolume === 0);
 }
 
 function syncBattleVideoIframeA11y() {
@@ -101,57 +101,6 @@ function syncBattleVideoIframeA11y() {
   }
 }
 
-function syncPipMuteButton() {
-  if (typeof document === 'undefined') return;
-  const muted = isPipEffectivelyMuted();
-  const muteBtn = document.getElementById('battle-video-pip-mute');
-  if (muteBtn && typeof muteBtn.setAttribute === 'function') {
-    const label = muted ? 'Unmute battle song' : 'Mute battle song';
-    muteBtn.setAttribute('aria-pressed', muted ? 'true' : 'false');
-    muteBtn.setAttribute('aria-label', label);
-    muteBtn.setAttribute('title', label);
-    if (muteBtn.classList) {
-      muteBtn.classList.toggle('border-amber-400/80', muted);
-      muteBtn.classList.toggle('text-amber-300', muted);
-      muteBtn.classList.toggle('border-cyan-400/80', !muted);
-      muteBtn.classList.toggle('text-cyan-300', !muted);
-    }
-  }
-  const icon = document.getElementById('battle-video-pip-mute-icon');
-  if (icon) icon.textContent = muted ? 'volume_off' : 'volume_up';
-}
-
-function applyPipMuteState(player = battleVideoPlayer) {
-  const muted = isPipEffectivelyMuted();
-  try {
-    if (muted) {
-      player?.mute?.();
-    } else {
-      player?.unMute?.();
-    }
-  } catch (err) {
-    ignoreExpectedError('battleMediaController.applyPipMuteState', err);
-  }
-  syncPipMuteButton();
-  syncMuteButtonUi();
-}
-
-function togglePipMute() {
-  setMuted(!isPipLocalMuted);
-  return isPipEffectivelyMuted();
-}
-
-function syncRhythmToggleIcon() {
-  if (typeof document === 'undefined') return;
-  const rhythmBtn = document.getElementById('rhythm-toggle-btn');
-  if (!rhythmBtn) return;
-  if (typeof rhythmBtn.setAttribute === 'function') {
-    rhythmBtn.setAttribute('aria-pressed', String(musicEnabled));
-  }
-  const icon = rhythmBtn.querySelector ? rhythmBtn.querySelector('span') : null;
-  if (icon) icon.textContent = musicEnabled ? 'music_note' : 'music_off';
-}
-
 function syncMuteButtonUi() {
   if (typeof document === 'undefined') return;
   const muted = isPipEffectivelyMuted();
@@ -167,46 +116,45 @@ function syncMuteButtonUi() {
   }
 }
 
-function syncIntroControls({ pending = false, remainingSec = 0 } = {}) {
-  if (typeof document === 'undefined') return;
-  const skipBtn = document.getElementById('battle-video-skip-btn');
-  if (skipBtn && skipBtn.classList) {
-    if (pending) {
-      skipBtn.classList.remove('hidden');
-      skipBtn.classList.add('flex');
+function applyPipMuteState(player = battleVideoPlayer) {
+  try {
+    if (isPipEffectivelyMuted()) {
+      player?.mute?.();
     } else {
-      skipBtn.classList.add('hidden');
-      skipBtn.classList.remove('flex');
+      player?.unMute?.();
+      player?.setVolume?.(isDucked ? Math.min(songVolume, BATTLE_VIDEO_DUCK_VOLUME) : songVolume);
     }
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.applyPipMuteState', err);
   }
-  const introLabel = document.getElementById('battle-video-intro-label');
-  if (introLabel && introLabel.classList) {
-    if (pending && remainingSec > 0) {
-      introLabel.textContent = `Song Intro · ${remainingSec}s`;
-      introLabel.classList.remove('hidden');
-    } else {
-      introLabel.classList.add('hidden');
-    }
+  syncMuteButtonUi();
+}
+
+function setVolume(volume) {
+  songVolume = Math.max(0, Math.min(100, Math.round(Number(volume) || 0)));
+  if (songVolume > 0) isPipLocalMuted = false;
+  try {
+    globalThis.localStorage?.setItem(SONG_VOLUME_KEY, String(songVolume));
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.saveSongVolume', err);
   }
+  applyPipMuteState();
+  onSongChange?.();
 }
 
 function setMuted(muted) {
+  if (!muted && songVolume === 0) {
+    setVolume(BATTLE_VIDEO_UNMUTE_VOLUME);
+    return;
+  }
   isPipLocalMuted = Boolean(muted);
   applyPipMuteState();
-  const effectivelyMuted = isPipEffectivelyMuted();
-  if (effectivelyMuted) {
-    startStandInRhythmIfWanted();
-  } else {
-    const playingState = getYtPlayingState();
-    const currentlyPlaying = Boolean(
-      isPipPlaying ||
-      (battleVideoPlayer && typeof battleVideoPlayer.getPlayerState === 'function' && battleVideoPlayer.getPlayerState() === playingState)
-    );
-    if (currentlyPlaying) {
-      Sound.stopBattleRhythm();
-    }
-  }
-  syncRhythmToggleIcon();
+  onSongChange?.();
+}
+
+function setPlaying(playing) {
+  isPipPlaying = playing;
+  onSongChange?.();
 }
 
 function destroyBattleVideoPipDomAndPlayer() {
@@ -226,26 +174,22 @@ function destroyBattleVideoPipDomAndPlayer() {
   isPipMounted = false;
   isPipPlaying = false;
   isPipLocalMuted = false;
-  activeSkipIntroCallback = null;
+  isHeld = false;
+  isDucked = false;
   if (typeof document !== 'undefined') {
     const root = document.getElementById('battle-video-pip-root');
     if (root && typeof root.remove === 'function') root.remove();
   }
 }
 
-function fallbackToProceduralRhythm() {
+// No song this time (offline, blocked, none of the videos work): the battle goes on
+// with its own beat.
+function giveUpOnSong() {
   const onFallback = activeFallbackCallback;
   activeFallbackCallback = null;
   destroyBattleVideoPipDomAndPlayer();
-  if (typeof onFallback === 'function') {
-    onFallback();
-  }
-  if (musicEnabled && !userPausedPip && isBattleActive) {
-    Sound.startBattleRhythm();
-  } else {
-    Sound.stopBattleRhythm();
-  }
-  syncRhythmToggleIcon();
+  onFallback?.();
+  onSongChange?.();
 }
 
 function ensureYouTubeApiLoaded(onReady, onFail) {
@@ -325,21 +269,20 @@ function createBattleVideoPlayer() {
   if (typeof window === 'undefined' || typeof document === 'undefined') return;
   if (!isPipMounted) return;
   if (!window.YT || typeof window.YT.Player !== 'function' || !battleVideoCurrentId) return;
-  const target = document.getElementById('battle-video-pip-player');
-  if (!target) return;
+  if (!document.getElementById('battle-video-pip-player')) return;
   const attemptId = youtubeApiLoadAttemptId;
+  const isCurrent = () => isPipMounted && attemptId === youtubeApiLoadAttemptId;
   try {
     battleVideoPlayer?.destroy?.();
   } catch (err) {
     ignoreExpectedError('battleMediaController.destroyPreviousPlayer', err);
   }
   try {
-    const startMuted = isPipEffectivelyMuted();
     battleVideoPlayer = new window.YT.Player('battle-video-pip-player', {
       videoId: battleVideoCurrentId,
       playerVars: {
-        autoplay: musicEnabled && !userPausedPip ? 1 : 0,
-        mute: startMuted ? 1 : 0,
+        autoplay: musicEnabled && !isHeld ? 1 : 0,
+        mute: isPipEffectivelyMuted() ? 1 : 0,
         controls: 0,
         playsinline: 1,
         modestbranding: 1,
@@ -349,81 +292,68 @@ function createBattleVideoPlayer() {
       },
       events: {
         onReady: (event) => {
-          if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
+          if (!isCurrent()) return;
           syncBattleVideoIframeA11y();
           applyPipMuteState(event?.target || battleVideoPlayer);
         },
         onError: () => {
-          if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
-          retryBattleVideoWithNextId();
+          if (isCurrent()) retryBattleVideoWithNextId();
         },
         onStateChange: (event) => {
-          if (!isPipMounted || attemptId !== youtubeApiLoadAttemptId) return;
-          const playingState = getYtPlayingState();
-          const pausedState = getYtPausedState();
-          if (event?.data === playingState) {
-            isPipPlaying = true;
-            musicEnabled = true;
-            userPausedPip = false;
-            if (!isPipEffectivelyMuted()) {
-              Sound.stopBattleRhythm();
-            } else {
-              startStandInRhythmIfWanted();
+          if (!isCurrent()) return;
+          const isPlaying = event?.data === getYtPlayingState();
+          setPlaying(isPlaying);
+          if (event?.data === YT_ENDED && !isHeld && musicEnabled) {
+            playAnotherSong();
+          } else if (isPlaying && (isHeld || !musicEnabled)) {
+            pauseVideo();
+          } else if (event?.data === getYtPausedState() && !isHeld && musicEnabled) {
+            // The kid never paused it: some mobile browsers hand the audio session to
+            // the mic/camera the moment the battle's sensors come online and pause
+            // other playback as a side effect. Try once to take it straight back.
+            const now = Date.now();
+            if (now - lastAutoResumeAttemptAt > AUTO_RESUME_COOLDOWN_MS) {
+              lastAutoResumeAttemptAt = now;
+              playVideo();
             }
-            syncPipToggleIcon(true);
-            syncRhythmToggleIcon();
-          } else if (event?.data === pausedState) {
-            isPipPlaying = false;
-            // Keep music quiet when the PiP is paused -- never start procedural rhythm underneath.
-            Sound.stopBattleRhythm();
-            syncPipToggleIcon(false);
-            if (userPausedPip) {
-              musicEnabled = false;
-              syncRhythmToggleIcon();
-            } else if (isBattleActive && musicEnabled) {
-              // The kid never tapped pause: some mobile browsers hand the audio
-              // session to the mic/camera the moment the battle's sensors come
-              // online (right as the 3,2,1 countdown starts) and pause other
-              // playback as a side effect. Try once to take it straight back;
-              // if the platform still blocks it, the PiP toggle button (now
-              // always reachable -- see battle-video-pip-toggle) lets the kid
-              // resume it by hand instead of being stuck on mute.
-              const now = Date.now();
-              if (now - lastAutoResumeAttemptAt > AUTO_RESUME_COOLDOWN_MS) {
-                lastAutoResumeAttemptAt = now;
-                try { battleVideoPlayer?.playVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.autoResumeVideo', err); }
-              }
-            }
-          } else if (event?.data === getYtEndedState()) {
-            // The song finished before the battle did: keep the beat going.
-            isPipPlaying = false;
-            syncPipToggleIcon(false);
-            startStandInRhythmIfWanted();
-          } else {
-            isPipPlaying = false;
-            syncPipToggleIcon(false);
           }
         }
       }
     });
     syncBattleVideoIframeA11y();
-    syncPipMuteButton();
   } catch {
     retryBattleVideoWithNextId();
   }
 }
 
 // Skip failed IDs just for the rest of THIS battle launch rather than mutating
-// the shared default list. Once all IDs are exhausted, tear down the dead PiP
-// and fall back to procedural rhythm music if music is enabled.
+// the shared default list.
 function retryBattleVideoWithNextId() {
   battleVideoRemainingIds = battleVideoRemainingIds.filter(id => id !== battleVideoCurrentId);
   if (!battleVideoRemainingIds.length) {
-    fallbackToProceduralRhythm();
+    giveUpOnSong();
     return;
   }
-  battleVideoCurrentId = pickBattleVideoId();
+  battleVideoCurrentId = pickNextBattleVideoId();
   createBattleVideoPlayer();
+}
+
+// The song was shorter than the brushing: go on with another one from the list.
+function playAnotherSong() {
+  battleVideoCurrentId = pickNextBattleVideoId();
+  try {
+    battleVideoPlayer?.loadVideoById?.(battleVideoCurrentId);
+  } catch (err) {
+    ignoreExpectedError('battleMediaController.playAnotherSong', err);
+  }
+}
+
+function playVideo() {
+  try { battleVideoPlayer?.playVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.playVideo', err); }
+}
+
+function pauseVideo() {
+  try { battleVideoPlayer?.pauseVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.pauseVideo', err); }
 }
 
 // Lives as a direct child of <body>, outside #app, because every view
@@ -431,9 +361,8 @@ function retryBattleVideoWithNextId() {
 // diffing (see main.js) -- a YouTube iframe mounted inside that template
 // would get torn down (and the song would stop) the instant anything
 // triggers a re-render, including startBattle() itself. A body-level node
-// survives every one of those replaces untouched. syncCanvasHudInset()
-// repositions it every render to track the actual HUD height so it never
-// sits under the boss HP card.
+// survives every one of those replaces untouched. BattleView moves it with the
+// battle's picture (placeSongVideo).
 function ensureBattleVideoPipRoot() {
   if (typeof document === 'undefined' || !document.body) return null;
   let root = document.getElementById('battle-video-pip-root');
@@ -448,55 +377,18 @@ function ensureBattleVideoPipRoot() {
   return root;
 }
 
-// Browsers can -- and kids-mode WebViews often do -- block autoplay-with-sound
-// even on a battle launch that starts from a real tap, so the PiP always
-// needs a way to start/stop it by hand, not just rely on autoplay succeeding.
-function togglePipPlayback() {
-  if (!isPipMounted) return;
-  const playingState = getYtPlayingState();
-  const currentlyPlaying = Boolean(
-    isPipPlaying ||
-    (battleVideoPlayer && typeof battleVideoPlayer.getPlayerState === 'function' && battleVideoPlayer.getPlayerState() === playingState)
-  );
-  if (currentlyPlaying) {
-    userPausedPip = true;
-    musicEnabled = false;
-    isPipPlaying = false;
-    Sound.stopBattleRhythm();
-    try { battleVideoPlayer?.pauseVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.pauseVideo', err); }
-    syncPipToggleIcon(false);
-    syncRhythmToggleIcon();
-  } else {
-    userPausedPip = false;
-    musicEnabled = true;
-    // The YouTube player isn't created yet (its script is still loading): keep
-    // the stand-in rhythm rather than going silent behind a "pause" icon.
-    if (!battleVideoPlayer || typeof battleVideoPlayer.playVideo !== 'function') {
-      startStandInRhythmIfWanted();
-      syncRhythmToggleIcon();
-      return;
-    }
-    Sound.stopBattleRhythm();
-    // Called straight from the tap, so playVideo() runs inside the user gesture
-    // and is allowed to start sound even where autoplay was blocked.
-    try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.playVideo', err); }
-    syncPipToggleIcon(true);
-    syncRhythmToggleIcon();
-  }
-}
-
-// Duck the PiP song's volume while a hype line speaks (announcerService.js's
+// Turn the song down while Rex or a villain speaks (the battle's
 // 'battle-hype-start'/'-end' events) so the line is heard instead of buried
 // under, or talking over, the music. A no-op whenever no PiP song is playing
 // or the PiP is currently muted.
 function duckBattleVideoForHype() {
-  if (isPipEffectivelyMuted()) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_DUCK_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.duckVolume', err); }
+  isDucked = true;
+  if (!isPipEffectivelyMuted()) applyPipMuteState();
 }
 
 function restoreBattleVideoVolume() {
-  if (isPipEffectivelyMuted()) return;
-  try { battleVideoPlayer?.setVolume?.(BATTLE_VIDEO_NORMAL_VOLUME); } catch (err) { ignoreExpectedError('battleMediaController.restoreVolume', err); }
+  isDucked = false;
+  if (!isPipEffectivelyMuted()) applyPipMuteState();
 }
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
@@ -511,20 +403,27 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   }
   window._lhBattleMediaHypeStartHandler = duckBattleVideoForHype;
   window._lhBattleMediaHypeEndHandler = restoreBattleVideoVolume;
-  window._lhBattleMediaMuteChangedHandler = applyPipMuteState;
+  window._lhBattleMediaMuteChangedHandler = () => applyPipMuteState();
   window.addEventListener('battle-hype-start', window._lhBattleMediaHypeStartHandler);
   window.addEventListener('battle-hype-end', window._lhBattleMediaHypeEndHandler);
   window.addEventListener('sound-mute-changed', window._lhBattleMediaMuteChangedHandler);
 }
 
 export const battleMediaController = {
-  mountPip({ onPosition, onFallback, onSkipIntro, introPending = false, introRemainingSec = 0 } = {}) {
+  /**
+   * Shows the song video and starts it.
+   * @param {object} options
+   * @param {() => void} [options.onPosition] called once the video's box is on the page
+   * @param {() => void} [options.onFallback] called when there is no song to play
+   * @param {() => void} [options.onChange] called when the song starts, stops, or is muted
+   * @param {string[]} [options.videoIds]
+   */
+  mountPip({ onPosition, onFallback, onChange, videoIds = BATTLE_VIDEO_IDS } = {}) {
     activeFallbackCallback = typeof onFallback === 'function' ? onFallback : null;
-    activeSkipIntroCallback = typeof onSkipIntro === 'function' ? onSkipIntro : null;
-    // Offline: the YouTube song can't load (it is never cached by the service
-    // worker), so skip the PiP and go straight to the built-in rhythm.
-    if (isKnownOffline()) {
-      fallbackToProceduralRhythm();
+    onSongChange = typeof onChange === 'function' ? onChange : null;
+    // Offline: the YouTube song can't load (it is never cached by the service worker).
+    if (isKnownOffline() || !videoIds.length) {
+      giveUpOnSong();
       return;
     }
     const root = ensureBattleVideoPipRoot();
@@ -532,117 +431,60 @@ export const battleMediaController = {
     isPipMounted = true;
     isPipPlaying = false;
     isPipLocalMuted = false;
-    userPausedPip = !musicEnabled;
-    battleVideoRemainingIds = [...BATTLE_VIDEO_IDS];
-    battleVideoCurrentId = pickBattleVideoId();
+    isHeld = false;
+    battleVideoRemainingIds = [...videoIds];
+    battleVideoCurrentId = pickNextBattleVideoId();
 
     const muted = isPipEffectivelyMuted();
-    // Primary PiP playback controls (#battle-video-pip-toggle and #battle-video-pip-mute)
-    // live inside #battle-top-hud for proper keyboard tab order. The body-level root hosts
-    // the non-interactive YouTube player container plus optional intro-skip and quick mute
-    // overlays (siblings of #battle-video-pip-player, since YT.Player replaces its target).
+    // The mute button is a sibling of #battle-video-pip-player, since YT.Player
+    // replaces its target.
     root.innerHTML = `
       <div id="battle-video-pip-player" class="w-full h-full pointer-events-none"></div>
-      <span id="battle-video-intro-label" class="${introPending && introRemainingSec > 0 ? '' : 'hidden'} absolute top-1 left-1 px-1.5 py-0.5 rounded-full bg-slate-950/85 border border-cyan-400/50 text-[9px] font-black text-cyan-200 tracking-wide pointer-events-none">Song Intro · ${introRemainingSec}s</span>
-      <button id="battle-video-skip-btn" type="button" aria-label="Skip song intro and start battle" class="${introPending ? 'flex' : 'hidden'} touch-target-min absolute top-1 right-1 items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 font-headline text-[10px] font-black shadow-xs pointer-events-auto cursor-pointer active:scale-95 transition-all">
-        ${renderIcon('skip_next', { className: 'text-xs leading-none' })}
-        <span>Skip</span>
-      </button>
       ${renderIconButton({
         icon: muted ? 'volume_off' : 'volume_up',
         label: muted ? 'Unmute battle song video' : 'Mute battle song video',
         id: 'battle-video-mute-btn',
         title: muted ? 'Unmute video' : 'Mute video',
-        className: 'absolute bottom-1 left-1 w-8 h-8 rounded-full bg-slate-900/90 hover:bg-slate-800 border-2 border-cyan-400/80 text-cyan-300 flex items-center justify-center pointer-events-auto cursor-pointer active:scale-95 transition-all',
+        className: 'touch-target-min absolute bottom-1 left-1 w-9 h-9 rounded-full bg-slate-900/90 text-white flex items-center justify-center pointer-events-auto cursor-pointer',
         attrs: { 'aria-pressed': String(muted) },
-        iconOptions: { id: 'battle-video-mute-icon', className: 'text-sm leading-none' }
+        iconOptions: { id: 'battle-video-mute-icon', className: 'text-xl leading-none' }
       })}
     `;
-    const skipBtn = document.getElementById('battle-video-skip-btn');
-    if (skipBtn) {
-      const handleSkip = () => {
-        if (typeof activeSkipIntroCallback === 'function') {
-          activeSkipIntroCallback();
-        }
-      };
-      if (typeof skipBtn.addEventListener === 'function') {
-        skipBtn.addEventListener('click', handleSkip);
-      } else {
-        skipBtn.onclick = handleSkip;
-      }
-    }
-    const muteBtn = document.getElementById('battle-video-mute-btn');
-    if (muteBtn) {
-      const handleMute = () => {
-        Sound.click();
-        setMuted(!isPipLocalMuted);
-      };
-      if (typeof muteBtn.addEventListener === 'function') {
-        muteBtn.addEventListener('click', handleMute);
-      } else {
-        muteBtn.onclick = handleMute;
-      }
-    }
-    syncPipToggleIcon(false);
-    syncPipMuteButton();
-    syncMuteButtonUi();
-
-    if (typeof onPosition === 'function') {
-      onPosition();
-    }
-
-    ensureYouTubeApiLoaded(createBattleVideoPlayer, fallbackToProceduralRhythm);
+    document.getElementById('battle-video-mute-btn')?.addEventListener?.('click', () => {
+      Sound.click();
+      setMuted(songVolume > 0 && !isPipLocalMuted);
+    });
+    onPosition?.();
+    ensureYouTubeApiLoaded(createBattleVideoPlayer, giveUpOnSong);
   },
 
-  onBattleStart() {
-    isBattleActive = true;
-    // Music starts with the battle (from the kid's tap) instead of waiting for
-    // the YouTube song, which may load slowly, be blocked from autoplaying with
-    // sound, or never load offline. The rhythm stands in only until the PiP
-    // reports PLAYING (which stops it when unmuted), so the two never play
-    // together; a paused/disabled music setting gets silence.
-    if ((isPipPlaying && !isPipEffectivelyMuted()) || userPausedPip || !musicEnabled) {
-      Sound.stopBattleRhythm();
-    } else {
-      Sound.startBattleRhythm();
-    }
-    syncRhythmToggleIcon();
-  },
-
+  /** The kid's own on/off choice; it stays for the next battles too. */
   toggleMusic() {
     musicEnabled = !musicEnabled;
-    if (musicEnabled) {
-      userPausedPip = false;
-      if (isPipMounted && !isPipEffectivelyMuted() && battleVideoPlayer && typeof battleVideoPlayer.playVideo === 'function') {
-        Sound.stopBattleRhythm();
-        try { battleVideoPlayer.playVideo(); } catch (err) { ignoreExpectedError('battleMediaController.togglePlayVideo', err); }
-        syncPipToggleIcon(true);
-      } else {
-        // No PiP, muted PiP, or its player isn't created yet: the rhythm plays
-        // (and the PiP's PLAYING event takes over from it if unmuted later).
-        Sound.startBattleRhythm();
-      }
-    } else {
-      userPausedPip = true;
-      isPipPlaying = false;
-      Sound.stopBattleRhythm();
-      if (isPipMounted) {
-        try { battleVideoPlayer?.pauseVideo?.(); } catch (err) { ignoreExpectedError('battleMediaController.togglePauseVideo', err); }
-        syncPipToggleIcon(false);
-      }
-    }
-    syncRhythmToggleIcon();
+    // Called straight from the tap, so playVideo() runs inside the user gesture and is
+    // allowed to start sound even where autoplay was blocked.
+    if (musicEnabled) playVideo();
+    else pauseVideo();
     return musicEnabled;
   },
 
-  togglePipPlayback,
-  togglePipMute,
-  setMuted,
-  syncIntroControls,
-
-  isMuted() {
-    return isPipEffectivelyMuted();
+  /** Stop the song while the battle is paused, and carry on after it. */
+  hold(held) {
+    isHeld = Boolean(held);
+    if (isHeld) pauseVideo();
+    else if (musicEnabled) playVideo();
   },
+
+  setMuted,
+
+  /** How loud the song is, from 0 to 100; it stays for the next battles too. */
+  setVolume,
+
+  getVolume() {
+    return songVolume;
+  },
+
+  isMuted: isPipEffectivelyMuted,
 
   isMusicEnabled() {
     return musicEnabled;
@@ -656,29 +498,16 @@ export const battleMediaController = {
     return isPipPlaying;
   },
 
-  isPipEffectivelyMuted,
-
   teardown() {
     youtubeApiLoadAttemptId++;
     activeFallbackCallback = null;
-    isBattleActive = false;
-    isPipLocalMuted = false;
+    onSongChange = null;
     destroyBattleVideoPipDomAndPlayer();
-    syncPipToggleIcon(false);
-    syncPipMuteButton();
-    Sound.stopBattleRhythm();
   },
 
   _resetForTest() {
-    youtubeApiLoadAttemptId++;
-    activeFallbackCallback = null;
-    isBattleActive = false;
+    this.teardown();
     musicEnabled = true;
-    userPausedPip = false;
-    isPipLocalMuted = false;
-    destroyBattleVideoPipDomAndPlayer();
-    syncPipToggleIcon(false);
-    syncPipMuteButton();
-    Sound.stopBattleRhythm();
+    songVolume = readSongVolume();
   }
 };

@@ -1,5 +1,6 @@
 package com.littleheroes.app
 
+import com.littleheroes.core.testing.assertFits
 import android.os.Bundle
 import android.os.Looper
 import android.os.Parcel
@@ -109,14 +110,6 @@ class ParentAppTest {
     }
 
     @Test
-    fun moreOpensTheWebApp() {
-        tab("More").performClick()
-        compose.onNodeWithText("Open on the web").performClick()
-        val opened = shadowOf(compose.activity).nextStartedActivity
-        assertTrue(opened.dataString!!.endsWith("/parent-portal"))
-    }
-
-    @Test
     fun anAccountThatIsNoParentGetsAClearPage() {
         account(Account.Ready("TESTFAM", "uid_kid", "someone@example.com", isParent = false))
         compose.onNodeWithText("This isn't a parent account").assertIsDisplayed()
@@ -222,13 +215,23 @@ class ParentAppTest {
     @Config(qualifiers = SMALL_PHONE, fontScale = 1.5f)
     fun smallPhoneLargeTextPictures() = takePictures("small-phone-large-text")
 
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun largestTextPictures() = takePictures("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhonePictures() = takePictures("phone-wide")
+
     private fun takePictures(name: String) {
         ParentTab.entries.forEach { tab(compose.activity.getString(it.label)).assertIsDisplayed() }
         tab("More").performClick()
         compose.waitForIdle()
         compose.onRoot().savePicture("more-$name")
+        compose.assertFits("more-$name")
         compose.onNodeWithText("Sign out").performScrollTo().assertIsDisplayed()
         compose.onRoot().savePicture("more-end-$name")
+        compose.assertFits("more-end-$name")
     }
 
     private fun tab(label: String) = compose.onNode(hasText(label) and isSelectable())

@@ -20,6 +20,10 @@ export const JOIN_LOCKOUT_BASE_MS = 15 * 60 * 1000;
 export const JOIN_LOCKOUT_MAX_MS = 60 * 60 * 1000;
 export const JOIN_DENIED_MESSAGE =
   "Could not join household. Check the household code and parent invite token and try again.";
+export const DEVICE_SIGNED_OUT_MESSAGE =
+  "This device was signed out of your family. A parent can sign in on it with their own account to use it again.";
+// How long after signing in a parent can bring back a device that was signed out.
+export const DEVICE_RETURN_WINDOW_MS = 10 * 60 * 1000;
 export const JOIN_RATE_LIMITED_MESSAGE =
   "Too many failed join attempts. Please wait and try again.";
 
@@ -30,6 +34,8 @@ export interface AuthContext {
   // Firebase sign-in provider (token.firebase.sign_in_provider), e.g. "google.com"
   // or "anonymous". Unknown is treated like anonymous.
   signInProvider?: string | null;
+  // When this person last signed in themselves (token.auth_time). Refreshing a token keeps it.
+  signedInAtMs?: number | null;
 }
 
 // A shared family tablet signs in anonymously, so anything it can claim by
@@ -224,24 +230,47 @@ export async function requireRealParentSession(
   assertRealParentSessionSnapshots(auth, memSnap, sessSnap, nowMs);
 }
 
+/**
+ * A parent's own account: a real sign-in whose membership is a parent's and whom the household still
+ * lists as one. The list is checked too, because removing a parent who was only known by their email
+ * leaves their membership behind.
+ */
+function isParentsOwnAccount(
+  auth: AuthContext,
+  hSnap: FirebaseFirestore.DocumentSnapshot,
+  member: FirebaseFirestore.DocumentData
+): boolean {
+  const revokedUids: unknown = hSnap.data()?.revokedUids;
+  if (Array.isArray(revokedUids) && revokedUids.includes(auth.uid)) return false;
+  return member.role === "parent" && isGoogleParentFromSnapshot(hSnap, auth);
+}
+
+/**
+ * [ownAccountIsEnough] lets a parent's own account go without an open parent session. Only for
+ * answers that never pay: everything else keeps asking for the PIN.
+ */
 export async function requireLedgerAccess(
   db: Firestore,
   code: string,
   auth: AuthContext,
-  options: { requireParent?: boolean; nowMs?: number } = {}
+  options: { requireParent?: boolean; ownAccountIsEnough?: boolean; nowMs?: number } = {}
 ): Promise<FirebaseFirestore.DocumentData> {
-  const { requireParent = false, nowMs = Date.now() } = options;
+  const { requireParent = false, ownAccountIsEnough = false, nowMs = Date.now() } = options;
   const hRef = householdRef(db, code);
   const memRef = hRef.collection("members").doc(auth.uid);
   if (requireParent) {
     const sessRef = hRef.collection("parent_sessions").doc(auth.uid);
     const [[hSnap], [memSnap, sessSnap]] = await Promise.all([
-      db.getAll(hRef, { fieldMask: ["ledgerMode"] }),
+      db.getAll(hRef, {
+        fieldMask: ownAccountIsEnough ? ["ledgerMode", "revokedUids", ...GOOGLE_PARENT_FIELD_MASK] : ["ledgerMode"]
+      }),
       db.getAll(memRef, sessRef)
     ]);
     assertAuthoritativeLedgerMode(hSnap);
     const memData = assertMemberSnapshot(memSnap);
-    assertParentSessionSnapshot(sessSnap, nowMs);
+    if (!(ownAccountIsEnough && isParentsOwnAccount(auth, hSnap, memData))) {
+      assertParentSessionSnapshot(sessSnap, nowMs);
+    }
     return memData;
   }
   const [[hSnap], memSnap] = await Promise.all([
@@ -539,6 +568,17 @@ function recordJoinFailureInTx(
   return { justLocked: false, lockedUntilMs: 0, attemptsInWindow: nextAttempts.length };
 }
 
+/**
+ * Did this person sign in themselves just now, after the device was signed out? A sign-in the
+ * browser still had from before doesn't count, so a lost phone can't let itself back in.
+ */
+function signedInSinceSignOut(auth: AuthContext, revokedAt: unknown, nowMs: number): boolean {
+  const signedInAtMs = Number(auth.signedInAtMs) || 0;
+  if (signedInAtMs <= nowMs - DEVICE_RETURN_WINDOW_MS) return false;
+  const revokedAtMs = parseTimestampMs(revokedAt);
+  return !Number.isFinite(revokedAtMs) || signedInAtMs > revokedAtMs;
+}
+
 export async function handleJoinHousehold(
   db: Firestore,
   code: string,
@@ -628,20 +668,34 @@ export async function handleJoinHousehold(
     const matchedByDeviceId = Boolean(deviceId && revoked.includes(deviceId));
     const uidRevoked = revokedUids.includes(auth.uid);
     const matchedByUidRevoked = uidRevoked && !matchedByPendingInvite;
-    if (matchedByDeviceId || matchedByUidRevoked) {
+    const isVerifiedParent = matchedByUid || matchedByEmail;
+    // The block on a device (not the one on a person) ends when a listed parent signs in on it again.
+    const deviceReturns = matchedByDeviceId && !matchedByUidRevoked && isVerifiedParent
+      && signedInSinceSignOut(auth, hData.devices?.[deviceId]?.revokedAt, nowMs);
+    if ((matchedByDeviceId && !deviceReturns) || matchedByUidRevoked) {
       return {
         status: "revoked" as const,
         matchedByDeviceId,
         matchedByUid: matchedByUidRevoked
       };
     }
-    const isVerifiedParent = matchedByUid || matchedByEmail;
     const role = isVerifiedParent ? "parent" : "device";
 
     // A lockout blocks new joins only: existing members (a kid tablet after a few typos,
     // a family behind one NAT) and verified parents can always re-join.
     if ((uidLocked || ipLocked) && !existing.exists && !isVerifiedParent) {
       return { status: "rate_limited" as const, scope: uidLocked ? ("uid" as const) : ("ip" as const) };
+    }
+
+    if (deviceReturns) {
+      tx.update(hRef, {
+        revokedDeviceIds: revoked.filter((id) => id !== deviceId),
+        ...(/[.~*/[\]]/.test(deviceId) ? {} : {
+          [`devices.${deviceId}.revoked`]: false,
+          [`devices.${deviceId}.revokedAt`]: null
+        }),
+        updatedAt: nowIso
+      });
     }
 
     if (matchedByEmail) {
@@ -704,7 +758,7 @@ export async function handleJoinHousehold(
         role,
         lastSeenAt: nowTs
       });
-      return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged };
+      return { status: "joined" as const, alreadyMember: true, role, effectiveDeviceId, roleChanged, deviceReturns };
     }
 
     if (requireInvite && !isVerifiedParent) {
@@ -770,7 +824,7 @@ export async function handleJoinHousehold(
     if (uidLimitSnap.exists) {
       tx.delete(uidLimitRef);
     }
-    return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true };
+    return { status: "joined" as const, alreadyMember: false, role, effectiveDeviceId: deviceId, roleChanged: true, deviceReturns };
   });
 
   if (txResult.status === "rate_limited") {
@@ -868,7 +922,20 @@ export async function handleJoinHousehold(
         matchedByUid: txResult.matchedByUid
       }
     });
-    throw markSecurityAudited(new HttpsError("permission-denied", "Device has been revoked"));
+    throw markSecurityAudited(
+      new HttpsError("permission-denied", DEVICE_SIGNED_OUT_MESSAGE, { reason: "device_revoked" })
+    );
+  }
+
+  if (txResult.deviceReturns) {
+    await recordSecurityEvent(db, code, auth, {
+      event: "device_restore",
+      outcome: "allowed",
+      severity: "WARNING",
+      deviceId: deviceId || null,
+      nowMs,
+      details: { action: "joinHousehold" }
+    });
   }
 
   // Every device re-joins on each app start; only a new member or a role change

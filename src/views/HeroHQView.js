@@ -9,7 +9,10 @@ import { speakRex } from '../services/voiceService.js';
 import { ignoreExpectedError } from '../services/telemetryService.js';
 import { safeConfetti as confetti } from '../utils/safeConfetti.js';
 import { renderRewardImage } from '../utils/rewardGraphics.js';
+import { getShopCollection } from '../data/collectibles.js';
 import { DIGITAL_REWARDS_CATALOG } from '../data/digitalRewardsCatalog.js';
+import { TOY_FURNITURE } from '../data/toyItems.js';
+import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
 import {
   ROOM_THEMES,
   FURNITURE_SLOTS,
@@ -37,7 +40,6 @@ import {
 import { HYGIENE_BOSSES, DENTAL_BADGES } from '../data/hygieneBossesData.js';
 import { EXPEDITION_ARTIFACTS, getExpeditionBiome } from '../data/petExpeditionsData.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
-import { setExplicitBossSelection } from './BattleView.js';
 import { renderIcon, renderIconButton } from '../utils/icon.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
 import {
@@ -107,6 +109,15 @@ if (typeof store.onHeroSwitch === 'function') {
     resetSession('hero_switch');
   });
 }
+
+/** What can stand on the shelf: the trophies that were won, then what the kid got in the Shop. */
+function trophiesToShow(state, stats) {
+  const won = getTrophiesForDisplay(state, stats);
+  return [...won, ...getShopCollection(state, won)];
+}
+
+const renderTrophyPicture = (trophy) =>
+  trophy.item ? renderRewardImage(trophy.item, 'w-full h-full object-contain drop-shadow-sm', '') : escapeHtml(trophy.emoji);
 
 export function resolveHeroHQViewModel(state = store.getState()) {
   const safeState = state || {};
@@ -186,7 +197,7 @@ export function renderHeroHQView() {
   const hqStats = typeof store.getHeroHQProgressionStats === 'function'
     ? store.getHeroHQProgressionStats(hero?.id)
     : null;
-  const trophies = getTrophiesForDisplay(state, hqStats);
+  const trophies = trophiesToShow(state, hqStats);
   const featuredTrophies = [0, 1, 2, 3].map(slotIdx => {
     const tId = featuredTrophyIds[slotIdx];
     return tId ? trophies.find(t => t.id === tId) || null : null;
@@ -299,7 +310,7 @@ export function renderHeroHQView() {
                   <div class="absolute -top-4 w-10 sm:w-12 h-16 bg-linear-to-b from-yellow-300/20 to-transparent blur-[2px] pointer-events-none rounded-full"></div>
                   <!-- Trophy 3D Icon & Pedestal -->
                   <div class="w-11 h-11 sm:w-14 sm:h-14 rounded-2xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-0.5 shadow-[0_0_15px_rgba(234,179,8,0.4)] border-2 border-yellow-200 flex items-center justify-center text-xl sm:text-3xl animate-pulse" aria-hidden="true">
-                    ${escapeHtml(trophy.emoji)}
+                    ${renderTrophyPicture(trophy)}
                   </div>
                   <!-- Mini Plaque -->
                   <div class="mt-1.5 px-1.5 sm:px-2 py-0.5 rounded-lg bg-black/60 border border-yellow-400/40 text-[9px] sm:text-[10px] leading-tight font-black text-amber-200 text-center line-clamp-2 break-words w-full max-w-[74px] sm:max-w-[110px]">
@@ -355,7 +366,7 @@ export function renderHeroHQView() {
           
           <!-- Center Floor Rug Backdrop (Decorative ellipse beneath elevated companion stage) -->
           <div aria-hidden="true" class="absolute w-80 sm:w-96 h-36 sm:h-44 rounded-[60px] bg-linear-to-r from-amber-500/20 via-emerald-500/20 to-cyan-500/20 border-2 border-white/20 shadow-inner flex flex-col items-center justify-center pointer-events-none">
-            ${rugItem.modelUrl ? renderInlineModel(rugItem, { style: 'width:150px;height:80px;background:transparent;pointer-events:none;', controls: false }) : ''}
+            ${rugItem.modelUrl ? renderInlineModel(rugItem, { style: 'width:150px;height:80px;background:transparent;pointer-events:none;', controls: false }) : renderRoomPicture(rugItem, 'h-28 w-60')}
           </div>
 
           <!-- Elevated Companion Pet Stage & Flanking 4-Category Gear Spotlights -->
@@ -476,9 +487,7 @@ export function renderHeroHQView() {
                 ${isNapping ? `
                   <div class="absolute -top-6 text-xl animate-bounce" aria-hidden="true">💤💤💤</div>
                 ` : ''}
-                ${bedItem.modelUrl ? `
-                  ${renderInlineModel(bedItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(bedItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110" aria-hidden="true">
                     ${escapeHtml(bedItem.icon || bedItem.emoji)}
                   </div>
@@ -498,9 +507,7 @@ export function renderHeroHQView() {
                 ${isBouncing ? `
                   <div class="absolute -top-7 text-xl animate-ping" aria-hidden="true">🤸💥</div>
                 ` : ''}
-                ${petLoungeItem.modelUrl ? `
-                  ${renderInlineModel(petLoungeItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(petLoungeItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isBouncing ? 'animate-spin' : ''}" aria-hidden="true">
                     ${escapeHtml(petLoungeItem.icon || petLoungeItem.emoji)}
                   </div>
@@ -517,9 +524,7 @@ export function renderHeroHQView() {
             <!-- Slot 3: MISSION DESK & WORKSTATION (Center-Right) -->
             <button type="button" id="hq-slot-desk" class="btn-reset no-squish flex flex-col items-center cursor-pointer group transition-transform hover:-translate-y-1 w-full rounded-3xl" title="${escapeHtml(deskItem.name)} - Tap for hologram!">
               <div class="relative w-full max-w-[140px] h-28 sm:h-32 rounded-3xl bg-surface-container/80 backdrop-blur-xs border-2 ${isHologramActive ? 'border-cyan-400 shadow-[0_0_20px_rgba(34,211,238,0.4)]' : 'border-white/30'} flex flex-col items-center justify-center p-2 text-center group-hover:border-cyan-400 transition-all">
-                ${deskItem.modelUrl ? `
-                  ${renderInlineModel(deskItem, { controls: false })}
-                ` : `
+                ${renderRoomItem(deskItem) || `
                   <div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 ${isHologramActive ? 'animate-pulse' : ''}" aria-hidden="true">
                     ${escapeHtml(deskItem.icon || deskItem.emoji)}
                   </div>
@@ -536,7 +541,7 @@ export function renderHeroHQView() {
             <!-- Slot 4: DECOR & NIGHTLIGHT LAMP (Right) -->
             <button type="button" id="hq-slot-decor" class="btn-reset no-squish flex flex-col items-center cursor-pointer group transition-transform hover:-translate-y-1 w-full rounded-3xl" title="${escapeHtml(decorItem.name)} - Tap to toggle nightlight!">
               <div class="relative w-full max-w-[140px] h-28 sm:h-32 rounded-3xl bg-surface-container/80 backdrop-blur-xs border-2 ${isNight ? 'border-yellow-400 shadow-[0_0_25px_rgba(250,204,21,0.5)]' : 'border-white/30'} flex flex-col items-center justify-center p-2 text-center group-hover:border-yellow-400 transition-all">
-                ${decorItem.modelUrl ? renderInlineModel(decorItem, { controls: false }) : `<div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 animate-pulse" aria-hidden="true">
+                ${renderRoomItem(decorItem) || `<div class="text-3xl sm:text-4xl transition-transform group-hover:scale-110 animate-pulse" aria-hidden="true">
                   ${escapeHtml(decorItem.icon || decorItem.emoji)}
                 </div>`}
                 <div class="text-[10px] font-headline font-black text-inverse-surface truncate w-full mt-1">
@@ -633,7 +638,7 @@ function renderDentalBadgesAndCleanseAlbumSection(state, hero) {
             const isCleansed = Boolean(entry && entry.cleansedCount > 0);
             const imgSrc = safeAssetImageUrl(
               isCleansed ? (boss.cleansedImage || boss.image) : boss.image,
-              isCleansed ? '/assets/bosses/sugar_bandit_v2_cleansed.jpg' : '/assets/bosses/sugar_bandit_v2.jpg'
+              isCleansed ? '/assets/bosses/sugar_bandit_cleansed.webp' : '/assets/bosses/sugar_bandit.webp'
             );
             const bestMs = entry?.bestSpeedScrubMs;
             const bestSecStr = (typeof bestMs === 'number' && Number.isFinite(bestMs) && bestMs > 0)
@@ -783,8 +788,19 @@ function renderThemesGrid(heroHQ) {
   }).join('');
 }
 
+/** The newer furniture has a picture and no model. */
+function renderRoomPicture(item, size) {
+  const src = item.thumbnail ? safeImageUrl(item.thumbnail, '') : '';
+  return src ? `<img src="${escapeHtml(src)}" alt="" class="${size} object-contain pointer-events-none" />` : '';
+}
+
+function renderRoomItem(item) {
+  return item.modelUrl ? renderInlineModel(item, { controls: false }) : renderRoomPicture(item, 'h-14 sm:h-16 w-full transition-transform group-hover:scale-110');
+}
+
 function renderFurnitureGrid(slotId, viewModel) {
-  const items = getFurnitureForSlot(slotId);
+  const items = getFurnitureForSlot(slotId).filter((item) => store.isHQFurnitureOwnedByHero(store.state.selectedHero?.id, item.id)
+    || (store.isShopItemVisibleToHero(item) && isInFamilyShop(item)));
   const resolved = viewModel && viewModel.heroHQ ? viewModel : resolveHeroHQViewModel(store.getState());
   const selectedHeroId = resolved.heroId;
   const heroHQ = resolved.heroHQ;
@@ -864,7 +880,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
   const hqStats = typeof store.getHeroHQProgressionStats === 'function'
     ? store.getHeroHQProgressionStats(hero?.id)
     : null;
-  const trophies = getTrophiesForDisplay(state, hqStats);
+  const trophies = trophiesToShow(state, hqStats);
   const featuredIds = featuredTrophyIds || ['rookie_hero_crest'];
   const defeatedBossIds = store.getBossColosseumState?.()?.bossesDefeated || [];
   const bossTrophyCaseCount = HYGIENE_BOSSES.filter((b) => defeatedBossIds.includes(b.id)).length;
@@ -1084,7 +1100,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             if (trophy) {
               return `
                 <button type="button" class="btn-reset no-squish flex flex-col items-center bg-white/5 border border-amber-400/40 rounded-xl p-1.5 cursor-pointer hover:border-amber-300 transition-colors hq-inspect-from-showcase-btn" data-trophy-id="${escapeHtml(trophy.id)}">
-                  <span class="text-2xl" aria-hidden="true">${escapeHtml(trophy.emoji)}</span>
+                  <span class="text-2xl w-8 h-8 flex items-center justify-center" aria-hidden="true">${renderTrophyPicture(trophy)}</span>
                   <span class="text-[8px] font-bold text-amber-200 truncate max-w-[50px] mt-0.5">${escapeHtml(trophy.title)}</span>
                   <span class="text-[7px] text-muted-accessible font-bold">#${slotIdx + 1}</span>
                   <span class="sr-only">, inspect trophy</span>
@@ -1120,7 +1136,7 @@ function renderAllTrophiesShowcaseModal(state, equippedWeapon) {
             <div class="bg-surface-container border border-white/10 hover:border-amber-400/60 rounded-2xl p-3 flex items-center justify-between gap-2.5 transition-all">
               <button type="button" class="btn-reset no-squish flex items-center gap-2.5 min-w-0 cursor-pointer hq-inspect-from-showcase-btn text-left flex-1 rounded-xl" data-trophy-id="${escapeHtml(trophy.id)}">
                 <div class="w-12 h-12 rounded-xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} border border-amber-200 flex items-center justify-center text-2xl shrink-0 shadow-sm" aria-hidden="true">
-                  ${escapeHtml(trophy.emoji)}
+                  ${renderTrophyPicture(trophy)}
                 </div>
                 <div class="flex flex-col min-w-0">
                   <h5 class="font-headline text-sm font-black text-white truncate">${escapeHtml(trophy.title)}</h5>
@@ -1161,7 +1177,7 @@ function renderTrophyModal(trophy, state) {
       <div class="relative">
         <div class="absolute -inset-3 bg-radial from-amber-400/40 via-transparent to-transparent rounded-full blur-md"></div>
         <div class="relative w-24 h-24 rounded-3xl bg-linear-to-br ${escapeHtml(trophy.iconColor)} p-1 shadow-2xl border-4 border-amber-200 flex items-center justify-center text-6xl">
-          ${escapeHtml(trophy.emoji)}
+          ${renderTrophyPicture(trophy)}
         </div>
       </div>
 
@@ -1173,7 +1189,7 @@ function renderTrophyModal(trophy, state) {
           ${escapeHtml(trophy.title)}
         </h3>
         <span class="text-xs text-on-surface-variant font-bold">
-          Achieved: ${escapeHtml(trophy.dateEarned)}
+          ${trophy.item ? '' : 'Achieved: '}${escapeHtml(trophy.dateEarned)}
         </span>
       </div>
 
@@ -1258,7 +1274,7 @@ function renderWeaponModal(state, equippedWeapon) {
   const allWeapons = [
     ...DIGITAL_REWARDS_CATALOG.filter(item => item.category === 'Weapons'),
     ...(state.digitalGear || []).filter(item => item.category === 'Weapons' && !DIGITAL_REWARDS_CATALOG.some(d => d.id === item.id))
-  ];
+  ].filter(item => heroInventory.includes(item.id) || isInFamilyShop(item));
 
   return `
   <div id="hq-weapon-modal-backdrop" data-modal-backdrop class="fixed inset-0 bg-black/80 backdrop-blur-md z-50 flex items-center justify-center p-4 animate-fade-in font-body">
@@ -1357,6 +1373,7 @@ function renderWeaponModal(state, equippedWeapon) {
 }
 
 export function attachHeroHQListeners() {
+  lookForNewItems([...(store.getState().digitalGear || []), ...TOY_FURNITURE]);
   // Cleanse Album Boss Rematch Buttons
   document.querySelectorAll('[data-rematch-boss-id]').forEach(btn => {
     btn.addEventListener('click', (e) => {
@@ -1364,7 +1381,9 @@ export function attachHeroHQListeners() {
       const bossId = btn.getAttribute('data-rematch-boss-id');
       if (!bossId) return;
       Sound.tap();
-      setExplicitBossSelection(true);
+      // A plain store flag (not a direct BattleView import) so Hero HQ never
+      // has to pull in BattleView's whole module graph just to request a boss
+      // rematch -- BattleView reads and clears this flag itself on mount.
       if (typeof store.setSelectedBossId === 'function') {
         store.setSelectedBossId(bossId);
       }
@@ -1670,7 +1689,7 @@ export function attachHeroHQListeners() {
     el.addEventListener('click', () => {
       const trophyId = el.getAttribute('data-inspect-trophy-id');
       const curState = store.getState();
-      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
+      const trophies = trophiesToShow(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       selectedTrophyForModal = trophies.find(t => t.id === trophyId) || null;
       Sound.sparkle();
       store.notify();
@@ -1834,7 +1853,7 @@ export function attachHeroHQListeners() {
       e.stopPropagation();
       const trophyId = btn.getAttribute('data-trophy-id');
       const curState = store.getState();
-      const trophies = getTrophiesForDisplay(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
+      const trophies = trophiesToShow(curState, store.getHeroHQProgressionStats?.(curState?.selectedHero?.id));
       const trophy = trophies.find(t => t.id === trophyId);
       if (trophy) {
         targetPinSlot = null;

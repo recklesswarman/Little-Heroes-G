@@ -6,8 +6,12 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.toList
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -79,6 +83,48 @@ class HouseholdRepositoriesTest {
     }
 
     @Test
+    fun `saying no needs no PIN, saying yes does`() = runTest {
+        val setup = Setup(this).apply { serverUnlocksWith1234() }
+        val (inbox, unlock) = setup.services.inbox to setup.services.unlock
+        inbox.reject(request(RequestKind.Chore))
+        inbox.reject(request(RequestKind.Reward))
+        assertFalse(unlock.unlockWanted.value)
+        assertNull(unlock.unlockedUntil.value)
+        assertEquals(listOf("rejectTask", "rejectReward"), setup.server.actions())
+
+        val yes = async { reasonOf { inbox.approve(request(RequestKind.Chore)) } }
+        runCurrent()
+        assertTrue(unlock.unlockWanted.value)
+        unlock.cancelUnlock()
+        assertEquals(Reason.Cancelled, yes.await())
+        assertEquals(listOf("rejectTask", "rejectReward"), setup.server.actions())
+    }
+
+    @Test
+    fun `saying no asks for the PIN when the server wants it`() = runTest {
+        val setup = Setup(this)
+        var isOpen = false
+        setup.serverUnlocksWith1234 {
+            if (!isOpen) throw refusal(Code.PERMISSION_DENIED, "Parent session required")
+            emptyMap<String, Any?>()
+        }
+        val no = async { setup.services.inbox.reject(request(RequestKind.Chore), more = 2) }
+        runCurrent()
+        assertEquals(listOf(WaitingTask(ParentTask.Reject, "x", 2)), setup.services.unlock.waitingTasks.value)
+        isOpen = true
+        setup.services.unlock.unlockWithPin("1234")
+        no.await()
+        assertEquals(listOf("rejectTask", "verifyParentPin", "rejectTask"), setup.server.actions())
+    }
+
+    @Test
+    fun `a removed parent isn't asked for the PIN`() = runTest {
+        val setup = Setup(this).apply { server.answer = { throw refusal(Code.PERMISSION_DENIED, "Caller is not a household member") } }
+        assertEquals(Reason.NotAllowed, reasonOf { setup.services.inbox.reject(request(RequestKind.Chore)) })
+        assertFalse(setup.services.unlock.unlockWanted.value)
+    }
+
+    @Test
     fun `sending a message`() = runTest {
         val setup = Setup(this).unlocked { mapOf("sent" to true, "alertWaitsUntil" to "2026-12-26T07:00:00.000Z") }
         assertEquals(Instant.parse("2026-12-26T07:00:00Z"), setup.services.inbox.sendMessage("hero_1", " Hi ", "uuid-1"))
@@ -86,6 +132,78 @@ class HouseholdRepositoriesTest {
         setup.server.answer = { mapOf("sent" to true, "alertWaitsUntil" to null) }
         assertNull(setup.services.inbox.sendMessage(null, "Hi", "uuid-2"))
         assertFalse("heroId" in setup.server.calls.last().args)
+    }
+
+    @Test
+    fun `messages read only the bounded newest slice and keep all 3 kid copies of the 10 newest broadcasts`() = runTest {
+        val setup = Setup(this)
+        val kids = listOf("hero_1", "hero_2", "hero_3")
+        setup.putKids(*kids.toTypedArray())
+        val expireAt = START.plusSeconds(86_400L * 30).toString()
+        for (broadcast in 1..150) {
+            val sentAt = START.minusSeconds((150 - broadcast) * 60L).toString()
+            for (kid in kids) {
+                setup.documents.put(
+                    "$HOME/kid_messages/b_${broadcast.toString().padStart(3, '0')}_$kid",
+                    "heroId" to kid,
+                    "text" to "Message $broadcast",
+                    "forEveryone" to true,
+                    "sentAt" to sentAt,
+                    "expireAt" to expireAt,
+                )
+            }
+        }
+
+        val messages = setup.services.inbox.messages.first()
+        val query = setup.documents.watchAllQueries.last { it.path == "$HOME/kid_messages" }
+        assertEquals("sentAt" to true, query.orderBy)
+        assertEquals(40L, query.limit)
+        assertEquals(40, setup.documents.watchAllEmittedCounts["$HOME/kid_messages"])
+        assertEquals(40, messages.size)
+
+        val newestTen = messages.groupBy { it.sentAt to it.text }.values.take(10)
+        assertEquals(10, newestTen.size)
+        assertEquals((150 downTo 141).map { "Message $it" }, newestTen.map { it.first().text })
+        newestTen.forEach { copies ->
+            assertEquals(kids.toSet(), copies.map { it.heroId }.toSet())
+        }
+    }
+
+    @Test
+    fun `expired messages lingering before TTL deletion are filtered out from the bounded slice`() = runTest {
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put(
+            "$HOME/kid_messages/expired",
+            "heroId" to "hero_1",
+            "text" to "Old",
+            "forEveryone" to false,
+            "sentAt" to START.minusSeconds(10).toString(),
+            "expireAt" to START.minusSeconds(1).toString(),
+        )
+        setup.documents.put(
+            "$HOME/kid_messages/active",
+            "heroId" to "hero_2",
+            "text" to "Fresh",
+            "forEveryone" to false,
+            "sentAt" to START.minusSeconds(20).toString(),
+            "expireAt" to START.plusSeconds(3600).toString(),
+        )
+
+        assertEquals(listOf("active"), setup.services.inbox.messages.first().map { it.id })
+
+        setup.documents.offline.value = true
+        assertEquals(listOf("active"), setup.services.inbox.messages.first().map { it.id })
+    }
+
+    @Test
+    fun `message window limit scales with active kids and caps at 300`() {
+        assertEquals(20L, messageWindowLimit(0))
+        assertEquals(20L, messageWindowLimit(1))
+        assertEquals(40L, messageWindowLimit(3))
+        assertEquals(300L, messageWindowLimit(29))
+        assertEquals(300L, messageWindowLimit(30))
+        assertEquals(300L, messageWindowLimit(50))
     }
 
     // Rewards
@@ -194,15 +312,18 @@ class HouseholdRepositoriesTest {
         setup.putRewards(slim)
         assertTrue(setup.services.rewards.rewardsAreLive.first())
         setup.documents.offline.value = true
+        testScheduler.runCurrent()
         assertFalse(setup.services.rewards.rewardsAreLive.first())
     }
 
     @Test
     fun `a refused reward isn't shown to kids`() = runTest {
         val setup = Setup(this).unlocked { throw refusal(Code.INVALID_ARGUMENT, "costPoints is too high") }
+        setup.putKids("hero_1", "hero_2")
         setup.putRewards(slim)
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.addReward(family) })
         assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardCost("park_trip", 1_000_000) })
+        assertEquals(Reason.Refused, reasonOf { setup.services.rewards.setRewardHeroes("park_trip", setOf("hero_1")) })
         assertEquals(listOf(slim), setup.savedRewards())
     }
 
@@ -393,12 +514,30 @@ class HouseholdRepositoriesTest {
         val rewards = setup.services.rewards
         rewards.setRewardHeroes("reward_1", setOf("hero_2", "left_the_family"))
         assertEquals(listOf(slim, custom + ("heroIds" to listOf("hero_2")), "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_2"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1", "hero_2"))
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", setOf("hero_1"))
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to listOf("hero_1"), own),
+            setup.server.last("upsertCatalog").args,
+        )
         rewards.setRewardHeroes("reward_1", emptySet())
         assertEquals(listOf(slim, custom, "junk"), setup.savedRewards())
+        assertEquals(
+            mapOf("kind" to "reward", "itemId" to "reward_1", "title" to "Pancakes", "costPoints" to 30, "active" to true, "heroIds" to emptyList<String>(), own),
+            setup.server.last("upsertCatalog").args,
+        )
+        val callsBeforeGone = setup.server.calls.size
         assertEquals(Reason.NoLongerThere, reasonOf { rewards.setRewardHeroes("gone", setOf("hero_1")) })
+        assertEquals(callsBeforeGone, setup.server.calls.size)
     }
 
     @Test
@@ -563,5 +702,307 @@ class HouseholdRepositoriesTest {
         setup.documents.put(HOME, "realLifeRewards" to listOf(mapOf("id" to "r1", "title" to "Movie", "costPoints" to 5L)))
         setup.services.rewards.setRewardHeroes("r1", setOf("hero_1", "hero_2"))
         assertEquals(emptySet<String>(), setup.services.rewards.rewards.first().single().heroIds)
+    }
+
+    // Shared flow regressions & benchmark
+
+    @Test
+    fun `concurrent family and inbox collectors share single listeners`() = runTest {
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+
+        val kids1 = mutableListOf<List<Kid>>()
+        val kids2 = mutableListOf<List<Kid>>()
+        val wallets = mutableListOf<Map<String, Wallet>>()
+        val requests1 = mutableListOf<List<ApprovalRequest>>()
+        val requests2 = mutableListOf<List<ApprovalRequest>>()
+
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids1 += it } },
+            backgroundScope.launch { setup.services.family.kids.collect { kids2 += it } },
+            backgroundScope.launch { setup.services.family.wallets.collect { wallets += it } },
+            backgroundScope.launch { setup.services.inbox.requests.collect { requests1 += it } },
+            backgroundScope.launch { setup.services.inbox.requests.collect { requests2 += it } },
+        )
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("hero_1", "hero_2"), kids1.last().map { it.id })
+        assertEquals(kids1.last(), kids2.last())
+        assertEquals(setOf("hero_1"), wallets.last().keys)
+        assertEquals(listOf("req_1"), requests1.last().map { it.id })
+        assertEquals(requests1.last(), requests2.last())
+
+        assertEquals(1, setup.documents.activeListeners("$HOME/wallets"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+        assertEquals(1, setup.documents.activeListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.activeListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `concurrent rewards collectors share one household and one catalog listener`() = runTest {
+        val setup = Setup(this)
+        setup.putRewards(slim)
+        setup.putInCatalog(CAPE)
+
+        val rewards1 = mutableListOf<List<FamilyReward>>()
+        val rewards2 = mutableListOf<List<FamilyReward>>()
+        val live = mutableListOf<Boolean>()
+        val shop1 = mutableListOf<List<ShopItem>>()
+        val shop2 = mutableListOf<List<ShopItem>>()
+
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards1 += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards2 += it } },
+            backgroundScope.launch { setup.services.rewards.rewardsAreLive.collect { live += it } },
+            backgroundScope.launch { setup.services.rewards.shopItems.collect { shop1 += it } },
+            backgroundScope.launch { setup.services.rewards.shopItems.collect { shop2 += it } },
+        )
+        testScheduler.runCurrent()
+
+        assertEquals(listOf("park_trip"), rewards1.last().map { it.id })
+        assertEquals(rewards1.last(), rewards2.last())
+        assertEquals(listOf(true), live)
+        assertEquals(listOf(CAPE), shop1.last().map { it.id })
+        assertEquals(shop1.last(), shop2.last())
+
+        assertEquals(1, setup.documents.activeListeners(HOME))
+        assertEquals(1, setup.documents.totalListeners(HOME))
+        assertEquals(1, setup.documents.activeListeners("$HOME/catalog"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/catalog"))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `DecisionQueue forgetWhenGone and chosenKids reuse active shared streams without new listeners`() = runTest {
+        val setup = Setup(this).unlocked()
+        setup.putKids("hero_1", "hero_2")
+        setup.putRewards(slim)
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+
+        val inboxJob = backgroundScope.launch { setup.services.inbox.requests.collect { } }
+        val kidsJob = backgroundScope.launch { setup.services.family.kids.collect { } }
+        testScheduler.runCurrent()
+
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+
+        // Simulates DecisionQueue.forgetWhenGone calling inbox.requests.firstOrNull while InboxViewModel is active.
+        val snapshot = setup.services.inbox.requests.firstOrNull()
+        assertEquals(listOf("req_1"), snapshot?.map { it.id })
+
+        // Simulates HouseholdRewards.chosenKids while family.kids is already active.
+        setup.services.rewards.setRewardHeroes("park_trip", setOf("hero_1"))
+
+        assertEquals(1, setup.documents.totalListeners("$HOME/approval_requests"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/heroes"))
+        assertEquals(1, setup.documents.totalListeners("$HOME/wallets"))
+
+        inboxJob.cancelAndJoin()
+        kidsJob.cancelAndJoin()
+    }
+
+    @Test
+    fun `signing out cancels household listeners and evicts cached replay`() = runTest {
+        val setup = Setup(this, stopTimeoutMillis = 5_000L)
+        setup.putKids("hero_1")
+        setup.putRewards(slim)
+
+        val kids = mutableListOf<List<Kid>>()
+        val rewards = mutableListOf<List<FamilyReward>>()
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards += it } },
+        )
+        testScheduler.runCurrent()
+        assertEquals(listOf("hero_1"), kids.last().map { it.id })
+        assertEquals(listOf("park_trip"), rewards.last().map { it.id })
+        assertTrue(setup.documents.allActiveListeners().isNotEmpty())
+
+        setup.services.account.signOut()
+        testScheduler.runCurrent()
+        assertEquals(emptyMap<String, Int>(), setup.documents.allActiveListeners())
+
+        // Even within the 5-second stopTimeoutMillis window, new collectors never see previous household data.
+        assertEquals(emptyList<Any?>(), seen(setup.services.family.kids))
+        assertEquals(emptyList<Any?>(), seen(setup.services.rewards.rewards))
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `switching households cancels previous listeners and never leaks stale replay`() = runTest {
+        val setup = Setup(this, stopTimeoutMillis = 5_000L)
+        setup.putKids("hero_old")
+        setup.putRewards(slim)
+        setup.documents.put("households/NEWFAM/heroes/hero_new", "name" to "New Hero")
+        setup.documents.put("households/NEWFAM", "realLifeRewards" to listOf(custom))
+
+        val kids = mutableListOf<List<Kid>>()
+        val rewards = mutableListOf<List<FamilyReward>>()
+        val jobs = listOf(
+            backgroundScope.launch { setup.services.family.kids.collect { kids += it } },
+            backgroundScope.launch { setup.services.rewards.rewards.collect { rewards += it } },
+        )
+        testScheduler.runCurrent()
+        assertEquals(listOf("hero_old"), kids.last().map { it.id })
+        assertEquals(listOf("park_trip"), rewards.last().map { it.id })
+
+        setup.services.account.joinHousehold("NEWFAM")
+        testScheduler.runCurrent()
+
+        assertEquals(0, setup.documents.activeListeners("$HOME/heroes"))
+        assertEquals(0, setup.documents.activeListeners("$HOME/wallets"))
+        assertEquals(0, setup.documents.activeListeners(HOME))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM/heroes"))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM/wallets"))
+        assertEquals(1, setup.documents.activeListeners("households/NEWFAM"))
+
+        assertEquals(listOf("hero_new"), setup.services.family.kids.first().map { it.id })
+        assertEquals(listOf("reward_1"), setup.services.rewards.rewards.first().map { it.id })
+
+        jobs.forEach { it.cancelAndJoin() }
+    }
+
+    @Test
+    fun `upstream HeroException propagates to collectors and recovers on retry`() = runTest {
+        val setup = Setup(this)
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        setup.documents.watchError = { path ->
+            if (path == "$HOME/approval_requests") HeroException(Reason.Offline) else null
+        }
+
+        assertEquals(Reason.Offline, reasonOf { setup.services.inbox.requests.first() })
+
+        // Wait for WhileSubscribed(0) to stop, clear the error, and confirm the shared flow recovers.
+        testScheduler.runCurrent()
+        setup.documents.watchError = { null }
+        assertEquals(listOf("req_1"), setup.services.inbox.requests.first().map { it.id })
+    }
+
+    @Test
+    fun `benchmark shared vs unshared listeners and parse counts under Inbox and Rewards load`() = runTest {
+        // 1. Measure unshared baseline (pre-change cold pipelines) under concurrent Inbox + Rewards load:
+        //    InboxViewModel + RequestViewModel: 2x requests, 2x kids
+        //    RewardsViewModel + ItemViewModel: 2x rewards, 1x rewardsAreLive, 2x shopItems, 3x kids
+        //    Plus 1x wallets
+        val unsharedDocs = FakeDocuments()
+        unsharedDocs.put("$HOME/heroes/hero_1", "name" to "Hero 1")
+        unsharedDocs.put("$HOME/heroes/hero_2", "name" to "Hero 2")
+        unsharedDocs.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        unsharedDocs.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        unsharedDocs.put(HOME, "realLifeRewards" to listOf(slim), "digitalGear" to emptyList<Any>())
+        unsharedDocs.put("$HOME/catalog/digital_gear:$CAPE", "itemId" to CAPE, "kind" to "digital_gear", "title" to "Star cape", "costCoins" to 40L)
+
+        var unsharedKidParses = 0
+        var unsharedShopParses = 0
+        fun unsharedRemovedKids() = unsharedDocs.watchAll("$HOME/wallets")
+            .map { all -> Seen(all.value.filter { it.fields["archived"] == true }.mapTo(mutableSetOf()) { it.id }, all.fromCache) }
+        fun unsharedKids() = combine(unsharedDocs.watchAll("$HOME/heroes"), unsharedRemovedKids()) { heroes, removed ->
+            heroes.value.filter { it.id !in removed.value }.map { unsharedKidParses++; it.toKid() }
+        }
+        fun unsharedRequests() = combine(unsharedDocs.watchAll("$HOME/approval_requests", "status" to "pending"), unsharedRemovedKids()) { docs, removed ->
+            docs.value.mapNotNull { it.toRequest() }.filter { it.heroId !in removed.value }
+        }
+        fun unsharedRewards() = unsharedDocs.watch(HOME, "realLifeRewards").mapNotNull { it.value?.let { doc -> rewardsIn(doc["realLifeRewards"]) } }
+        fun unsharedShop() = combine(unsharedDocs.watchAll("$HOME/catalog"), unsharedDocs.watch(HOME, "digitalGear", "profileThemes")) { catalog, doc ->
+            unsharedShopParses++
+            shopItemsIn(catalog.value, doc.value?.get("digitalGear"), doc.value?.get("profileThemes"))
+        }
+
+        val unsharedJobs = buildList {
+            repeat(5) { add(backgroundScope.launch { unsharedKids().collect { } }) }
+            repeat(2) { add(backgroundScope.launch { unsharedRequests().collect { } }) }
+            add(backgroundScope.launch { unsharedDocs.watchAll("$HOME/wallets").collect { } })
+            repeat(2) { add(backgroundScope.launch { unsharedRewards().collect { } }) }
+            add(backgroundScope.launch { unsharedDocs.watch(HOME, "realLifeRewards").collect { } })
+            repeat(2) { add(backgroundScope.launch { unsharedShop().collect { } }) }
+        }
+        testScheduler.runCurrent()
+
+        val unsharedWalletsListeners = unsharedDocs.activeListeners("$HOME/wallets")
+        val unsharedHeroesListeners = unsharedDocs.activeListeners("$HOME/heroes")
+        val unsharedRequestsListeners = unsharedDocs.activeListeners("$HOME/approval_requests")
+        val unsharedHouseholdListeners = unsharedDocs.activeListeners(HOME)
+        val unsharedCatalogListeners = unsharedDocs.activeListeners("$HOME/catalog")
+        unsharedJobs.forEach { it.cancelAndJoin() }
+
+        // 2. Measure shared HouseholdRepositories under the exact same concurrent multi-subscriber load.
+        val setup = Setup(this)
+        setup.putKids("hero_1", "hero_2")
+        setup.documents.put("$HOME/wallets/hero_1", "balances" to mapOf("GOLD_POINTS" to 10L))
+        setup.documents.put(
+            "$HOME/approval_requests/req_1",
+            "kind" to "reward", "heroId" to "hero_1", "status" to "pending", "createdAt" to "2026-12-25T17:00:00.000Z",
+        )
+        setup.documents.put(HOME, "realLifeRewards" to listOf(slim), "digitalGear" to emptyList<Any>())
+        setup.putInCatalog(CAPE)
+
+        var sharedKidParses = 0
+        var sharedShopParses = 0
+        onKidParsed = { sharedKidParses++ }
+        onShopItemsParsed = { sharedShopParses++ }
+        try {
+            val sharedJobs = buildList {
+                repeat(5) { add(backgroundScope.launch { setup.services.family.kids.collect { } }) }
+                repeat(2) { add(backgroundScope.launch { setup.services.inbox.requests.collect { } }) }
+                add(backgroundScope.launch { setup.services.family.wallets.collect { } })
+                repeat(2) { add(backgroundScope.launch { setup.services.rewards.rewards.collect { } }) }
+                add(backgroundScope.launch { setup.services.rewards.rewardsAreLive.collect { } })
+                repeat(2) { add(backgroundScope.launch { setup.services.rewards.shopItems.collect { } }) }
+            }
+            testScheduler.runCurrent()
+
+            assertEquals(8, unsharedWalletsListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/wallets"))
+            assertEquals(5, unsharedHeroesListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/heroes"))
+            assertEquals(2, unsharedRequestsListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/approval_requests"))
+            assertEquals(5, unsharedHouseholdListeners)
+            assertEquals(1, setup.documents.activeListeners(HOME))
+            assertEquals(2, unsharedCatalogListeners)
+            assertEquals(1, setup.documents.activeListeners("$HOME/catalog"))
+
+            // Initial snapshot: 2 kids parsed once (2) vs 5 collectors * 2 kids (10); shopItemsIn once (1) vs twice (2).
+            assertEquals(10, unsharedKidParses)
+            assertEquals(2, sharedKidParses)
+            assertEquals(2, unsharedShopParses)
+            assertEquals(1, sharedShopParses)
+
+            // Subsequent snapshot update parses once across all subscribers.
+            sharedKidParses = 0
+            sharedShopParses = 0
+            setup.documents.put("$HOME/heroes/hero_1", "name" to "Hero 1 Updated")
+            setup.putInCatalog("theme_solar_titan", "theme")
+            testScheduler.runCurrent()
+
+            assertEquals(2, sharedKidParses)
+            assertEquals(1, sharedShopParses)
+
+            sharedJobs.forEach { it.cancelAndJoin() }
+        } finally {
+            onKidParsed = null
+            onShopItemsParsed = null
+        }
     }
 }

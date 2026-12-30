@@ -41,12 +41,16 @@ interface AccountRepository {
 
     /** [pairingToken] comes from a pairing code, when the household asks for one. */
     suspend fun joinHousehold(code: String, pairingToken: String? = null)
+
+    /** For a kids' tablet: joins with an account that has no name or email, unless one is signed in already. */
+    suspend fun joinAsKid(code: String, pairingToken: String? = null)
     suspend fun signOut()
 }
 
 enum class ParentTask {
-    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, ChangeShopItem, ChangeGearBonus,
-    SetBedtime, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey,
+    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, GiveAgain, ChangeShopItem, ChangeGearBonus,
+    ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangeScreenTime, TabletInternet, SendReport, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
+    AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid, ChangeChore, RemoveChore, ChangeRoutines, ChangeRex, ChangeSpelling, UpdateApp,
 }
 
 /** An action that waits for the PIN, so the parent can see what entering it will do. */
@@ -78,6 +82,12 @@ interface ParentUnlock {
     suspend fun passkeyRequestJson(): String
     suspend fun unlockWithPasskey(responseJson: String)
 
+    /**
+     * Asks for the PIN or fingerprint now, also when a session is still open. Returns once a parent has
+     * proved it's them, and fails with [Reason.Cancelled] when they close the screen.
+     */
+    suspend fun askForParent(task: WaitingTask)
+
     /** The parent closed the unlock screen. Waiting actions fail with [Reason.Cancelled]. */
     fun cancelUnlock()
     fun lock()
@@ -95,6 +105,15 @@ interface InboxRepository {
 
     /** Newest first. */
     val messages: Flow<List<KidMessage>>
+
+    /** Chores the server refused, the longest ago first. */
+    val missed: Flow<List<MissedChore>> get() = flowOf(emptyList())
+
+    /** Pays it after all. */
+    suspend fun countMissed(chore: MissedChore) {}
+
+    /** Drops it, and nothing is paid. */
+    suspend fun removeMissed(chore: MissedChore) {}
 
     /** [more] is how many answers follow this one, for the unlock screen. */
     suspend fun approve(request: ApprovalRequest, more: Int = 0)
@@ -141,7 +160,13 @@ interface SecurityRepository {
     suspend fun removePasskey(id: String)
 }
 
-/** Everything the parent screens need. */
+interface PushRepository {
+    /** [appVersion] is this app's version on a parent's phone, for the alert about a new one. */
+    suspend fun registerPush(code: String, role: String, heroId: String?, installationId: String, appVersion: Long?)
+    suspend fun unregisterPush(code: String, installationId: String)
+}
+
+/** Everything the screens need. */
 interface HeroServices {
     val account: AccountRepository
     val unlock: ParentUnlock
@@ -149,4 +174,28 @@ interface HeroServices {
     val inbox: InboxRepository
     val rewards: RewardsRepository
     val security: SecurityRepository
+    val screenTime: ScreenTimeRepository
+    val insights: InsightsRepository
+    val weeklyReport: WeeklyReportRepository
+    val coach: CoachRepository
+    val tabletInternet: TabletInternetRepository
+    val kidShop: KidShopRepository
+    val gifts: GiftRepository
+    val kidPets: KidPetsRepository
+    val kidHq: KidHqRepository
+    val settings: SettingsRepository
+    val meals: MealsRepository
+    val studio: StudioRepository
+    val storyControls: StoryControlsRepository
+    val storyReading: StoryReadingRepository
+    val push: PushRepository
+    val kid: KidServices
+    val switches: SwitchesRepository
+    val people: PeopleRepository
+    val chores: ChoresRepository
+    val rex: RexRepository
+    val spelling: SpellingRepository
+    val homeScreen: HomeScreenRepository
+    val fridge: FridgeRepository
+    val updates: UpdatesRepository
 }

@@ -1,5 +1,6 @@
 package com.littleheroes.feature.inbox
 
+import com.littleheroes.core.data.MissedChore
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
@@ -31,11 +32,21 @@ class TestFamily(val fake: FakeHeroServices = FakeHeroServices()) : HeroServices
     var requestSource: Flow<List<ApprovalRequest>>? = null
 
     val requestList get() = fake.inbox.requests as MutableStateFlow<List<ApprovalRequest>>
+    val missedList get() = fake.inbox.missed as MutableStateFlow<List<MissedChore>>
     val messageList get() = fake.inbox.messages as MutableStateFlow<List<KidMessage>>
 
     override val inbox = object : InboxRepository {
         override val requests get() = requestSource ?: fake.inbox.requests
         override val messages get() = fake.inbox.messages
+        override val missed get() = fake.inbox.missed
+
+        override suspend fun countMissed(chore: MissedChore) {
+            gate?.await()
+            failing[chore.id]?.let { throw HeroException(it, "The server said no") }
+            fake.inbox.countMissed(chore)
+        }
+
+        override suspend fun removeMissed(chore: MissedChore) = fake.inbox.removeMissed(chore)
 
         override suspend fun approve(request: ApprovalRequest, more: Int) {
             fake.calls += "start ${request.id}"

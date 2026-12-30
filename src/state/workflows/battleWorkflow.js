@@ -12,6 +12,7 @@ import { COINS } from '../../utils/userCopy.js';
 import { getCurrentWeeklyChallenge } from '../../data/weeklyChallengesData.js';
 import { generateId } from '../../utils/idGenerator.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { GOLDEN_VILLAIN_BONUS_TOKENS, isGoldenVillain } from '../../../shared/ledger/goldenVillain.js';
 
 const _getHygieneBosses = () => getCatalog('hygieneBosses')?.HYGIENE_BOSSES || [];
 const getHygieneBoss = (id) => getCatalog('hygieneBosses')?.getHygieneBoss?.(id) || null;
@@ -30,6 +31,69 @@ function getPreviousCalendarDateKey(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
   const prev = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
   return getLocalCalendarDateKey(prev);
+}
+
+// One-time bonus coins on the day a brushing streak first reaches each length.
+export const BRUSH_STREAK_BONUSES = { 3: 25, 7: 60, 14: 125, 30: 300 };
+
+/** Which brush a battle counts as now: 'morning_brush' or 'bedtime_brush'. */
+export function getBrushSlot(store, bossId) {
+  const chore = store.state.activeWaypointChoreKey;
+  const aliases = chore ? store.getTaskAliasGroup(chore) : [];
+  if (aliases.includes('brush_teeth_pm')) return 'bedtime_brush';
+  if (aliases.includes('brush_teeth_am')) return 'morning_brush';
+  return store.isNighttimeToothbrushBattle() || bossId === 'sugar_boss' || store.state.previousView === 'bedtime_story'
+    ? 'bedtime_brush'
+    : 'morning_brush';
+}
+
+const brushTaskId = (slot) => (slot === 'morning_brush' ? 'morning_brush' : 'brush_teeth_pm');
+
+/**
+ * True when this kid's brush already paid today, or waits for a parent. A brush pays at
+ * most once per household day per kid: a repeat battle is recorded but earns nothing.
+ */
+export function isBrushPaidToday(store, heroId, slot) {
+  const taskId = brushTaskId(slot);
+  const hasPendingHabitBrush = (store.state.pendingApprovals || []).some(
+    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending' && !store.isEarlierBrushRequest(r)
+  );
+  return store.isTaskPendingApproval(taskId, heroId) || hasPendingHabitBrush || store.hasTaskPaidOutToday(taskId, heroId);
+}
+
+/** True when this brush meets a golden villain. The server works out the same answer. */
+export function isGoldenBattle(store, slot) {
+  return isGoldenVillain(store.householdDayKey(), slot);
+}
+
+/**
+ * Two kids brushed together: pay the second kid exactly as if they had won their own
+ * battle (coins, XP, sparks, and points sent to the parent), then come back to the first.
+ * Returns the second kid's reward, or null.
+ */
+export function completeBattleForPartner(store, partnerId, slot, bossId, durationSec, avgCadence, combatStats) {
+  const col = store.getBossColosseumState();
+  const firstReward = col.victoryReward;
+  const firstHeroId = store.getSelectedHero()?.id;
+  if (!firstHeroId || partnerId === firstHeroId || !(store.state.heroes || []).some((h) => h?.id === partnerId)) return null;
+  const firstRewardModal = store.state.rewardModal;
+  try {
+    store.switchHero(partnerId, { quiet: true });
+    col.hasAwardedVictory = false;
+    col.victoryReward = null;
+    store.state.activeWaypointChoreKey = brushTaskId(slot);
+    store.completeToothbrushBattle(bossId, durationSec, avgCadence, combatStats);
+    return store.getBossColosseumState().victoryReward;
+  } finally {
+    store.switchHero(firstHeroId, { quiet: true });
+    const after = store.getBossColosseumState();
+    after.hasAwardedVictory = true;
+    after.victoryReward = firstReward;
+    after.isVictoryModalOpen = true;
+    store.state.activeWaypointChoreKey = null;
+    // The second kid's level-up card would congratulate the wrong kid.
+    store.state.rewardModal = firstRewardModal;
+  }
 }
 
 // TOOTHBRUSH AR BATTLE COMPLETION 2.0
@@ -84,7 +148,7 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
 
   const damageBonusCoins = petBuffs.damage_boost > 0 ? Math.ceil(baseCoins * (petBuffs.damage_boost / 100)) : 0;
   const coinsEarned = baseCoins + damageBonusCoins;
-  const xpBonus = petBuffs.xp_boost > 0 ? Math.ceil(baseXp * (petBuffs.xp_boost / 100)) : 0;
+  const xpBonus = Math.ceil(baseXp * ((petBuffs.xp_boost || 0) + (store.getHeroGearXp?.(currentHero) || 0)) / 100);
   const xpEarned = baseXp + xpBonus;
 
   // Laser Toothbrush Shop Gear Buff (+30% boost)
@@ -107,31 +171,22 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
   }
 
   // Morning vs Evening detection (consumes activeWaypointChoreKey)
-  const waypointChoreKey = store.state.activeWaypointChoreKey;
+  const brushSlot = getBrushSlot(store, bossId);
   store.state.activeWaypointChoreKey = null;
-  const waypointAliases = waypointChoreKey ? store.getTaskAliasGroup(waypointChoreKey) : [];
-  const isEveningBattle = waypointAliases.includes('brush_teeth_pm')
-    ? true
-    : waypointAliases.includes('brush_teeth_am')
-      ? false
-      : (store.isNighttimeToothbrushBattle() || bossId === 'sugar_boss' || store.state.previousView === 'bedtime_story');
-  const isMorning = !isEveningBattle;
-  const taskIdForLog = isMorning ? 'morning_brush' : 'brush_teeth_pm';
-  const hasPendingHabitBrush = (store.state.pendingApprovals || []).some(
-    (r) => r.taskId === 'toothbrush_adventure_battle' && (!heroId || r.kidId === heroId) && r.status === 'pending'
-  );
-  // "Pending" here also covers a brush that already paid out today: a habit
-  // pays at most once per household day per kid, so a repeat battle is
-  // recorded but earns no tokens, XP, sparks or points.
-  const hasPendingBattleApproval = store.isTaskPendingApproval(taskIdForLog, heroId) ||
-    hasPendingHabitBrush ||
-    store.hasTaskPaidOutToday(taskIdForLog, heroId);
+  const isMorning = brushSlot === 'morning_brush';
+  const taskIdForLog = brushTaskId(brushSlot);
+  const hasPendingBattleApproval = isBrushPaidToday(store, heroId, brushSlot);
+  const goldenBonusCoins =
+    !hasPendingBattleApproval && stats.goldenVillain && isGoldenBattle(store, brushSlot) ? GOLDEN_VILLAIN_BONUS_TOKENS : 0;
+  const pointsForParent = hasPendingBattleApproval
+    ? 0
+    : (store.state.habitIslands?.find(h => h.id === 'toothbrush_adventure_battle')?.points !== undefined
+      ? Number(store.state.habitIslands.find(h => h.id === 'toothbrush_adventure_battle').points)
+      : (store.state.parentSettings?.toothbrushBattlePoints !== undefined ? Number(store.state.parentSettings.toothbrushBattlePoints) : 15));
 
   // Escalating Calendar-Day Daily Brush Streak (deduplicated per calendar day; skip on duplicate pending battle)
-  // DAILY_STREAK_MILESTONES: one-time escalating bonus coins awarded the day the
-  // streak first reaches each threshold (never re-awarded for repeat battles the
-  // same day, since nextCount only advances on a genuinely new calendar day below).
-  const DAILY_STREAK_MILESTONES = { 3: 25, 7: 60, 14: 125, 30: 300 };
+  // The streak bonus is never paid again for repeat battles the same day, since
+  // nextCount only advances on a genuinely new calendar day below.
   let dailyStreakMilestoneBonusCoins = 0;
   let dailyStreakMilestoneHit = null;
   if (currentHero && !hasPendingBattleApproval) {
@@ -145,8 +200,8 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     } else {
       nextCount = 1;
     }
-    if (isNewStreakDay && DAILY_STREAK_MILESTONES[nextCount]) {
-      dailyStreakMilestoneBonusCoins = DAILY_STREAK_MILESTONES[nextCount];
+    if (isNewStreakDay && BRUSH_STREAK_BONUSES[nextCount]) {
+      dailyStreakMilestoneBonusCoins = BRUSH_STREAK_BONUSES[nextCount];
       dailyStreakMilestoneHit = nextCount;
     }
     currentHero.brushStreakData = {
@@ -156,7 +211,8 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
       eveningDate: !isMorning ? todayKey : (prevStreak.eveningDate || null)
     };
     currentHero.brushStreak = nextCount;
-    currentHero.streak = (currentHero.streak || 0) + 1;
+    // A second brush on the same day does not make the streak longer.
+    if (isNewStreakDay) currentHero.streak = (currentHero.streak || 0) + 1;
   }
   const streakMult = store.getBrushStreakMultiplier(currentHero);
 
@@ -215,7 +271,7 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
 
   const finalCoinsEarned = hasPendingBattleApproval
     ? 0
-    : (Math.round(coinsEarned * laserMult * speedScrubMult * streakMult) + weeklyBonusCoins + dailyStreakMilestoneBonusCoins);
+    : (Math.round(coinsEarned * laserMult * speedScrubMult * streakMult) + weeklyBonusCoins + dailyStreakMilestoneBonusCoins + goldenBonusCoins);
   const finalXpEarned = hasPendingBattleApproval
     ? 0
     : (Math.round(xpEarned * laserMult * speedScrubMult * streakMult) + weeklyBonusXp);
@@ -233,6 +289,10 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     bossName: boss.name,
     cleansedTitle: boss.cleansedTitle || 'Minty Friend 🍬',
     trophyId: trophyRelic,
+    isNewTrophy: !(currentHero?.unlockedTrophyIds || []).includes(trophyRelic),
+    paid: !hasPendingBattleApproval,
+    points: pointsForParent,
+    goldenBonusCoins,
     coins: finalCoinsEarned,
     xp: finalXpEarned,
     sparks: finalSparksEarned,
@@ -270,7 +330,12 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     // 2. Active Companion Pet Sparks & Max 100% Hygiene Boost (skipSave = true so single saveState at end; addPetSparks already grants addPetCareXp)
     if (finalSparksEarned > 0) {
       petTrainingXpAwarded = finalSparksEarned * 2;
-      store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      store._quietPetLevelUp = Boolean(stats.quietCelebration);
+      try {
+        store.addPetSparks(petId, finalSparksEarned, currentHero?.id, true);
+      } finally {
+        store._quietPetLevelUp = false;
+      }
     }
   }
   const pStats = store.ensurePetStats(petId);
@@ -459,11 +524,7 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
       timeString: nowDate.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       coinsAwarded: finalCoinsEarned,
       levelUpBonusCoins: levelUpBonusCoins,
-      pointsAwarded: hasPendingBattleApproval
-        ? 0
-        : (store.state.habitIslands?.find(h => h.id === 'toothbrush_adventure_battle')?.points !== undefined
-          ? Number(store.state.habitIslands.find(h => h.id === 'toothbrush_adventure_battle').points)
-          : (store.state.parentSettings?.toothbrushBattlePoints !== undefined ? Number(store.state.parentSettings.toothbrushBattlePoints) : 15)),
+      pointsAwarded: pointsForParent,
       xpAwarded: finalXpEarned,
       sparksAwarded: finalSparksEarned,
       petTrainingXpAwarded: petTrainingXpAwarded,
@@ -602,16 +663,19 @@ export function completeToothbrushBattle(store, bossId = 'sugar_bandit', duratio
     `+${finalCoinsEarned} ${COINS} 🪙, +${finalXpEarned} XP, +${finalSparksEarned} Sparks ⚡ for active companion pet, 100% Hygiene!`
   );
 
-  // 8. Audio & Confetti Celebration
-  Sound.fanfare();
-  safeConfetti({
-    particleCount: 160,
-    spread: 110,
-    origin: { y: 0.5 },
-    colors: ['#54e98a', '#ffb961', '#38bdf8', '#f1c40f', '#06b6d4']
-  });
+  // 8. Audio & Confetti Celebration (the battle screen plays its own ending instead)
+  if (!stats.quietCelebration) {
+    Sound.battleCheer();
+    safeConfetti({
+      particleCount: 160,
+      spread: 110,
+      origin: { y: 0.5 },
+      colors: ['#54e98a', '#ffb961', '#38bdf8', '#f1c40f', '#06b6d4']
+    });
 
-  speakCompanion(`ROAR! You cleansed ${boss.name}! Your smile is gleaming like diamond armor!`);
+    // No villain name: the safety filter blocks words like "ghost", and would log it for the parent.
+    speakCompanion('ROAR! That villain is squeaky clean! Your smile is gleaming like diamond armor!');
+  }
 
   if (typeof store.syncSelectedHeroWithHeroes === 'function') {
     store.syncSelectedHeroWithHeroes();

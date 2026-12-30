@@ -68,6 +68,7 @@ import { firestoreSync } from '../src/services/firestoreSyncService.js';
 import { aiDevelopmentalReportService } from '../src/services/aiDevelopmentalReportService.js';
 import { ledgerClient } from '../src/services/ledgerClient.js';
 import { walletService } from '../src/services/walletService.js';
+import { setRewardRuleReaderForTest } from '../src/services/rewardRules.js';
 
 let passed = 0;
 let failed = 0;
@@ -696,10 +697,11 @@ await test('Reward rate inputs keep focus with aria-disabled/aria-busy/readonly 
   const originalCoins = Number(firstHabit.coins) || 0;
 
   walletService.isLegacyLedger = () => false;
+  setRewardRuleReaderForTest(async () => new Map());
   let calls = 0;
   let deferred = createDeferred();
   ledgerClient.run = async (action) => {
-    if (action === 'saveRewardRule') {
+    if (action === 'upsertRewardRules') {
       calls++;
       await deferred.promise;
       throw new Error('ledger unavailable');

@@ -2,6 +2,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { store } from '../src/state/store.js';
+import { TOY_ITEMS } from '../src/data/toyItems.js';
 import {
   renderParentPortalView,
   attachParentPortalListeners,
@@ -61,13 +62,15 @@ await test('Digital Shop & Themes renders search bar, All + 10 gear categories +
   const state = store.getState();
   const gearCount = state.digitalGear.length;
   const themeCount = state.profileThemes.length;
-  assert.equal(gearCount, 91, 'catalog has 91 digital gear items');
+  // 91 older items, and the new ones that each pull request adds.
+  const added = (cat) => TOY_ITEMS.filter((i) => i.category === cat).length;
+  assert.equal(gearCount, 91 + TOY_ITEMS.length, 'catalog has the 91 older items and the new ones');
   assert.equal(themeCount, 10, 'catalog has 10 profile themes');
 
   const html = renderParentPortalView();
   assert.ok(html.includes('id="pricing-catalog-search"'), 'search input rendered');
-  assert.ok(html.includes(`All (${gearCount + themeCount})`), 'All pill shows total count (101)');
-  for (const [cat, expectedCount] of [
+  assert.ok(html.includes(`All (${gearCount + themeCount})`), 'All pill shows the total count');
+  for (const [cat, older] of [
     ['Weapons', 15],
     ['Snacks', 14],
     ['Pet Gear', 10],
@@ -79,13 +82,14 @@ await test('Digital Shop & Themes renders search bar, All + 10 gear categories +
     ['Loot', 7],
     ['Music', 2]
   ]) {
+    const expectedCount = older + added(cat);
     assert.ok(html.includes(`${cat} (${expectedCount})`), `category pill shows ${cat} (${expectedCount})`);
   }
   assert.ok(html.includes(`Profile Themes (${themeCount})`), 'Profile Themes pill shows count (10)');
 
-  // Focused default view should NOT render all 91 gear cards (273 controls) at once
+  // Focused default view should NOT render every gear card at once
   const renderedGearInputs = html.match(/data-pricing-digital-id="/g) || [];
-  assert.equal(renderedGearInputs.length, 15, 'default Weapons view renders only 15 Weapons items instead of all 91');
+  assert.equal(renderedGearInputs.length, 15 + added('Weapons'), 'default Weapons view renders only the weapons');
 });
 
 await test('targeted store single-item pricing methods persist quietly without showReward modal and enforce bounds', () => {

@@ -14,9 +14,11 @@ import { collection, doc, getDocs, setDoc } from 'firebase/firestore';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp, getApps } = ledgerRequire('firebase-admin/app');
-const { getFirestore } = ledgerRequire('firebase-admin/firestore');
+const { FieldValue, getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
 const { deliverAlerts, sweepAlerts } = ledgerRequire('./lib/push.js');
+const { queueSpellingReminders } = ledgerRequire('./lib/spellingReminder.js');
+const { queueAppUpdateAlerts } = ledgerRequire('./lib/appUpdateAlert.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
 const [host, port] = process.env.FIRESTORE_EMULATOR_HOST.split(':');
@@ -49,9 +51,9 @@ const send = async (message) => {
   const successCount = responses.filter((r) => r.success).length;
   return { responses, successCount, failureCount: responses.length - successCount };
 };
-const deliver = async (nowMs = NOON) => {
+const deliver = async (nowMs = NOON, options = {}) => {
   outbox = [];
-  await deliverAlerts(db, CODE, nowMs, send);
+  await deliverAlerts(db, CODE, nowMs, send, options);
   return outbox.map((m) => `${m.fid}:${m.kind}:${m.count}:${m.text}`).sort();
 };
 
@@ -148,6 +150,103 @@ try {
   ]);
   assert.equal(await queued(), 0);
 
+  // --- The Monday reminder to add spelling words ---
+  const MONDAY = Date.parse('2026-12-28T23:00:00.000Z'); // 6 PM in New York
+  const HOUR = 60 * MINUTE;
+  const DAY = 24 * HOUR;
+  const heroes = hRef.collection('heroes');
+  const spelling = (addedAt, settings = {}) => ({
+    settings: { newWordsReminder: true, ...settings },
+    week: { id: 'w', startedAt: addedAt, addedAt, words: [{ id: 'w1', text: 'garden' }] }
+  });
+  const remind = (nowMs) => queueSpellingReminders(db, nowMs);
+  // It looks at every household, and other scripts leave theirs in this emulator.
+  for (const kid of (await db.collectionGroup('heroes').get()).docs) {
+    if (kid.data().spelling && !kid.ref.path.startsWith(`${hRef.path}/`)) await kid.ref.update({ spelling: FieldValue.delete() });
+  }
+  const saveSpelling = (heroId, op, args, nowMs) => call(PARENT, 'saveSpelling', { heroId, op, deviceId: 'phone', ...args }, nowMs);
+  // It is on from the first list. A kid without a list needs no reminder, and a parent can switch it off.
+  assert.equal(await remind(MONDAY - 7 * DAY), 0, 'no kid has a list');
+  await saveSpelling('kid_a', 'addWords', { words: ['garden'] }, MONDAY - 7 * DAY + 2 * HOUR); // last Monday, 8 PM
+  await saveSpelling('kid_a', 'settings', { settings: { newWordsReminder: false } }, MONDAY - 7 * DAY + 2 * HOUR);
+  assert.equal(await remind(MONDAY), 0, 'switched off');
+  await heroes.doc('kid_a').update({ spelling: FieldValue.delete() });
+  await saveSpelling('kid_a', 'addWords', { words: ['garden'] }, MONDAY - 7 * DAY + 2 * HOUR); // nothing switched
+  await heroes.doc('kid_b').update({ spelling: spelling(MONDAY - 20 * DAY) });
+  for (const other of [MONDAY - HOUR, MONDAY + HOUR, MONDAY - DAY, MONDAY + DAY]) assert.equal(await remind(other), 0, 'only at 6 PM on Monday');
+  assert.deepEqual((await Promise.all([remind(MONDAY), remind(MONDAY)])).sort(), [0, 1], 'two runs at once queue one');
+  assert.deepEqual(await deliver(MONDAY), ['fid_parent_phone:spelling:1:'], 'one alert for two kids, only for the parent');
+  assert.deepEqual([outbox[0].heroId, JSON.stringify(outbox).includes('garden')], ['', false], 'it names no kid and no word');
+  assert.equal(await remind(MONDAY + 5 * MINUTE), 0, 'once a Monday');
+  await heroes.doc('kid_b').update({ spelling: spelling(MONDAY) });
+  assert.equal(await remind(MONDAY + 7 * DAY), 1, 'the next Monday is a new one');
+  await deliver(MONDAY + 7 * DAY);
+  // Words from this Monday at 4 PM, the switch off, Spelling Words off: nothing.
+  const later = MONDAY + 14 * DAY;
+  await heroes.doc('kid_b').update({ spelling: spelling(0, { newWordsReminder: false }) });
+  for (const quiet of [spelling(later - 2 * HOUR), spelling(0, { on: false })]) {
+    await heroes.doc('kid_a').update({ spelling: quiet });
+    assert.equal(await remind(later), 0);
+  }
+  // A removed kid needs no words.
+  await heroes.doc('kid_a').update({ spelling: spelling(0) });
+  await hRef.collection('wallets').doc('kid_a').update({ archived: true });
+  assert.equal(await remind(later), 0);
+  await hRef.collection('wallets').doc('kid_a').update({ archived: false });
+  // The family's own clock and bedtime: 6 PM in Los Angeles is 9 PM in New York.
+  const config = hRef.collection('ledger_config').doc('household');
+  const bedtimeBefore = (await config.get()).data().bedtime ?? null;
+  await config.update({ timeZone: 'America/Los_Angeles', bedtime: { enabled: true, start: '17:30', end: '19:00' } });
+  assert.deepEqual([await remind(later), await remind(later + 3 * HOUR)], [0, 1]);
+  assert.deepEqual(await deliver(later + 3 * HOUR), [], 'it waits for the end of bedtime');
+  assert.deepEqual(await deliver(later + 4 * HOUR), ['fid_parent_phone:spelling:1:']);
+  await config.update({ timeZone: 'America/New_York', bedtime: bedtimeBefore });
+  assert.equal(await queued(), 0);
+
+  // --- A new version of the app, for parents' phones that have an older one ---
+  // It looks at every household, and other scripts leave theirs in this emulator.
+  for (const each of (await db.collectionGroup('push_devices').get()).docs) {
+    if (!each.ref.path.startsWith(`${hRef.path}/`)) await each.ref.delete();
+  }
+  const withVersion = (auth, installationId, role, appVersion, heroId) => call(auth, 'registerPush', { installationId, role, heroId, appVersion });
+  const devicesNow = async () => Object.fromEntries((await hRef.collection('push_devices').get()).docs.map((d) => [d.id, d.data().appVersion ?? null]));
+  const offer = (versionCode, nowMs = NOON) => queueAppUpdateAlerts(db, nowMs, async () => versionCode);
+  const hears = async (versionCode, nowMs = NOON) => (await deliver(nowMs, { readAppVersion: async () => versionCode })).map((line, i) => `${line}${outbox[i].refId}`);
+  await rejects(withVersion(PARENT, 'fid_parent_phone', 'parent', 'four'), 'invalid-argument');
+  await rejects(withVersion(PARENT, 'fid_parent_phone', 'parent', 0), 'invalid-argument');
+  assert.equal(await offer(9), 0, 'phones that never said their version hear nothing');
+  await withVersion(PARENT, 'fid_parent_phone', 'parent', 3);
+  await withVersion(PARENT, 'fid_parent_new', 'parent', 4);
+  await withVersion(KID_A, 'fid_tablet_a', 'kid', 1, 'kid_a');
+  assert.deepEqual(await devicesNow(), { fid_parent_phone: 3, fid_parent_new: 4, fid_tablet_a: null, fid_tablet_b: null }, "a kid's tablet keeps no version");
+  assert.equal(await offer(null), 0, 'no build, or it could not be read');
+  assert.equal(await offer(3), 0, 'every phone has it');
+  assert.deepEqual((await Promise.all([offer(4), offer(4)])).sort(), [0, 1], 'two runs at once queue one');
+  assert.deepEqual(await hears(4), ['fid_parent_phone:app_update:1:4'], 'not the phone that has it, and no tablet');
+  assert.equal(outbox[0].text + outbox[0].heroId, '');
+  assert.equal(await offer(4), 0, 'once a version');
+  // Pulled back: nothing. The same one again: nothing. A higher one: once.
+  assert.equal(await offer(5), 1);
+  assert.deepEqual(await hears(4), [], 'pulled back before it was sent');
+  assert.deepEqual([await offer(4), await offer(5)], [0, 0]);
+  assert.deepEqual([await offer(6), await offer(6)], [1, 0]);
+  assert.deepEqual(await hears(6), ['fid_parent_new:app_update:1:6', 'fid_parent_phone:app_update:1:6']);
+  // At night it waits. A phone that updates meanwhile is left out, and two versions are one alert.
+  assert.deepEqual([await offer(9, NIGHT), await offer(10, NIGHT)], [1, 1]);
+  assert.deepEqual(await hears(10, NIGHT), []);
+  await withVersion(PARENT, 'fid_parent_new', 'parent', 10);
+  assert.deepEqual(await hears(null, MORNING), ['fid_parent_phone:app_update:1:10'], 'it still goes out when the file cannot be read then');
+  // A tablet where a parent was signed in for a moment, back on the kids' side.
+  await call(PARENT, 'unregisterPush', { installationId: 'fid_parent_new' });
+  await withVersion(PARENT, 'fid_tablet_a', 'parent', 2);
+  await withVersion(KID_A, 'fid_tablet_a', 'kid', 2, 'kid_a');
+  await withVersion(PARENT, 'fid_parent_phone', 'parent', 11);
+  assert.equal(await offer(11), 0, 'no parent has an older one');
+  await withVersion(PARENT, 'fid_parent_phone', 'parent', 10);
+  assert.equal(await offer(11), 1);
+  assert.deepEqual(await hears(11), ['fid_parent_phone:app_update:1:11']);
+  assert.equal(await queued(), 0);
+
   // --- Two runs at once deliver an alert once ---
   await call(PARENT, 'sendKidMessage', { clientUuid: 'm3', text: 'Lunch', heroId: 'kid_a' });
   outbox = [];
@@ -192,7 +291,7 @@ try {
 
   // --- Nobody reads devices or the queue directly ---
   const parentDb = env.authenticatedContext(PARENT.uid).firestore();
-  for (const name of ['push_devices', 'push_queue']) {
+  for (const name of ['push_devices', 'push_queue', 'push_state']) {
     await assertFails(getDocs(collection(parentDb, `households/${CODE}/${name}`)));
     await assertFails(setDoc(doc(parentDb, `households/${CODE}/${name}/x`), { a: 1 }));
   }

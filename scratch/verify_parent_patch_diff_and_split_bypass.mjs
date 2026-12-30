@@ -15,9 +15,12 @@
  *  6. Catalog memoization (buildSlimDigitalGear, buildSlimProfileThemes, buildSlimRealLifeRewards)
  *     hits cache on unchanged arrays and invalidates on in-place item mutations and array changes.
  *  7. Baseline resets on stopSync() and household code changes, and is preserved on _setDoc failure.
+ *  8. Removed kids are only added to the cloud's list, never replaced: a tab that doesn't know yet
+ *     that another device removed a kid can't bring that kid back.
  */
 import assert from 'node:assert/strict';
 import './setup_mock_env.js';
+import { arrayUnion } from 'firebase/firestore';
 import { store } from '../src/state/store.js';
 import { firestoreSync, RETIRED_SNAPSHOT_KEYS } from '../src/services/firestoreSyncService.js';
 import { domainSyncService } from '../src/services/domainSyncService.js';
@@ -350,6 +353,35 @@ async function run() {
       assert.equal(writeCount, 5, 'subsequent push after successful retry is a no-op');
 
       console.log('  ✅ 6. Baseline resets on stopSync/code change and preserves pending diff on _setDoc failure');
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. A stale tab can't bring a removed kid back
+    // -------------------------------------------------------------------------
+    {
+      const state = store.getState();
+      state.household = { ...(state.household || {}), syncCode: 'REMOVEDKID1' };
+      firestoreSync.currentCode = 'REMOVEDKID1';
+      firestoreSync.domainSplit = false;
+      firestoreSync.resetSyncedBaseline();
+      const before = state.deletedHeroIds;
+      const writes = [];
+      firestoreSync._setDoc = async (_ref, payload) => { writes.push(payload); };
+      try {
+        state.deletedHeroIds = [];
+        await firestoreSync._doPush();
+        assert.equal('deletedHeroIds' in writes[0], false, 'a tab that knows of no removed kid leaves the cloud list alone');
+
+        state.deletedHeroIds = ['hero_gone'];
+        await firestoreSync._doPush();
+        assert.ok(writes[1].deletedHeroIds.isEqual(arrayUnion('hero_gone')), 'a removal is added to the cloud list');
+
+        await firestoreSync._doPush();
+        assert.equal(writes.length, 2, 'the same removal is written once');
+      } finally {
+        state.deletedHeroIds = before;
+      }
+      console.log("  ✅ 8. A stale tab can't bring a removed kid back");
     }
 
     assert.ok(RETIRED_SNAPSHOT_KEYS.includes('activeBedtimeStory'));

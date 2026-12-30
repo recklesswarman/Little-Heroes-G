@@ -8,6 +8,7 @@ import { ignoreExpectedError } from '../services/telemetryService.js';
 // - Springy "boings", fairy dust "sparkles", snack "crunches", and "rubber pops"
 
 import { bindSoundEngine } from './soundFacade.js';
+import { BATTLE_TUNES, TUNE_LEAD } from '../data/battleTunes.js';
 
 let audioCtx = null;
 let tactileInitialized = false;
@@ -23,33 +24,44 @@ let lullabyMasterGain = null;
 let battleBpm = 118;
 let lastBattleRhythmOnBeat = null;
 let lastBloopTime = 0;
-let activeBattleMusicTrack = 'cosmic_pulse';
+let battleTuneId = null; // The kid's battle music from the shop.
+let battleTune = null; // What plays of it: { source }.
 
-// BATTLE_MUSIC_TRACKS: selectable procedural note/instrumentation presets for
-// startBattleRhythm(), unlocked via the Unlock Shop's "Music" category and
-// equipped through hero.equippedGear.music. Each track reuses the same
-// generative drum & bass engine (no new audio provider/files) but varies the
-// bass/lead note sets and lead oscillator timbre for a genuinely distinct feel.
-const BATTLE_MUSIC_TRACKS = {
-  cosmic_pulse: {
-    bassNotes: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
-    leadNotes: [440, 523.25, 587.33, 659.25, 523.25, 587.33, 659.25, 783.99],
-    leadType: 'sine'
-  },
-  turbo_groove_track: {
-    bassNotes: [98, 98, 123.47, 110, 98, 98, 146.83, 130.81],
-    leadNotes: [392, 493.88, 523.25, 587.33, 493.88, 523.25, 587.33, 698.46],
-    leadType: 'square'
-  },
-  starlight_serenade_track: {
-    bassNotes: [130.81, 130.81, 164.81, 196, 130.81, 130.81, 174.61, 196],
-    leadNotes: [523.25, 659.25, 783.99, 880, 659.25, 783.99, 880, 987.77],
-    leadType: 'triangle'
-  }
+// The plain battle beat, for a kid without battle music and when a tune can't be loaded.
+const BATTLE_BEAT = {
+  bassNotes: [110, 110, 130.81, 146.83, 110, 110, 164.81, 146.83],
+  leadNotes: [440, 523.25, 587.33, 659.25, 523.25, 587.33, 659.25, 783.99],
+  leadType: 'sine'
 };
 
+// Notes on a soft, muffled horn, `step` seconds apart, each `dur` seconds long.
+function playBattleHorn(name, notes, step, dur) {
+  if (isMuted || !canDebounceSfx(name, 200)) return;
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(900, ctx.currentTime);
+    filter.connect(getBusDestination(ctx, 'battleSfxGain'));
+    notes.forEach((freq, i) => {
+      const start = ctx.currentTime + i * step;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.16, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + dur);
+      osc.connect(gain);
+      gain.connect(filter);
+      osc.start(start);
+      osc.stop(start + dur);
+    });
+  } catch (e) { ignoreExpectedError('Web Audio procedural sound skipped when AudioContext unavailable', e); }
+}
+
 function setBattleMusicTrack(trackId) {
-  activeBattleMusicTrack = BATTLE_MUSIC_TRACKS[trackId] ? trackId : 'cosmic_pulse';
+  battleTuneId = Object.hasOwn(BATTLE_TUNES, trackId) ? trackId : null;
 }
 
 function dispatchSoundMuteChanged(muted) {
@@ -330,7 +342,7 @@ function resolveSampleUrl(file) {
 }
 
 function loadSample(ctx, name) {
-  const file = SAMPLE_FILES[name];
+  const file = SAMPLE_FILES[name] || (Object.hasOwn(BATTLE_TUNES, name) ? `../music/${name}.webm` : null);
   if (!ctx || !file || typeof fetch !== 'function' || typeof ctx.decodeAudioData !== 'function') {
     return Promise.resolve(null);
   }
@@ -379,6 +391,36 @@ function playSampleOr(name, fallback, volume, rate) {
   // Not loaded yet: use the synth sound now, and warm the cache for next time.
   loadSample(ctx, name);
   if (typeof fallback === 'function') fallback();
+}
+
+// Plays the tune round and round until stopBattleTune(). [orElse] runs when it can't be played.
+function playBattleTune(ctx, id, orElse) {
+  const mine = { source: null };
+  battleTune = mine;
+  loadSample(ctx, id).then((buffer) => {
+    if (battleTune !== mine) return;
+    if (!buffer || typeof ctx.createBufferSource !== 'function') {
+      sampleLoads.delete(id); // Next time it may work.
+      orElse();
+      return;
+    }
+    mine.source = ctx.createBufferSource();
+    mine.source.buffer = buffer;
+    mine.source.loop = true;
+    mine.source.loopStart = TUNE_LEAD;
+    mine.source.loopEnd = TUNE_LEAD + BATTLE_TUNES[id];
+    mine.source.connect(getBusDestination(ctx, 'bgmGain'));
+    mine.source.start(0, TUNE_LEAD);
+  }).catch((e) => ignoreExpectedError('Battle music skipped when it cannot be played', e));
+}
+
+function stopBattleTune() {
+  const source = battleTune?.source;
+  battleTune = null;
+  try {
+    source?.stop();
+    source?.disconnect();
+  } catch (e) { ignoreExpectedError('Battle music had already stopped', e); }
 }
 
 export const SAMPLE_SFX_FILES = { ...SAMPLE_FILES };
@@ -876,113 +918,30 @@ export const Sound = {
     }
   },
 
-  // 6c2. QUADPACER ZONE CHIME (Gentle distinct chime on 30-second toothbrush zone switches)
+  // Battle sounds use low, soft horns and pops: no bells or chimes in the
+  // Toothbrush Battle (families asked for that).
+  battleCheer() {
+    playBattleHorn('battleCheer', [262, 330, 392, 523], 0.11, 0.3);
+  },
+
+  // 6c2. QUADPACER ZONE CUE (30-second toothbrush zone switches)
   zoneChime() {
-    if (isMuted) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [659.25, 987.77, 1318.51]; // E5 -> B5 -> E6
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.055;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.14, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.28);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.28);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('zoneChime', [196, 294], 0.1, 0.24);
   },
 
-  // 6c3. STREAK TICK (Bright ascending ping at brush-streak milestones, e.g. every +5 combo)
+  // 6c3. STREAK TICK (short pop at brush-streak milestones, e.g. every +5 combo)
   streakTick() {
-    if (isMuted) return;
-    if (!canDebounceSfx('streakTick', 300)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'battleSfxGain');
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(880, now);
-      osc.frequency.exponentialRampToValueAtTime(1320, now + 0.1);
-      gain.gain.setValueAtTime(0.16, now);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
-      osc.connect(gain);
-      gain.connect(dest);
-      osc.start(now);
-      osc.stop(now + 0.18);
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('streakTick', [330], 0, 0.1);
   },
 
-  // 6c4. MINI-CHALLENGE START (Quick two-note alert cueing a timed mini-challenge)
+  // 6c4. MINI-CHALLENGE START (two-note cue for a timed mini-challenge)
   miniChallengeStart() {
-    if (isMuted) return;
-    if (!canDebounceSfx('miniChallengeStart', 200)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [740, 988];
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.08;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'square';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.1, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.12);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.12);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('miniChallengeStart', [247, 330], 0.08, 0.14);
   },
 
-  // 6c5. MINI-CHALLENGE COMPLETE (Triumphant short fanfare on win)
+  // 6c5. MINI-CHALLENGE COMPLETE (short horn call on a win)
   miniChallengeComplete() {
-    if (isMuted) return;
-    if (!canDebounceSfx('miniChallengeComplete', 200)) return;
-    const ctx = getAudioContext();
-    if (!ctx) return;
-    try {
-      const now = ctx.currentTime;
-      const dest = getBusDestination(ctx, 'uiSfxGain');
-      const notes = [523.25, 659.25, 783.99, 1046.5];
-      notes.forEach((freq, idx) => {
-        const start = now + idx * 0.05;
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'triangle';
-        osc.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.16, start);
-        gain.gain.exponentialRampToValueAtTime(0.001, start + 0.22);
-        osc.connect(gain);
-        gain.connect(dest);
-        osc.start(start);
-        osc.stop(start + 0.22);
-      });
-    } catch (e) {
-      console.debug('Audio error', e);
-    }
+    playBattleHorn('miniChallengeComplete', [262, 330, 392], 0.07, 0.22);
   },
 
   // 6d. EVOLUTION ASCENT (Epic rising harmonic sweep and major chord for evolution ceremony)
@@ -1486,7 +1445,7 @@ export const Sound = {
     }
   },
 
-  // Selects which Unlock Shop battle-music track preset startBattleRhythm() uses next.
+  // Selects the tune of the Unlock Shop that startBattleRhythm() plays next. An unknown one means the plain beat.
   setBattleMusicTrack(trackId) {
     setBattleMusicTrack(trackId);
   },
@@ -1501,11 +1460,16 @@ export const Sound = {
     const ctx = getAudioContext();
     if (!ctx) return;
 
+    if (battleTuneId) {
+      playBattleTune(ctx, battleTuneId, () => {
+        battleTuneId = null;
+        this.startBattleRhythm();
+      });
+      return;
+    }
+
     let step = 0;
-    const trackPreset = BATTLE_MUSIC_TRACKS[activeBattleMusicTrack] || BATTLE_MUSIC_TRACKS.cosmic_pulse;
-    const bassNotes = trackPreset.bassNotes;
-    const leadNotes = trackPreset.leadNotes;
-    const leadOscType = trackPreset.leadType || 'sine';
+    const { bassNotes, leadNotes, leadType: leadOscType } = BATTLE_BEAT;
 
     const intervalMs = Math.round(60000 / (battleBpm * 2));
 
@@ -1565,12 +1529,12 @@ export const Sound = {
         bass.start(now);
         bass.stop(now + 0.12);
 
-        // Chiptune lead sparkle on upbeat
+        // Lead tune on the upbeat, an octave down so it does not ring like a bell
         if (step % 2 === 1) {
           const lead = ctx.createOscillator();
           const leadGain = ctx.createGain();
           lead.type = leadOscType;
-          lead.frequency.setValueAtTime(leadNotes[step % leadNotes.length], now);
+          lead.frequency.setValueAtTime(leadNotes[step % leadNotes.length] / 2, now);
           leadGain.gain.setValueAtTime(MIX_DEFAULTS.rhythmGains.lead, now);
           leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
           lead.connect(leadGain);
@@ -1586,6 +1550,7 @@ export const Sound = {
   },
 
   stopBattleRhythm(resetTempoAndDucking = true) {
+    stopBattleTune();
     if (battleRhythmInterval) {
       clearInterval(battleRhythmInterval);
       battleRhythmInterval = null;
@@ -1712,10 +1677,9 @@ export const Sound = {
       const now = ctx.currentTime;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(580, now);
-      osc.frequency.exponentialRampToValueAtTime(1180, now + 0.06);
-      osc.frequency.exponentialRampToValueAtTime(740, now + 0.15);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(320, now);
+      osc.frequency.exponentialRampToValueAtTime(120, now + 0.15);
       gain.gain.setValueAtTime(MIX_DEFAULTS.battleSfxGains.shieldDeflect, now);
       gain.gain.exponentialRampToValueAtTime(0.005, now + 0.16);
       osc.connect(gain);

@@ -255,8 +255,144 @@ await test('wiring: server routes, Pi timer install, client tier and Parent Port
   assert.match(readFileSync('src/views/ParentPortalView.js', 'utf8'), /renderWeeklyReportCard\(\)/);
 });
 
+await test('HTTP handler: forwards parentRules.avoidTopics into systemInstruction and resolves voiceTone', async () => {
+  const verifyMember = async () => ({ ok: true, uid: 'test-rex-uid-rules', householdCode: 'TEST1234' });
+  const prompts = [];
+  const ai = {
+    models: {
+      generateContent: async (req) => {
+        prompts.push(req.config.systemInstruction);
+        return { text: 'Let us read a happy story!' };
+      }
+    }
+  };
+  const h = createRexAgentHandler({ env: { GEMINI_API_KEY: 'x' }, getClient: () => ai, verifyMember });
+
+  const rGentle = mockRes();
+  await h({
+    body: {
+      message: 'Tell me a story',
+      childName: 'Mia',
+      parentRules: { tone: 'gentle', avoidTopics: ['spiders', 'scary clowns'] }
+    },
+    headers: {},
+    socket: {}
+  }, rGentle);
+  assert.equal(rGentle.code, 200);
+  assert.equal(rGentle.body.voiceTone, 'gentle');
+  assert.match(prompts[0], /TOPICS TO AVOID \(set by the parent — never discuss these; redirect kindly\): spiders, scary clowns\./);
+  assert.match(prompts[0], /TONE \(set by the child's parent\): be soft, soothing and loving\./);
+
+  const rFallback = mockRes();
+  await h({
+    body: {
+      message: 'Hi!',
+      childName: 'Mia',
+      parentRules: { tone: 'invalid-tone', avoidTopics: [] }
+    },
+    headers: {},
+    socket: {}
+  }, rFallback);
+  assert.equal(rFallback.code, 200);
+  assert.equal(rFallback.body.voiceTone, 'energetic');
+  assert.ok(!prompts[1].includes('TOPICS TO AVOID'));
+});
+
+await test('client askRexAgent forwards avoidTopics and fallback tone; offline fallback uses active pet and configured tone', async () => {
+  await import('./setup_mock_env.js');
+  const { store } = await import('../src/state/store.js');
+  const { askRexAgent, resetRexAgentHistory } = await import('../src/services/rexAgentClient.js');
+  const { talkToRexAGY } = await import('../src/services/heroAgentService.js');
+
+  const RealDate = globalThis.Date;
+  const realFetch = globalThis.fetch;
+  const origGetCompanionRules = store.getCompanionRules?.bind(store);
+  const noon = new RealDate();
+  noon.setHours(12, 0, 0, 0);
+  const start = noon.getTime();
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [start])); }
+    static now() { return start; }
+  };
+
+  try {
+    resetRexAgentHistory();
+    store.updateStoryControls({ avoidTopics: ['spiders', 'scary clowns!'] });
+    store.state.parentSettings = {
+      ...(store.state.parentSettings || {}),
+      companionEnabled: true,
+      tone: 'gentle',
+      bedtimeHour: 23
+    };
+    store.state.selectedHero = {
+      ...store.state.selectedHero,
+      unlockedPetIds: Array.from(new Set([...(store.state.selectedHero?.unlockedPetIds || ['1']), '2']))
+    };
+    store.setActivePet('2');
+    const activePet = store.getActivePet();
+    const expectedPetName = activePet?.shortName || activePet?.name;
+    assert.ok(expectedPetName && expectedPetName !== 'Rex', `expected non-Rex pet for id 2, got ${expectedPetName}`);
+
+    // 1) askRexAgent forwards avoidTopics from householdAvoidTopics() when appState omits them
+    const postedBodies = [];
+    const mockJsonFetch = async (_url, init) => {
+      postedBodies.push(JSON.parse(init.body));
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => 'application/json' },
+        json: async () => ({ reply: 'Hi Little Hero! Let us have a fun adventure today!' })
+      };
+    };
+    const resFromStore = await askRexAgent({ message: 'Hi!', fetchImpl: mockJsonFetch });
+    assert.equal(resFromStore?.reply, 'Hi Little Hero! Let us have a fun adventure today!');
+    assert.deepEqual(postedBodies[0].parentRules.avoidTopics, ['spiders', 'scary clowns']);
+    assert.equal(postedBodies[0].parentRules.tone, 'gentle');
+
+    // 2) askRexAgent sanitizes appState.parentRules.avoidTopics and falls back to appState.parentRules.tone when rules.tone is absent
+    store.getCompanionRules = () => ({});
+    await askRexAgent({
+      message: 'Hi again!',
+      appState: {
+        hero: { gameDifficulty: 'medium' },
+        parentRules: { tone: 'focused', avoidTopics: ['loud thunder!!', 'spiders', 'spiders'] }
+      },
+      fetchImpl: mockJsonFetch
+    });
+    assert.deepEqual(postedBodies[1].parentRules.avoidTopics, ['loud thunder', 'spiders']);
+    assert.equal(postedBodies[1].parentRules.tone, 'focused');
+
+    // Restore companion rules reader
+    if (origGetCompanionRules) store.getCompanionRules = origGetCompanionRules;
+
+    // 3) talkToRexAGY defaults missing agent.voiceTone to appState.parentRules.tone
+    globalThis.fetch = mockJsonFetch;
+    const agentReply = await talkToRexAGY('How are you?');
+    assert.equal(agentReply.source, 'rex-agent');
+    assert.equal(agentReply.voiceTone, 'gentle');
+
+    // 4) talkToRexAGY offline fallback uses active non-Rex pet name and configured parent tone
+    store.state.household = { ...(store.state.household || {}), id: '', syncCode: '' };
+    globalThis.fetch = async () => ({
+      ok: false,
+      status: 503,
+      headers: { get: () => 'application/json' },
+      json: async () => ({ error: 'offline' })
+    });
+    const fallback = await talkToRexAGY('Hello there!');
+    assert.equal(fallback.voiceTone, 'gentle');
+    assert.ok(fallback.reply.includes(expectedPetName), `expected fallback to mention ${expectedPetName}, got: ${fallback.reply}`);
+    assert.ok(!/\bRex\b|\bRawr\b|🦖/.test(fallback.reply), `expected no hardcoded Rex dino copy, got: ${fallback.reply}`);
+  } finally {
+    if (origGetCompanionRules) store.getCompanionRules = origGetCompanionRules;
+    globalThis.fetch = realFetch;
+    globalThis.Date = RealDate;
+  }
+});
+
 if (failures) {
   console.error(`\n❌ ${failures} check(s) failed`);
   process.exit(1);
 }
 console.log('\n✅ Rex function calling + weekly report checks passed');
+process.exit(0);

@@ -10,7 +10,7 @@
  * Strictly adheres to the Explorer Palette: emerald, solar orange, amber, starlight cyan, slate.
  */
 
-import { isChoreForHeroToday, dayKey } from '../../shared/familyInsights.js';
+import { isChoreForHeroToday, dayKey } from '../../shared/todayRules.js';
 import { getTaskAliasGroup as canonicalTaskAliasGroup } from '../../shared/ledger/ids.js';
 import { BUNDLED_SCHOOL_CALENDAR } from '../../shared/schoolCalendar.js';
 import { resolveHeroPersonalization, matchFocusHabit } from '../../shared/heroPersonalization.js';

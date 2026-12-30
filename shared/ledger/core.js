@@ -7,9 +7,11 @@ import {
   COUNTER_ACCOUNTS,
   TRANSACTION_TYPES,
   ONE_TIME_INVENTORY_KINDS,
+  servingsPerBuy,
   PARENT_GRANT_REASONS,
   MEMBER_GRANT_REASONS,
   MEMBER_GRANT_KINDS,
+  HABIT_GOAL_REASON,
   SPEND_REASONS,
   assertSafeInt,
   assertNonNegInt,
@@ -354,6 +356,8 @@ function planRecordActivity(inputs) {
     lockTaskId = null,
     photoProof = null,
     occurredAt = null,
+    // Only the server sets this, when a parent counts a chore that was refused.
+    ignoreDailyCap = false,
     curves = DEFAULT_HERO_CUM_XP_TABLE,
     now,
     actor
@@ -374,7 +378,7 @@ function planRecordActivity(inputs) {
   // toward the newer day, so it can't reset today's cap.
   const countDay = prevCountEntry && prevCountEntry.day > day ? prevCountEntry.day : day;
   const prevCount = prevCountEntry && prevCountEntry.day === countDay ? prevCountEntry.count : 0;
-  if (dailyCap > 0 && prevCount >= dailyCap) {
+  if (!ignoreDailyCap && dailyCap > 0 && prevCount >= dailyCap) {
     return fail(`daily cap reached for ${activityType} (${dailyCap}/day)`);
   }
 
@@ -727,6 +731,9 @@ function planRequestReward(inputs) {
   if (!requestId) return fail("requestId is required");
 
   const w = cloneWallet(wallet);
+  if (Array.isArray(catalogItem.heroIds) && catalogItem.heroIds.length > 0 && !catalogItem.heroIds.includes(w.heroId)) {
+    return fail("reward is not available for this hero");
+  }
   const cost = assertNonNegInt(catalogItem.costPoints ?? 0, "catalogItem.costPoints");
   if (cost <= 0) return fail("reward costPoints must be > 0");
 
@@ -943,7 +950,8 @@ function planPurchase(inputs) {
     return fail("purchase requires positive costCoins or costSparks (use grantItem for free items)");
   }
 
-  if (ONE_TIME_INVENTORY_KINDS.has(catalogItem.kind) && existingInventory && (existingInventory.qty ?? 0) > 0) {
+  const servingsPerPurchase = assertNonNegInt(servingsPerBuy(catalogItem.itemId, catalogItem), "servingsPerPurchase");
+  if (ONE_TIME_INVENTORY_KINDS.has(catalogItem.kind) && servingsPerPurchase === 0 && existingInventory && (existingInventory.qty ?? 0) > 0) {
     return fail(`already owns one-time item: ${catalogItem.itemId}`);
   }
   if (catalogItem.kind === "pet") {
@@ -986,7 +994,6 @@ function planPurchase(inputs) {
   const extraWrites = [];
   if (catalogItem.kind !== "fee") {
     const prevQty = assertNonNegInt(existingInventory?.qty ?? 0, "existingInventory.qty");
-    const servingsPerPurchase = assertNonNegInt(catalogItem.servingsPerPurchase ?? 0, "servingsPerPurchase");
     const invData = {
       ownerId: w.heroId,
       itemId: catalogItem.itemId,
@@ -1050,7 +1057,9 @@ function planGrantItem(inputs) {
 
   const isParentReason = PARENT_GRANT_REASONS.has(reason);
   const isMemberReason = MEMBER_GRANT_REASONS.has(reason);
-  if (!isParentReason && !isMemberReason) {
+  // Only the server's own claimHabitGoal says so, after it has checked the days.
+  const isReachedGoal = reason === HABIT_GOAL_REASON && inputs.isGoalReached === true;
+  if (!isParentReason && !isMemberReason && !isReachedGoal) {
     return fail(`invalid grantItem reason: ${reason}`);
   }
   if (isParentReason && !isParentSession) {
@@ -1069,7 +1078,8 @@ function planGrantItem(inputs) {
       return fail("member grantItem cannot grant paid catalog items");
     }
   }
-  if (ONE_TIME_INVENTORY_KINDS.has(kind) && existingInventory && (existingInventory.qty ?? 0) > 0) {
+  const servings = assertNonNegInt(servingsPerBuy(itemId, catalogItem), "servingsPerPurchase");
+  if (ONE_TIME_INVENTORY_KINDS.has(kind) && servings === 0 && existingInventory && (existingInventory.qty ?? 0) > 0) {
     return fail(`already owns one-time item: ${itemId}`);
   }
   if (kind === "pet" && !isParentReason && reason !== "starter_pet") {
@@ -1102,9 +1112,9 @@ function planGrantItem(inputs) {
     lastTxnId: txnId,
     updatedAt: now
   };
-  if (catalogItem?.servingsPerPurchase) {
+  if (servings > 0) {
     const prevServings = assertNonNegInt(existingInventory?.servingsRemaining ?? 0, "servingsRemaining");
-    invData.servingsRemaining = prevServings + assertNonNegInt(catalogItem.servingsPerPurchase, "servingsPerPurchase");
+    invData.servingsRemaining = prevServings + servings;
   }
 
   const extraWrites = [

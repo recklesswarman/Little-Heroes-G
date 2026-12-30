@@ -168,3 +168,20 @@ export function resetAdminDbForTests() {
   _authPromise = null;
   _envKey = null;
 }
+
+/**
+ * The private bucket with the Android app's builds (server/androidRelease.js), or null when this
+ * server has no Google credentials. The storage rules let no browser read that folder.
+ */
+export async function getAndroidReleaseBucket(env = process.env) {
+  if (!netGuardAdminEnabled(env)) return null;
+  const app = await getAdminApp(env);
+  if (!app) return null;
+  try {
+    const { getStorage } = await import('firebase-admin/storage');
+    return getStorage(app).bucket(env.VITE_FIREBASE_STORAGE_BUCKET || 'little-heroes-quest-8842.firebasestorage.app');
+  } catch (err) {
+    logger.warn('[adminFirestore] Admin Storage unavailable', { event: 'admin_storage_unavailable', error: String(err?.message || err).slice(0, 300) });
+    return null;
+  }
+}

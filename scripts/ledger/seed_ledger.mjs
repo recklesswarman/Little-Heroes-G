@@ -36,6 +36,8 @@ import { PET_GEAR_CATALOG } from '../../src/data/petGearStudioData.js';
 import { DIGITAL_REWARDS_CATALOG } from '../../src/data/digitalRewardsCatalog.js';
 import { THREE_D_ASSETS } from '../../src/data/threeDAssetCatalog.js';
 
+import { mapRewardRules } from '../../src/utils/mapRewardRules.js';
+
 import { householdWithLists } from './householdLists.mjs';
 const requireFromLedger = createRequire(new URL('../../functions-ledger/package.json', import.meta.url));
 
@@ -143,16 +145,7 @@ export function buildRewardRules(householdData) {
   for (const sh of SECRET_SHRINES) {
     put(rule('world_secret', sh.id, { tokens: sh.rewardCoins, sparks: sh.rewardSparks ?? 15, points: Math.round(n(sh.rewardCoins) / 2) }, cap('world_secret')));
   }
-  const map = s.worldAdventureMap && typeof s.worldAdventureMap === 'object' ? s.worldAdventureMap : {};
-  for (const c of Array.isArray(map.parentHiddenChests) ? map.parentHiddenChests : []) {
-    if (!c?.id) continue;
-    put(rule('world_chest', c.id, { tokens: c.rewardCoins, sparks: c.rewardSparks ?? 50, points: Math.round(n(c.rewardCoins) / 2) }, cap('world_chest')));
-  }
-  for (const l of Array.isArray(map.customLandmarks) ? map.customLandmarks : []) {
-    if (!l?.id) continue;
-    const coins = n(l.rewardCoins, 25) || 25;
-    put(rule('custom_landmark', l.id, { tokens: coins, sparks: n(l.rewardSparks, 10) || 10, points: Math.round(coins / 2) }, cap('custom_landmark')));
-  }
+  for (const r of mapRewardRules(s.worldAdventureMap)) put(rule(r.activityType, r.activityId, r, cap(r.activityType)));
   for (const e of EXPEDITION_BIOMES) {
     // Shortest trip; longer trips are a buff up to maxBuffPercent.
     put(rule('expedition', `expedition_${e.id}`, { tokens: e.baseCoins, xp: e.baseXP, sparks: e.baseSparks }, { ...cap('expedition'), maxBuffPercent: 150 }));
@@ -254,7 +247,10 @@ export function buildCatalog(householdData) {
   const rewards = [...(Array.isArray(s.realLifeRewards) ? s.realLifeRewards : []), ...(Array.isArray(s.rewards) ? s.rewards : [])];
   for (const r of rewards) {
     if (!r?.id) continue;
-    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }));
+    const heroIds = Array.isArray(r.heroIds)
+      ? [...new Set(r.heroIds.filter((id) => typeof id === 'string').map((id) => id.trim()).filter(Boolean))].slice(0, 20)
+      : [];
+    put(cat('reward', r.id, r.title || r.name, { points: r.costPoints ?? r.cost ?? r.points }, heroIds.length > 0 ? { heroIds } : {}));
   }
   return [...out.values()];
 }

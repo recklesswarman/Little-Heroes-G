@@ -3,7 +3,10 @@ import { Sound } from '../audio/sfx.js';
 import { sensorPermissionService } from '../services/sensorPermissionService.js';
 import { renderPermissionPrimerCard } from '../components/PermissionPrimerCard.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
-import { HABIT_COINS, COINS } from '../utils/userCopy.js';
+import { HABIT_COINS, COINS, getCompanionCopy } from '../utils/userCopy.js';
+import { householdAvoidTopics } from '../services/companionSafety.js';
+import { sanitizeStudioItem } from '../services/studioSafety.js';
+import { resolveUnifiedPet } from '../state/petProfileResolver.js';
 import { formatSavedLabel } from '../utils/userFacingCopy.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PetSkeletalBodyCanvas, RUNWAY_POSES } from '../services/petSkeletalBodyService.js';
@@ -11,7 +14,9 @@ import { firebaseAI, SPLINE_3D_PRESETS } from '../services/firebaseAILogicServic
 import { applyModelTints, tintModelViewer, modelViewerLightingAttrs, LIGHTING_PRESETS } from '../utils/modelViewerTint.js';
 import { modelViewerMotionAttrs } from '../utils/modelViewerMotion.js';
 import { celebrateItem } from '../services/rewardCelebration.js';
-import { isGeneratedPicture, persistStudioImage, toThumbnail } from '../services/studioArtService.js';
+import { addMissingRewardRules, dropRewardRule } from '../services/rewardRules.js';
+import { findMissingGifts, giveAgain, isGivingAgain, kidsStillWaiting } from '../services/giveAgain.js';
+import { isGeneratedPicture, persistStudioImageResult, toThumbnail } from '../services/studioArtService.js';
 import { COLOR_DYES, formatStatBonusName } from '../data/petGearStudioData.js';
 import { getThreeDAssetsByCategory, getThreeDAssetById } from '../data/threeDAssetCatalog.js';
 import { resolvePublicAssetUrl } from '../utils/assetUrl.js';
@@ -30,6 +35,8 @@ import {
   bindFileUploadTriggers
 } from '../utils/formFieldHelpers.js';
 import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDialogA11y.js';
+import { pickableGoalHabits } from '../services/habitGoals.js';
+import { MAX_GOAL_DAYS } from '../../shared/ledger/habitGoals.js';
 import { attachTwoTapConfirm, ARMED_DELETE_PILL_CLASS } from '../utils/twoTapConfirm.js';
 
 function flashFeedback(id, text, { error = false, ms = 3500 } = {}) {
@@ -57,6 +64,33 @@ function safeHexColor(color, fallback = '#06b6d4') {
 /** Test hook: jump the Studio to a category without clicking. */
 export function setStudioCategoryForTest(category) {
   studioActiveCategory = category;
+  studioArtworkSaveFailed = false;
+}
+
+/** Test hook: inspect or configure artwork/session state in offline unit tests. */
+export function setStudioArtworkForTest({ image = null, history = [], hasAlpha = false, persistImpl = null } = {}) {
+  studioGeneratedImage = image;
+  studioArtHistory = Array.isArray(history) ? [...history] : [];
+  studioArtHasAlpha = Boolean(hasAlpha);
+  studioArtworkSaveFailed = false;
+  studioPersistImageImplForTest = typeof persistImpl === 'function' ? persistImpl : null;
+}
+
+/** Test hook: read current Studio session/artwork state in offline unit tests. */
+export function getStudioStateForTest() {
+  return {
+    studioGeneratedImage,
+    studioArtHistory: [...studioArtHistory],
+    studioArtworkSaveFailed,
+    studioDeferredBackgroundRender,
+    studioDirtyInputIds: Array.from(studioDirtyInputIds),
+    isRecordingVoice,
+    hasSpeechRecognition: Boolean(studioSpeechRecognition),
+    studioPublishFeedback,
+    studioItemName,
+    studioItemDesc,
+    studioPromptText
+  };
 }
 
 /**
@@ -72,8 +106,8 @@ export function studioDeliveryFields() {
     deliveryMethod,
     targetChildProfile: studioTargetChildProfile || 'all',
     bountyRequirement: {
-      habitId: studioBountyHabitId || 'brush_teeth',
-      targetStreakDays: Number(studioBountyStreakDays) || 3
+      habitId: goalHabit(),
+      targetStreakDays: goalDays()
     }
   };
 }
@@ -202,6 +236,11 @@ let studioDeliveryMethod = 'instant_gift'; // 'instant_gift', 'hero_shop', 'habi
 let studioTargetChildProfile = 'all';
 let studioBountyHabitId = 'brush_teeth';
 let studioBountyStreakDays = 3;
+/** Never a habit the list doesn't show, such as a chore that has become one for school days only. */
+const goalHabit = () => (pickableGoalHabits(store.getState()).some(({ id }) => id === studioBountyHabitId) ? studioBountyHabitId : 'brush_teeth');
+/** The same number is up to 14 for a stash on the map. */
+const goalDays = () => Math.min(MAX_GOAL_DAYS, Number(studioBountyStreakDays) || 3);
+const daysInRow = (days) => (days === 1 ? '1 day' : `${days} days in a row`);
 let isRecordingVoice = false;
 let studioUploadedImageBase64 = null;
 let isChildEyePreviewOpen = false;
@@ -219,15 +258,108 @@ let studioLandmarkSparks = 15;
 let activeStudioCanvasInstance = null;
 let activeStudioAnimLoop = null;
 
+// Inline background-sync deferral, voice session lifecycle, and artwork recovery state
+const STUDIO_FORM_INPUT_IDS = Object.freeze([
+  'studio-ai-prompt',
+  'studio-item-name',
+  'studio-item-desc',
+  'studio-item-voiceline',
+  'studio-edit-art-input',
+  'studio-crafted-by-input'
+]);
+const STUDIO_PRIMARY_SLICES = new Set(['parent_studio', 'custom_studio']);
+const STUDIO_BACKGROUND_SLICES = new Set(['pets', 'world_map']);
+const studioDirtyInputIds = new Set();
+let studioDeferredBackgroundRender = false;
+let studioMountSessionToken = 0;
+let studioArtworkSaveFailed = false;
+let studioPersistImageImplForTest = null;
+
+function hasFocusedStudioFormControl(root) {
+  if (typeof document === 'undefined') return false;
+  const active = document.activeElement;
+  if (!active || !active.id || !STUDIO_FORM_INPUT_IDS.includes(active.id)) return false;
+  if (root && typeof root.contains === 'function') {
+    return root.contains(active);
+  }
+  return true;
+}
+
+function hasStudioActiveSession(root) {
+  return (
+    studioDirtyInputIds.size > 0 ||
+    hasFocusedStudioFormControl(root) ||
+    isRecordingVoice ||
+    studioGenStatus !== 'idle' ||
+    Boolean(studioArtBusy) ||
+    studioIsPublishing ||
+    isChildEyePreviewOpen ||
+    studioArtworkSaveFailed
+  );
+}
+
+function syncStudioDeferredBannerDom() {
+  if (typeof document === 'undefined') return;
+  const banner = document.getElementById('studio-deferred-sync-banner');
+  if (!banner?.classList) return;
+  if (studioDeferredBackgroundRender) {
+    banner.classList.remove('hidden');
+  } else {
+    banner.classList.add('hidden');
+  }
+}
+
+function stopStudioVoiceRecognition({ abort = true } = {}) {
+  const rec = studioSpeechRecognition;
+  studioSpeechRecognition = null;
+  isRecordingVoice = false;
+  if (!rec) return;
+  rec.onstart = null;
+  rec.onresult = null;
+  rec.onend = null;
+  rec.onerror = null;
+  if (abort && typeof rec.abort === 'function') {
+    try {
+      rec.abort();
+      return;
+    } catch (err) {
+      ignoreExpectedError('studio speech recognition abort failed during cleanup', err);
+    }
+  }
+  if (typeof rec.stop === 'function') {
+    try {
+      rec.stop();
+    } catch (err) {
+      ignoreExpectedError('studio speech recognition stop failed during cleanup', err);
+    }
+  }
+}
+
+
+/** A gift that hasn't reached every kid it is for, with a button that gives it to exactly those. */
+function renderNotReceived(item) {
+  const kids = kidsStillWaiting(item.id);
+  if (!kids.length) return '';
+  const names = kids.join(', ');
+  const isBusy = isGivingAgain(item.id);
+  const name = item.name || item.title || 'this gift';
+  return `
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <span class="text-xs font-bold text-inverse-surface min-w-0">Not received: ${escapeHtml(names)}</span>
+      <button type="button" class="give-again-btn touch-target-min bg-primary text-on-primary px-3 py-1.5 rounded-xl text-xs font-black shrink-0 disabled:opacity-60"
+        data-item-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(`Give again: ${name}, to ${names}`)}" ${isBusy ? 'disabled aria-busy="true"' : ''}>${isBusy ? 'Giving…' : 'Give again'}</button>
+    </div>`;
+}
 
 /** Renders the inner 3D Studio workspace section (also used by legacy studio tab tests). */
 export function renderParentStudioContent() {
   const state = store.getState();
   const heroes = state.heroes || [];
-              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons() : [];
-              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear() : [];
-              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture() : [];
-              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }) : [];
+              const notTakenBack = (item) => item?.deliveryMethod !== 'taken_back';
+              const publishedCustomWeapons = store.getParentCustomWeapons ? store.getParentCustomWeapons().filter(notTakenBack) : [];
+              const publishedCustomGear = store.getParentCustomGear ? store.getParentCustomGear().filter(notTakenBack) : [];
+              const publishedCustomFurniture = store.getParentCustomFurniture ? store.getParentCustomFurniture().filter(notTakenBack) : [];
+              const publishedCustomToys = store.getParentCustomToys ? store.getParentCustomToys({ includeAll: true }).filter(notTakenBack) : [];
               const publishedCustomBosses = store.getParentCustomBosses ? store.getParentCustomBosses({ includeAll: true }) : [];
               const unhatchedPetEggs = store.getPetSanctuaryState ? (store.getPetSanctuaryState().unhatchedEggs || []) : [];
               const customPetsList = Array.isArray(state.customPets) ? state.customPets : [];
@@ -236,7 +368,7 @@ export function renderParentStudioContent() {
                 ...customPetsList.map((p) => p?.id).filter(Boolean)
               ]);
               const publishedCustomPetsCount = Math.max(unhatchedPetEggs.length, publishedPetIds.size);
-              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood() : [];
+              const publishedCustomFood = store.getParentCustomFood ? store.getParentCustomFood().filter(notTakenBack) : [];
               const worldMapState = store.getWorldAdventureMapState ? store.getWorldAdventureMapState() : {};
               const publishedMapStashesCount =
                 (worldMapState.parentHiddenChests || []).length +
@@ -353,6 +485,17 @@ export function renderParentStudioContent() {
                 ${totalPublishedCount} Published
               </span>
             </div>
+          </div>
+
+          <!-- Inline Deferred Family Sync Notice Bar -->
+          <div id="studio-deferred-sync-banner" role="status" aria-live="polite" class="${studioDeferredBackgroundRender ? '' : 'hidden '}rounded-2xl bg-secondary/15 border border-secondary/40 px-4 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+              ${renderIcon('sync', { className: 'text-secondary text-lg shrink-0' })}
+              <span class="text-xs font-bold text-secondary-fixed">New family updates are ready. Finish your edits or refresh now.</span>
+            </div>
+            <button id="studio-deferred-refresh-btn" type="button" class="px-4 py-1.5 min-h-[44px] rounded-xl bg-secondary text-on-secondary font-headline text-xs font-black hover:bg-secondary-fixed-dim active:scale-95 transition-all shrink-0 self-start sm:self-center cursor-pointer">
+              Refresh Studio
+            </button>
           </div>
 
           <!-- STEP 1: Choose What to Make -->
@@ -1432,7 +1575,7 @@ export function renderParentStudioContent() {
                     ? (studioWorldStashMode === 'landmark'
                       ? `Placed on the World Map for ${targetHeroName}.`
                       : `Hidden as a World Map stash for ${targetHeroName}.`)
-                    : `${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after a ${Number(studioBountyStreakDays) || 3}-day streak for ` : 'Arrives as a gift crate for '}${targetHeroName}.`;
+                    : `${studioDeliveryMethod === 'hero_shop' ? 'Goes to the Shop for ' : studioDeliveryMethod === 'habit_bounty' ? `Unlocks after ${daysInRow(goalDays())} for ` : 'Arrives as a gift crate for '}${targetHeroName}.`;
                 const childPreviewDeliveryText = studioActiveCategory === 'boss'
                   ? '👾 Appears in Battle Arena'
                   : studioActiveCategory === 'world_stash'
@@ -1442,7 +1585,7 @@ export function renderParentStudioContent() {
                     : (studioDeliveryMethod === 'hero_shop'
                       ? `🪙 ${Number(studioItemPrice) || 0} coins`
                       : studioDeliveryMethod === 'habit_bounty'
-                        ? `🔥 ${Number(studioBountyStreakDays) || 3}-day streak bounty`
+                        ? `🎯 A goal: ${daysInRow(goalDays())}`
                         : '🎁 A surprise gift crate');
                 return `
               <div class="bg-slate-800/80 p-3.5 rounded-2xl border border-cyan-400/30 flex flex-col gap-2.5 text-white">
@@ -1502,22 +1645,54 @@ export function renderParentStudioContent() {
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                       <label for="studio-bounty-habit-select">Habit:</label>
                       <select id="studio-bounty-habit-select" class="bg-slate-900 border border-slate-700 rounded-xl p-1.5 text-xs text-cyan-300 font-bold">
-                        <option value="brush_teeth" ${studioBountyHabitId === 'brush_teeth' ? 'selected' : ''}>🪥 Brush Teeth</option>
-                        <option value="drink_water" ${studioBountyHabitId === 'drink_water' ? 'selected' : ''}>💧 Drink Water</option>
-                        <option value="tidy_toys" ${studioBountyHabitId === 'tidy_toys' ? 'selected' : ''}>🧸 Tidy Up Toys</option>
-                        <option value="eat_healthy_snack" ${studioBountyHabitId === 'eat_healthy_snack' ? 'selected' : ''}>🍎 Healthy Snack</option>
-                        <option value="make_bed" ${studioBountyHabitId === 'make_bed' ? 'selected' : ''}>🛏️ Make Bed</option>
-                        <option value="any" ${studioBountyHabitId === 'any' ? 'selected' : ''}>⭐ Any Habit</option>
+                        ${pickableGoalHabits(store.getState()).map(({ id, icon, title }) => `<option value="${id}" ${goalHabit() === id ? 'selected' : ''}>${icon} ${title}</option>`).join('')}
                       </select>
                     </div>
                     <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
-                      <label for="studio-bounty-streak-slider">Streak:</label>
-                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${escapeHtml(studioBountyStreakDays)} Days</span>
+                      <label for="studio-bounty-streak-slider">Days in a row:</label>
+                      <span id="studio-bounty-streak-val" class="text-cyan-300 font-black">${daysInRow(goalDays())}</span>
                     </div>
-                    <input type="range" id="studio-bounty-streak-slider" min="1" max="7" value="${escapeHtml(studioBountyStreakDays)}" class="w-full accent-cyan-400" />
+                    <input type="range" id="studio-bounty-streak-slider" min="1" max="${MAX_GOAL_DAYS}" value="${goalDays()}" class="w-full accent-cyan-400" />
+                    <p class="text-[11px] text-slate-300">After a missed day the count starts again. Your kid sees the days on the Quests page.</p>
                   </div>
                 ` : ''}
               </div>
+
+              ${studioArtworkSaveFailed && studioGeneratedImage && studioActiveCategory !== 'world_stash' ? `
+                <!-- Inline Artwork Save Recovery Bar -->
+                <div id="studio-artwork-recovery-bar" role="alert" class="rounded-2xl border border-error bg-error-container/25 p-4 flex flex-col gap-3">
+                  <div class="flex items-start gap-3">
+                    ${renderIcon('error', { className: 'text-error text-xl shrink-0 mt-0.5' })}
+                    <div class="flex flex-col gap-0.5 min-w-0">
+                      <h4 class="font-headline text-sm font-black text-error">We couldn't save your custom artwork</h4>
+                      <p class="text-xs text-on-error-container">Your picture is still here. Retry saving it, or publish with the default icon instead.</p>
+                    </div>
+                  </div>
+                  <div class="flex flex-wrap items-center gap-2 sm:pl-8">
+                    <button
+                      type="button"
+                      id="studio-art-recovery-retry-btn"
+                      class="px-4 py-2 min-h-[44px] rounded-xl bg-linear-to-r from-cyan-500 to-emerald-500 text-slate-950 font-headline text-xs font-black shadow-sm hover:brightness-110 active:scale-95 transition-all cursor-pointer"
+                    >
+                      Retry Save &amp; Publish
+                    </button>
+                    <button
+                      type="button"
+                      id="studio-art-recovery-without-art-btn"
+                      class="px-4 py-2 min-h-[44px] rounded-xl bg-surface-container-low border border-surface-container-highest text-inverse-surface font-headline text-xs font-black hover:bg-surface-container-high active:scale-95 transition-all cursor-pointer"
+                    >
+                      Publish Without Artwork
+                    </button>
+                    <button
+                      type="button"
+                      id="studio-art-recovery-keep-editing-btn"
+                      class="px-3 py-2 min-h-[44px] rounded-xl text-on-surface-variant font-headline text-xs font-black hover:text-inverse-surface hover:bg-surface-container-high/50 active:scale-95 transition-all cursor-pointer"
+                    >
+                      Keep Editing
+                    </button>
+                  </div>
+                </div>
+              ` : ''}
 
               <!-- Publish Action Bar -->
               <div class="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-surface-container-highest">
@@ -1535,7 +1710,8 @@ export function renderParentStudioContent() {
                   type="button" 
                   id="studio-gear-publish-btn" 
                   data-studio-publish="true"
-                  class="w-full sm:w-auto bg-linear-to-r from-cyan-500 via-blue-600 to-emerald-500 text-slate-950 font-headline text-xs sm:text-sm font-black py-3 px-6 min-h-[44px] rounded-2xl shadow-xl hover:brightness-110 active:scale-95 transition-all flex items-center justify-center gap-2 border-2 border-white/30"
+                  ${studioIsPublishing || studioArtworkSaveFailed ? 'disabled' : ''}
+                  class="w-full sm:w-auto ${studioIsPublishing || studioArtworkSaveFailed ? 'bg-surface-container-highest text-on-surface-variant/60 border border-surface-container-highest cursor-not-allowed' : 'bg-linear-to-r from-cyan-500 via-blue-600 to-emerald-500 text-slate-950 shadow-xl hover:brightness-110 active:scale-95 border-2 border-white/30 cursor-pointer'} font-headline text-xs sm:text-sm font-black py-3 px-6 min-h-[44px] rounded-2xl transition-all flex items-center justify-center gap-2"
                 >
                   <span class="text-base">🚀</span>
                   <span>${studioIsPublishing ? 'Saving…' : 'Publish Reward Live'}</span>
@@ -1604,6 +1780,7 @@ export function renderParentStudioContent() {
                           <span class="text-[10px] text-amber-300 font-bold block truncate">⭐ Crafted by ${escapeHtml(item.craftedBy || 'Mom & Dad')}</span>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent || 30}% Damage`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1639,6 +1816,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-amber-400">${escapeHtml(item.statBonusLabel || `+${item.statBonusPercent}% Boost`)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1674,6 +1852,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-emerald-300">+${escapeHtml(item.comfort || 25)} Comfort XP</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1709,6 +1888,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-purple-300">+${Number(item.statRefillAmount) || 30} ${escapeHtml(item.statRefillTarget || 'Joy')}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -1782,6 +1962,7 @@ export function renderParentStudioContent() {
                           <h5 class="font-headline text-xs font-black text-inverse-surface truncate mt-0.5">${escapeHtml(item.name)}</h5>
                         </div>
                       </div>
+                      ${renderNotReceived(item)}
                       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-surface-container-highest">
                         <span class="text-[10px] font-black text-lime-300">🍗${escapeHtml(item.hungerFill || 35)} ⚡${escapeHtml(item.energyFill || 20)} 💖${escapeHtml(item.joyBoost || 20)}</span>
                         <div class="flex flex-wrap items-center gap-1.5 shrink-0">
@@ -2635,19 +2816,35 @@ export function attachParentStudioListeners() {
       });
     }
 
+    // Deferred background-sync Refresh Studio button
+    const deferredRefreshBtn = document.getElementById('studio-deferred-refresh-btn');
+    if (deferredRefreshBtn) {
+      deferredRefreshBtn.addEventListener('click', () => {
+        Sound.click();
+        studioDeferredBackgroundRender = false;
+        studioDirtyInputIds.clear();
+        syncStudioDeferredBannerDom();
+        store.notify(['parent_studio']);
+      });
+    }
+
     // Typed text is kept in module state so a re-render never wipes it (no notify while typing).
     document.getElementById('studio-ai-prompt')?.addEventListener('input', (e) => {
       studioPromptText = e.target.value;
+      studioDirtyInputIds.add('studio-ai-prompt');
     });
     document.getElementById('studio-item-name')?.addEventListener('input', (e) => {
       studioItemName = e.target.value;
+      studioDirtyInputIds.add('studio-item-name');
     });
     document.getElementById('studio-item-desc')?.addEventListener('input', (e) => {
       studioItemDesc = e.target.value;
+      studioDirtyInputIds.add('studio-item-desc');
     });
     document.getElementById('studio-item-voiceline')?.addEventListener('input', (e) => {
       if (studioActiveCategory === 'boss') studioBossTaunt = e.target.value;
       else studioPetVoiceLine = e.target.value;
+      studioDirtyInputIds.add('studio-item-voiceline');
     });
 
     // Pet companion controls
@@ -2882,7 +3079,7 @@ export function attachParentStudioListeners() {
     document.getElementById('studio-bounty-streak-slider')?.addEventListener('input', (e) => {
       studioBountyStreakDays = parseInt(e.target.value, 10) || 3;
       const val = document.getElementById('studio-bounty-streak-val');
-      if (val) val.textContent = `${studioBountyStreakDays} Days`;
+      if (val) val.textContent = daysInRow(goalDays());
     });
     document.getElementById('studio-weapon-archetype')?.addEventListener('change', (e) => {
       studioItemArchetype = e.target.value;
@@ -2898,6 +3095,27 @@ export function attachParentStudioListeners() {
       });
     }
 
+    function resolveStudioGenerationContext() {
+      const state = store.getState();
+      const heroes = Array.isArray(state.heroes) ? state.heroes : [];
+      const targetHero = studioTargetChildProfile && studioTargetChildProfile !== 'all'
+        ? (heroes.find(h => h && String(h.id) === String(studioTargetChildProfile)) || state.selectedHero)
+        : state.selectedHero;
+      const pet = resolveUnifiedPet(studioSelectedPetId, state.customPets) || store.getActivePet?.() || null;
+      const companion = getCompanionCopy(pet);
+      return {
+        targetChildProfile: studioTargetChildProfile || 'all',
+        heroId: targetHero?.id || null,
+        childName: targetHero?.name || 'Little Hero',
+        readingLevel: targetHero?.readingLevel || 'early',
+        interests: Array.isArray(targetHero?.interests) ? targetHero.interests.filter(Boolean) : [],
+        petId: pet?.id || studioSelectedPetId,
+        pet,
+        companion,
+        avoidTopics: householdAvoidTopics()
+      };
+    }
+
     // 17. AI generation (text idea, photo or re-roll). One run at a time, always ends with a visible result or error.
     async function runStudioGeneration({ fromPhoto = false } = {}) {
       if (studioGenStatus !== 'idle') return;
@@ -2909,6 +3127,7 @@ export function attachParentStudioListeners() {
 
       const category = studioActiveCategory;
       const typed = (studioPromptText || '').trim();
+      const studioCtx = resolveStudioGenerationContext();
       const opts = {
         category,
         promptText: typed || studioItemName || studioSelectedTheme,
@@ -2916,7 +3135,14 @@ export function attachParentStudioListeners() {
         archetype: category === 'pet' ? studioPetArchetype : undefined,
         habitSynergy: studioPetSynergy,
         socket: studioSelectedSocket,
-        petId: studioSelectedPetId,
+        petId: studioCtx.petId,
+        pet: studioCtx.pet,
+        targetChildProfile: studioCtx.targetChildProfile,
+        heroId: studioCtx.heroId,
+        childName: studioCtx.childName,
+        readingLevel: studioCtx.readingLevel,
+        interests: studioCtx.interests,
+        avoidTopics: studioCtx.avoidTopics,
         furnitureType: studioFurnitureType,
         toyType: studioToyType,
         domain: studioBossDomain,
@@ -2968,44 +3194,53 @@ export function attachParentStudioListeners() {
     }
 
     function mergeStudioGenerated(generated, category) {
-      studioItemName = generated.name || studioItemName;
-      studioItemDesc = generated.desc || studioItemDesc;
-      studioItemPrice = generated.costCoins || generated.rewardCoins || studioItemPrice;
+      const studioCtx = resolveStudioGenerationContext();
+      const safe = sanitizeStudioItem(generated, {
+        category,
+        petName: studioCtx.companion.shortName,
+        childName: studioCtx.childName,
+        heroId: studioCtx.heroId,
+        avoidTopics: studioCtx.avoidTopics
+      }) || {};
+      studioItemName = safe.name || studioItemName;
+      studioItemDesc = safe.desc || studioItemDesc;
+      studioItemPrice = safe.costCoins || safe.rewardCoins || studioItemPrice;
       if (category === 'gear') {
-        studioSelectedSocket = generated.socket || studioSelectedSocket;
-        studioItemArchetype = generated.meshArchetype || studioItemArchetype;
-        studioSelectedDye = generated.primaryColor || studioSelectedDye;
-        studioItemAura = generated.aura || studioItemAura;
-        studioStatType = generated.statBonusType || studioStatType;
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioSelectedSocket = safe.socket || studioSelectedSocket;
+        studioItemArchetype = safe.meshArchetype || studioItemArchetype;
+        studioSelectedDye = safe.primaryColor || studioSelectedDye;
+        studioItemAura = safe.aura || studioItemAura;
+        studioStatType = safe.statBonusType || studioStatType;
+        studioStatPercent = safe.statBonusPercent || studioStatPercent;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'weapon') {
-        studioStatPercent = generated.statBonusPercent || studioStatPercent;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioStatPercent = safe.statBonusPercent || studioStatPercent;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'furniture') {
-        studioFurnitureType = generated.slot || studioFurnitureType;
-        studioFurnitureComfort = generated.comfort || studioFurnitureComfort;
-        studioPetVoiceLine = generated.petVoiceLine || studioPetVoiceLine;
+        studioFurnitureType = safe.slot || studioFurnitureType;
+        studioFurnitureComfort = safe.comfort || studioFurnitureComfort;
+        studioPetVoiceLine = safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'toy') {
-        studioToyType = generated.toyType || studioToyType;
-        studioToyStat = generated.statRefillType || generated.statRefillTarget || studioToyStat;
-        studioToyAmount = generated.statRefillAmount || studioToyAmount;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
+        studioToyType = safe.toyType || studioToyType;
+        studioToyStat = safe.statRefillType || safe.statRefillTarget || studioToyStat;
+        studioToyAmount = safe.statRefillAmount || studioToyAmount;
+        studioPetVoiceLine = safe.cheerVoiceLine || safe.petVoiceLine || studioPetVoiceLine;
       } else if (category === 'food') {
-        studioFoodHungerFill = generated.hungerFill || studioFoodHungerFill;
-        studioFoodEnergyFill = generated.energyFill || studioFoodEnergyFill;
-        studioFoodJoyBoost = generated.joyBoost || studioFoodJoyBoost;
-        studioFoodQuantity = generated.quantityPerPurchase || studioFoodQuantity;
+        studioFoodHungerFill = safe.hungerFill || studioFoodHungerFill;
+        studioFoodEnergyFill = safe.energyFill || studioFoodEnergyFill;
+        studioFoodJoyBoost = safe.joyBoost || studioFoodJoyBoost;
+        studioFoodQuantity = safe.quantityPerPurchase || studioFoodQuantity;
+        studioPetVoiceLine = safe.petVoiceLine || safe.voiceLine || studioPetVoiceLine;
       } else if (category === 'pet') {
-        studioPetArchetype = generated.archetype || studioPetArchetype;
-        studioSelectedDye = generated.color || studioSelectedDye;
-        studioPetVoiceLine = generated.cheerVoiceLine || studioPetVoiceLine;
-        studioPetSleep = generated.sleepVoiceLine || studioPetSleep;
+        studioPetArchetype = safe.archetype || studioPetArchetype;
+        studioSelectedDye = safe.color || studioSelectedDye;
+        studioPetVoiceLine = safe.cheerVoiceLine || studioPetVoiceLine;
+        studioPetSleep = safe.sleepVoiceLine || studioPetSleep;
       } else if (category === 'boss') {
-        studioBossHp = generated.maxHp || studioBossHp;
-        studioBossCoins = generated.rewardCoins || studioBossCoins;
-        studioBossTaunt = generated.taunt || studioBossTaunt;
-        studioBossRally = generated.rallyCall || studioBossRally;
+        studioBossHp = safe.maxHp || studioBossHp;
+        studioBossCoins = safe.rewardCoins || studioBossCoins;
+        studioBossTaunt = safe.taunt || studioBossTaunt;
+        studioBossRally = safe.rallyCall || studioBossRally;
       }
     }
 
@@ -3051,7 +3286,10 @@ export function attachParentStudioListeners() {
         store.notify();
       }
     }
-    document.getElementById('studio-edit-art-input')?.addEventListener('input', (e) => { studioEditText = e.target.value; });
+    document.getElementById('studio-edit-art-input')?.addEventListener('input', (e) => {
+      studioEditText = e.target.value;
+      studioDirtyInputIds.add('studio-edit-art-input');
+    });
     document.getElementById('studio-edit-art-input')?.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') { e.preventDefault(); if ((studioEditText || '').trim()) runStudioArtTool('edit', studioEditText.trim()); }
     });
@@ -3103,27 +3341,37 @@ export function attachParentStudioListeners() {
         store.notify();
         return;
       }
+      stopStudioVoiceRecognition({ abort: true });
       studioVoicePermissionMode = null;
       studioVoicePermissionError = null;
+      const sessionToken = studioMountSessionToken;
       const rec = new Rec();
       studioSpeechRecognition = rec;
+      const isStale = () => sessionToken !== studioMountSessionToken || studioSpeechRecognition !== rec;
       rec.lang = 'en-US';
       rec.interimResults = false;
       rec.maxAlternatives = 1;
       rec.onstart = () => {
+        if (isStale()) return;
         sensorPermissionService.recordGrant('microphone');
       };
       rec.onresult = (ev) => {
+        if (isStale()) return;
         sensorPermissionService.recordGrant('microphone');
         const text = ev.results?.[0]?.[0]?.transcript;
-        if (text) studioPromptText = text.trim().slice(0, 200);
+        if (text) {
+          studioPromptText = text.trim().slice(0, 200);
+          studioDirtyInputIds.add('studio-ai-prompt');
+        }
       };
       rec.onend = () => {
+        if (isStale()) return;
         isRecordingVoice = false;
         studioSpeechRecognition = null;
         store.notify();
       };
       rec.onerror = (ev) => {
+        if (isStale()) return;
         isRecordingVoice = false;
         studioSpeechRecognition = null;
         const errCode = String(ev?.error || '').toLowerCase();
@@ -3141,6 +3389,7 @@ export function attachParentStudioListeners() {
       try {
         rec.start();
       } catch (err) {
+        if (isStale()) return;
         isRecordingVoice = false;
         studioSpeechRecognition = null;
         const classified = sensorPermissionService.classifySensorError(err, 'Microphone');
@@ -3150,7 +3399,9 @@ export function attachParentStudioListeners() {
         studioVoicePermissionMode = classified.kind;
         studioVoicePermissionError = classified;
       }
-      store.notify();
+      if (!isStale()) {
+        store.notify();
+      }
     }
 
     document.getElementById('studio-voice-mic-btn')?.addEventListener('click', () => {
@@ -3160,7 +3411,9 @@ export function attachParentStudioListeners() {
         try { studioSpeechRecognition.stop(); } catch (err) { ignoreExpectedError('studio speech recognition already stopped', err); }
         return;
       }
+      const querySessionToken = studioMountSessionToken;
       sensorPermissionService.queryPermission('microphone').then((permState) => {
+        if (querySessionToken !== studioMountSessionToken) return;
         if (permState === 'granted') {
           startStudioVoiceRecognition();
           return;
@@ -3175,6 +3428,7 @@ export function attachParentStudioListeners() {
         studioVoicePermissionError = sensorPermissionService.getSensorErrorCopy(permState, 'Microphone');
         store.notify();
       }).catch(() => {
+        if (querySessionToken !== studioMountSessionToken) return;
         studioVoicePermissionMode = 'primer';
         studioVoicePermissionError = null;
         store.notify();
@@ -3254,285 +3508,336 @@ export function attachParentStudioListeners() {
       });
     });
 
-    // 18. Unified Publish Live Button
+    // 18. Unified Publish Live Button & Inline Artwork Recovery Actions
     const publishBtn = document.getElementById('studio-gear-publish-btn') || document.getElementById('studio-publish-btn');
-    if (publishBtn) {
-      publishBtn.addEventListener('click', async () => {
-        if (studioIsPublishing) return;
-        const nameVal = document.getElementById('studio-item-name')?.value || studioItemName;
-        const descVal = document.getElementById('studio-item-desc')?.value || studioItemDesc;
-        const voiceVal = document.getElementById('studio-item-voiceline')?.value || studioPetVoiceLine;
-        const craftedByVal = document.getElementById('studio-crafted-by-input')?.value?.trim() || studioCraftedBy || 'Mom & Dad';
-        const category = studioActiveCategory;
+    async function publishStudioItem({ skipArtwork = false } = {}) {
+      if (studioIsPublishing) return;
+      const nameVal = document.getElementById('studio-item-name')?.value || studioItemName;
+      const descVal = document.getElementById('studio-item-desc')?.value || studioItemDesc;
+      const voiceVal = document.getElementById('studio-item-voiceline')?.value || (studioActiveCategory === 'boss' ? studioBossTaunt : studioPetVoiceLine);
+      const craftedByVal = document.getElementById('studio-crafted-by-input')?.value?.trim() || studioCraftedBy || 'Mom & Dad';
+      const category = studioActiveCategory;
 
-        // Shrink the AI picture (and keep only a link when Cloud Storage is on) so the household document stays small.
-        let publishedImage = '';
-        if (studioGeneratedImage && category !== 'world_stash') {
-          studioIsPublishing = true;
+      // Preserve current form edits in module state in case image persistence fails and re-renders the recovery bar.
+      studioItemName = nameVal;
+      studioItemDesc = descVal;
+      if (category === 'boss') studioBossTaunt = voiceVal;
+      else studioPetVoiceLine = voiceVal;
+      studioCraftedBy = craftedByVal;
+
+      // Shrink the AI picture (and keep only a link when Cloud Storage is on) so the household document stays small.
+      let publishedImage = '';
+      let publishedWithoutArtwork = false;
+      if (!skipArtwork && studioGeneratedImage && category !== 'world_stash') {
+        studioIsPublishing = true;
+        studioArtworkSaveFailed = false;
+        if (publishBtn) {
           publishBtn.disabled = true;
           publishBtn.setAttribute('aria-busy', 'true');
-          try {
-            publishedImage = await persistStudioImage(studioGeneratedImage, {
-              itemId: `${category}_${Date.now()}`,
-              householdCode: store.getState().household?.syncCode,
-              keepAlpha: studioArtHasAlpha
-            });
-          } catch (err) {
-            console.warn('Studio picture save skipped:', err);
-          } finally {
+        }
+        try {
+          const persistFn = studioPersistImageImplForTest || persistStudioImageResult;
+          const persistResult = await persistFn(studioGeneratedImage, {
+            itemId: `${category}_${Date.now()}`,
+            householdCode: store.getState().household?.syncCode,
+            keepAlpha: studioArtHasAlpha
+          });
+          if (!persistResult?.ok || !persistResult.image) {
+            studioArtworkSaveFailed = true;
             studioIsPublishing = false;
+            announceStatus("We couldn't save your custom artwork. Retry saving it, or publish with the default icon instead.", { politeness: 'assertive' });
+            store.notify(['parent_studio']);
+            return;
           }
+          publishedImage = persistResult.image;
+        } catch (err) {
+          reportError(err, { service: 'ParentStudioView', op: 'persistStudioImage' });
+          studioArtworkSaveFailed = true;
+          studioIsPublishing = false;
+          announceStatus("We couldn't save your custom artwork. Retry saving it, or publish with the default icon instead.", { politeness: 'assertive' });
+          store.notify(['parent_studio']);
+          return;
+        } finally {
+          studioIsPublishing = false;
         }
-        const pictureFields = publishedImage ? { image: publishedImage } : {};
-        // Only a model the parent picked on purpose is saved; the preview sample never ships.
-        const modelFields = studioModelChosen && studioActiveModelUrl
-          ? { modelUrl: studioActiveModelUrl, modelSource: studioModelSource || undefined, credit: studioModelCredit || undefined, ...(studioActiveAnimations ? { animations: studioActiveAnimations } : {}), lighting: studioLighting, ...(studioModelTint ? { modelTint: studioModelTint } : {}) }
-          : {};
-        let publishedName = '';
+      } else if (skipArtwork && studioGeneratedImage && category !== 'world_stash') {
+        publishedWithoutArtwork = true;
+        studioArtworkSaveFailed = false;
+      }
+      const pictureFields = publishedImage ? { image: publishedImage } : {};
+      // Only a model the parent picked on purpose is saved; the preview sample never ships.
+      const modelFields = studioModelChosen && studioActiveModelUrl
+        ? { modelUrl: studioActiveModelUrl, modelSource: studioModelSource || undefined, credit: studioModelCredit || undefined, ...(studioActiveAnimations ? { animations: studioActiveAnimations } : {}), lighting: studioLighting, ...(studioModelTint ? { modelTint: studioModelTint } : {}) }
+        : {};
+      let publishedName = '';
 
-        if (category === 'weapon') {
-          const weaponToPublish = {
-            id: `parent_weapon_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Battle Saber',
-            title: nameVal.trim() || 'Hero Battle Saber',
-            desc: descVal.trim() || 'Legendary combat weapon handcrafted for toothbrush battles!',
-            category: 'Weapons',
-            archetype: studioItemArchetype || 'laser_sword',
-            statBonusType: studioStatType || 'damage_boost',
-            statBonusPercent: studioStatPercent || 30,
-            statBonusLabel: `+${studioStatPercent || 30}% Boss Attack Power`,
-            costCoins: studioItemPrice || 200,
-            craftedBy: craftedByVal,
-            ...studioDeliveryFields(),
-            voiceLine: voiceVal.trim() || 'Enamel power surge! Ready to vanquish sugar bandits!',
-            splineUrl: studioActiveSplineUrl || undefined,
-            ...pictureFields,
-            ...modelFields,
-            icon: 'swords',
-            isCustomAI: true,
-            isParentCrafted: true
+      if (category === 'weapon') {
+        const weaponToPublish = {
+          id: `parent_weapon_${Date.now()}`,
+          name: nameVal.trim() || 'Hero Battle Saber',
+          title: nameVal.trim() || 'Hero Battle Saber',
+          desc: descVal.trim() || 'Legendary battle saber handcrafted for toothbrush battles!',
+          category: 'Weapons',
+          archetype: studioItemArchetype || 'laser_sword',
+          statBonusType: studioStatType || 'damage_boost',
+          statBonusPercent: studioStatPercent || 30,
+          statBonusLabel: `+${studioStatPercent || 30}% Boss Attack Power`,
+          costCoins: studioItemPrice || 200,
+          craftedBy: craftedByVal,
+          ...studioDeliveryFields(),
+          voiceLine: voiceVal.trim() || 'Enamel power surge! Ready to vanquish sugar bandits!',
+          splineUrl: studioActiveSplineUrl || undefined,
+          ...pictureFields,
+          ...modelFields,
+          icon: 'swords',
+          isCustomAI: true,
+          isParentCrafted: true
+        };
+        store.publishCustomAIWeapon(weaponToPublish);
+        publishedName = weaponToPublish.name;
+      } else if (studioActiveCategory === 'gear') {
+        const gearToPublish = {
+          id: `parent_gear_${Date.now()}`,
+          name: nameVal.trim() || 'Hero Pet Gear',
+          title: nameVal.trim() || 'Hero Pet Gear',
+          desc: descVal.trim() || 'Legendary 3D superhero gear handcrafted by parent!',
+          socket: studioSelectedSocket,
+          meshArchetype: studioItemArchetype,
+          defaultColor: studioSelectedDye,
+          primaryColor: studioSelectedDye,
+          secondaryColor: '#fbbf24',
+          aura: studioItemAura,
+          statBonusType: studioStatType,
+          statBonusPercent: studioStatPercent,
+          statBonusLabel: `+${studioStatPercent}% ${formatStatBonusName(studioStatType)}`,
+          costCoins: studioItemPrice,
+          craftedBy: craftedByVal,
+          petVoiceLine: voiceVal.trim(),
+          splineUrl: studioActiveSplineUrl || undefined,
+          ...studioDeliveryFields(),
+          category: 'Pet Gear',
+          ...pictureFields,
+          ...modelFields,
+          icon: studioSelectedSocket === 'head' ? 'crown' : studioSelectedSocket === 'back' ? 'shield' : studioSelectedSocket === 'chest' ? 'security' : 'sprint'
+        };
+        store.publishCustomAIGear(gearToPublish);
+        publishedName = gearToPublish.name;
+      } else if (studioActiveCategory === 'furniture') {
+        const furnitureToPublish = {
+          id: `parent_furniture_${Date.now()}`,
+          name: nameVal.trim() || 'Hero HQ Furniture',
+          slot: studioFurnitureType,
+          themeId: 'custom',
+          zone: studioFurnitureZone,
+          comfort: studioFurnitureComfort,
+          costCoins: studioItemPrice,
+          craftedBy: craftedByVal,
+          desc: descVal.trim() || 'Custom Hero HQ furniture handcrafted by parent!',
+          petVoiceLine: voiceVal.trim(),
+          splineUrl: studioActiveSplineUrl || undefined,
+          icon: studioFurnitureType === 'bed' ? '🛏️' : studioFurnitureType === 'desk' ? '💻' : studioFurnitureType === 'petLounge' ? '🛋️' : studioFurnitureType === 'rug' ? '🌈' : '🏆',
+          ...studioDeliveryFields(),
+          ...pictureFields,
+          ...modelFields,
+          isCustom: true
+        };
+        store.publishCustomAIFurniture(furnitureToPublish);
+        publishedName = furnitureToPublish.name;
+      } else if (studioActiveCategory === 'toy') {
+        const toyToPublish = {
+          id: `parent_toy_${Date.now()}`,
+          name: nameVal.trim() || 'Pet Pen Toy',
+          toyType: studioToyType,
+          statRefillType: studioToyStat,
+          statRefillTarget: studioToyStat,
+          statRefillAmount: studioToyAmount,
+          costCoins: studioItemPrice,
+          craftedBy: craftedByVal,
+          desc: descVal.trim() || 'Interactive pet toy handcrafted by parent!',
+          cheerVoiceLine: voiceVal.trim(),
+          splineUrl: studioActiveSplineUrl || undefined,
+          emoji: studioToyType === 'trampoline' ? '🎪' : studioToyType === 'ball' ? '🚀' : studioToyType === 'laser' ? '✨' : studioToyType === 'puzzle' ? '🧩' : '⚡',
+          ...studioDeliveryFields(),
+          ...pictureFields,
+          ...modelFields,
+          isCustom: true
+        };
+        store.publishCustomAIToy(toyToPublish);
+        publishedName = toyToPublish.name;
+      } else if (studioActiveCategory === 'food') {
+        const foodToPublish = {
+          id: `parent_food_${Date.now()}`,
+          name: nameVal.trim() || 'Hero Pet Snack',
+          title: nameVal.trim() || 'Hero Pet Snack',
+          desc: descVal.trim() || 'Custom pet snack handcrafted by parent!',
+          emoji: studioFoodTheme === 'orchard' ? '🍎' : studioFoodTheme === 'cosmic' ? '🍓' : studioFoodTheme === 'jungle' ? '🍯' : '🌊',
+          hungerFill: studioFoodHungerFill,
+          energyFill: studioFoodEnergyFill,
+          joyBoost: studioFoodJoyBoost,
+          quantityPerPurchase: studioFoodQuantity,
+          costCoins: studioItemPrice,
+          craftedBy: craftedByVal,
+          ...(voiceVal.trim() ? { voiceLine: voiceVal.trim(), petVoiceLine: voiceVal.trim() } : {}),
+          ...studioDeliveryFields(),
+          ...pictureFields,
+          isCustom: true
+        };
+        store.publishCustomAIFood(foodToPublish);
+        publishedName = foodToPublish.name;
+      } else if (category === 'pet') {
+        const delivery = studioDeliveryFields();
+        const cheer = voiceVal.trim() || 'Woohoo! Great job on your chores!';
+        const petToPublish = {
+          id: `parent_pet_${Date.now()}`,
+          name: nameVal.trim() || 'Hero Companion',
+          archetype: studioPetArchetype || 'dragon',
+          primaryColor: studioSelectedDye || '#2ecc71',
+          accentColor: '#f39c12',
+          backstory: descVal.trim() || 'A loyal 3D companion crafted with love by a parent!',
+          assignedHabit: studioPetSynergy === 'dental' ? 'brush_teeth' : (studioPetSynergy || 'brush_teeth'),
+          customVoiceLines: [cheer, studioPetSleep || 'Zzz... peaceful dreams, little hero...'],
+          splineUrl: studioActiveSplineUrl || undefined,
+          targetChildProfile: delivery.targetChildProfile,
+          craftedBy: craftedByVal,
+          ...(publishedImage ? { avatar: publishedImage } : {}),
+          ...(modelFields.modelUrl ? { modelUrl: modelFields.modelUrl } : {})
+        };
+        store.addCustomAIPet(petToPublish, delivery.deliveryMethod === 'instant_gift' ? 'instant' : 'magic_egg');
+        publishedName = petToPublish.name;
+      } else if (studioActiveCategory === 'boss') {
+        const delivery = studioDeliveryFields();
+        const bossToPublish = {
+          id: `parent_boss_${Date.now()}`,
+          name: nameVal.trim() || 'Custom Quest Boss',
+          domain: studioBossDomain,
+          maxHp: studioBossHp,
+          currentHp: studioBossHp,
+          rewardCoins: studioBossCoins,
+          desc: descVal.trim() || 'Custom quest boss created by parent for habit battles!',
+          taunt: voiceVal.trim() || studioBossTaunt,
+          rallyCall: studioBossRally,
+          splineUrl: studioActiveSplineUrl || undefined,
+          battleDurationSec: studioBossBattleDuration || 120,
+          attackType: studioBossAttackType || 'caramel_bomb',
+          focusQuadrant: studioBossFocusQuadrant || 'all',
+          emoji: studioBossDomain === 'dental' ? '👾' : studioBossDomain === 'bedtime' ? '⏰' : studioBossDomain === 'screens' ? '📱' : '🥦',
+          gradient: studioBossDomain === 'dental' ? 'from-purple-900 to-indigo-950' : studioBossDomain === 'bedtime' ? 'from-blue-900 to-slate-950' : studioBossDomain === 'screens' ? 'from-emerald-900 to-slate-950' : 'from-rose-900 to-amber-950',
+          accentBorder: 'border-purple-500',
+          craftedBy: craftedByVal,
+          targetChildProfile: delivery.targetChildProfile,
+          ...pictureFields,
+          ...modelFields,
+          isCustom: true
+        };
+        store.publishCustomAIBoss(bossToPublish);
+        addMissingRewardRules();
+        publishedName = bossToPublish.name;
+      } else if (studioActiveCategory === 'world_stash') {
+        const delivery = studioDeliveryFields();
+        if (studioWorldStashMode === 'landmark') {
+          const preset = BIOME_PLACEMENT_PRESETS.find(p => p.id === studioLandmarkPreset) || BIOME_PLACEMENT_PRESETS[0];
+          const arch = LANDMARK_ARCHETYPES.find(a => a.type === studioLandmarkArchetype) || LANDMARK_ARCHETYPES[0];
+          const landmarkToPublish = {
+            id: `landmark_parent_${Date.now()}`,
+            name: nameVal.trim() || arch.name,
+            description: descVal.trim() || arch.description,
+            type: studioLandmarkArchetype,
+            biomeId: preset.biomeId,
+            icon: arch.icon,
+            color: arch.color,
+            coordinates: { ...preset.coordinates },
+            rewardCoins: studioLandmarkCoins || 40,
+            rewardSparks: studioLandmarkSparks || 15,
+            voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!',
+            targetChildProfile: delivery.targetChildProfile
           };
-          store.publishCustomAIWeapon(weaponToPublish);
-          publishedName = weaponToPublish.name;
-        } else if (studioActiveCategory === 'gear') {
-          const gearToPublish = {
-            id: `parent_gear_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Pet Gear',
-            title: nameVal.trim() || 'Hero Pet Gear',
-            desc: descVal.trim() || 'Legendary 3D superhero gear handcrafted by parent!',
-            socket: studioSelectedSocket,
-            meshArchetype: studioItemArchetype,
-            defaultColor: studioSelectedDye,
-            primaryColor: studioSelectedDye,
-            secondaryColor: '#fbbf24',
-            aura: studioItemAura,
-            statBonusType: studioStatType,
-            statBonusPercent: studioStatPercent,
-            statBonusLabel: `+${studioStatPercent}% ${formatStatBonusName(studioStatType)}`,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            petVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            ...studioDeliveryFields(),
-            category: 'Pet Gear',
-            ...pictureFields,
-            ...modelFields,
-            icon: studioSelectedSocket === 'head' ? 'crown' : studioSelectedSocket === 'back' ? 'shield' : studioSelectedSocket === 'chest' ? 'security' : 'sprint'
+          store.addCustomWorldLandmark(landmarkToPublish);
+          addMissingRewardRules();
+          publishedName = landmarkToPublish.name;
+          store.showNotice({
+            title: '3D Landmark Placed on Island!',
+            message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
+        } else {
+          const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
+          const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
+          const streakVal = Number(document.getElementById('studio-stash-streak-slider')?.value) || studioBountyStreakDays || 3;
+          const stashToPublish = {
+            id: `chest_parent_${Date.now()}`,
+            title: nameVal.trim() || 'Parent Mystery Stash',
+            description: descVal.trim() || `Keep your ${streakVal}-day streak alive to unlock this secret treasure!`,
+            rewardCoins: coinsVal,
+            rewardSparks: 50,
+            requiredStreak: streakVal,
+            biomeId: biomeSelect,
+            coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 },
+            targetChildProfile: delivery.targetChildProfile
           };
-          store.publishCustomAIGear(gearToPublish);
-          publishedName = gearToPublish.name;
-        } else if (studioActiveCategory === 'furniture') {
-          const furnitureToPublish = {
-            id: `parent_furniture_${Date.now()}`,
-            name: nameVal.trim() || 'Hero HQ Furniture',
-            slot: studioFurnitureType,
-            themeId: 'custom',
-            zone: studioFurnitureZone,
-            comfort: studioFurnitureComfort,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            desc: descVal.trim() || 'Custom Hero HQ furniture handcrafted by parent!',
-            petVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            icon: studioFurnitureType === 'bed' ? '🛏️' : studioFurnitureType === 'desk' ? '💻' : studioFurnitureType === 'petLounge' ? '🛋️' : studioFurnitureType === 'rug' ? '🌈' : '🏆',
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIFurniture(furnitureToPublish);
-          publishedName = furnitureToPublish.name;
-        } else if (studioActiveCategory === 'toy') {
-          const toyToPublish = {
-            id: `parent_toy_${Date.now()}`,
-            name: nameVal.trim() || 'Pet Pen Toy',
-            toyType: studioToyType,
-            statRefillType: studioToyStat,
-            statRefillTarget: studioToyStat,
-            statRefillAmount: studioToyAmount,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            desc: descVal.trim() || 'Interactive pet toy handcrafted by parent!',
-            cheerVoiceLine: voiceVal.trim(),
-            splineUrl: studioActiveSplineUrl || undefined,
-            emoji: studioToyType === 'trampoline' ? '🎪' : studioToyType === 'ball' ? '🚀' : studioToyType === 'laser' ? '✨' : studioToyType === 'puzzle' ? '🧩' : '⚡',
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIToy(toyToPublish);
-          publishedName = toyToPublish.name;
-        } else if (studioActiveCategory === 'food') {
-          const foodToPublish = {
-            id: `parent_food_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Pet Snack',
-            title: nameVal.trim() || 'Hero Pet Snack',
-            desc: descVal.trim() || 'Custom pet snack handcrafted by parent!',
-            emoji: studioFoodTheme === 'orchard' ? '🍎' : studioFoodTheme === 'cosmic' ? '🍓' : studioFoodTheme === 'jungle' ? '🍯' : '🌊',
-            hungerFill: studioFoodHungerFill,
-            energyFill: studioFoodEnergyFill,
-            joyBoost: studioFoodJoyBoost,
-            quantityPerPurchase: studioFoodQuantity,
-            costCoins: studioItemPrice,
-            craftedBy: craftedByVal,
-            ...studioDeliveryFields(),
-            ...pictureFields,
-            isCustom: true
-          };
-          store.publishCustomAIFood(foodToPublish);
-          publishedName = foodToPublish.name;
-        } else if (category === 'pet') {
-          const delivery = studioDeliveryFields();
-          const cheer = voiceVal.trim() || 'Woohoo! Great job on your chores!';
-          const petToPublish = {
-            id: `parent_pet_${Date.now()}`,
-            name: nameVal.trim() || 'Hero Companion',
-            archetype: studioPetArchetype || 'dragon',
-            primaryColor: studioSelectedDye || '#2ecc71',
-            accentColor: '#f39c12',
-            backstory: descVal.trim() || 'A loyal 3D companion crafted with love by a parent!',
-            assignedHabit: studioPetSynergy === 'dental' ? 'brush_teeth' : (studioPetSynergy || 'brush_teeth'),
-            customVoiceLines: [cheer, studioPetSleep || 'Zzz... peaceful dreams, little hero...'],
-            splineUrl: studioActiveSplineUrl || undefined,
-            targetChildProfile: delivery.targetChildProfile,
-            craftedBy: craftedByVal,
-            ...(publishedImage ? { avatar: publishedImage } : {}),
-            ...(modelFields.modelUrl ? { modelUrl: modelFields.modelUrl } : {})
-          };
-          store.addCustomAIPet(petToPublish, delivery.deliveryMethod === 'instant_gift' ? 'instant' : 'magic_egg');
-          publishedName = petToPublish.name;
-        } else if (studioActiveCategory === 'boss') {
-          const delivery = studioDeliveryFields();
-          const bossToPublish = {
-            id: `parent_boss_${Date.now()}`,
-            name: nameVal.trim() || 'Custom Quest Boss',
-            domain: studioBossDomain,
-            maxHp: studioBossHp,
-            currentHp: studioBossHp,
-            rewardCoins: studioBossCoins,
-            desc: descVal.trim() || 'Custom quest boss created by parent for habit battles!',
-            taunt: voiceVal.trim() || studioBossTaunt,
-            rallyCall: studioBossRally,
-            splineUrl: studioActiveSplineUrl || undefined,
-            battleDurationSec: studioBossBattleDuration || 120,
-            attackType: studioBossAttackType || 'caramel_bomb',
-            focusQuadrant: studioBossFocusQuadrant || 'all',
-            emoji: studioBossDomain === 'dental' ? '👾' : studioBossDomain === 'bedtime' ? '⏰' : studioBossDomain === 'screens' ? '📱' : '🥦',
-            gradient: studioBossDomain === 'dental' ? 'from-purple-900 to-indigo-950' : studioBossDomain === 'bedtime' ? 'from-blue-900 to-slate-950' : studioBossDomain === 'screens' ? 'from-emerald-900 to-slate-950' : 'from-rose-900 to-amber-950',
-            accentBorder: 'border-purple-500',
-            craftedBy: craftedByVal,
-            targetChildProfile: delivery.targetChildProfile,
-            ...pictureFields,
-            ...modelFields,
-            isCustom: true
-          };
-          store.publishCustomAIBoss(bossToPublish);
-          publishedName = bossToPublish.name;
+          store.placeParentWorldChest(stashToPublish);
+          addMissingRewardRules();
+          publishedName = stashToPublish.title;
+          store.showNotice({
+            title: 'Secret Stash Placed on 3D Map!',
+            message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
+            tone: 'success',
+            icon: 'check_circle'
+          });
+        }
+      }
+
+      if (publishedName) {
+        let how;
+        if (studioActiveCategory === 'boss') {
+          how = 'now live in the Battle Arena';
         } else if (studioActiveCategory === 'world_stash') {
-          const delivery = studioDeliveryFields();
-          if (studioWorldStashMode === 'landmark') {
-            const preset = BIOME_PLACEMENT_PRESETS.find(p => p.id === studioLandmarkPreset) || BIOME_PLACEMENT_PRESETS[0];
-            const arch = LANDMARK_ARCHETYPES.find(a => a.type === studioLandmarkArchetype) || LANDMARK_ARCHETYPES[0];
-            const landmarkToPublish = {
-              id: `landmark_parent_${Date.now()}`,
-              name: nameVal.trim() || arch.name,
-              description: descVal.trim() || arch.description,
-              type: studioLandmarkArchetype,
-              biomeId: preset.biomeId,
-              icon: arch.icon,
-              color: arch.color,
-              coordinates: { ...preset.coordinates },
-              rewardCoins: studioLandmarkCoins || 40,
-              rewardSparks: studioLandmarkSparks || 15,
-              voiceLine: voiceVal.trim() || 'Welcome to our secret hero landmark!',
-              targetChildProfile: delivery.targetChildProfile
-            };
-            store.addCustomWorldLandmark(landmarkToPublish);
-            publishedName = landmarkToPublish.name;
-            store.showNotice({
-              title: '3D Landmark Placed on Island!',
-              message: `Created ${landmarkToPublish.name} in ${preset.name}!`,
-              tone: 'success',
-              icon: 'check_circle'
-            });
-          } else {
-            const biomeSelect = document.getElementById('studio-stash-biome-select')?.value || 'whispering_meadows';
-            const coinsVal = Number(document.getElementById('studio-stash-coins-slider')?.value) || studioItemPrice || 100;
-            const streakVal = Number(document.getElementById('studio-stash-streak-slider')?.value) || studioBountyStreakDays || 3;
-            const stashToPublish = {
-              id: `chest_parent_${Date.now()}`,
-              title: nameVal.trim() || 'Parent Mystery Stash',
-              description: descVal.trim() || `Keep your ${streakVal}-day streak alive to unlock this secret treasure!`,
-              rewardCoins: coinsVal,
-              rewardSparks: 50,
-              requiredStreak: streakVal,
-              biomeId: biomeSelect,
-              coordinates: { x: (Math.random() - 0.5) * 36, y: 2, z: (Math.random() - 0.5) * 36 },
-              targetChildProfile: delivery.targetChildProfile
-            };
-            store.placeParentWorldChest(stashToPublish);
-            publishedName = stashToPublish.title;
-            store.showNotice({
-              title: 'Secret Stash Placed on 3D Map!',
-              message: `Hidden with a ${stashToPublish.requiredStreak}-day streak requirement!`,
-              tone: 'success',
-              icon: 'check_circle'
-            });
-          }
+          how = studioWorldStashMode === 'landmark'
+            ? 'placed on the World Map'
+            : 'hidden as a stash on the World Map';
+        } else if (studioDeliveryMethod === 'hero_shop') {
+          how = 'now in the Shop';
+        } else if (studioDeliveryMethod === 'habit_bounty') {
+          how = 'set as a habit goal';
+        } else {
+          how = 'sent as a gift crate';
         }
-
-        if (publishedName) {
-          let how;
-          if (studioActiveCategory === 'boss') {
-            how = 'now live in the Battle Arena';
-          } else if (studioActiveCategory === 'world_stash') {
-            how = studioWorldStashMode === 'landmark'
-              ? 'placed on the World Map'
-              : 'hidden as a stash on the World Map';
-          } else if (studioDeliveryMethod === 'hero_shop') {
-            how = 'now in the Shop';
-          } else if (studioDeliveryMethod === 'habit_bounty') {
-            how = 'set as a habit bounty';
-          } else {
-            how = 'sent as a gift crate';
-          }
-          studioPublishFeedback = `✓ ${publishedName} is ${how}. ${savedLabel()}`;
-          celebrateItem({ category, modelTint: studioModelTint }, { event: 'publish' });
-        }
-        studioGeneratedImage = null;
-        studioArtHistory = [];
-        studioArtHasAlpha = false;
-        studioEditText = '';
-        studioArtMessage = '';
-        studioModelChosen = false;
-        studioModelSource = '';
-        studioModelCredit = null;
-        studioModelTint = '';
-        if (studioViewportMode === 'concept') studioViewportMode = 'canvas';
-        store.notify();
-      });
+        const iconNote = publishedWithoutArtwork ? ' Published with the default icon.' : '';
+        studioPublishFeedback = `✓ ${publishedName} is ${how}.${iconNote} ${savedLabel()}`;
+        celebrateItem({ category, modelTint: studioModelTint }, { event: 'publish' });
+      }
+      studioArtworkSaveFailed = false;
+      studioDeferredBackgroundRender = false;
+      studioDirtyInputIds.clear();
+      studioGeneratedImage = null;
+      studioArtHistory = [];
+      studioArtHasAlpha = false;
+      studioEditText = '';
+      studioArtMessage = '';
+      studioModelChosen = false;
+      studioModelSource = '';
+      studioModelCredit = null;
+      studioModelTint = '';
+      if (studioViewportMode === 'concept') studioViewportMode = 'canvas';
+      store.notify();
     }
+
+    if (publishBtn) {
+      publishBtn.addEventListener('click', () => publishStudioItem({ skipArtwork: false }));
+    }
+    document.getElementById('studio-art-recovery-retry-btn')?.addEventListener('click', () => {
+      Sound.click();
+      publishStudioItem({ skipArtwork: false });
+    });
+    document.getElementById('studio-art-recovery-without-art-btn')?.addEventListener('click', () => {
+      Sound.click();
+      publishStudioItem({ skipArtwork: true });
+    });
+    document.getElementById('studio-art-recovery-keep-editing-btn')?.addEventListener('click', () => {
+      Sound.click();
+      studioArtworkSaveFailed = false;
+      store.notify(['parent_studio']);
+    });
 
   // 19. Delete Handlers across all custom categories (two-tap confirmation)
   const studioDeleteConfirmOpts = {
@@ -3554,8 +3859,27 @@ export function attachParentStudioListeners() {
   if (craftedByInput) {
     craftedByInput.addEventListener('input', (e) => {
       studioCraftedBy = e.target.value;
+      studioDirtyInputIds.add('studio-crafted-by-input');
     });
   }
+
+  document.querySelectorAll('.give-again-btn').forEach(btn => {
+    btn.addEventListener('click', async () => {
+      const itemId = btn.getAttribute('data-item-id');
+      const names = kidsStillWaiting(itemId).join(', ');
+      Sound.tap();
+      btn.disabled = true;
+      btn.textContent = 'Giving…';
+      try {
+        await giveAgain(itemId);
+        store.showNotice({ title: 'On its way!', message: `A wrapped gift waits for ${names}.`, tone: 'success', icon: 'check_circle' });
+      } catch (err) {
+        reportError(err, { service: 'ParentStudioView', op: 'giveAgain' });
+        store.showNotice({ title: 'Not given yet', message: 'The gift could not be sent. Check your connection and try again.', tone: 'error', icon: 'error' });
+        store.notify(['parent_studio']);
+      }
+    });
+  });
 
   document.querySelectorAll('.delete-custom-gear-btn').forEach(btn => {
     const gearId = btn.getAttribute('data-gear-id');
@@ -3613,6 +3937,7 @@ export function attachParentStudioListeners() {
         Sound.bloop();
         store.saveState();
         store.notify();
+        dropRewardRule('world_chest', chestId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3623,6 +3948,7 @@ export function attachParentStudioListeners() {
       if (landmarkId) {
         Sound.bloop();
         store.removeCustomWorldLandmark(landmarkId);
+        dropRewardRule('custom_landmark', landmarkId);
       }
     }, studioDeleteConfirmOpts);
   });
@@ -3636,22 +3962,39 @@ export const subscribedSlices = Object.freeze([
 ]);
 
 export function mount(root, { setMainContent } = {}) {
+  studioDeferredBackgroundRender = false;
   if (typeof setMainContent === 'function') {
     setMainContent(renderParentStudioView());
   } else if (root) {
     root.innerHTML = renderParentStudioView();
   }
   attachParentStudioListeners();
+  findMissingGifts();
 }
 
 export function update(_state, changedSlices, root, ctx) {
-  if (changedSlices && !subscribedSlices.some((s) => changedSlices.has(s))) {
-    return;
+  if (changedSlices) {
+    if (!subscribedSlices.some((s) => changedSlices.has(s))) {
+      return;
+    }
+    const hasPrimarySlice = Array.from(changedSlices).some((s) => STUDIO_PRIMARY_SLICES.has(s));
+    const hasBackgroundSlice = Array.from(changedSlices).some((s) => STUDIO_BACKGROUND_SLICES.has(s));
+    if (!hasPrimarySlice && hasBackgroundSlice && hasStudioActiveSession(root)) {
+      studioDeferredBackgroundRender = true;
+      syncStudioDeferredBannerDom();
+      return;
+    }
   }
+  studioDeferredBackgroundRender = false;
   mount(root, ctx);
 }
 
 export function unmount() {
+  studioMountSessionToken += 1;
+  stopStudioVoiceRecognition({ abort: true });
+  studioDeferredBackgroundRender = false;
+  studioDirtyInputIds.clear();
+  studioArtworkSaveFailed = false;
   if (activeStudioAnimLoop) {
     activeStudioAnimLoop.stop();
     activeStudioAnimLoop = null;

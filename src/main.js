@@ -57,7 +57,17 @@ import { loadedView, loadView, viewLoadFailed, renderViewLoading, getViewTitle, 
 import { FRIDGE_VIEW_NAMES } from './views/fridgeViewNames.js';
 import { resolveRouteFromLocation, resolveCanonicalView, formatDocumentTitle } from './routing/routeManifest.js';
 import { isFridgeMode } from './services/fridgeModeService.js';
-import { startFamilyCalendarSync } from './services/familyCalendarService.js';
+let calendarSyncBootRequested = false;
+function startFamilyCalendarSync() {
+  if (calendarSyncBootRequested) return;
+  calendarSyncBootRequested = true;
+  import('./services/familyCalendarService.js')
+    .then((mod) => mod.startFamilyCalendarSync())
+    .catch((err) => {
+      calendarSyncBootRequested = false;
+      reportError(err, { service: 'main', op: 'startFamilyCalendarSync' });
+    });
+}
 import {
   deferAnalyticsUntilPostPaint,
   enableAndLoadAnalytics,
@@ -790,6 +800,9 @@ function _renderAppInternal({ isViewChange = false, deferRouteFocus = false, cha
     case 'letters':
     case 'letter_sounds':
       viewSpec = lazyView('letter_sounds', 'renderLetterSoundsView', 'attachLetterSoundsListeners');
+      break;
+    case 'spelling_words':
+      viewSpec = lazyView('spelling_words', 'renderSpellingWordsView', 'attachSpellingWordsListeners');
       break;
     case 'math_lab':
       viewSpec = lazyView('math_lab', 'renderMathLabView', 'attachMathLabListeners');

@@ -1,0 +1,54 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="120dp"
+    android:height="120dp"
+    android:viewportWidth="120"
+    android:viewportHeight="120">
+    <group android:rotation="-8" android:pivotX="34" android:pivotY="57">
+        <path
+            android:fillColor="#FFA3D3FF"
+            android:pathData="M21,24h26a9,9 0 0,1 9,9v48a9,9 0 0,1 -9,9h-26a9,9 0 0,1 -9,-9v-48a9,9 0 0,1 9,-9z" />
+    </group>
+    <group android:rotation="8" android:pivotX="84" android:pivotY="59">
+        <path
+            android:fillColor="#FFFFB961"
+            android:pathData="M71,26h26a9,9 0 0,1 9,9v48a9,9 0 0,1 -9,9h-26a9,9 0 0,1 -9,-9v-48a9,9 0 0,1 9,-9z" />
+    </group>
+    <group android:translateX="34" android:translateY="60">
+        <group android:scaleX="1.3" android:scaleY="1.3">
+            <path
+                android:fillColor="#FF003A5C"
+                android:pathData="M-12,-3a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF003A5C"
+                android:pathData="M-6,-9a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF003A5C"
+                android:pathData="M1,-9a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF003A5C"
+                android:pathData="M7,-3a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF003A5C"
+                android:pathData="M0-3c5 0 8 5 8 9s-4 4-8 4-8 0-8-4 3-9 8-9z" />
+        </group>
+    </group>
+    <group android:translateX="84" android:translateY="62">
+        <group android:scaleX="1.3" android:scaleY="1.3">
+            <path
+                android:fillColor="#FF5A3200"
+                android:pathData="M-12,-3a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF5A3200"
+                android:pathData="M-6,-9a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF5A3200"
+                android:pathData="M1,-9a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF5A3200"
+                android:pathData="M7,-3a3,4 0 1,0 6,0a3,4 0 1,0 -6,0z" />
+            <path
+                android:fillColor="#FF5A3200"
+                android:pathData="M0-3c5 0 8 5 8 9s-4 4-8 4-8 0-8-4 3-9 8-9z" />
+        </group>
+    </group>
+</vector>

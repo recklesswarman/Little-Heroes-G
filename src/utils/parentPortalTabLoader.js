@@ -18,9 +18,11 @@ const DEFAULT_LOADERS = {
   analyticsCharts: () => import('../components/ParentAnalyticsCharts.js'),
   developmentalReport: () => import('../services/aiDevelopmentalReportService.js'),
   tabletInternet: () => import('../views/TabletInternetCard.js'),
+  androidApp: () => import('../views/AndroidAppCard.js'),
   heroPersonalization: () => import('../components/HeroPersonalizationPanel.js'),
   dataAssistant: () => import('../services/aiDataAssistantService.js'),
   mealPlanner: () => import('../views/MealPlannerPanel.js'),
+  spellingWords: () => import('../views/SpellingWordsPanel.js'),
   storyControls: () => import('../views/StoryControlsPanel.js'),
   characterSheet: () => import('../services/characterSheetService.js'),
   storySheetLook: () => import('../services/storySheetLook.js'),
@@ -35,9 +37,11 @@ const NODE_PATHS = {
   analyticsCharts: '../components/ParentAnalyticsCharts.js',
   developmentalReport: '../services/aiDevelopmentalReportService.js',
   tabletInternet: '../views/TabletInternetCard.js',
+  androidApp: '../views/AndroidAppCard.js',
   heroPersonalization: '../components/HeroPersonalizationPanel.js',
   dataAssistant: '../services/aiDataAssistantService.js',
   mealPlanner: '../views/MealPlannerPanel.js',
+  spellingWords: '../views/SpellingWordsPanel.js',
   storyControls: '../views/StoryControlsPanel.js',
   characterSheet: '../services/characterSheetService.js',
   storySheetLook: '../services/storySheetLook.js',
@@ -57,9 +61,11 @@ const MODULE_LABELS = {
   analyticsCharts: 'Progress Charts',
   developmentalReport: 'Weekly AI Reports',
   tabletInternet: 'Tablet Internet Controls',
+  androidApp: 'Android App',
   heroPersonalization: 'Hero Personalization',
   dataAssistant: 'AI Data Assistant',
   mealPlanner: 'Meal Planner',
+  spellingWords: 'Spelling Words',
   storyControls: 'Story Controls',
   characterSheet: 'AI Story Look',
   storySheetLook: 'AI Story Look',
@@ -161,7 +167,7 @@ export function loadTabModule(key, { notify = true, catalogs = [] } = {}) {
       loaded.set(key, mod);
       failed.delete(key);
       if (notify) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
       return mod;
     })
@@ -169,7 +175,7 @@ export function loadTabModule(key, { notify = true, catalogs = [] } = {}) {
       failed.set(key, err);
       reportError(err, { service: 'parentPortalTabLoader', op: `load:${key}` });
       if (notify) {
-        store.notify();
+        store.notify(['parent_portal']);
       }
       throw err;
     })
@@ -195,7 +201,7 @@ export function ensureTabModuleOrPlaceholder(key, { label, compact = false, cata
       Promise.all(missing.map((c) => ensureCatalog(c)))
         .then((results) => {
           // Re-render only on success, so a failed download does not loop.
-          if (results.every(Boolean)) store.notify();
+          if (results.every(Boolean)) store.notify(['parent_portal']);
         })
         .catch((err) => {
           reportError(err, { service: 'parentPortalTabLoader', op: `catalog:${key}` });
@@ -251,7 +257,7 @@ export function bindTabModuleRetryButtons() {
       const key = btn.getAttribute('data-portal-module-retry');
       if (!key) return;
       failed.delete(key);
-      store.notify();
+      store.notify(['parent_portal']);
       loadTabModule(key, { notify: true }).catch((err) => {
         ignoreExpectedError('Retry failure already recorded and reported by loadTabModule', err);
       });

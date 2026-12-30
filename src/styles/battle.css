@@ -4,7 +4,777 @@
 @reference './theme.css';
 
 @source '../views/BattleView.js';
+@source '../battle/battleHud.js';
 @source '../components/PermissionPrimerCard.js';
 @source '../services/battleMediaController.js';
-@source '../services/hanaBattle3DService.js';
 @source '../data/hygieneBossesData.js';
+
+/* The battle is drawn on a canvas in its own units. --u is one of those units in
+   pixels, so the buttons grow with the picture; max() keeps them readable on a phone. */
+.battle-stage {
+  --u: 1px;
+  position: relative;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  background: #09141e;
+  color: #d8e4f1;
+  font-family: var(--font-body);
+  font-weight: 600;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.battle-stage canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: crosshair;
+}
+.battle-stage canvas:focus-visible {
+  outline: 4px solid #a3d3ff;
+  outline-offset: -4px;
+}
+.battle-stage video {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: 2px;
+  height: 2px;
+  opacity: 0;
+  pointer-events: none;
+}
+#battle-hud {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+#battle-hud button,
+#battle-hud .bh-panel {
+  pointer-events: auto;
+}
+#battle-hud [hidden] {
+  display: none;
+}
+#battle-hud button {
+  border: 0;
+  cursor: pointer;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  touch-action: manipulation;
+}
+#battle-hud button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+#battle-hud button:focus-visible,
+#battle-hud h2:focus-visible {
+  outline: 4px solid #a3d3ff;
+  outline-offset: 3px;
+}
+#battle-hud .bh-icon {
+  width: max(22px, calc(30 * var(--u)));
+  height: max(22px, calc(30 * var(--u)));
+  flex-shrink: 0;
+}
+
+.bh-round {
+  width: max(44px, calc(64 * var(--u)));
+  height: max(44px, calc(64 * var(--u)));
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: rgb(6 16 26 / 0.84);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#battle-hud > .bh-round {
+  position: absolute;
+  left: max(10px, calc(20 * var(--u)), env(safe-area-inset-left));
+  top: max(10px, calc(18 * var(--u)), env(safe-area-inset-top));
+  z-index: 2;
+}
+.bh-top {
+  position: absolute;
+  left: max(10px, calc(20 * var(--u)), env(safe-area-inset-left));
+  right: max(10px, calc(20 * var(--u)), env(safe-area-inset-right));
+  top: max(10px, calc(18 * var(--u)), env(safe-area-inset-top));
+  display: flex;
+  gap: max(6px, calc(10 * var(--u)));
+}
+.bh-bar,
+.bh-timer {
+  height: max(44px, calc(64 * var(--u)));
+  border-radius: 999px;
+  background: rgb(6 16 26 / 0.84);
+  color: #fff;
+  font-family: var(--font-headline);
+  font-weight: 800;
+}
+.bh-bar {
+  flex: 1;
+  min-width: 0;
+  padding: 0 max(14px, calc(22 * var(--u)));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: max(3px, calc(5 * var(--u)));
+}
+.bh-bar-t {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: max(13px, calc(18 * var(--u)));
+  line-height: 1.17;
+}
+#battle-boss-name-hud {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bh-track {
+  display: block;
+  height: max(9px, calc(16 * var(--u)));
+  border-radius: 999px;
+  background: #2b3640;
+  overflow: hidden;
+}
+.bh-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #ffd76a;
+}
+.bh-timer {
+  padding: 0 max(12px, calc(22 * var(--u)));
+  font-size: max(22px, calc(40 * var(--u)));
+  display: flex;
+  align-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.bh-rex {
+  position: absolute;
+  left: max(10px, calc(20 * var(--u)));
+  top: max(64px, calc(96 * var(--u)));
+  width: max(188px, calc(330 * var(--u)));
+  display: flex;
+  align-items: flex-start;
+  gap: max(4px, calc(8 * var(--u)));
+}
+.bh-rex img {
+  width: max(42px, calc(76 * var(--u)));
+  flex-shrink: 0;
+}
+.bh-tip {
+  margin-top: max(4px, calc(8 * var(--u)));
+  padding: max(7px, calc(12 * var(--u))) max(10px, calc(17 * var(--u)));
+  border-radius: 4px max(14px, calc(22 * var(--u))) max(14px, calc(22 * var(--u))) max(14px, calc(22 * var(--u)));
+  background: #fff;
+  color: #12202c;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(13px, calc(20 * var(--u)));
+  line-height: 1.25;
+}
+.bh-tip.bh-warn {
+  background: #ffb961;
+}
+.bh-combo {
+  margin-top: max(5px, calc(8 * var(--u)));
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: max(30px, calc(44 * var(--u)));
+  padding: 0 max(12px, calc(18 * var(--u))) 0 max(8px, calc(12 * var(--u)));
+  border-radius: 999px;
+  background: rgb(6 16 26 / 0.84);
+  color: #ffb961;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(14px, calc(21 * var(--u)));
+}
+.bh-star {
+  position: absolute;
+  left: 50%;
+  top: max(64px, calc(96 * var(--u)));
+  transform: translateX(-66%);
+  width: max(250px, calc(380 * var(--u)));
+  padding: max(8px, calc(12 * var(--u))) max(12px, calc(18 * var(--u)));
+  border-radius: max(18px, calc(26 * var(--u)));
+  background: #ffd76a;
+  color: #3a2400;
+  display: flex;
+  align-items: center;
+  gap: max(8px, calc(14 * var(--u)));
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(15px, calc(22 * var(--u)));
+  line-height: 1.2;
+}
+.bh-star > span {
+  flex: 1;
+}
+.bh-star .bh-track {
+  margin-top: 6px;
+  background: rgb(58 36 0 / 0.28);
+}
+.bh-star .bh-track > span {
+  background: #1c8f4d;
+}
+/* On tall screens Rex and the song fill the row at the top, so these go below it. */
+.battle-stage[data-shape='tall'] .bh-star {
+  top: max(182px, calc(312 * var(--u)));
+  transform: translateX(-50%);
+}
+.battle-stage[data-shape='tall']:has(.bh-star:not([hidden])) .bh-combo {
+  visibility: hidden;
+}
+.battle-stage[data-shape='tall'] .bh-combo {
+  position: absolute;
+  left: calc(520 * var(--u));
+  top: max(115px, calc(212 * var(--u)));
+  margin-top: 0;
+  white-space: nowrap;
+}
+@media (max-width: 479px) {
+  #boss-hp-percent {
+    display: none;
+  }
+}
+#battle-star-sec {
+  font-size: 1.7em;
+  font-variant-numeric: tabular-nums;
+}
+
+.bh-power {
+  --turn: 0deg;
+  --ring: #5fbaff;
+  position: absolute;
+  bottom: max(12px, calc(20 * var(--u)), env(safe-area-inset-bottom));
+  width: max(88px, calc(138 * var(--u)));
+  height: max(88px, calc(138 * var(--u)));
+  padding: max(6px, calc(9 * var(--u)));
+  border-radius: 50%;
+  background: conic-gradient(var(--ring) var(--turn), #24384a 0deg);
+  box-shadow: 0 6px 0 0 rgb(5 15 24 / 0.5);
+}
+.bh-power > span {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  background: #12283a;
+  color: #fff;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  font-size: max(14px, calc(18 * var(--u)));
+  line-height: 1.1;
+}
+#battle-hud .bh-power .bh-icon {
+  width: max(28px, calc(46 * var(--u)));
+  height: max(28px, calc(46 * var(--u)));
+}
+.bh-left {
+  left: max(12px, calc(20 * var(--u)), env(safe-area-inset-left));
+}
+.bh-right {
+  --ring: #8ff0b0;
+  right: max(12px, calc(20 * var(--u)), env(safe-area-inset-right));
+}
+.bh-left[data-state='ready'] {
+  --ring: #fff;
+}
+.bh-left[data-state='ready'] > span {
+  background: #5fbaff;
+  color: #00263d;
+}
+.bh-right[data-state='ready'] > span {
+  background: #1c7a43;
+}
+.bh-right[data-state='up'] > span {
+  background: #e8f6ff;
+  color: #0b2338;
+}
+
+.bh-get-ready {
+  position: absolute;
+  left: max(60px, calc(90 * var(--u)));
+  right: max(60px, calc(90 * var(--u)));
+  top: max(14px, calc(24 * var(--u)));
+  text-align: center;
+  color: #fff;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(20px, calc(38 * var(--u)));
+  line-height: 1.2;
+}
+.bh-countdown {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--song-end, 470) * var(--u) + 14px);
+  transform: translateX(-50%);
+  width: min(calc(100% - 20px), max(330px, calc(620 * var(--u))));
+  min-height: max(56px, calc(84 * var(--u)));
+  padding: 6px max(8px, calc(14 * var(--u))) 6px max(16px, calc(26 * var(--u)));
+  border-radius: 999px;
+  background: rgb(6 16 26 / 0.84);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  gap: max(10px, calc(18 * var(--u)));
+}
+.bh-countdown-t {
+  font-family: var(--font-headline);
+  font-weight: 800;
+  white-space: nowrap;
+  font-size: max(16px, calc(26 * var(--u)));
+}
+.bh-countdown-t b {
+  color: #ffd76a;
+  font-size: 1.6em;
+  display: inline-block;
+  min-width: 1.25em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bh-countdown .bh-track {
+  flex: 1;
+}
+#battle-hud .bh-countdown .bh-wide {
+  width: auto;
+  flex-direction: row-reverse;
+}
+
+.bh-panel {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: max(calc(500 * var(--u)), min(350px, 56vw));
+  border-radius: calc(40 * var(--u)) 0 0 calc(40 * var(--u));
+  background: #09141e;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.bh-panel-in {
+  min-height: 100%;
+  box-sizing: border-box;
+  padding: max(14px, calc(24 * var(--u))) max(16px, calc(34 * var(--u)));
+  padding-right: max(16px, calc(34 * var(--u)), env(safe-area-inset-right));
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: max(10px, calc(15 * var(--u)));
+}
+.bh-panel h2 {
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(24px, calc(40 * var(--u)));
+  line-height: 1.15;
+  color: #fff;
+  text-wrap: balance;
+}
+.bh-panel h3 {
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(15px, calc(20 * var(--u)));
+  line-height: 1.25;
+}
+.bh-panel p,
+.bh-steps {
+  font-size: max(15px, calc(20 * var(--u)));
+  line-height: 1.35;
+}
+.bh-panel .bh-note {
+  color: #ffd76a;
+}
+.bh-steps {
+  list-style: decimal;
+  padding-left: 1.3em;
+}
+.battle-stage[data-shape='tall'] .bh-panel {
+  left: 0;
+  top: auto;
+  width: 100%;
+  max-height: 72%;
+  border-radius: max(24px, calc(40 * var(--u))) max(24px, calc(40 * var(--u))) 0 0;
+}
+.battle-stage[data-shape='tall'] .bh-panel-in {
+  min-height: 0;
+  padding-bottom: max(18px, calc(28 * var(--u)), env(safe-area-inset-bottom));
+}
+.bh-stack {
+  display: flex;
+  flex-direction: column;
+  gap: max(8px, calc(12 * var(--u)));
+}
+#battle-hud .bh-choice {
+  width: 100%;
+  min-height: max(68px, calc(98 * var(--u)));
+  padding: 8px max(14px, calc(26 * var(--u)));
+  border-radius: max(20px, calc(28 * var(--u)));
+  display: flex;
+  align-items: center;
+  gap: max(12px, calc(20 * var(--u)));
+  text-align: left;
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: max(14px, calc(18 * var(--u)));
+  line-height: 1.28;
+}
+.bh-choice b {
+  display: block;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(17px, calc(24 * var(--u)));
+  line-height: 1.25;
+}
+#battle-hud .bh-choice .bh-icon {
+  width: max(30px, calc(46 * var(--u)));
+  height: max(30px, calc(46 * var(--u)));
+}
+.bh-plain {
+  background: #2b3640;
+  color: #d8e4f1;
+}
+.bh-go {
+  background: #54e98a;
+  color: #003919;
+  box-shadow: 0 5px 0 0 #1c8f4d;
+}
+.bh-gold {
+  background: #ffd76a;
+  color: #3a2400;
+}
+#battle-hud .bh-wide {
+  min-height: max(48px, calc(62 * var(--u)));
+  width: 100%;
+  flex-shrink: 0;
+  padding: 0 max(14px, calc(20 * var(--u)));
+  border-radius: max(18px, calc(24 * var(--u)));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  font-size: max(15px, calc(19 * var(--u)));
+}
+#battle-hud .bh-big {
+  min-height: max(54px, calc(70 * var(--u)));
+  font-size: max(18px, calc(23 * var(--u)));
+}
+#battle-hud #battle-done-floss-btn {
+  position: absolute;
+  width: auto;
+  right: max(14px, calc(24 * var(--u)), env(safe-area-inset-right));
+  bottom: max(18px, calc(26 * var(--u)), env(safe-area-inset-bottom));
+  min-height: max(56px, calc(78 * var(--u)));
+  padding: 0 max(20px, calc(32 * var(--u)));
+  font-size: max(18px, calc(25 * var(--u)));
+}
+.bh-mates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: max(6px, calc(10 * var(--u)));
+}
+.bh-mates > span {
+  flex: 1 0 auto;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(15px, calc(18 * var(--u)));
+  color: #fff;
+}
+#battle-hud .battle-mate-btn {
+  height: max(44px, calc(56 * var(--u)));
+  padding: 0 max(16px, calc(24 * var(--u)));
+  border-radius: 999px;
+  background: #2b3640;
+  color: #fff;
+  font-size: max(15px, calc(18 * var(--u)));
+}
+#battle-hud .battle-mate-btn[aria-pressed='true'] {
+  background: #ffd76a;
+  color: #3a2400;
+}
+.bh-villains {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: max(6px, calc(9 * var(--u)));
+}
+#battle-hud .villain-switch-btn {
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 2px 6px;
+  border: 4px solid transparent;
+  border-radius: max(14px, calc(22 * var(--u)));
+  overflow: hidden;
+  background: #2b3640;
+  color: #fff;
+  font-size: max(11px, calc(14 * var(--u)));
+  line-height: 1.15;
+}
+#battle-hud .villain-switch-btn[aria-pressed='true'] {
+  border-color: #54e98a;
+}
+.bh-face {
+  position: relative;
+  display: block;
+  height: max(44px, calc(62 * var(--u)));
+  margin-bottom: 4px;
+  overflow: hidden;
+}
+.bh-face > span {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1;
+  margin-top: -12%;
+  background: 0 0 / 200% 200% no-repeat;
+}
+/* A parent's own picture has any shape, so all of it shows. */
+.bh-own {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #2b3640;
+  visibility: hidden;
+}
+.bh-own.is-in {
+  visibility: visible;
+}
+.bh-own-win {
+  display: none;
+  max-width: 100%;
+  height: max(96px, calc(170 * var(--u)));
+  margin: 0 auto;
+  border-radius: max(14px, calc(22 * var(--u)));
+  object-fit: contain;
+}
+.bh-own-win.is-in {
+  display: block;
+}
+.bh-row {
+  display: flex;
+  gap: max(6px, calc(10 * var(--u)));
+}
+#battle-hud .bh-row .bh-wide {
+  width: auto;
+  flex: 1;
+  min-width: 0;
+}
+.bh-foot {
+  position: sticky;
+  bottom: 0;
+  padding: max(10px, calc(14 * var(--u))) max(16px, calc(34 * var(--u)));
+  padding-bottom: max(12px, calc(20 * var(--u)), env(safe-area-inset-bottom));
+  display: grid;
+  gap: max(8px, calc(12 * var(--u)));
+  background: #09141e;
+}
+.bh-panel:has(.bh-foot) {
+  display: flex;
+  flex-direction: column;
+}
+.bh-panel:has(.bh-foot) .bh-panel-in {
+  min-height: 0;
+  flex: 1 0 auto;
+}
+@media (max-height: 480px) {
+  .bh-foot {
+    position: static;
+  }
+}
+/* Its own row, wide enough for a small finger. */
+.bh-volume {
+  display: flex;
+  align-items: center;
+  gap: max(8px, calc(12 * var(--u)));
+  min-height: max(48px, calc(62 * var(--u)));
+  padding: 0 max(14px, calc(20 * var(--u)));
+  border-radius: max(16px, calc(22 * var(--u)));
+  background: #16212b;
+  color: #fff;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(13px, calc(17 * var(--u)));
+  white-space: nowrap;
+}
+#battle-hud .bh-volume input {
+  flex: 1;
+  min-width: 0;
+  height: 48px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  box-shadow: none;
+  accent-color: #54e98a;
+  background: linear-gradient(90deg, #54e98a var(--part, 0%), #4a5865 var(--part, 0%)) center / 100% 12px no-repeat;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+#battle-hud .bh-volume input:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+  border-radius: 12px;
+}
+.bh-volume output {
+  min-width: 3em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.bh-song-volume {
+  position: absolute;
+  left: 50%;
+  top: calc(var(--song-end, 470) * var(--u) + 24px + max(56px, 84 * var(--u)));
+  transform: translateX(-50%);
+  width: min(calc(100% - 20px), max(330px, calc(620 * var(--u))));
+  pointer-events: auto;
+}
+/* No room under the countdown; the slider is in the options too. */
+@media (max-height: 480px) {
+  .bh-song-volume {
+    display: none;
+  }
+}
+#battle-hud .bh-toggle {
+  flex: 1;
+  min-width: 0;
+  min-height: max(48px, calc(62 * var(--u)));
+  padding: 0 6px;
+  border-radius: max(16px, calc(22 * var(--u)));
+  background: #2b3640;
+  color: #d8e4f1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: max(13px, calc(17 * var(--u)));
+  line-height: 1.15;
+}
+#battle-hud .bh-toggle[aria-pressed='true'] {
+  background: #54e98a;
+  color: #003919;
+}
+#battle-hud .bh-toggle.bh-soft {
+  background: #a8e8c0;
+}
+.bh-panel > .bh-panel-in > #battle-options-close-btn {
+  position: absolute;
+  right: max(14px, calc(30 * var(--u)));
+  top: max(12px, calc(20 * var(--u)));
+  background: #2b3640;
+}
+#battle-options-drawer .bh-panel-in {
+  justify-content: flex-start;
+}
+
+.bh-prizes {
+  display: flex;
+  gap: max(6px, calc(12 * var(--u)));
+}
+.bh-prize {
+  flex: 1;
+  min-width: 0;
+  padding: max(9px, calc(14 * var(--u))) 6px;
+  border-radius: max(18px, calc(28 * var(--u)));
+  background: #16212b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: max(5px, calc(10 * var(--u)));
+  font-size: max(13px, calc(16 * var(--u)));
+  line-height: 1.2;
+}
+.bh-prize b {
+  display: block;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(18px, calc(25 * var(--u)));
+  line-height: 1.12;
+  font-variant-numeric: tabular-nums;
+}
+.bh-news {
+  display: grid;
+  gap: max(7px, calc(11 * var(--u)));
+}
+.bh-news li {
+  display: flex;
+  align-items: center;
+  gap: max(9px, calc(14 * var(--u)));
+  font-size: max(13px, calc(16 * var(--u)));
+  line-height: 1.25;
+  color: #bbcbbb;
+}
+.bh-news b {
+  display: block;
+  font-family: var(--font-headline);
+  font-weight: 800;
+  font-size: max(15px, calc(20 * var(--u)));
+  color: #fff;
+}
+.bh-dot {
+  width: max(38px, calc(52 * var(--u)));
+  height: max(38px, calc(52 * var(--u)));
+  flex-shrink: 0;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+#battle-hud .bh-rinse {
+  min-height: max(48px, calc(62 * var(--u)));
+  flex-shrink: 0;
+  padding: 0 max(14px, calc(22 * var(--u)));
+  border-radius: max(18px, calc(24 * var(--u)));
+  background: #003351;
+  color: #cce5ff;
+  display: flex;
+  align-items: center;
+  gap: max(9px, calc(14 * var(--u)));
+  font-size: max(15px, calc(20 * var(--u)));
+}
+.bh-rinse > span {
+  flex: 1;
+  text-align: left;
+}
+
+/* The song video lives outside the app's own markup so it keeps playing while the
+   screen is redrawn; BattleView moves it with the picture. */
+#battle-video-pip-root.battle-song {
+  width: auto;
+  height: auto;
+  border: 4px solid #fff;
+  border-radius: 20px;
+  background: #ffcf4a;
+  box-shadow: none;
+  transition:
+    left 0.7s cubic-bezier(0.2, 0.8, 0.2, 1),
+    top 0.7s cubic-bezier(0.2, 0.8, 0.2, 1),
+    width 0.7s cubic-bezier(0.2, 0.8, 0.2, 1),
+    height 0.7s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+#battle-video-pip-root.battle-song.is-away {
+  visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+  #battle-video-pip-root.battle-song {
+    transition: none;
+  }
+}
+
+/* Under the app's own header (and, for a visitor, the preview banner too). */
+.battle-stage.is-full {
+  height: calc(100dvh - var(--above, 64px));
+  min-height: 250px;
+}
+.battle-stage.is-preview {
+  height: calc(100dvh - var(--above, 56px) - 68px);
+  min-height: 250px;
+}
