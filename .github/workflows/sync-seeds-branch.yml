@@ -2,8 +2,8 @@ name: Sync story engine copies
 
 # On a seed-refresh pull request branch (seeds/...), a reviewer removes unwanted seeds by editing
 # shared/storyEngine/seedPoolReviewed.js only. This workflow then copies the shared engine into the
-# Functions copy (the same thing `node scripts/sync-story-engine.mjs` does) and commits it, so the two
-# copies never drift (a test fails on drift). Commits made with the built-in token do not start
+# two Functions copies (as `node scripts/sync-story-engine.mjs` and `node scripts/sync-ledger-core.mjs` do)
+# and commits them, so the copies never drift (a test fails on drift). Commits made with the built-in token do not start
 # workflows, so this cannot loop.
 on:
   push:
@@ -30,12 +30,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Copy the shared engine into the Functions copy
-        run: node scripts/sync-story-engine.mjs
+      - name: Copy the shared engine into both Functions packages
+        run: node scripts/sync-story-engine.mjs && node scripts/sync-ledger-core.mjs
       - name: Check for changes
         id: diff
         run: |
-          if git diff --quiet -- functions/src/storyEngine && [ -z "$(git ls-files --others --exclude-standard -- functions/src/storyEngine)" ]; then
+          if git diff --quiet -- functions/src/storyEngine functions-ledger/src/webRules && [ -z "$(git ls-files --others --exclude-standard -- functions/src/storyEngine functions-ledger/src/webRules)" ]; then
             echo "Already in sync."
             echo "changed=false" >> "$GITHUB_OUTPUT"
           else
@@ -46,7 +46,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: synced-story-engine
-          path: functions/src/storyEngine
+          path: |
+            functions/src/storyEngine
+            functions-ledger/src/webRules
           if-no-files-found: error
           retention-days: 1
 
@@ -70,14 +72,15 @@ jobs:
         env:
           REF_NAME: ${{ github.ref_name }}
         run: |
-          rm -rf functions/src/storyEngine
-          cp -R "$RUNNER_TEMP/synced-story-engine" functions/src/storyEngine
-          if git diff --quiet -- functions/src/storyEngine && [ -z "$(git ls-files --others --exclude-standard -- functions/src/storyEngine)" ]; then
+          rm -rf functions/src/storyEngine functions-ledger/src/webRules
+          cp -R "$RUNNER_TEMP/synced-story-engine/functions/src/storyEngine" functions/src/storyEngine
+          cp -R "$RUNNER_TEMP/synced-story-engine/functions-ledger/src/webRules" functions-ledger/src/webRules
+          if git diff --quiet -- functions/src/storyEngine functions-ledger/src/webRules && [ -z "$(git ls-files --others --exclude-standard -- functions/src/storyEngine functions-ledger/src/webRules)" ]; then
             echo "Already in sync."
             exit 0
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add functions/src/storyEngine
-          git commit -m "Sync the Functions copy of the story engine"
+          git add functions/src/storyEngine functions-ledger/src/webRules
+          git commit -m "Sync the Functions copies of the story engine"
           git push origin "HEAD:${REF_NAME}"

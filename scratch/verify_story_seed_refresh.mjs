@@ -141,14 +141,22 @@ await check('the refresh workflow open-pr job mints a GitHub App token via the s
   assert.ok(mintPos !== -1 && tokenCheckoutPos > mintPos, 'checkout uses minted App token with github.token fallback after minting');
   assert.ok(/GH_TOKEN:\s*\$\{\{\s*steps\.app-token\.outputs\.token \|\| github\.token\s*\}\}/.test(openPr), 'gh pr create uses minted App token with github.token fallback');
 });
-await check('the branch sync workflow keeps the Functions copy in step on seeds/** branches without looping', () => {
+await check('the branch sync workflow keeps both Functions copies in step on seeds/** branches without looping', () => {
   const src = readFileSync(new URL('../.github/workflows/sync-seeds-branch.yml', import.meta.url), 'utf8');
   assert.ok(/branches:\s*\['seeds\/\*\*'\]/.test(src) && /paths:\s*\['shared\/storyEngine\/\*\*'\]/.test(src), 'only seed branches, only engine changes');
   assert.ok(/contents: write/.test(src) && !/pull-requests/.test(src), 'least privilege');
-  assert.ok(src.includes('node scripts/sync-story-engine.mjs') && src.includes('git add functions/src/storyEngine'), 'runs the same sync and commits only the copy');
+  assert.ok(src.includes('node scripts/sync-story-engine.mjs && node scripts/sync-ledger-core.mjs') && src.includes('git add functions/src/storyEngine functions-ledger/src/webRules\n'), 'runs the same syncs and commits only the copies');
   assert.ok(src.includes('HEAD:${REF_NAME}') && src.includes('REF_NAME: ${{ github.ref_name }}'), 'the branch name goes through an env var, not the shell script text');
   assert.ok(!/secrets\./.test(src) && !/^\s*token:/m.test(src), 'no custom token: the built-in one never retriggers workflows');
   assert.ok(!/pull_request|workflow_run/.test(src.replace(/#.*$/gm, '')), 'not triggered by pull requests');
+});
+
+await check('new seeds reach both Functions packages, or npm test stops the refresh', () => {
+  const script = readFileSync('scripts/refresh-story-seeds.mjs', 'utf8');
+  assert.ok(script.includes("'sync-story-engine.mjs'") && script.includes("'sync-ledger-core.mjs'"), 'the refresh runs both syncs');
+  const flow = readFileSync('.github/workflows/refresh-story-seeds.yml', 'utf8');
+  assert.ok(flow.includes('cp -R "$stage/functions-ledger/src/webRules" functions-ledger/src/webRules'), 'the pull request gets the ledger copy');
+  assert.ok(flow.includes('git add shared/storyEngine functions/src/storyEngine functions-ledger/src/webRules'), 'and commits it');
 });
 
 await check('the refresh asks Gemma only, and fails when every model call fails (no silent success)', () => {
