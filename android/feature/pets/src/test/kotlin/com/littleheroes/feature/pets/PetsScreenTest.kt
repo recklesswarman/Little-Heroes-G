@@ -206,6 +206,7 @@ class PetsScreenTest {
         compose.onNodeWithText("Head").assertIsDisplayed()
         assertShown("15% stronger in battles")
         assertShown("Rex is wearing it")
+        assertShown("Rex wears it")
         savePicture("pets-dress-wide")
         press("Take it off")
         press("Put it on Rex")

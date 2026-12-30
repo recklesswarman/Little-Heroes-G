@@ -200,7 +200,10 @@ private fun StudioThing.about(kids: List<Kid>): String {
 internal val StudioKind.words
     @StringRes get() = when (this) {
         StudioKind.Weapon -> R.string.studio_weapon
+        StudioKind.HeroGear -> R.string.studio_hero_gear
         StudioKind.PetGear -> R.string.studio_pet_gear
+        StudioKind.Badge -> R.string.studio_badge
+        StudioKind.Trophy -> R.string.studio_trophy
         StudioKind.Furniture -> R.string.studio_furniture
         StudioKind.Toy -> R.string.studio_toy
         StudioKind.Snack -> R.string.studio_snack

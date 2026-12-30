@@ -182,6 +182,7 @@ internal class BrushingViewModel(
                 setup = now
                 engine.state.hero = now.kid.name
                 engine.sound.choose(now.tune)
+                engine.arm(now.weapon)
                 if (isFirst) {
                     val picked = now.villains.find { it.id == detail } ?: SUGAR_BOSS.takeIf { it.id == detail }
                     isOnPurpose = picked != null
@@ -196,6 +197,7 @@ internal class BrushingViewModel(
         it.state.loud = loud
         it.state.beat = hasBeat
         it.state.hero = setup?.kid?.name ?: "Hero"
+        it.arm(setup?.weapon)
     }
 
     private suspend fun meet(picked: BrushingVillain?) {
@@ -207,6 +209,7 @@ internal class BrushingViewModel(
     private fun show(next: BrushingVillain, isSilent: Boolean) {
         villain = next
         engine.nameVillain(next.index, next.name.takeIf { next.isOwn })
+        engine.ownLooks(next.index, next.looks)
         engine.setBoss(next.index, isSilent)
     }
 

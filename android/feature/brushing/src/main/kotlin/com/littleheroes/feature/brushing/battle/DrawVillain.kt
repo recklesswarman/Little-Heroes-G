@@ -13,7 +13,7 @@ internal fun BattleEngine.villain(c: Pen, win: Boolean) {
     val s = state
     val g = this.g
     val b = g.boss
-    val m = pic(BOSS[s.boss].pic)
+    val m = sheet(s.boss)
     if (!m.ok) {
         return
     }

@@ -404,7 +404,9 @@ export async function runPlaywrightTargetSizeAudit(options = {}) {
   const browser = await chromium.launch({
     headless: true,
     executablePath,
-    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage']
+    // The audit only ever opens its own local server, so the browser needs no other host.
+    args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-dev-shm-usage',
+      '--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE localhost, EXCLUDE 127.0.0.1']
   });
 
   const allFailures = [];

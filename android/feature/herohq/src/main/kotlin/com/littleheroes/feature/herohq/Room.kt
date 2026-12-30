@@ -60,7 +60,8 @@ import com.littleheroes.core.data.WEB_ORIGIN
 import com.littleheroes.core.design.isPhoneWindow
 import com.littleheroes.core.design.readAloud
 import com.littleheroes.core.pictures.KidCards
-import com.littleheroes.core.pictures.PetPicture
+import com.littleheroes.core.pictures.DressedPet
+import com.littleheroes.core.pictures.worn
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.isCutOut
@@ -212,7 +213,7 @@ private fun Buddy(state: HqUiState.Open, model: HqViewModel?, plan: Plan, scale:
         Modifier.background(Color(0xFF0D1826), CircleShape).border(scale * 6, Color(0xFFC98A4B), CircleShape).clip(CircleShape)
     }
     Box(Modifier.at(place, scale).then(press).then(look), Alignment.Center) {
-        PetPicture(hq.buddy.picture, Modifier.fillMaxSize().rotate(turn))
+        DressedPet(hq.buddy.picture, hq.wears.worn(), Modifier.fillMaxSize().rotate(turn))
     }
     if (model == null) return
     val isPhone = isPhoneWindow()

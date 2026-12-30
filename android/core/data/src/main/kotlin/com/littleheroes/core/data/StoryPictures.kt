@@ -18,6 +18,8 @@ enum class StoryScene(internal val key: String, internal val field: String) {
 }
 
 internal const val PAINT_PATH = "/api/story/illustration"
+internal const val STUDIO_PICTURE_PATH = "/api/studio/picture"
+internal const val STUDIO_WORDS_PATH = "/api/studio/words"
 
 /** The web's limit for one document is 900,000. This leaves room for the words. */
 internal const val MAX_PICTURES_LENGTH = 780_000
@@ -67,26 +69,89 @@ private const val QUALITY = 75
 internal const val WEBP = "data:image/webp;base64,"
 
 /**
- * A thing that a parent made. The server cuts it out of its background, and it stays see-through here, without the empty
- * space around it. When it couldn't be cut out, all of the picture is used. Null when there is nothing to see.
+ * A thing that a parent made. The server cuts it out of its background, and it stays see-through here: a square of [side],
+ * with the thing as large as it fits, standing on a margin. When it couldn't be cut out, all of the picture is used. Null
+ * when there is nothing to see.
  */
 internal fun thingPicture(bytes: ByteArray, side: Int, shrink: Shrink): String? {
     val whole = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
     if (!whole.hasAlpha()) return shrink(bytes, side, 1f)
     val seen = whole.visiblePart() ?: return null
     // A square, so that nothing is cut off where the app shows pictures in squares.
-    val longest = maxOf(seen.width(), seen.height())
-    val size = minOf(1f, side.toFloat() / longest)
-    val square = createBitmap(minOf(side, longest), minOf(side, longest))
-    val place = RectF(0f, 0f, seen.width() * size, seen.height() * size)
-    place.offset((square.width - place.width()) / 2, (square.height - place.height()) / 2)
+    val margin = side * THING_MARGIN / THING_DRAWN_AT
+    val size = (side - 2 * margin) / maxOf(seen.width(), seen.height())
+    val square = createBitmap(side, side)
+    val width = seen.width() * size
+    val height = seen.height() * size
+    val place = RectF((side - width) / 2, side - margin - height, (side + width) / 2, side - margin)
     Canvas(square).drawBitmap(whole, seen, place, Paint(Paint.FILTER_BITMAP_FLAG))
     val out = ByteArrayOutputStream()
     square.compress(Bitmap.CompressFormat.WEBP_LOSSY, THING_QUALITY, out)
     return WEBP + Base64.getEncoder().encodeToString(out.toByteArray())
 }
 
-/** Where something is drawn, with a little room around it. */
+/**
+ * Whether a drawn thing can be used, from its cut-out (docs/sketches/ai-studio/HANDOFF.md, section 5.3): clear corners,
+ * not touching an edge, one piece, and neither very dark nor almost colourless.
+ */
+internal fun isGoodThing(bytes: ByteArray): Boolean {
+    val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+    if (!picture.hasAlpha()) return false
+    val width = picture.width
+    val height = picture.height
+    val points = IntArray(width * height).also { picture.getPixels(it, 0, width, 0, 0, width, height) }
+    fun isThere(at: Int) = points[at] ushr 24 > BARELY_THERE
+    val onEdge = (0 until width).any { isThere(it) || isThere(points.size - 1 - it) } || (0 until height).any { isThere(it * width) || isThere(it * width + width - 1) }
+    if (onEdge) return false
+    var count = 0
+    var light = 0L
+    var colour = 0L
+    for (at in points.indices) {
+        if (!isThere(at)) continue
+        val red = points[at] shr 16 and 0xff
+        val green = points[at] shr 8 and 0xff
+        val blue = points[at] and 0xff
+        count++
+        light += (red * 2126 + green * 7152 + blue * 722) / 10_000
+        colour += maxOf(red, green, blue) - minOf(red, green, blue)
+    }
+    if (count == 0 || light / count < DARKEST || colour / count < GREYEST) return false
+    return largestPiece(width, height, ::isThere) >= count * MAIN_PART
+}
+
+/** How many points the largest connected piece has. */
+private fun largestPiece(width: Int, height: Int, isThere: (Int) -> Boolean): Int {
+    val seen = BooleanArray(width * height)
+    val open = IntArray(width * height)
+    var largest = 0
+    for (start in seen.indices) {
+        if (seen[start] || !isThere(start)) continue
+        var next = 0
+        var end = 1
+        open[0] = start
+        seen[start] = true
+        while (next < end) {
+            val at = open[next++]
+            val x = at % width
+            val y = at / width
+            for (other in intArrayOf(if (x > 0) at - 1 else at, if (x < width - 1) at + 1 else at, if (y > 0) at - width else at, if (y < height - 1) at + width else at)) {
+                if (!seen[other] && isThere(other)) {
+                    seen[other] = true
+                    open[end++] = other
+                }
+            }
+        }
+        largest = maxOf(largest, end)
+    }
+    return largest
+}
+
+/** Little loose bits, such as a sparkle beside a crown, are fine. */
+private const val MAIN_PART = 0.9
+private const val DARKEST = 40
+private const val GREYEST = 12
+
+/** Where something is drawn. */
 private fun Bitmap.visiblePart(): Rect? {
     val seen = Rect(width, height, 0, 0)
     val row = IntArray(width)
@@ -99,12 +164,12 @@ private fun Bitmap.visiblePart(): Rect? {
         seen.top = minOf(seen.top, y)
         seen.bottom = y + 1
     }
-    if (seen.isEmpty) return null
-    val room = maxOf(seen.width(), seen.height()) / 20
-    seen.inset(-room, -room)
-    return seen.takeIf { it.intersect(0, 0, width, height) }
+    return seen.takeUnless { it.isEmpty }
 }
 
+/** 28 pixels in a picture of 512. */
+private const val THING_MARGIN = 28f
+private const val THING_DRAWN_AT = 512
 private const val THING_QUALITY = 85
 private const val BARELY_THERE = 16
 

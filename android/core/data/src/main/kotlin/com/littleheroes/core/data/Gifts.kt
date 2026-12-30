@@ -87,7 +87,7 @@ internal class HouseholdGifts(
     }
 
     private fun thingsIn(household: Fields): Map<String, Pair<StudioKind, Fields>> =
-        KINDS.flatMap { kind -> listOfFields(household[kind.list]).map { it.text("id").orEmpty() to (kind to it) } }.toMap()
+        KINDS.flatMap { kind -> listOfFields(household[kind.list]).filter(kind::holds).map { it.text("id").orEmpty() to (kind to it) } }.toMap()
 
     private fun Fields.toGift(blockedTopics: List<String>): Gift? {
         val item = this["item"].asFields() ?: return null
@@ -96,7 +96,8 @@ internal class HouseholdGifts(
             "furniture" -> StudioKind.Furniture
             "toy" -> StudioKind.Toy
             "food" -> StudioKind.Snack
-            else -> if (item.text("category") == "Weapons") StudioKind.Weapon else StudioKind.PetGear
+            else -> StudioKind.entries.find { it.category != null && it.category == item.text("category") }
+                ?: if (item.text("category") == "Weapons") StudioKind.Weapon else StudioKind.PetGear
         }
         return item.toGift(text("id") ?: return null, kind, blockedTopics)
     }
@@ -134,6 +135,7 @@ internal class HouseholdGifts(
     private suspend fun putOn(profile: String, gift: Gift, item: Fields) = heroErrors {
         when (gift.kind) {
             StudioKind.Weapon -> documents.merge(profile, mapOf("equippedWeapon" to gift.itemId))
+            StudioKind.HeroGear -> documents.merge(profile, mapOf("equippedPetGear" to gift.name))
             StudioKind.PetGear -> {
                 val slot = petSlot(item.text("socket") ?: item.text("targetPetSocket"))
                 val petId = documents.watch(profile, "activePetId").first().value?.text("activePetId") ?: FIRST_PET
@@ -145,7 +147,7 @@ internal class HouseholdGifts(
 
     private companion object {
         val KINDS = StudioKind.entries - StudioKind.Villain
-        val LISTS = KINDS.map { it.list }.toTypedArray()
+        val LISTS = KINDS.map { it.list }.distinct().toTypedArray()
     }
 }
 

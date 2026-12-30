@@ -1,5 +1,8 @@
 package com.littleheroes.core.data
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.LedgerIds
@@ -24,7 +27,6 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import java.io.IOException
 import java.time.Instant
-import java.util.UUID
 import kotlin.coroutines.CoroutineContext
 import kotlin.math.roundToInt
 import kotlin.random.Random
@@ -45,7 +47,48 @@ internal class HouseholdStudio(
     private val shrink: Shrink = ::shrinkPicture,
     scope: CoroutineScope,
     stopTimeoutMillis: Long,
+    /** Where an unfinished villain waits. Without one it lasts as long as the app runs. */
+    private val draftFile: File? = null,
 ) : StudioRepository {
+    private data class Unfinished(val household: String, val idea: String, val seed: Int, val looks: List<String>)
+
+    private val unfinished = MutableStateFlow<Unfinished?>(null)
+
+    override val villainDraft = combine(unfinished, account) { saved, now ->
+        saved?.takeIf { it.household == (now as? Account.Ready)?.householdCode }?.let { VillainDraft(it.idea, it.looks) }
+    }
+
+    init {
+        if (draftFile != null) scope.launch { withContext(background) { readDraft() }?.let { unfinished.compareAndSet(null, it) } }
+    }
+
+    private fun readDraft(): Unfinished? {
+        val saved = try {
+            draftFile?.takeIf { it.isFile }?.readText()?.let(::parseJsonObject)
+        } catch (_: IOException) {
+            null
+        } ?: return null
+        val looks = (saved["looks"] as? List<*>).orEmpty().filterIsInstance<String>()
+        if (looks.isEmpty()) return null
+        return Unfinished(saved.text("household") ?: return null, saved.text("idea") ?: return null, saved.number("seed")?.toInt() ?: return null, looks)
+    }
+
+    /** A draft that can't be written still lasts as long as the app runs. */
+    private suspend fun keepDraft(next: Unfinished?) {
+        unfinished.value = next
+        val file = draftFile ?: return
+        withContext(background) {
+            try {
+                if (next == null) file.delete()
+                else file.writeText(toJson(mapOf("household" to next.household, "idea" to next.idea, "seed" to next.seed, "looks" to next.looks)).toString())
+            } catch (_: IOException) {
+                file.delete()
+            }
+        }
+    }
+
+    override suspend fun dropVillainDraft() = keepDraft(null)
+
     override val things = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", *LISTS, DELETED).mapNotNull { seen -> seen.value?.let(::thingsIn) }
     }
@@ -113,11 +156,14 @@ internal class HouseholdStudio(
         if (!thing.isKind(topicsIn(household))) throw HeroException(Reason.Refused)
         val kids = thing.heroId?.let(::listOf) ?: currentKids()
         if (kids.isEmpty()) throw HeroException(Reason.NoLongerThere)
-        val saved = thing.copy(picture = kept(code, thing)).toSaved(now())
+        val looks = thing.looks.mapIndexed { at, look -> kept(code, "${thing.id}-${at + 1}", look) }
+        val saved = thing.copy(picture = looks.firstOrNull() ?: kept(code, thing.id, thing.picture), looks = looks).toSaved(now())
 
         if (isVillain) {
             session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) { payFor(code, thing) }
-            return heroErrors { documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) } }
+            heroErrors { documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) } }
+            if (unfinished.value?.looks == thing.looks) dropVillainDraft()
+            return
         }
         val soldAs = thing.kind.soldAs ?: throw HeroException(Reason.Refused)
         // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
@@ -165,23 +211,96 @@ internal class HouseholdStudio(
     }
 
     /** The household document has no room for pictures, so a new one goes to the family's folder. */
-    private suspend fun kept(code: String, thing: NewThing): String {
-        val picture = paintedBytes(thing.picture) ?: return thing.picture
-        val type = if (thing.picture.startsWith(WEBP)) "webp" else "jpg"
-        return heroErrors { helpers.upload("households/$code/studio/${thing.id}.$type", picture, mapOf("kind" to "studio-prop")) }
+    private suspend fun kept(code: String, name: String, data: String): String {
+        val picture = paintedBytes(data) ?: return data
+        val type = if (data.startsWith(WEBP)) "webp" else "jpg"
+        return heroErrors { helpers.upload("households/$code/studio/$name.$type", picture, mapOf("kind" to "studio-prop")) }
     }
 
-    override suspend fun paint(kind: StudioKind, idea: String): String? {
+    /** A picture that fails the checks is drawn again, twice at most. Each drawing counts. */
+    override suspend fun paint(kind: StudioKind, idea: String): Painting {
+        if (kind == StudioKind.Villain) return paintVillain(idea)
+        return drawn(kind, idea, Random.nextInt(1, Int.MAX_VALUE))
+    }
+
+    private suspend fun drawn(kind: StudioKind, idea: String, seed: Int): Painting {
+        // A new seed for each try, or the same picture would come again.
+        repeat(DRAWINGS - 1) { again ->
+            val once = paintOnce(kind, idea, seed + again)
+            if (once != null) return once
+        }
+        return paintOnce(kind, idea, seed + DRAWINGS - 1) ?: Painting.Failed
+    }
+
+    /**
+     * The first look, and the others drawn from it with its seed, one after another. Each is kept as it comes. The
+     * others aren't checked as a thing is, since foam may lie apart from the villain.
+     */
+    private suspend fun paintVillain(idea: String): Painting {
+        val household = (account.value as? Account.Ready)?.householdCode.orEmpty()
+        val words = KidWords.tidy(idea).take(300)
+        var draft = unfinished.value?.takeIf { it.household == household && it.idea == words }
+        if (draft == null) {
+            val seed = Random.nextInt(1, Int.MAX_VALUE - DRAWINGS)
+            var first: Painting = Painting.Failed
+            var used = seed
+            for (again in 0 until DRAWINGS) {
+                used = seed + again
+                first = paintOnce(StudioKind.Villain, idea, used) ?: continue
+                break
+            }
+            val one = (first as? Painting.Made ?: return first).picture
+            draft = Unfinished(household, words, used, listOf(one))
+            keepDraft(draft)
+        }
+        val one = draft.looks.first()
+        val reference = paintedBytes(one)?.let { withContext(background) { thingPicture(it, REFERENCE_SIDE, shrink) } } ?: return Painting.Failed
+        var looks = draft.looks
+        for (look in looks.size + 1..VILLAIN_LOOKS) {
+            when (val next = paintOnce(StudioKind.Villain, idea, draft.seed, look, reference)) {
+                is Painting.Made -> looks = looks + next.picture
+                null -> return Painting.Failed
+                else -> return next
+            }
+            keepDraft(draft.copy(looks = looks))
+        }
+        return Painting.Made(one, looks)
+    }
+
+    /** Null when the picture came but can't be used. */
+    private suspend fun paintOnce(kind: StudioKind, idea: String, seed: Int, look: Int = 1, reference: String? = null): Painting? {
+        val words = KidWords.tidy(idea).take(300)
+        if (KidWords.problem(words) != null) return Painting.Failed
+        val answer = try {
+            val token = heroErrors { idToken() } ?: return Painting.Offline
+            val topics = withTimeoutOrNull(10_000) { blockedTopics.first() }.orEmpty()
+            // The server writes the prompt.
+            val body = mapOf("kind" to kind.asked, "idea" to words, "seed" to seed, "avoidTopics" to topics) +
+                (if (reference == null) emptyMap() else mapOf("look" to look, "reference" to reference))
+            val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
+            server.send(STUDIO_PICTURE_PATH, headers, toJson(body).toString())
+        } catch (_: IOException) {
+            return Painting.Offline
+        } catch (e: HeroException) {
+            return if (e.reason == Reason.Offline) Painting.Offline else Painting.Failed
+        }
+        return when (answer.status) {
+            200 -> painted(answer.body, isChecked = look == 1)
+            429 -> Painting.Limit
+            503 -> Painting.Offline
+            else -> Painting.Failed
+        }
+    }
+
+    override suspend fun words(kind: StudioKind, idea: String): ThingWords? {
         val words = KidWords.tidy(idea).take(300)
         if (KidWords.problem(words) != null) return null
-        // buildIconPrompt in src/services/firebaseAILogicService.js.
-        val prompt = "Single ${THINGS[kind] ?: return null} prop for a kids' game: $words. Centered, whole object in frame, isometric three-quarter view, chunky rounded toy shapes, " +
-            "soft 3D clay render, soft studio light, plain light-grey background, no people, no text, no watermark, bright friendly colours (strictly no pink or purple)."
+        var topics = emptyList<String>()
         val answer = try {
             val token = heroErrors { idToken() } ?: return null
-            val body = mapOf("sessionId" to "studio-${UUID.randomUUID()}", "prompt" to prompt, "seed" to Random.nextInt(Int.MAX_VALUE), "format" to "base64", "cutout" to true)
+            topics = withTimeoutOrNull(10_000) { blockedTopics.first() }.orEmpty()
             val headers = mapOf("Authorization" to "Bearer $token", "X-Household-Code" to account.ready().householdCode)
-            server.send(PAINT_PATH, headers, toJson(body).toString())
+            server.send(STUDIO_WORDS_PATH, headers, toJson(mapOf("kind" to kind.asked, "idea" to words, "avoidTopics" to topics)).toString())
         } catch (_: IOException) {
             return null
         } catch (_: HeroException) {
@@ -193,8 +312,22 @@ internal class HouseholdStudio(
         } catch (_: SerializationException) {
             return null
         }
-        val painted = paintedBytes(found.text("imageUrl").takeIf { found["isFallback"] != true }) ?: return null
-        return withContext(background) { thingPicture(painted, PICTURE_SIDE, shrink) }
+        // The server has checked them, and they are checked again here.
+        fun fit(said: Any?, max: Int, isSpoken: Boolean = false) = (said as? String)?.let(KidWords::tidy)
+            ?.takeIf { it.length <= max && KidWords.problem(it, topics, isSpoken) == null }.orEmpty()
+        val names = (found["names"] as? List<*>).orEmpty().map { fit(it, 80) }.filter { it.isNotEmpty() }.distinct()
+        return if (names.isEmpty()) null else ThingWords(names, fit(found["story"], 260), fit(found["voice"], 240, isSpoken = true))
+    }
+
+    /** The thing in the server's answer, without the empty space around it. Null when it isn't good enough. */
+    private suspend fun painted(body: ByteArray, isChecked: Boolean): Painting? {
+        val found = try {
+            fromJson(Json.parseToJsonElement(body.decodeToString())).asFields().orEmpty()
+        } catch (_: SerializationException) {
+            return Painting.Failed
+        }
+        val bytes = paintedBytes(found.text("imageUrl")) ?: return Painting.Failed
+        return withContext(background) { if (!isChecked || isGoodThing(bytes)) thingPicture(bytes, THING_SIDE, shrink)?.let { Painting.Made(it) } else null }
     }
 
     override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
@@ -260,12 +393,15 @@ internal class HouseholdStudio(
         const val BATTLE = "toothbrush_battle"
         val RULE_FIELDS = listOf("xp", "sparks", "petXp", "points", "dailyCap", "maxBuffPercent", "approvalGated", "active")
         val FIRST_BATTLE_RULE: Fields = mapOf("xp" to 75L, "sparks" to 15L, "points" to 15L, "dailyCap" to 2L, "approvalGated" to true)
+        /** A photo of a drawing. */
         const val PICTURE_SIDE = 384
-        val THINGS = mapOf(
-            StudioKind.Weapon to "AR battle weapon", StudioKind.PetGear to "pet gear", StudioKind.Furniture to "furniture", StudioKind.Toy to "pet toy",
-            StudioKind.Snack to "pet food snack", StudioKind.Villain to "villain boss character, cartoonish and harmless-looking,",
-        )
-        val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()
+        /** The first drawing and two more. */
+        const val DRAWINGS = 3
+        /** A painted thing, which stands on other pictures. */
+        const val THING_SIDE = 512
+        /** The server takes the first look at this size, to draw the others from. */
+        const val REFERENCE_SIDE = 508
+        val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.distinct().toTypedArray()
 
         val StudioKind.boxCategory get() = when (this) {
             StudioKind.Weapon -> "weapon"
@@ -277,11 +413,11 @@ internal class HouseholdStudio(
 
         /** Nobody owns a villain, so it can't be missing. */
         fun giftsIn(household: Fields): List<Fields> =
-            StudioKind.entries.filter { it != StudioKind.Villain }.flatMap { household["stateSnapshot.${it.list}"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
+            StudioKind.entries.filter { it != StudioKind.Villain }.map { it.list }.distinct().flatMap { household["stateSnapshot.$it"].items() }.filter { it.text("deliveryMethod") == StudioWay.Gift.key }
 
         fun thingsIn(household: Fields): List<StudioThing> {
             val deleted = (household[DELETED] as? List<*>).orEmpty().toSet()
-            return StudioKind.entries.flatMap { kind -> household["stateSnapshot.${kind.list}"].items().map { kind to it } }
+            return StudioKind.entries.flatMap { kind -> household["stateSnapshot.${kind.list}"].items().filter(kind::holds).map { kind to it } }
                 .filter { (_, saved) -> saved.text("id") !in deleted && saved.text("deliveryMethod") != TAKEN_BACK }
                 .sortedByDescending { (_, saved) -> saved.time("createdAt") }
                 .mapNotNull { (kind, saved) -> thing(kind, saved) }
@@ -307,7 +443,7 @@ internal class HouseholdStudio(
             "createdAt" to now.toString(),
         ) + (if (way == StudioWay.Goal) mapOf("bountyRequirement" to mapOf("habitId" to goalHabit.key, "targetStreakDays" to goalDays.toLong())) else emptyMap()) + modelOf(lookId) + (if (picture.isEmpty()) emptyMap() else mapOf("image" to picture)) + when (kind) {
             StudioKind.Weapon -> mapOf(
-                "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(),
+                "category" to "Weapons", "archetype" to shape.ifEmpty { "laser_sword" }, "statBonusType" to GearHelp.Hits.key, "statBonusPercent" to percent.toLong(),
                 "statBonusLabel" to "+$percent% Boss Attack Power", "voiceLine" to KidWords.tidy(voice), "icon" to "swords",
             )
             StudioKind.Furniture -> mapOf(
@@ -327,7 +463,12 @@ internal class HouseholdStudio(
                 "domain" to "dental", "hp" to 200L, "maxHp" to 200L, "currentHp" to 200L, "rewardCoins" to coins, "rewardXP" to 120L, "rewardSparks" to 20L,
                 "shieldHp" to 8L, "shieldMilestones" to listOf(70L, 30L), "shieldName" to "Sugar Shield", "attackName" to "Sugar Wave Blast",
                 "taunt" to KidWords.tidy(voice), "battleDurationSec" to seconds.toLong(), "attackType" to "caramel_bomb", "focusQuadrant" to "all", "emoji" to "👾", "isCustom" to true,
+            ) + (if (looks.size == VILLAIN_LOOKS) mapOf("looks" to looks) else emptyMap())
+            StudioKind.HeroGear -> mapOf(
+                "category" to "Hero Gear", "statBonusType" to "hero_xp", "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% Quest XP",
+                "voiceLine" to KidWords.tidy(voice), "icon" to "shield",
             )
+            StudioKind.Badge, StudioKind.Trophy -> mapOf("category" to kind.category, "voiceLine" to KidWords.tidy(voice), "icon" to "trophy")
             StudioKind.PetGear -> mapOf(
                 "category" to "Pet Gear", "socket" to place.key, "targetPetSocket" to place.key, "meshArchetype" to shape, "defaultColor" to color, "primaryColor" to color,
                 "secondaryColor" to "#fbbf24", "aura" to glow, "statBonusType" to help.key, "statBonusPercent" to percent.toLong(), "statBonusLabel" to "+$percent% ${help.label}",
@@ -372,7 +513,8 @@ internal fun studioLooks(): List<StudioLook> = savedLooks.map { look ->
     StudioLook(
         id = look.text("id").orEmpty(), kind = kind, name = look.text("name").orEmpty(), story = look.text("description").orEmpty(), voice = (look.text("taunt") ?: look.text("defaultVoiceLine")).orEmpty().removePrefix("Rex says: "),
         picture = look.text("thumbnail").orEmpty(), coins = look.number("rewardCoins") ?: look.number("defaultPrice") ?: if (kind == StudioKind.Toy) 120 else 150, percent = (part ?: 25.0).div(5).roundToInt().times(5).coerceIn(5, 50),
-        place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, help = GearHelp.entries.find { it.key == look.text("defaultStat") } ?: GearHelp.Hits,
+        place = GearPlace.entries.find { it.key == look.text("slot") } ?: GearPlace.Head, // A look may name a bonus that nothing counts.
+        help = GearHelp.entries.find { it.key == look.text("defaultStat") && kind != StudioKind.Weapon } ?: if (kind == StudioKind.PetGear) GearHelp.Coins else GearHelp.Hits,
         hqPlace = when (val at = look.text("furnType")) { "lounge" -> HqPlace.PetLounge; else -> HqPlace.entries.find { it.key == at } ?: HqPlace.Decor },
         shape = look.text("archetype").orEmpty(), need = PetNeed.entries.find { it.key == look.text("statRefillTarget") } ?: PetNeed.Joy,
     )

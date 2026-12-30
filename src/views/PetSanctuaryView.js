@@ -801,8 +801,8 @@ function renderFeedDrawer(pet, needs) {
               const servingsLabel = (treat.usageType === 'multi_use' || treat.quantityPerPurchase > 1)
                 ? `${stock}/${maxServings} Servings`
                 : `${stock} left`;
-              const authorBadge = (treat.isParentCrafted || treat.isCustomAI)
-                ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy || 'Mom & Dad')}</span>`
+              const authorBadge = (treat.isParentCrafted || treat.isCustomAI) && treat.craftedBy
+                ? `<span class="text-[9px] font-black text-amber-300 bg-amber-950/70 px-1.5 py-0.5 rounded border border-amber-600/50 mt-1 truncate max-w-full">⭐ ${escapeHtml(treat.craftedBy)}</span>`
                 : '';
               return `
               <div class="flex flex-col gap-1.5">

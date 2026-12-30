@@ -6321,6 +6321,10 @@ class Store {
         if (!h.equippedPetGearMap) h.equippedPetGearMap = {};
         h.equippedPetGearMap[petId] = { ...entry };
       });
+    } else if (kind === 'gear' && item.category === 'Hero Gear') {
+      targets.forEach((h) => {
+        h.equippedPetGear = item.title || item.name;
+      });
     } else if (kind === 'furniture') {
       if (!this.state.heroHQ) this.state.heroHQ = { unlockedFurnitureIds: [], furnitureOwners: {} };
       if (!this.state.heroHQ.unlockedFurnitureIds) this.state.heroHQ.unlockedFurnitureIds = [];
@@ -6491,7 +6495,7 @@ class Store {
     const name = weaponItem.name || weaponItem.title || 'Hero Battle Saber';
     const deliveryMethod = weaponItem.deliveryMethod || 'instant_gift';
     const targetChildProfile = weaponItem.targetChildProfile || 'all';
-    const craftedBy = weaponItem.craftedBy || 'Mom & Dad';
+    const craftedBy = String(weaponItem.craftedBy || '').trim();
 
     const weapon = this._cleanItem({
       ...weaponItem,
@@ -6529,7 +6533,7 @@ class Store {
     this._deliverStudioItem(weapon, 'weapon', weaponItem.bountyRequirement, 'brush_teeth');
 
     this.logAction(
-      `Parent crafted 3D Battle Weapon: '${weapon.name}' (Crafted by: ${craftedBy})`,
+      `Parent crafted 3D Battle Weapon: '${weapon.name}'${craftedBy ? ` (Crafted by: ${craftedBy})` : ''}`,
       `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}). (${weapon.statBonusLabel})`
     );
 
@@ -6537,7 +6541,7 @@ class Store {
     try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('weapon publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       `⚔️ 3D Battle Weapon Published!`,
-      `"${weapon.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${weapon.statBonusLabel}\n⚔️ Combat ready!`,
+      `"${weapon.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!${craftedBy ? `\n⭐ Crafted by: ${craftedBy}` : ''}\n⚡ Bonus: ${weapon.statBonusLabel}\n⚔️ Combat ready!`,
       0,
       0,
       weapon.image,
@@ -6563,7 +6567,7 @@ class Store {
     const name = gearItem.name || gearItem.title || 'Custom Hero Gear';
     const deliveryMethod = gearItem.deliveryMethod || 'instant_gift';
     const targetChildProfile = gearItem.targetChildProfile || 'all';
-    const craftedBy = gearItem.craftedBy || 'Mom & Dad';
+    const craftedBy = String(gearItem.craftedBy || '').trim();
 
     const gear = this._cleanItem({
       ...gearItem,
@@ -6605,7 +6609,7 @@ class Store {
     this._deliverStudioItem(gear, 'gear', gearItem.bountyRequirement, 'any');
 
     this.logAction(
-      `Parent crafted 3D ${gear.category === 'Weapons' ? 'Battle Weapon' : 'Pet Gear'}: '${gear.name}' (Crafted by: ${craftedBy})`,
+      `Parent crafted 3D ${gear.category === 'Weapons' ? 'Battle Weapon' : 'Pet Gear'}: '${gear.name}'${craftedBy ? ` (Crafted by: ${craftedBy})` : ''}`,
       `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}). (${gear.statBonusLabel})`
     );
 
@@ -6613,7 +6617,7 @@ class Store {
     try { confetti({ particleCount: 75, spread: 80, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('gear publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       `✨ 3D ${gear.category === 'Weapons' ? 'Weapon' : 'Pet Gear'} Published!`,
-      `"${gear.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n⚡ Bonus: ${gear.statBonusLabel}\n⚔️ Combat ready!`,
+      `"${gear.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!${craftedBy ? `\n⭐ Crafted by: ${craftedBy}` : ''}\n⚡ Bonus: ${gear.statBonusLabel}\n⚔️ Combat ready!`,
       0,
       0,
       gear.image,
@@ -6715,7 +6719,7 @@ class Store {
     const name = item.name || item.title || 'Custom Hero Toy';
     const deliveryMethod = item.deliveryMethod || 'instant_gift';
     const targetChildProfile = item.targetChildProfile || 'all';
-    const craftedBy = item.craftedBy || 'Mom & Dad';
+    const craftedBy = String(item.craftedBy || '').trim();
     const toy = this._cleanItem({
       ...item,
       id: item.id || `ai_toy_${Date.now()}`,
@@ -6742,7 +6746,7 @@ class Store {
     this._deliverStudioItem(toy, 'toy', item.bountyRequirement, 'any');
 
     this.logAction(
-      `Parent crafted 3D Pet Toy: '${toy.name}' (Crafted by: ${craftedBy})`,
+      `Parent crafted 3D Pet Toy: '${toy.name}'${craftedBy ? ` (Crafted by: ${craftedBy})` : ''}`,
       `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}). (${toy.statRefillLabel})`
     );
 
@@ -6776,7 +6780,7 @@ class Store {
   publishCustomAIFood(item) {
     if (!item || (!item.name && !item.title)) return null;
     const name = item.name || item.title || 'Custom Pet Snack';
-    const craftedBy = item.craftedBy || 'Mom & Dad';
+    const craftedBy = String(item.craftedBy || '').trim();
     const deliveryMethod = item.deliveryMethod || 'hero_shop';
     const targetChildProfile = item.targetChildProfile || 'all';
     const food = this._cleanItem({
@@ -6815,7 +6819,7 @@ class Store {
     this._deliverStudioItem(food, 'food', item.bountyRequirement, 'any');
 
     this.logAction(
-      `Parent crafted Pet Food: '${food.name}' (Crafted by: ${craftedBy})`,
+      `Parent crafted Pet Food: '${food.name}'${craftedBy ? ` (Crafted by: ${craftedBy})` : ''}`,
       `Published via ${deliveryMethod.toUpperCase()} (Target: ${targetChildProfile}) -- ${food.quantityPerPurchase}x uses!`
     );
 
@@ -6823,7 +6827,7 @@ class Store {
     try { confetti({ particleCount: 60, spread: 70, origin: { y: 0.6 } }); } catch (err) { ignoreExpectedError('snack publish confetti skipped when canvas unavailable', err); }
     this.showReward(
       '🍎 Pet Snack Published!',
-      `"${food.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!\n⭐ Crafted by: ${craftedBy}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
+      `"${food.name}" is now live via ${deliveryMethod === 'instant_gift' ? 'Surprise Gift Delivery 🎁' : deliveryMethod === 'habit_bounty' ? 'Habit Bounty 🎯' : 'Hero Shop 🪙'}!${craftedBy ? `\n⭐ Crafted by: ${craftedBy}` : ''}\n🪙 ${food.costCoins} coins for ${food.quantityPerPurchase}x uses\n🐾 Feed it to companions in the Pet Sanctuary!`,
       0,
       0,
       food.image,
