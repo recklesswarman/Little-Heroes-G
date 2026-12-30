@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kid_back">Back</string>
+    <string name="kid_open_profile">Open my profile</string>
+    <string name="kid_hero_hq">Hero HQ</string>
+    <string name="kid_parents">Parents</string>
+    <string name="kid_level">Level %d</string>
+    <plurals name="kid_play_left">
+        <item quantity="one">%d minute of play left</item>
+        <item quantity="other">%d minutes of play left</item>
+    </plurals>
+    <string name="kid_play_bedtime">games are asleep</string>
+    <string name="kid_play_paused">games are paused</string>
+    <string name="kid_play_none">no play time left today</string>
+</resources>

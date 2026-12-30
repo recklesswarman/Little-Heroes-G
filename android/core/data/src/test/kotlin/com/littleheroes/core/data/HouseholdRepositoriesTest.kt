@@ -83,6 +83,48 @@ class HouseholdRepositoriesTest {
     }
 
     @Test
+    fun `saying no needs no PIN, saying yes does`() = runTest {
+        val setup = Setup(this).apply { serverUnlocksWith1234() }
+        val (inbox, unlock) = setup.services.inbox to setup.services.unlock
+        inbox.reject(request(RequestKind.Chore))
+        inbox.reject(request(RequestKind.Reward))
+        assertFalse(unlock.unlockWanted.value)
+        assertNull(unlock.unlockedUntil.value)
+        assertEquals(listOf("rejectTask", "rejectReward"), setup.server.actions())
+
+        val yes = async { reasonOf { inbox.approve(request(RequestKind.Chore)) } }
+        runCurrent()
+        assertTrue(unlock.unlockWanted.value)
+        unlock.cancelUnlock()
+        assertEquals(Reason.Cancelled, yes.await())
+        assertEquals(listOf("rejectTask", "rejectReward"), setup.server.actions())
+    }
+
+    @Test
+    fun `saying no asks for the PIN when the server wants it`() = runTest {
+        val setup = Setup(this)
+        var isOpen = false
+        setup.serverUnlocksWith1234 {
+            if (!isOpen) throw refusal(Code.PERMISSION_DENIED, "Parent session required")
+            emptyMap<String, Any?>()
+        }
+        val no = async { setup.services.inbox.reject(request(RequestKind.Chore), more = 2) }
+        runCurrent()
+        assertEquals(listOf(WaitingTask(ParentTask.Reject, "x", 2)), setup.services.unlock.waitingTasks.value)
+        isOpen = true
+        setup.services.unlock.unlockWithPin("1234")
+        no.await()
+        assertEquals(listOf("rejectTask", "verifyParentPin", "rejectTask"), setup.server.actions())
+    }
+
+    @Test
+    fun `a removed parent isn't asked for the PIN`() = runTest {
+        val setup = Setup(this).apply { server.answer = { throw refusal(Code.PERMISSION_DENIED, "Caller is not a household member") } }
+        assertEquals(Reason.NotAllowed, reasonOf { setup.services.inbox.reject(request(RequestKind.Chore)) })
+        assertFalse(setup.services.unlock.unlockWanted.value)
+    }
+
+    @Test
     fun `sending a message`() = runTest {
         val setup = Setup(this).unlocked { mapOf("sent" to true, "alertWaitsUntil" to "2026-12-26T07:00:00.000Z") }
         assertEquals(Instant.parse("2026-12-26T07:00:00Z"), setup.services.inbox.sendMessage("hero_1", " Hi ", "uuid-1"))

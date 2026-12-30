@@ -4,7 +4,6 @@ import { store } from '../src/state/store.js';
 import { HYGIENE_BOSSES, SUGAR_ATTACK_HAZARDS, getHygieneBoss, getSugarHazardById } from '../src/data/hygieneBossesData.js';
 import { renderBattleView, attachBattleListeners, startBattle, abandonBattleIfRunning } from '../src/views/BattleView.js';
 import { getTrophiesForDisplay } from '../src/data/heroHQData.js';
-import { hanaBattle3DService } from '../src/services/hanaBattle3DService.js';
 
 let passed = 0;
 let failed = 0;
@@ -40,8 +39,8 @@ for (const id of NEW_BOSS_IDS) {
 const bossIds = HYGIENE_BOSSES.map(b => b.id);
 assert(new Set(bossIds).size === bossIds.length, 'No duplicate boss ids across the full roster');
 for (const boss of HYGIENE_BOSSES) {
-  const art = [boss.image, boss.cleansedImage, boss.damageImage1, boss.damageImage2];
-  assert(new Set(art).size === 4 && art.every(src => fs.existsSync(new URL(`../public${src}`, import.meta.url))), `Boss "${boss.id}" has four different pictures on disk`);
+  const art = [boss.image, boss.cleansedImage];
+  assert(new Set(art).size === 2 && art.every(src => fs.existsSync(new URL(`../public${src}`, import.meta.url))), `Boss "${boss.id}" has two different pictures on disk`);
   assert(fs.existsSync(new URL(`../public/assets/rewards/${boss.trophyRelicId}.svg`, import.meta.url)), `Boss "${boss.id}" has trophy art`);
   assert(getTrophiesForDisplay({ selectedHero: { colosseumBossesDefeated: [boss.id] } }).some(t => t.id === boss.trophyRelicId), `Beating "${boss.id}" shows its trophy in Hero HQ`);
 }
@@ -84,7 +83,8 @@ store.state.selectedHero.gameDifficulty = 'medium';
 store.state.activeView = 'ar_battle';
 document.body.setMockHtml(renderBattleView());
 attachBattleListeners();
-startBattle();
+startBattle({ manualMode: true });
+document.getElementById('battle-options-toggle-btn').click();
 
 for (const id of NEW_BOSS_IDS) {
   const btn = document.querySelector(`[data-villain-id="${id}"]`);
@@ -93,20 +93,6 @@ for (const id of NEW_BOSS_IDS) {
     btn.click();
     assert(store.state.selectedBossId === id, `Clicking the switcher button actually selects "${id}" as the active boss`);
   }
-}
-
-console.log('\n--- 5. hanaBattle3DService.setBoss() handles a new boss without throwing ---');
-for (const id of NEW_BOSS_IDS) {
-  const boss = HYGIENE_BOSSES.find(b => b.id === id);
-  let threw = false;
-  try {
-    hanaBattle3DService.setBoss(boss);
-  } catch (e) {
-    threw = true;
-    console.error(e);
-  }
-  assert(!threw, `hanaBattle3DService.setBoss() accepts new boss "${id}" without throwing`);
-  assert(Boolean(hanaBattle3DService.bossData?.bodyColor), `setBoss() assigned a procedural bodyColor for "${id}" (graceful fallback coloring works)`);
 }
 
 abandonBattleIfRunning();

@@ -11,7 +11,7 @@ import { store, PET_PRICE_COINS } from '../state/store.js';
 import { escapeHtml } from '../utils/escapeHtml.js';
 import { safeImageUrl } from '../utils/safeImageUrl.js';
 import { PETS_DATABASE, getPetArchetype, normalizePetArchetype, getPetById, getPetLevelData, calculatePetStatBonus, getDailyRotatingPetCoach, DINO_WORKOUTS } from '../data/petsData.js';
-import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
+import { PET_GEAR_CATALOG, getGearHaloStyle, getGearItem, getToyGear, calculateActiveGearBuffs } from '../data/petGearStudioData.js';
 import {
   EXPEDITION_BIOMES,
   EXPEDITION_DURATIONS,
@@ -887,6 +887,10 @@ function renderBathDrawer(pet, needs) {
 // -----------------------------------------------------------------------------
 // DRAWER 3: HERO WARDROBE DRAWER (4 CATEGORIES: MASKS, CAPES, ARMOR, BOOTS)
 // -----------------------------------------------------------------------------
+const gearPicture = (item) => (item.assetUrl
+  ? `<img src="${escapeHtml(safeImageUrl(item.assetUrl))}" alt="" loading="lazy" class="w-full h-full object-contain p-0.5" />`
+  : '');
+
 function renderWardrobeDrawer(pet, equippedGear) {
   const categories = [
     { id: 'masks', name: 'Masks', icon: 'masks', legacyKey: 'head' },
@@ -896,7 +900,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
   ];
 
   const activeCategory = safeWardrobeCategory(selectedWardrobeCategory);
-  const availableItems = PET_GEAR_CATALOG[activeCategory] || [];
+  const availableItems = [...(PET_GEAR_CATALOG[activeCategory] || []), ...getToyGear(activeCategory).filter((item) => store.isGearOwned(item))];
   const buffs = calculateActiveGearBuffs(equippedGear);
 
   return `
@@ -930,7 +934,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                   hasItem ? `${halo.bg} border ${halo.border}` : 'bg-surface-container border border-surface-container-highest/60'
                 }">
                   ${hasItem ? `
-                    ${renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
+                    ${gearPicture(itemData) || renderIcon(itemData.icon || cat.icon, { className: `text-lg ${halo.text}` })}
                   ` : `
                     ${renderIcon('add', { className: 'text-lg text-on-surface-variant/40' })}
                   `}
@@ -1014,7 +1018,7 @@ function renderWardrobeDrawer(pet, equippedGear) {
                 }">
                   <div class="flex items-center gap-3 min-w-0 flex-1">
                     <div class="w-12 h-12 rounded-2xl shrink-0 flex items-center justify-center ${halo.bg} border-2 ${halo.border} ${halo.haloShadow}">
-                      ${renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
+                      ${(isOwned && gearPicture(item)) || renderIcon(!isOwned ? 'lock' : (item.icon || 'shield'), { className: `text-xl ${halo.text}` })}
                     </div>
                     <div class="flex flex-col min-w-0">
                       <div class="flex items-center gap-1.5">

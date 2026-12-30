@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same words on a tablet. -->
+<resources>
+    <string name="read_may_i_text">%1$s uses the tablet\'s microphone to hear you. What you say stays on this tablet.</string>
+    <string name="read_off_text">Ask a grown-up to turn it on in the tablet\'s settings. You can still read by tapping the words.</string>
+    <string name="read_say_cant">I can\'t listen on this tablet. Tap each word as you read it!</string>
+</resources>

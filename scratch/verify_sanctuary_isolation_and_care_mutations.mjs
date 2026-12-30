@@ -3,7 +3,7 @@
 // state without aliasing nested maps/eggs across siblings or global state.
 import './setup_mock_env.js';
 import { store } from '../src/state/store.js';
-import { feedPetConsumableSnack } from '../src/state/workflows/shopWorkflow.js';
+import { feedPetConsumableSnack, snackGives } from '../src/state/workflows/shopWorkflow.js';
 import { recordWorkoutCompletion } from '../src/state/workflows/workoutWorkflow.js';
 
 store.setSyncService({ pushStateToCloud: () => {}, broadcastState: () => {} });
@@ -182,6 +182,23 @@ check(
   JSON.stringify(store.state.petSanctuary) === JSON.stringify(globalBeforeSnack)
     && JSON.stringify(store.state.heroes.find((h) => h.id === heroB.id).petSanctuary.petNeedsMap[PET_ID])
       === JSON.stringify(heroBNeedsBeforeSnack)
+);
+
+// The bonus on a snack's card comes on top of what every snack gives.
+const gives = (type, percent) => JSON.stringify(snackGives({ statBonusType: type, statBonusPercent: percent }));
+check('A plain snack gives the same as ever', JSON.stringify(snackGives(undefined)) === JSON.stringify({ hunger: 35, hygiene: 0, joy: 20, energy: 15 }));
+check('A joy snack gives its joy on top', gives('joy_boost', 30) === JSON.stringify({ hunger: 35, hygiene: 0, joy: 50, energy: 15 }));
+check('An energy snack gives its energy on top', gives('energy_boost', '50') === JSON.stringify({ hunger: 35, hygiene: 0, joy: 20, energy: 65 }));
+check('A tummy snack fills more', gives('hunger_boost', 25) === JSON.stringify({ hunger: 60, hygiene: 0, joy: 20, energy: 15 }));
+check('A cleaning snack cleans', gives('hygiene_boost', 45) === JSON.stringify({ hunger: 35, hygiene: 45, joy: 20, energy: 15 }));
+check('A broken number adds nothing', gives('joy_boost', 'lots') === gives('', 0) && gives('joy_boost', -5) === gives('', 0));
+sanctAfterSnack.petNeedsMap[PET_ID] = { hunger: 40, hygiene: 80, joy: 30, energy: 60 };
+store.state.selectedHero.consumables = [{ id: 'seed26_snacks_banana', servingsRemaining: 1 }];
+feedPetConsumableSnack(store, 'seed26_snacks_banana');
+check(
+  'The Banana Bunch really gives its +30 joy',
+  store.getPetSanctuaryState().petNeedsMap[PET_ID].joy === 80 && store.getPetSanctuaryState().petNeedsMap[PET_ID].hygiene === 80,
+  `(got ${JSON.stringify(store.getPetSanctuaryState().petNeedsMap[PET_ID])})`
 );
 
 // 3. boostPetJoy() and recordWorkoutCompletion() update active hero sanctuary & decay timer

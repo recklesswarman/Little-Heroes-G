@@ -12,6 +12,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -51,8 +52,20 @@ function rawRequest(port, { method = 'GET', path: reqPath = '/healthz', headers 
   });
 }
 
+/** A port that nothing holds. A random number can hit one that another test or connection is using. */
+function getFreePort() {
+  return new Promise((resolve, reject) => {
+    const probe = net.createServer();
+    probe.once('error', reject);
+    probe.listen(0, () => {
+      const { port } = probe.address();
+      probe.close(() => resolve(port));
+    });
+  });
+}
+
 async function startServer(extraEnv = {}) {
-  const port = 39100 + Math.floor(Math.random() * 800);
+  const port = await getFreePort();
   const env = { ...process.env, PORT: String(port), GEMINI_API_KEY: '', NTFY_ENABLED: 'false', ...extraEnv };
   delete env.K_SERVICE;
   delete env.FUNCTION_TARGET;
@@ -64,7 +77,10 @@ async function startServer(extraEnv = {}) {
     env,
     stdio: ['ignore', 'pipe', 'pipe']
   });
-  for (let i = 0; i < 60; i += 1) {
+  let errors = '';
+  child.stderr.on('data', (chunk) => { errors = (errors + chunk).slice(-2000); });
+  child.stdout.resume();
+  for (let i = 0; i < 60 && child.exitCode === null; i += 1) {
     try {
       const res = await rawRequest(port, { path: '/healthz' });
       if (res.status === 200) return { child, port };
@@ -74,7 +90,7 @@ async function startServer(extraEnv = {}) {
     await new Promise((r) => setTimeout(r, 200));
   }
   child.kill();
-  throw new Error('server.js did not start in time');
+  throw new Error(`server.js did not start in time (exit code ${child.exitCode}): ${errors}`);
 }
 
 console.log('🧪 Running trusted proxy & bounded rate-limit verification...');

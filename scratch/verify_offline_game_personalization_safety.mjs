@@ -21,7 +21,8 @@ import {
   isChallengeSafe
 } from '../src/services/offlinePersonalization.js';
 import { renderWorldAdventureMapView, attachWorldAdventureMapListeners, resetSession as resetWorldMapSession } from '../src/views/WorldAdventureMapView.js';
-import { MATH_QUICK_CHECKS, getActiveMathCheckPrompt, renderMathLabView, resetSession as resetMathLabSession } from '../src/views/MathLabView.js';
+import { MATH_QUICK_CHECKS } from '../src/data/mathQuickChecks.js';
+import { getActiveMathCheckPrompt, renderMathLabView, resetSession as resetMathLabSession } from '../src/views/MathLabView.js';
 
 let passed = 0;
 let failed = 0;

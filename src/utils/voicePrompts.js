@@ -20,16 +20,6 @@ class VoicePromptsService {
     this.speak("Almost there! Give it another try!");
   }
 
-  speakShieldActive() {
-    this.speak(`He summoned a sugar shield! Keep scrubbing with power to smash through it!`);
-  }
-
-  speakBossDefeated(bossName = 'The Boss') {
-    // Only ever called from the toothbrush battle's real-time victory beat --
-    // instant (no network TTS round trip) keeps it in sync with the moment.
-    this.speak(`Incredible job! We washed away ${bossName}! Your teeth are sparkling clean!`, null, null, { instant: true });
-  }
-
   speakDanceFreezeCountdown() {
     this.speak(`3... 2... 1... FREEZE! Don't move a muscle!`);
   }

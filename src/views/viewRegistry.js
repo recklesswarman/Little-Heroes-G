@@ -43,6 +43,7 @@ const LOADERS = {
   parent_studio: () => withViewStyles(() => import('./ParentStudioView.js'), () => import('../styles/parentStudio.css')),
   bedtime_story: () => withViewStyles(() => import('./BedtimeStoryView.js'), () => import('../styles/bedtimeStory.css')),
   letter_sounds: () => withViewStyles(() => import('./LetterSoundsView.js'), () => import('../styles/letterSounds.css')),
+  spelling_words: () => withViewStyles(() => import('./SpellingWordsView.js'), () => import('../styles/spellingWords.css')),
   math_lab: () => withViewStyles(() => import('./MathLabView.js'), () => import('../styles/mathLab.css')),
   story_library: () => withViewStyles(() => import('./StoryLibraryView.js'), () => import('../styles/storyLibrary.css')),
   fridge: () => withViewStyles(() => import('./FridgeDisplayView.js'), () => import('../styles/fridgeDisplay.css'))
@@ -65,6 +66,7 @@ const VIEW_CATALOGS = {
   parent_studio: ['petsData', 'digitalRewardsCatalog', 'petGearStudio', 'threeDAssets', 'worldMap', 'dynamicWaypoints', 'heroHQ', 'hygieneBosses'],
   bedtime_story: ['petsData', 'bedtimeStory', 'storyMemory', 'storyControls', 'bedtimeStoryWorkflow'],
   letter_sounds: ['adaptiveMastery'],
+  spelling_words: ['petsData'],
   math_lab: ['adaptiveMastery'],
   story_library: ['adaptiveMastery'],
   fridge: ['mealPlan']
@@ -201,6 +203,7 @@ const LOADING_LABELS = {
   parent_studio: 'the Reward Studio',
   bedtime_story: 'Story Time',
   letter_sounds: 'Letter Sounds',
+  spelling_words: 'Spelling Words',
   math_lab: 'the Math Lab',
   story_library: 'the Story Library',
   fridge: 'the Fridge Display'

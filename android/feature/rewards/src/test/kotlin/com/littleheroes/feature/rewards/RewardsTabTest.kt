@@ -1,5 +1,6 @@
 package com.littleheroes.feature.rewards
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import android.os.Looper
 import androidx.activity.ComponentActivity
@@ -11,6 +12,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.hasScrollAction
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
@@ -410,6 +414,7 @@ class RewardsTabTest {
         compose.onNodeWithText("Real-life").performClick()
         if (name == "small-window") return
 
+        compose.onAllNodes(hasScrollAction()).onFirst().performScrollToNode(hasText(LONG_NAME))
         compose.onNodeWithText(LONG_NAME).performClick()
         savePicture("item-$name")
         compose.onNodeWithText("Remove reward").performScrollTo().performClick()
@@ -429,13 +434,25 @@ class RewardsTabTest {
 
     /** Pictures for people to look at, in feature/rewards/build/screenshots. They are not compared. */
     private fun savePicture(name: String, of: SemanticsNodeInteraction = compose.onRoot()) {
+        compose.waitForIdle()
         val file = File("build/screenshots/rewards-$name.png").apply { parentFile?.mkdirs() }
         val bitmap = of.captureToImage().asAndroidBitmap()
         file.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun phoneWithLargestText() = pictures("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = pictures("phone-wide")
 }
 
 private const val LONG_NAME = "A whole weekend at the big adventure park with cousins"
-private const val PHONE = "w411dp-h914dp-xhdpi"
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
 private const val TABLET = "w1280dp-h800dp-land-xhdpi"
 private const val SMALL_LANDSCAPE = "w568dp-h320dp-land-xhdpi"
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

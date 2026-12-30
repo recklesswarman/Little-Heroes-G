@@ -6,46 +6,12 @@
 import { createKokoroAudioClient } from './kokoroAudioClient.js';
 import { normalizePetKey, speakCompanion, stopCompanionAudio } from './voiceService.js';
 import { resolveCustomPet, getCustomPetVoiceKey } from '../state/petProfileResolver.js';
+import { PET_KOKORO_VOICES } from '../data/petVoices.js';
 
 export const DEFAULT_STORY_VOICE = 'af_heart';
 const KOKORO_VOICE_RE = /^[a-z]{2}_[a-z]{1,20}$/;
 
-/**
- * Maps canonical companion pet keys (from normalizePetKey) to verified Kokoro v1.0 voice IDs
- * present in standard voices-v1.0.bin.
- */
-export const PET_KOKORO_VOICES = Object.freeze({
-  rex: 'am_adam',
-  raptor: 'am_adam',
-  stego: 'bf_emma',
-  pterry: 'af_sky',
-  chomper: 'af_sky',
-  brachio: 'bm_george',
-  dippy: 'am_michael',
-  spino: 'am_michael',
-  sparky: 'am_adam',
-  aero: 'bf_emma',
-  blaze: 'af_bella',
-  hydra: 'bm_george',
-  luna: 'af_heart',
-  kira: 'bf_emma',
-  boulder: 'am_michael',
-  cosmo: 'am_adam',
-  leo: 'am_michael',
-  stripe: 'af_bella',
-  fang: 'bm_george',
-  scout: 'af_sarah',
-  gnasher: 'am_michael',
-  'shadow-sm': 'bm_george',
-  shadow_sm: 'bm_george',
-  barnaby: 'bm_george',
-  ollie: 'af_sky',
-  aqua_drake: 'bm_george',
-  aqua: 'bm_george',
-  bella: 'af_bella',
-  pip: 'af_sky',
-  bedtime_narrator: 'af_heart'
-});
+export { PET_KOKORO_VOICES };
 
 /** Resolves a companion pet ID or canonical key to a verified Kokoro v1.0 voice ID. */
 export function kokoroVoiceForPet(petId) {

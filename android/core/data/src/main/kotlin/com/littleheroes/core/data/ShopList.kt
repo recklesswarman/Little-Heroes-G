@@ -8,7 +8,7 @@ import com.littleheroes.core.contract.WebData
  * changed. The web lays the second over the first, so an entry there may have just the changed fields.
  */
 
-private val builtInGear: Map<String, Fields> by lazy {
+internal val builtInGear: Map<String, Fields> by lazy {
     (fromJson(WebData.load("rewards")) as List<*>).mapNotNull { it.asFields() }.associateBy { it.text("id").orEmpty() }
 }
 
@@ -60,7 +60,7 @@ internal fun shopItemsIn(catalog: List<Doc>, savedGear: Any?, savedThemes: Any?)
     }.sortedWith(compareBy({ it.kind }, { it.title.lowercase() }))
 }
 
-private fun byId(saved: Any?): Map<String, Fields> =
+internal fun byId(saved: Any?): Map<String, Fields> =
     (saved as? List<*>).orEmpty().mapNotNull { it.asFields() }.associateBy { it.text("id").orEmpty() }
 
 /** Null for a kind this app doesn't know, rather than showing a wrong one. */

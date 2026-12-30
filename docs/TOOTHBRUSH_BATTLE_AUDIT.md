@@ -1,5 +1,7 @@
 # Toothbrush Boss Battle — Audit & Polish-Up Plan
 
+> This audit describes the battle before its December 2026 rebuild. The battle now lives in `src/battle/` and `src/views/BattleView.js`; the services named below are gone.
+
 **Date:** 2026-12-10
 **Scope:** `src/views/BattleView.js` (3,283 lines), `src/state/store.js` (`completeToothbrushBattle` / colosseum state), `src/services/brushVisionTracker.js`, `boss3DService.js`, `hanaBattle3DService.js`, `src/data/hygieneBossesData.js`.
 **Method:** Full source read of the timer/sensor/reward code paths, git history review, and a live end-to-end Playwright run against the local dev server (`npm run dev`) with Chromium's fake camera/mic device, plus a second run with no media device at all (permission/hardware-denied path). Battles were run against Dj's real household (`HERO-8842`); every test session's writes were rejected by Firestore security rules (`permission-denied`, confirmed harmless — see Finding 5), so no real reward data was altered in the cloud. All local in-memory/localStorage state changes from testing are confined to this sandbox and will be discarded with the container.

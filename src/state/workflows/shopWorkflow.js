@@ -12,6 +12,7 @@ import { speakCompanion } from '../../services/voiceFacade.js';
 import { HABIT_COINS } from '../../utils/userCopy.js';
 import { reportError, ignoreExpectedError } from '../../services/telemetryService.js';
 import { getCatalog } from '../storeCatalogs.js';
+import { isCollectible } from '../../data/collectibles.js';
 
 const confetti = safeConfetti;
 const _getPetGearCatalog = () => getCatalog('petGearStudio')?.PET_GEAR_CATALOG || {};
@@ -324,7 +325,7 @@ export function buyDigitalGear(store, gearId) {
       Sound.sparkle();
       store.showReward(
         '🎾 Toy Ready to Play!',
-        `${item.title || item.name} is already unlocked in your Pet Sanctuary!`,
+        `${item.title || item.name} is yours! Tap Play in the Shop.`,
         0,
         0,
         item.image
@@ -343,7 +344,7 @@ export function buyDigitalGear(store, gearId) {
     Sound.fanfare();
     try { confetti({ particleCount: 50, spread: 65 }); } catch (err) { ignoreExpectedError('toy unlock confetti skipped when canvas unavailable', err); }
     try {
-      speakCompanion(item.cheerVoiceLine || item.voiceLine || `Yay! You unlocked ${item.title || item.name} for the Pet Sanctuary!`);
+      speakCompanion(item.cheerVoiceLine || item.voiceLine || `Yay! You unlocked ${item.title || item.name} for your pet!`);
     } catch (err) {
       reportError(err, { service: 'store', op: 'speakCompanionReward' });
     }
@@ -357,7 +358,7 @@ export function buyDigitalGear(store, gearId) {
 
     store.showReward(
       '🎾 Pet Toy Unlocked!',
-      `${item.title || item.name} is now ready in your Pet Sanctuary!`,
+      `${item.title || item.name} is yours! Tap Play in the Shop.`,
       0,
       20,
       item.image
@@ -365,13 +366,23 @@ export function buyDigitalGear(store, gearId) {
     return { success: true, item, isNew: true };
   }
 
-  // 3. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
+  // 3. BADGES, TROPHIES, STICKERS & LOOT stand on the shelf in Hero HQ. What the hero and the pet wear stays on.
+  const isForShelf = isCollectible(item);
+
+  // 4. AVATAR & PET GEAR (Masks, Capes, Armor, Boots)
+  // The hero wears these, so the pet keeps its own clothes.
+  const isOnlyForHero = item.statBonusType === 'hero_xp';
   const isGearOwned = hero.inventory.includes(item.id) || hero.inventory.includes(item.title) || hero.inventory.includes(item.name);
+  if (isGearOwned && isForShelf) {
+    Sound.sparkle();
+    store.showReward('It is yours!', `Put the ${item.title || item.name} on your shelf in Hero HQ.`, 0, 0, item.image);
+    return { success: true, item, alreadyOwned: true };
+  }
   if (isGearOwned) {
     hero.equippedPetGear = item.title || item.name;
     store.state.equippedPetGear = item.title || item.name;
     const socket = item.targetPetSocket || item.subcategory || item.socket || 'head';
-    store.equipPetStudioGear(activePetId, socket, item.id);
+    if (!isOnlyForHero) store.equipPetStudioGear(activePetId, socket, item.id);
 
     Sound.sparkle();
     try {
@@ -384,7 +395,9 @@ export function buyDigitalGear(store, gearId) {
     store.saveState(false, true);
     store.showReward(
       'Gear Equipped! 🛡️',
-      `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
+      isOnlyForHero
+        ? `${hero.name} is wearing the ${item.title || item.name}!`
+        : `Your avatar and pet companion are now equipped with ${item.title || item.name}!`,
       0,
       0,
       item.image
@@ -398,11 +411,13 @@ export function buyDigitalGear(store, gearId) {
   deductDualBalances();
   hero.inventory.push(item.id);
   if (item.title) hero.inventory.push(item.title);
-  hero.equippedPetGear = item.title || item.name;
   store.state.inventory = [...hero.inventory];
-  store.state.equippedPetGear = item.title || item.name;
+  if (!isForShelf) {
+    hero.equippedPetGear = item.title || item.name;
+    store.state.equippedPetGear = item.title || item.name;
+  }
 
-  if (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted) {
+  if (!isOnlyForHero && !isForShelf && (item.targetPetSocket || item.subcategory || item.socket || item.isParentCrafted)) {
     const targetSocket = item.targetPetSocket || item.subcategory || item.socket || 'head';
     store.equipPetStudioGear(activePetId, targetSocket, item.id);
     const _petGearCat = _getPetGearCatalog();
@@ -436,6 +451,69 @@ export function buyDigitalGear(store, gearId) {
     xpEarned: 25
   });
   return { success: true, item, isNew: true };
+}
+
+const SNACK_NEEDS = { hunger_boost: 'hunger', joy_boost: 'joy', energy_boost: 'energy', hygiene_boost: 'hygiene' };
+
+/**
+ * What one bite gives a pet: the same for every snack, and the bonus on its card on top.
+ * The Android app does the same in HouseholdKidShop.kt.
+ */
+export function snackGives(item) {
+  const gives = { hunger: 35, hygiene: 0, joy: 20, energy: 15 };
+  const need = SNACK_NEEDS[item?.statBonusType];
+  if (need) gives[need] += Math.min(100, Math.max(0, Math.trunc(Number(item.statBonusPercent)) || 0));
+  return gives;
+}
+
+function givePetNeeds(store, pId, gives) {
+  const stats = store.ensurePetStats(pId);
+  stats.hunger = Math.min(100, (stats.hunger || 50) + gives.hunger);
+  stats.joy = Math.min(100, (stats.joy || 50) + gives.joy);
+  stats.energy = Math.min(100, (stats.energy || 50) + gives.energy);
+  if (gives.hygiene) stats.hygiene = Math.min(100, (stats.hygiene || 50) + gives.hygiene);
+
+  const sanct = store.getPetSanctuaryState();
+  if (sanct) {
+    if (!sanct.petNeedsMap) sanct.petNeedsMap = {};
+    if (!sanct.petNeedsMap[pId]) {
+      sanct.petNeedsMap[pId] = { hunger: 70, hygiene: 80, joy: 80, energy: 80 };
+    }
+    const needs = sanct.petNeedsMap[pId];
+    needs.hunger = Math.min(100, (needs.hunger ?? 50) + gives.hunger);
+    needs.joy = Math.min(100, (needs.joy ?? 50) + gives.joy);
+    needs.energy = Math.min(100, (needs.energy ?? 50) + gives.energy);
+    if (gives.hygiene) needs.hygiene = Math.min(100, (needs.hygiene ?? 50) + gives.hygiene);
+    store.touchPetNeeds(sanct, pId);
+  }
+}
+
+/** What a pet gets from playing: the need that a toy names, and joy when it names none. No XP, so it can't be farmed. */
+export function toyGives(toy) {
+  const need = String(toy?.statRefillTarget || toy?.statRefillType || 'joy').toLowerCase();
+  const amount = Math.min(100, Math.max(0, Math.trunc(Number(toy?.statRefillAmount ?? 20)) || 0));
+  const gives = { hunger: 0, hygiene: 0, joy: 0, energy: 0 };
+  if (need === 'all') return { hunger: amount, hygiene: amount, joy: amount, energy: amount };
+  gives[need in gives ? need : 'joy'] = amount;
+  return gives;
+}
+
+/** The pet that is with the kid plays with a toy the kid has. */
+export function playWithPetToy(store, toyId) {
+  const hero = store.state.selectedHero;
+  const toy = store.findShopItem(toyId);
+  const has = [toy?.id, toy?.title, toy?.name].some((name) => name && hero?.inventory?.includes(name));
+  if (!has) return { success: false, reason: 'Not owned' };
+  const pet = store.getActivePet() || { id: '1', name: 'Rex the T-Rex' };
+  const gives = toyGives(toy);
+  givePetNeeds(store, String(pet.id), gives);
+  Sound.sparkle();
+  const words = Object.entries(gives).filter(([, amount]) => amount > 0)
+    .map(([need, amount]) => `+${amount} ${need[0].toUpperCase()}${need.slice(1)}`).join(', ');
+  store.showReward('Playtime! 🎾', `${pet.name} played with the ${toy.title || toy.name}!${words ? ` (${words})` : ''}`, 0, 0, toy.image || null, 'pets');
+  store.syncSelectedHeroWithHeroes();
+  store.saveState();
+  return { success: true, gives };
 }
 
 // Feed a consumable snack from kid profile's inventory to the active pet
@@ -496,23 +574,8 @@ export function feedPetConsumableSnack(store, snackId) {
   // Feed active pet
   const activePet = store.getActivePet() || { id: '1', name: 'Rex the T-Rex' };
   const pId = String(activePet.id);
-  const stats = store.ensurePetStats(pId);
-  stats.hunger = Math.min(100, (stats.hunger || 50) + 35);
-  stats.joy = Math.min(100, (stats.joy || 50) + 20);
-  stats.energy = Math.min(100, (stats.energy || 50) + 15);
-
-  const sanct = store.getPetSanctuaryState();
-  if (sanct) {
-    if (!sanct.petNeedsMap) sanct.petNeedsMap = {};
-    if (!sanct.petNeedsMap[pId]) {
-      sanct.petNeedsMap[pId] = { hunger: 70, hygiene: 80, joy: 80, energy: 80 };
-    }
-    const needs = sanct.petNeedsMap[pId];
-    needs.hunger = Math.min(100, (needs.hunger ?? 50) + 35);
-    needs.joy = Math.min(100, (needs.joy ?? 50) + 20);
-    needs.energy = Math.min(100, (needs.energy ?? 50) + 15);
-    store.touchPetNeeds(sanct, pId);
-  }
+  const gives = snackGives(item);
+  givePetNeeds(store, pId, gives);
 
   store.addPetXP(pId, 15);
   store.addXP(10);
@@ -532,7 +595,7 @@ export function feedPetConsumableSnack(store, snackId) {
 
   store.showReward(
     'Yum! Snack Time! 🍎',
-    `Fed ${item?.title || item?.name || 'treat'} to ${activePet.name}! (+35 Hunger, +20 Joy, +15 Energy)\n${newRemaining} servings remaining.`,
+    `Fed ${item?.title || item?.name || 'treat'} to ${activePet.name}! (+${gives.hunger} Hunger, +${gives.joy} Joy, +${gives.energy} Energy${gives.hygiene ? `, +${gives.hygiene} Hygiene` : ''})\n${newRemaining} servings remaining.`,
     0,
     0,
     item?.image || null,

@@ -468,8 +468,10 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
     ? { deviceId, deviceLabel, inviteToken: cleanInvite }
     : { deviceId, deviceLabel };
   try {
-    return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false });
+    return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true });
   } catch (err) {
+    if (err?.details?.reason === 'device_revoked') return { joined: false, revoked: true };
+    _reportRunError('joinHousehold', err);
     // Non-fatal in legacy mode or offline start; will retry next open
     console.warn('[ledgerClient] joinHouseholdOnStart notice:', err?.code || err?.message);
     reportError(err, { service: 'ledgerClient', op: 'joinHouseholdOnStart', severity: 'warning', code: err?.code });
@@ -481,7 +483,7 @@ export async function joinHouseholdOnStart(code, deviceId = '', deviceLabel = 'H
  * Interactive device pairing: calls joinHousehold (passing inviteToken when supplied)
  * and surfaces server errors (such as permission-denied for missing/expired invite tokens).
  */
-export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device') {
+export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId = '', deviceLabel = 'Hero Device', timeoutMs = 0) {
   const normalized = usableHouseholdCode(String(code || ''));
   if (!normalized) {
     const err = new Error('Invalid household code');
@@ -494,7 +496,7 @@ export async function joinHouseholdWithInvite(code, inviteToken = '', deviceId =
   const args = cleanInvite
     ? { deviceId, deviceLabel, inviteToken: cleanInvite }
     : { deviceId, deviceLabel };
-  return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true });
+  return await run('joinHousehold', args, { code: normalized, queueOnNetworkError: false, silent: true, timeoutMs });
 }
 
 /**
@@ -735,6 +737,14 @@ export async function updateHeroProfileFields(code, heroId, fields = {}, counter
   }
 }
 
+/** Screen minutes this device couldn't send yet. The file is only loaded on a device that has counted some. */
+function _sendScreenMinutes() {
+  if (!_getStorage()?.getItem('screen_minutes_v1')) return;
+  import('./screenMinutes.js')
+    .then((mod) => mod.sendScreenMinutes())
+    .catch((err) => ignoreExpectedError('screen minutes chunk unavailable offline', err));
+}
+
 function _ensureAutoFlushListeners() {
   if (_initializedListeners) return;
   _initializedListeners = true;
@@ -742,6 +752,7 @@ function _ensureAutoFlushListeners() {
     window.addEventListener('online', () => {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.online' }));
       flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.online' }));
+      _sendScreenMinutes();
     });
   }
   if (typeof document !== 'undefined') {
@@ -756,6 +767,7 @@ function _ensureAutoFlushListeners() {
     if (evt.status === 'live') {
       flushOutbox().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushOutbox.walletLive' }));
       flushPendingProfileWrites().catch((err) => reportError(err, { service: 'ledgerClient', op: 'flushPendingProfileWrites.walletLive' }));
+      _sendScreenMinutes();
     }
   });
 }
