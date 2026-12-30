@@ -452,7 +452,7 @@ jobs:
           import base64, glob, io, os, tarfile
           from PIL import Image
           sets = {
-              'pics1': ['weapon-none', 'weapon-saber-phone', 'weapon-mallet-phone', 'weapon-saber-wide', 'weapon-mallet-wide'],
+              'pics1': ['weapon-none'],
               'pics2': ['studio-weapon', 'studio-phone-2-item', 'studio-phone-3-change', 'studio-tablet-2-item', 'studio-tablet-1-kinds'],
           }
           out = io.BytesIO()
@@ -471,6 +471,8 @@ jobs:
                   info.size = data.tell()
                   data.seek(0)
                   tar.addfile(info, data)
+          for log in glob.glob('android/**/build/screenshots/bar-log.txt', recursive=True):
+              print('::notice title=barlog::' + open(log).read())
           text = base64.b64encode(out.getvalue()).decode()
           os.makedirs('/tmp/pics', exist_ok=True)
           for i in range(0, len(text), 4000):
