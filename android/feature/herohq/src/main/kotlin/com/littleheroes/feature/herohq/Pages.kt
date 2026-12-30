@@ -447,7 +447,7 @@ internal fun GetWindow(state: HqUiState.Open, model: HqViewModel, go: (HqExit) -
 internal fun TrophyWindow(state: HqUiState.Open, model: HqViewModel, speak: (String) -> Unit) {
     val trophy = state.trophy ?: return
     val colors = MaterialTheme.colorScheme
-    val words = trophyWords[trophy.id]
+    val words = if (trophy.title == null) trophyWords[trophy.id] else null
     val isPhone = isPhoneWindow()
     Window(model::close) {
         val about = @Composable {

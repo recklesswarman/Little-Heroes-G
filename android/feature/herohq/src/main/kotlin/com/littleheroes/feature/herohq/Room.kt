@@ -74,7 +74,8 @@ private val sky = Color(0xFF5FD4EC)
 
 internal fun drawing(name: String) = "file:///android_asset/hq/$name.svg"
 internal fun Furniture.art() = if (id in drawnFurniture) drawing(id) else picture.orEmpty()
-internal fun Trophy.art() = if (id in drawnTrophies) drawing(id) else picture
+/** Something from the shop has its own picture, also when a villain's trophy has the same id. */
+internal fun Trophy.art() = if (title == null && id in drawnTrophies) drawing(id) else picture
 
 /** A place in the room, on the sheet it was drawn on. */
 private class Place(val x: Int, val y: Int, val width: Int, val height: Int)

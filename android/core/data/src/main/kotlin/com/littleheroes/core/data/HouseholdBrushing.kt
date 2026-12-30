@@ -414,8 +414,10 @@ internal fun heroGearXp(hero: Fields, household: Fields): Int {
     val known = shopGear.find { worn == it.text("id") || worn == it.text("title") } ?: return 0
     // A parent can change the percent.
     val gear = known + byId(household["digitalGear"])[known.text("id")].orEmpty().filterValues { it != null }
-    return if (gear.text("statBonusType") == "hero_xp") (gear.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt() else 0
+    return xpOf(gear)
 }
+
+internal fun xpOf(gear: Fields): Int = if (gear.text("statBonusType") == "hero_xp") (gear.number("statBonusPercent") ?: 0).coerceIn(0, 100).toInt() else 0
 
 /** calculateActiveGearBuffs in src/data/petGearStudioData.js: percent by kind. */
 private fun petBonus(hero: Fields, petId: String, household: Fields): Map<String, Long> {

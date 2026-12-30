@@ -30,6 +30,7 @@
     <string name="profile_kid_line">%1$s, level %2$d</string>
     <string name="profile_gear">My hero gear</string>
     <string name="profile_more_gear">More gear in the shop</string>
+    <string name="profile_gear_xp">+%d%% XP</string>
     <string name="profile_wearing">Wearing: %s</string>
     <string name="profile_look">My look</string>
     <string name="profile_look_hint">Tap one to wear it</string>

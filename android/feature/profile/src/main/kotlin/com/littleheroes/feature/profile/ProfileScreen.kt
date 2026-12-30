@@ -315,7 +315,7 @@ private fun Players(kids: List<KidCard>, me: KidCard, scope: KidScope) = Column(
     }
 }
 
-/** What the hero can wear, one at a time. Its bonus isn't named, because only some of it counts. */
+/** What the hero can wear, one at a time. Only a bonus that counts is named. */
 @Composable
 private fun Gear(gear: List<KidItem>, model: ProfileViewModel, scope: KidScope) = Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
     SectionTitle(stringResource(R.string.profile_gear), stringResource(R.string.profile_look_hint))
@@ -327,7 +327,10 @@ private fun Gear(gear: List<KidItem>, model: ProfileViewModel, scope: KidScope) 
             ) {
                 Row(Modifier.heightIn(min = 90.dp).padding(horizontal = 14.dp, vertical = 10.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                     WebPicture(item.picture.orEmpty(), null, Modifier.size(72.dp).clip(small).background(Color(0xFF12233A)).padding(4.dp))
-                    Text(item.title, Modifier.weight(1f), style = kidTitle(17.sp))
+                    Column(Modifier.weight(1f)) {
+                        Text(item.title, style = kidTitle(17.sp))
+                        if (item.xpPercent > 0) Text(stringResource(R.string.profile_gear_xp, item.xpPercent), style = KidType.body)
+                    }
                     if (model.saving == item.id) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 3.dp)
                     else if (item.isInUse) Icon(KidIcons.Check, null, Modifier.size(26.dp), tint = MaterialTheme.colorScheme.primary)
                 }
