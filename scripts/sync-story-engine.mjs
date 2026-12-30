@@ -12,6 +12,9 @@ const scriptPath = fileURLToPath(import.meta.url);
 const root = join(dirname(scriptPath), '..');
 const src = join(root, 'shared', 'storyEngine');
 const dest = join(root, 'functions', 'src', 'storyEngine');
+// The Gemma adapter, the one file the functions need from shared/ai.
+export const GEMMA_SOURCE = join(root, 'shared', 'ai', 'gemma.js');
+export const GEMMA_COPY = join(root, 'functions', 'src', 'ai', 'gemma.js');
 
 export function syncStoryEngine() {
   rmSync(dest, { recursive: true, force: true });
@@ -21,6 +24,8 @@ export function syncStoryEngine() {
     cpSync(join(src, file), join(dest, file));
   }
   console.log(`Synced ${files.length} file(s) to functions/src/storyEngine`);
+  mkdirSync(dirname(GEMMA_COPY), { recursive: true });
+  cpSync(GEMMA_SOURCE, GEMMA_COPY);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === scriptPath) {
