@@ -102,7 +102,7 @@ allowance story pictures share.
 
 ## ✏️ Edit, cutout and Phoenix (3D Studio)
 
-`GET /health` lists `features` (`reference-images`, `edit`, `item`, `cutout`, `phoenix`). The app hides the
+`GET /health` lists `features` (`reference-images`, `edit`, `item`, `cutout`, `phoenix`, `no-fallback`). The app hides the
 "Change it" and "Remove background" buttons when the Worker does not list them, so an older Worker keeps working.
 
 - **Edit** (`POST /` with `mode: "edit"`, `image` = PNG/JPEG/WebP data URI up to 2 MB, `prompt` = what to change,
@@ -113,6 +113,8 @@ allowance story pictures share.
 - **Cutout** (`cutout: true` on any request, or `POST /cutout { image }`): removes the background through the
   Cloudflare Images binding (`segment=foreground`, 512 px WebP). If it fails the original picture comes back with `cutout: false`.
   Needs `[images] binding = "IMAGES"` in `wrangler.toml` (already added); redeploy with `npx wrangler deploy`.
+- **No fallback** (`fallback: false`): only the requested model draws, square when klein gets no reference picture. The reward studio
+  uses it, so its pictures only ever come from klein 4B.
 - **Phoenix** (`model: "@cf/leonardo/phoenix-1.0"`): best for pictures that contain words.
 
 Tests: `node scratch/verify_worker_contract.mjs`.

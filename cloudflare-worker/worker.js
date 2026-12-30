@@ -43,7 +43,7 @@ const MODEL_CHAIN = [FLUX, FLUX2_KLEIN, FLUX2_KLEIN_9B];
 
 const ALLOWED_MODELS = [...new Set([...MODEL_CHAIN, PHOENIX])];
 
-export const FEATURES = ["reference-images", "edit", "item", "cutout", "phoenix"];
+export const FEATURES = ["reference-images", "edit", "item", "cutout", "phoenix", "no-fallback"];
 
 const MAX_REFERENCE_IMAGES = 2;
 const MAX_ITEM_REFERENCES = 4; // what klein takes
@@ -742,9 +742,9 @@ export function buildModelOrder(requested) {
  * multipart form data (here with no reference picture: drawn from the prompt alone); Phoenix takes JSON with a seed
  * and negative prompt.
  */
-export async function buildModelInput(model, { prompt, seed, negative_prompt }) {
+export async function buildModelInput(model, { prompt, seed, negative_prompt, width, height }) {
   if (model === PHOENIX) return buildPhoenixInput({ prompt, seed, negative_prompt });
-  if (model === FLUX2_KLEIN || model === FLUX2_KLEIN_9B) return buildKleinInput({ prompt, seed, references: [], raw: true });
+  if (model === FLUX2_KLEIN || model === FLUX2_KLEIN_9B) return buildKleinInput({ prompt, seed, references: [], raw: true, width, height });
   return { prompt: String(prompt).slice(0, FLUX_PROMPT_CHARS), steps: FLUX_STEPS };
 }
 
@@ -996,6 +996,9 @@ export default {
       let usedModel = "";
 
       const wantCutout = body.cutout === true;
+      // `fallback: false` (reward studio): only the requested model, never the others in the chain, and drawn square.
+      const onlyRequested = body.fallback === false;
+      const kleinSize = onlyRequested ? { width: ITEM_SIDE, height: ITEM_SIDE } : {};
       const allowBase64Passthrough = !wantCutout && format !== "image" && format !== "binary";
       const syncQuota = shouldSyncQuota(request, url);
       const finish = async (outPayload, model, extra = {}) => {
@@ -1081,7 +1084,7 @@ export default {
       const references = parseReferenceImages(body.referenceImages);
       if (references.length) {
         try {
-          const result = await runModel(env, FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references }));
+          const result = await runModel(env, FLUX2_KLEIN, await buildKleinInput({ prompt, seed, references, ...kleinSize }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
@@ -1097,9 +1100,12 @@ export default {
       // The requested model goes first. Only when klein 4B has just failed with the references does the chain start
       // at its own first model instead of trying klein again straight away.
       const firstModel = attempts.length && requestedModel === FLUX2_KLEIN ? MODEL_CHAIN[0] : requestedModel;
-      for (const model of bytes ? [] : buildModelOrder(firstModel)) {
+      const order = onlyRequested
+        ? (attempts.some(a => a.model === requestedModel) ? [] : [requestedModel])
+        : buildModelOrder(firstModel);
+      for (const model of bytes ? [] : order) {
         try {
-          const result = await runModel(env, model, await buildModelInput(model, { prompt, seed, negative_prompt }));
+          const result = await runModel(env, model, await buildModelInput(model, { prompt, seed, negative_prompt, ...kleinSize }));
           const out = await normalizeModelResult(result, allowBase64Passthrough);
           if (out.byteLength < 1000) throw new Error(`model returned only ${out.byteLength} bytes`);
           bytes = out;
