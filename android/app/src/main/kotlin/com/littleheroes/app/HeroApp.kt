@@ -38,7 +38,8 @@ fun HeroApp(
     val context = LocalContext.current
     val version = remember(context) { context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode }
     if (version < switches.oldestVersion) {
-        Surface(Modifier.fillMaxSize()) { TooOldScreen(services.switches::refresh) }
+        Surface(Modifier.fillMaxSize()) { TooOldScreen(services) }
+        UnlockScreen(services)
         return
     }
     LaunchedEffect(pushDestination) {
