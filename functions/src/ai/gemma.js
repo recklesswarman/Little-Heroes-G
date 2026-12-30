@@ -98,7 +98,12 @@ export function createGemmaClient({ env = process.env, fetchImpl = globalThis.fe
   const secret = String(env.TEXT_API_SECRET || '').trim();
   if (!secret) return null;
   const url = `${String(env.CLOUDFLARE_IMAGE_API_URL || env.CLOUDFLARE_WORKER_URL || env.FREE_IMAGE_API_URL || DEFAULT_WORKER_URL).replace(/\/$/, '')}/text`;
-  return {
+  const client = {
+    chats: {
+      create: ({ config, history = [] } = {}) => ({
+        sendMessage: ({ message }) => client.models.generateContent({ contents: [...history, { role: 'user', parts: [{ text: message }] }], config })
+      })
+    },
     models: {
       async generateContent(request) {
         let answer;
@@ -118,4 +123,5 @@ export function createGemmaClient({ env = process.env, fetchImpl = globalThis.fe
       }
     }
   };
+  return client;
 }
