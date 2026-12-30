@@ -168,4 +168,12 @@
     <string name="studio_a_goal">A goal now</string>
     <string name="studio_in_battle">In the battle</string>
     <string name="studio_make_another">Make another</string>
+    <string name="studio_try_on">Show it with</string>
+    <string name="studio_on_pet">On %1$s</string>
+    <string name="studio_with_pet">With %1$s</string>
+    <string name="studio_limit_title">No more pictures for now</string>
+    <string name="studio_limit_detail">Your idea is kept. Try again later or tomorrow, or use a ready-made look now.</string>
+    <string name="studio_limit_looks">Use a ready-made look now</string>
+    <string name="studio_later">Try again later</string>
+    <string name="studio_use_look">Use this look</string>
 </resources>

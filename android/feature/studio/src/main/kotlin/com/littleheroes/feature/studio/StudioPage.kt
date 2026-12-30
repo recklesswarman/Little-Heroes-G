@@ -8,9 +8,11 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -23,8 +25,10 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -45,6 +49,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -89,6 +94,7 @@ import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.WebPicture
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -109,6 +115,7 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
             state.step == Step.Kinds || draft == null -> KindsPage(state, model, onBack, modifier)
             state.step == Step.Idea -> IdeaPage(state, draft, model, back, modifier)
             state.step == Step.Making -> MakingPage(draft, model, back, modifier)
+            state.step == Step.Limit -> LimitPage(state, draft, model, back, modifier)
             state.step == Step.Item -> ItemPage(state, draft, model, back, modifier)
             state.step == Step.Change -> ChangePage(state, draft, model, back, modifier)
             state.step == Step.Give -> GivePage(state, draft, model, back, modifier)
@@ -183,8 +190,7 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
 @Composable
 private fun MakingPage(draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_making_title), onBack, modifier, foot = {
     SideButton(stringResource(R.string.studio_cancel), model::cancel, Modifier.weight(1f))
-}) {
-    Stage(draft.copy(picture = ""), isPainting = true)
+}, preview = { Stage(draft.copy(picture = ""), isPainting = true) }) {
     Panel {
         Text(stringResource(R.string.studio_step_picture), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
         Quiet(stringResource(R.string.studio_step_time))
@@ -203,8 +209,11 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
             SideButton(stringResource(R.string.studio_gift_button), model::gift, Modifier.weight(1f), enabled = !state.isBusy)
             MainButton(stringResource(R.string.studio_sell_it), model::publish, Modifier.weight(1.6f), busy = state.isBusy)
         }
-    }) {
-        Stage(draft, false)
+    }, preview = { ItemPreview(state, draft) }) {
+        val pets = state.tryOn
+        if (draft.kind in BESIDE_A_PET && pets.size > 1) {
+            Choices(R.string.studio_try_on, 3, pets, { it.id == state.pet?.id }, { it.name }) { model.tryOn(it.id) }
+        }
         Said(state.note)
         Panel {
             Text(draft.name, style = RowTitle)
@@ -233,6 +242,70 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
         }
     }
 }
+
+/** Pet gear is tried on a pet; a snack or a toy lies beside one. */
+private val BESIDE_A_PET = setOf(StudioKind.PetGear, StudioKind.Snack, StudioKind.Toy)
+
+/** Where each part is on a pet picture, as a share of its height and width. One place for all pets until each has its own. */
+private val GearPlace.on
+    get() = when (this) {
+        GearPlace.Head -> BiasAlignment(0f, -1f)
+        GearPlace.Back -> BiasAlignment(0.7f, -0.1f)
+        GearPlace.Chest -> BiasAlignment(0f, 0.25f)
+        GearPlace.Feet -> BiasAlignment(0f, 1f)
+    }
+
+@Composable
+private fun ItemPreview(state: StudioState, draft: NewThing) {
+    val pet = state.pet
+    if (draft.kind !in BESIDE_A_PET || pet == null || draft.picture.isEmpty()) return Stage(draft, false)
+    val isWorn = draft.kind == StudioKind.PetGear
+    val label = stringResource(if (isWorn) R.string.studio_on_pet else R.string.studio_with_pet, pet.name)
+    Column(
+        Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large).background(MaterialTheme.colorScheme.surfaceContainer).padding(12.dp),
+        Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally,
+    ) {
+        Row(Modifier.fillMaxWidth(), Arrangement.Center, Alignment.Bottom) {
+            Box(Modifier.size(200.dp)) {
+                PetPicture(pet.picture, Modifier.fillMaxSize())
+                if (isWorn) WebPicture(draft.picture, null, Modifier.size(84.dp).align(draft.place.on))
+            }
+            if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
+        }
+        Text(label, style = RowTitle.copy(fontSize = 15.sp))
+    }
+}
+
+/** Nothing more can be drawn for now, so a ready-made one is offered. The idea stays. */
+@Composable
+private fun LimitPage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) =
+    Frame(stringResource(R.string.studio_new, stringResource(draft.kind.words).lowercase()), onBack, modifier, foot = {
+        SideButton(stringResource(R.string.studio_later), model::later, Modifier.weight(1f))
+        MainButton(stringResource(R.string.studio_use_look), { state.look?.let(model::pick) }, Modifier.weight(1f), enabled = state.look != null)
+    }) {
+        Panel {
+            Text(stringResource(R.string.studio_limit_title), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
+            Quiet(stringResource(R.string.studio_limit_detail))
+        }
+        if (state.idea.isNotBlank()) Panel { Text(state.idea, style = MaterialTheme.typography.bodyLarge) }
+        Heading(R.string.studio_limit_looks)
+        val colors = MaterialTheme.colorScheme
+        val title = stringResource(R.string.studio_limit_looks)
+        Box(Modifier.selectableGroup().semantics { contentDescription = title }) {
+            Tiles(StudioLook.all.filter { it.kind == draft.kind }, if (LocalDensity.current.fontScale >= 1.5f) 2 else 3) { look ->
+                val on = look.id == state.look?.id
+                Column(
+                    Modifier.fillMaxWidth().heightIn(min = 112.dp).clip(MaterialTheme.shapes.medium).background(colors.surfaceContainerHighest)
+                        .border(3.dp, if (on) colors.tertiary else Color.Transparent, MaterialTheme.shapes.medium)
+                        .selectable(on, role = Role.RadioButton) { model.choose(look) }.padding(8.dp),
+                    Arrangement.spacedBy(6.dp), Alignment.CenterHorizontally,
+                ) {
+                    if (look.picture.isNotEmpty()) WebPicture(look.picture, null, Modifier.size(72.dp))
+                    Text(look.name, style = RowTitle.copy(fontSize = 14.sp), textAlign = TextAlign.Center)
+                }
+            }
+        }
+    }
 
 @Composable
 private fun ChangePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_change_title), onBack, modifier, foot = {
@@ -288,8 +361,7 @@ private fun ForWhom(state: StudioState, draft: NewThing, model: StudioViewModel)
 private fun GivePage(state: StudioState, draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_give), onBack, modifier, foot = {
     SideButton(stringResource(R.string.studio_back_button), onBack, Modifier.weight(1f), enabled = !state.isBusy)
     MainButton(stringResource(if (draft.way == StudioWay.Goal) R.string.studio_set_goal else R.string.studio_give_it), model::give, Modifier.weight(1.6f), busy = state.isBusy)
-}) {
-    Stage(draft, false)
+}, preview = { Stage(draft, false) }) {
     Text(draft.name, Modifier.fillMaxWidth(), style = RowTitle, textAlign = TextAlign.Center)
     Choices(R.string.studio_give, 2, listOf(StudioWay.Gift, StudioWay.Goal), { it == draft.way }, { stringResource(it.words) }) { model.edit { copy(way = it) } }
     if (draft.way == StudioWay.Goal) {
@@ -322,8 +394,7 @@ private fun DonePage(state: StudioState, draft: NewThing, model: StudioViewModel
     Frame(stringResource(title), null, modifier, foot = {
         SideButton(stringResource(R.string.studio_done), model::leave, Modifier.weight(1f))
         MainButton(stringResource(R.string.studio_make_another), { model.start(draft.kind) }, Modifier.weight(1.4f))
-    }) {
-        Stage(draft, false)
+    }, preview = { Stage(draft, false) }) {
         Text(
             stringResource(words, KidWords.tidy(draft.name)),
             Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle, textAlign = TextAlign.Center,
@@ -363,15 +434,31 @@ private val GoalHabit.words
 // Parts
 
 @Composable
-private fun Frame(title: String, onBack: (() -> Unit)?, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    Column(modifier.fillMaxSize().imePadding()) {
-        ScrollingPage(Modifier.weight(1f)) {
+private fun Frame(
+    title: String, onBack: (() -> Unit)?, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null,
+    /** On a tablet it stands on the left, and above the rest otherwise. */
+    preview: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
+) = BoxWithConstraints(modifier.fillMaxSize().imePadding()) {
+    val isWide = preview != null && maxWidth >= 840.dp && LocalDensity.current.fontScale < 1.5f
+    Column(Modifier.fillMaxSize()) {
+        if (isWide) {
             PageHeader(title, onBack = onBack)
-            Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp), Arrangement.spacedBy(14.dp), content = content)
+            Row(Modifier.weight(1f).padding(horizontal = 16.dp), Arrangement.spacedBy(24.dp)) {
+                Column(Modifier.weight(0.56f).verticalScroll(rememberScrollState())) { preview?.invoke() }
+                Column(Modifier.weight(0.44f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp), Arrangement.spacedBy(14.dp), content = content)
+            }
+        } else {
+            ScrollingPage(Modifier.weight(1f)) {
+                PageHeader(title, onBack = onBack)
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 24.dp), Arrangement.spacedBy(14.dp)) {
+                    preview?.invoke()
+                    content()
+                }
+            }
         }
         if (foot != null) Surface(color = MaterialTheme.colorScheme.surfaceContainerLow) {
-            Box(Modifier.fillMaxWidth(), Alignment.Center) {
-                Row(Modifier.widthIn(max = 640.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, foot)
+            Box(Modifier.fillMaxWidth(), if (isWide) Alignment.CenterEnd else Alignment.Center) {
+                Row(Modifier.widthIn(max = if (isWide) 520.dp else 640.dp).padding(horizontal = 16.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically, foot)
             }
         }
     }

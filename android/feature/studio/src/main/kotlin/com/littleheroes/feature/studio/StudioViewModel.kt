@@ -9,20 +9,26 @@ import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.NewThing
 import com.littleheroes.core.data.Painting
+import com.littleheroes.core.data.Pet
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioPrices
 import com.littleheroes.core.data.StudioWay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-internal enum class Step { Kinds, Idea, Making, Item, Change, Give, Done, Things }
+internal enum class Step { Kinds, Idea, Making, Limit, Item, Change, Give, Done, Things }
 
 /** The words of a thing that a kid sees or hears. */
 internal enum class Words { Idea, Name, Story, Voice, By }
@@ -40,8 +46,19 @@ internal data class StudioState(
     val isBusy: Boolean = false,
     val problems: Map<Words, Note> = emptyMap(),
     val note: Note? = null,
-)
+    /** Each kid's own pets, the one that is with them first. */
+    val pets: Map<String, List<Pet>> = emptyMap(),
+    /** The pet the new thing is tried on. */
+    val petId: String? = null,
+    /** The ready-made one picked when nothing more can be drawn. */
+    val look: StudioLook? = null,
+) {
+    /** The pets of the kid it is for, or of all kids. */
+    val tryOn: List<Pet> get() = (draft?.heroId?.let { listOf(pets[it].orEmpty()) } ?: pets.values.toList()).flatten().distinctBy { it.id }
+    val pet: Pet? get() = tryOn.find { it.id == petId } ?: tryOn.firstOrNull()
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class StudioViewModel(private val services: HeroServices, private val now: () -> Long) : ViewModel() {
     private val _state = MutableStateFlow(StudioState())
     val state: StateFlow<StudioState> = _state.asStateFlow()
@@ -58,6 +75,12 @@ internal class StudioViewModel(private val services: HeroServices, private val n
             }
         }
         viewModelScope.launch { services.studio.blockedTopics.catch { }.collect { blocked = it } }
+        viewModelScope.launch {
+            services.family.kids.catch { }.flatMapLatest { kids ->
+                if (kids.isEmpty()) return@flatMapLatest flowOf(emptyMap<String, List<Pet>>())
+                combine(kids.map { kid -> services.kidPets.pets(kid.id).map { seen -> kid.id to (listOf(seen.buddy) + seen.pets.filter { it.isOwned }).distinctBy { it.id } } }) { it.toMap() }
+            }.catch { }.collect { pets -> _state.update { it.copy(pets = pets) } }
+        }
     }
 
     fun start(kind: StudioKind) {
@@ -82,6 +105,13 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         return if (kind == StudioKind.Snack) copy(coins = price, tummy = bonus ?: tummy, energy = 0, happy = 0)
         else copy(coins = price, percent = bonus ?: percent)
     }
+
+    fun tryOn(petId: String) = _state.update { it.copy(petId = petId) }
+
+    fun choose(look: StudioLook) = _state.update { it.copy(look = look) }
+
+    /** Back to the idea, which is kept. */
+    fun later() = _state.update { it.copy(step = Step.Idea, look = null, note = null) }
 
     fun typeIdea(text: String) = _state.update { it.copy(idea = text, problems = it.problems - Words.Idea, note = null) }
 
@@ -108,6 +138,8 @@ internal class StudioViewModel(private val services: HeroServices, private val n
             val answer = services.studio.paint(kind, idea)
             _state.update {
                 if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer.picture), isDrawn = true)
+                // With nothing drawn yet and no more pictures, a ready-made one is offered.
+                else if (answer == Painting.Limit && from == Step.Idea) it.copy(step = Step.Limit, look = null)
                 else it.copy(step = from, note = Note(answer.words, isError = true))
             }
         }
@@ -173,6 +205,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         when (step) {
             Step.Change -> changed()
             Step.Give -> _state.update { it.copy(step = Step.Item, note = null) }
+            Step.Limit -> later()
             else -> leave()
         }
         return true

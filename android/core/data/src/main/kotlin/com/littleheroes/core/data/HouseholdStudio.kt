@@ -170,7 +170,17 @@ internal class HouseholdStudio(
         return heroErrors { helpers.upload("households/$code/studio/${thing.id}.$type", picture, mapOf("kind" to "studio-prop")) }
     }
 
+    /** A picture that fails the checks is drawn again, twice at most. Each drawing counts. */
     override suspend fun paint(kind: StudioKind, idea: String): Painting {
+        repeat(DRAWINGS - 1) {
+            val once = paintOnce(kind, idea)
+            if (once != null) return once
+        }
+        return paintOnce(kind, idea) ?: Painting.Failed
+    }
+
+    /** Null when the picture came but can't be used. */
+    private suspend fun paintOnce(kind: StudioKind, idea: String): Painting? {
         val words = KidWords.tidy(idea).take(300)
         if (KidWords.problem(words) != null) return Painting.Failed
         val answer = try {
@@ -186,22 +196,22 @@ internal class HouseholdStudio(
             return if (e.reason == Reason.Offline) Painting.Offline else Painting.Failed
         }
         return when (answer.status) {
-            200 -> painted(answer.body)?.let { Painting.Made(it) } ?: Painting.Failed
+            200 -> painted(answer.body)
             429 -> Painting.Limit
             503 -> Painting.Offline
             else -> Painting.Failed
         }
     }
 
-    /** The thing in the server's answer, without the empty space around it. */
-    private suspend fun painted(body: ByteArray): String? {
+    /** The thing in the server's answer, without the empty space around it. Null when it isn't good enough. */
+    private suspend fun painted(body: ByteArray): Painting? {
         val found = try {
             fromJson(Json.parseToJsonElement(body.decodeToString())).asFields().orEmpty()
         } catch (_: SerializationException) {
-            return null
+            return Painting.Failed
         }
-        val bytes = paintedBytes(found.text("imageUrl")) ?: return null
-        return withContext(background) { thingPicture(bytes, THING_SIDE, shrink) }
+        val bytes = paintedBytes(found.text("imageUrl")) ?: return Painting.Failed
+        return withContext(background) { if (isGoodThing(bytes)) thingPicture(bytes, THING_SIDE, shrink)?.let { Painting.Made(it) } else null }
     }
 
     override suspend fun pictureOf(photo: ByteArray): String? = withContext(background) { shrink(photo, PICTURE_SIDE, 1f) }
@@ -269,6 +279,8 @@ internal class HouseholdStudio(
         val FIRST_BATTLE_RULE: Fields = mapOf("xp" to 75L, "sparks" to 15L, "points" to 15L, "dailyCap" to 2L, "approvalGated" to true)
         /** A photo of a drawing. */
         const val PICTURE_SIDE = 384
+        /** The first drawing and two more. */
+        const val DRAWINGS = 3
         /** A painted thing, which stands on other pictures. */
         const val THING_SIDE = 512
         val LISTS = StudioKind.entries.map { "stateSnapshot.${it.list}" }.toTypedArray()

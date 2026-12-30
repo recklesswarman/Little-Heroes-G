@@ -14,6 +14,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -331,6 +332,35 @@ class StudioTest {
         assertEquals(Painting.Failed, setup.services.studio.paint(StudioKind.PetGear, "a monster"))
         assertTrue("a bad word isn't sent", asked.isEmpty())
         assertEquals(Painting.Offline, home().services.studio.paint(StudioKind.PetGear, "a visor"))
+    }
+
+    @Test
+    fun `a bad drawing is made again, twice at most`() = runTest {
+        var drawings = ArrayDeque<ByteArray>()
+        var asked = 0
+        val setup = home(homeServer = { _, _, _ ->
+            asked++
+            val url = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(drawings.removeFirst())
+            ServerAnswer(200, toJson(mapOf("success" to true, "imageUrl" to url)).toString().encodeToByteArray())
+        })
+        val twoThings = png(isCutOut = true, Rect(100, 100, 300, 500), Rect(500, 100, 700, 500))
+        drawings = ArrayDeque(listOf(twoThings, png))
+        assertTrue(setup.services.studio.paint(StudioKind.PetGear, "a visor") is Painting.Made)
+        assertEquals(2, asked)
+        asked = 0
+        drawings = ArrayDeque(listOf(twoThings, twoThings, twoThings, png))
+        assertEquals(Painting.Failed, setup.services.studio.paint(StudioKind.PetGear, "a visor"))
+        assertEquals(3, asked)
+    }
+
+    @Test
+    fun `a drawing has to be whole, clear of the edges and colourful`() {
+        assertTrue(isGoodThing(png))
+        assertTrue("a sparkle beside it is fine", isGoodThing(png(isCutOut = true, Rect(300, 100, 500, 500), Rect(600, 100, 620, 120))))
+        assertFalse("it touches the edge", isGoodThing(png(isCutOut = true, Rect(0, 100, 500, 500))))
+        assertFalse("in two pieces", isGoodThing(png(isCutOut = true, Rect(100, 100, 300, 500), Rect(500, 100, 700, 500))))
+        assertFalse("nothing there", isGoodThing(png(isCutOut = true)))
+        assertFalse("not cut out", isGoodThing(png(isCutOut = false, Rect(0, 0, 900, 600))))
     }
 
     @Test

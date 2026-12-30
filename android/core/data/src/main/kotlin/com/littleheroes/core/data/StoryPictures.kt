@@ -89,6 +89,67 @@ internal fun thingPicture(bytes: ByteArray, side: Int, shrink: Shrink): String? 
     return WEBP + Base64.getEncoder().encodeToString(out.toByteArray())
 }
 
+/**
+ * Whether a drawn thing can be used, from its cut-out (docs/sketches/ai-studio/HANDOFF.md, section 5.3): clear corners,
+ * not touching an edge, one piece, and neither very dark nor almost colourless.
+ */
+internal fun isGoodThing(bytes: ByteArray): Boolean {
+    val picture = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return false
+    if (!picture.hasAlpha()) return false
+    val width = picture.width
+    val height = picture.height
+    val points = IntArray(width * height).also { picture.getPixels(it, 0, width, 0, 0, width, height) }
+    fun isThere(at: Int) = points[at] ushr 24 > BARELY_THERE
+    val onEdge = (0 until width).any { isThere(it) || isThere(points.size - 1 - it) } || (0 until height).any { isThere(it * width) || isThere(it * width + width - 1) }
+    if (onEdge) return false
+    var count = 0
+    var light = 0L
+    var colour = 0L
+    for (at in points.indices) {
+        if (!isThere(at)) continue
+        val red = points[at] shr 16 and 0xff
+        val green = points[at] shr 8 and 0xff
+        val blue = points[at] and 0xff
+        count++
+        light += (red * 2126 + green * 7152 + blue * 722) / 10_000
+        colour += maxOf(red, green, blue) - minOf(red, green, blue)
+    }
+    if (count == 0 || light / count < DARKEST || colour / count < GREYEST) return false
+    return largestPiece(width, height, ::isThere) >= count * MAIN_PART
+}
+
+/** How many points the largest connected piece has. */
+private fun largestPiece(width: Int, height: Int, isThere: (Int) -> Boolean): Int {
+    val seen = BooleanArray(width * height)
+    val open = IntArray(width * height)
+    var largest = 0
+    for (start in seen.indices) {
+        if (seen[start] || !isThere(start)) continue
+        var next = 0
+        var end = 1
+        open[0] = start
+        seen[start] = true
+        while (next < end) {
+            val at = open[next++]
+            val x = at % width
+            val y = at / width
+            for (other in intArrayOf(if (x > 0) at - 1 else at, if (x < width - 1) at + 1 else at, if (y > 0) at - width else at, if (y < height - 1) at + width else at)) {
+                if (!seen[other] && isThere(other)) {
+                    seen[other] = true
+                    open[end++] = other
+                }
+            }
+        }
+        largest = maxOf(largest, end)
+    }
+    return largest
+}
+
+/** Little loose bits, such as a sparkle beside a crown, are fine. */
+private const val MAIN_PART = 0.9
+private const val DARKEST = 40
+private const val GREYEST = 12
+
 /** Where something is drawn. */
 private fun Bitmap.visiblePart(): Rect? {
     val seen = Rect(width, height, 0, 0)

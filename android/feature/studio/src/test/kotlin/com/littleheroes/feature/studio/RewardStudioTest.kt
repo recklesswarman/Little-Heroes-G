@@ -96,6 +96,7 @@ class RewardStudioTest {
         press("Pet gear")
         draw("a glowing visor for fast heroes")
         assertTrue("paint a glowing visor for fast heroes" in family.calls)
+        find("On ${family.kidPets.pets.value.buddy.name}")
         savePicture("studio-$shape-2-item")
         pick("Change")
         type("Name", "Speedy Visor")
@@ -194,13 +195,29 @@ class RewardStudioTest {
         family.studio.painting = Painting.Failed
         draw("a moon sword")
         find("The picture couldn't be made. Try again, or pick something ready-made.")
-        family.studio.painting = Painting.Limit
-        press("Make it")
-        find("No more pictures for now. Try again later or tomorrow, or pick something ready-made.")
         family.studio.painting = Painting.Offline
         press("Make it")
         find("Couldn't reach the server. Check your connection and try again.")
         find("a moon sword")
+    }
+
+    @Test
+    fun offersAReadyMadeOneWhenNoMoreCanBeDrawn() {
+        val look = StudioLook.all.first { it.kind == StudioKind.Weapon }
+        open()
+        press("Weapon")
+        family.studio.painting = Painting.Limit
+        draw("a moon sword")
+        find("No more pictures for now")
+        savePicture("studio-limit")
+        press("Try again later")
+        find("a moon sword")
+        press("Make it")
+        pick(look.name)
+        press("Use this look")
+        find("Your new item")
+        press("Publish to the shop")
+        assertEquals(look.id, family.studio.given.single().lookId)
     }
 
     @Test
