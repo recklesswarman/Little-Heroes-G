@@ -82,7 +82,7 @@ import {
 } from '../utils/householdHeuristics.js';
 import { generateId } from '../utils/idGenerator.js';
 import { secureRandomHex } from '../utils/secureRandom.js';
-import { dayKey, isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { dayKey, isRealLifeRewardForHero } from '../../shared/todayRules.js';
 
 const HOUSEHOLD_DAY_FORMATTERS = new Map();
 const HOUSEHOLD_DAY_FORMATTER_CACHE_LIMIT = 64;

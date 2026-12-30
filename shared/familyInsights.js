@@ -12,14 +12,16 @@
 //    a picture book is skipped even if it carries a reading task id.
 
 import { getTaskAliasGroup } from './ledger/ids.js';
-import { BUNDLED_SCHOOL_CALENDAR, schoolDayInfo } from './schoolCalendar.js';
+import { BUNDLED_SCHOOL_CALENDAR } from './schoolCalendar.js';
+import { DEFAULT_TIME_ZONE, dayKey, isChoreForHeroToday, isRealLifeRewardForHero } from './todayRules.js';
+
+export { DEFAULT_TIME_ZONE, dayKey, isChoreForHeroToday, isRealLifeRewardForHero };
 
 export const READING_TASK_IDS = getTaskAliasGroup('homework');
 export const BRUSH_TASK_IDS = [
   ...getTaskAliasGroup('morning_brush'),
   ...getTaskAliasGroup('bedtime_brush')
 ];
-export const DEFAULT_TIME_ZONE = 'America/New_York';
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 const arr = (v) => (Array.isArray(v) ? v : []);
@@ -43,49 +45,6 @@ export function recordTime(rec) {
     }
   }
   return NaN;
-}
-
-const DAY_KEY_FORMATTERS = new Map();
-const DAY_KEY_FORMATTER_CACHE_LIMIT = 64;
-
-function getDayKeyFormatter(timeZone) {
-  const key = typeof timeZone === 'string' ? timeZone : String(timeZone);
-  if (DAY_KEY_FORMATTERS.has(key)) {
-    return DAY_KEY_FORMATTERS.get(key);
-  }
-  let formatter;
-  try {
-    formatter = new Intl.DateTimeFormat('en-CA', {
-      timeZone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit'
-    });
-  } catch {
-    formatter = null;
-  }
-  if (DAY_KEY_FORMATTERS.size >= DAY_KEY_FORMATTER_CACHE_LIMIT) {
-    const oldestKey = DAY_KEY_FORMATTERS.keys().next().value;
-    DAY_KEY_FORMATTERS.delete(oldestKey);
-  }
-  DAY_KEY_FORMATTERS.set(key, formatter);
-  return formatter;
-}
-
-/** YYYY-MM-DD for a time in the given time zone. */
-export function dayKey(ms, timeZone = DEFAULT_TIME_ZONE) {
-  const d = new Date(ms);
-  const formatter = getDayKeyFormatter(timeZone);
-  if (formatter) {
-    try {
-      const parts = formatter.formatToParts(d);
-      const get = (t) => parts.find((p) => p.type === t)?.value;
-      return `${get('year')}-${get('month')}-${get('day')}`;
-    } catch {
-      // Fall through to ISO fallback (e.g., Invalid Date)
-    }
-  }
-  return d.toISOString().slice(0, 10);
 }
 
 export function isPictureBookLog(log) {
@@ -222,20 +181,6 @@ export function buildWeeklyReport(state = {}, { now = Date.now(), days = 7, time
 
 // ── Snapshots for Rex's tools ──────────────────────────────────────────────
 
-/**
- * Is chore `c` on this kid's list today? Chores with `heroIds` are only for those kids,
- * and calendar "get ready" chores (`calendarShowOn`, see shared/calendarPrep.js) only show
- * on their evening.
- */
-export function isChoreForHeroToday(c, heroId, today, { hero = null, schoolCalendar = BUNDLED_SCHOOL_CALENDAR } = {}) {
-  if (!c) return false;
-  if (Array.isArray(c.heroIds) && c.heroIds.length && heroId && !c.heroIds.includes(heroId)) return false;
-  if (c.calendarShowOn && today && c.calendarShowOn !== today) return false;
-  // "School days only" chores (Parent Portal) rest on weekends, holidays and vacations.
-  if (c.schoolDaysOnly === true && today && !schoolDayInfo(today, hero || { id: heroId }, schoolCalendar).school) return false;
-  return true;
-}
-
 /** Today's chores for one kid: what is done, waiting for a parent, or still to do. */
 export function buildChoreSnapshot(state = {}, heroId, { now = Date.now(), timeZone = DEFAULT_TIME_ZONE, schoolCalendar = BUNDLED_SCHOOL_CALENDAR } = {}) {
   const today = dayKey(now, timeZone);
@@ -262,18 +207,6 @@ export function buildChoreSnapshot(state = {}, heroId, { now = Date.now(), timeZ
         fromCalendar: Boolean(c.calendarShowOn)
       };
     });
-}
-
-/**
- * Is real-life reward `r` visible/redeemable for `heroId`?
- * Rewards without a non-empty `heroIds` array apply to all kids.
- */
-export function isRealLifeRewardForHero(r, heroId) {
-  if (!r) return false;
-  if (Array.isArray(r.heroIds) && r.heroIds.length > 0 && heroId && !r.heroIds.includes(heroId)) {
-    return false;
-  }
-  return true;
 }
 
 /** Points, coins and the parent-set real-life rewards, with what is affordable now. */

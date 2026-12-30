@@ -22,7 +22,7 @@ import { modalDialogAttrs, registerModalDismissHandler } from '../utils/modalDia
 import { TOY_FURNITURE } from '../data/toyItems.js';
 import { isInFamilyShop, lookForNewItems } from '../services/newShopItems.js';
 import { playWithPetToy } from '../state/workflows/shopWorkflow.js';
-import { isRealLifeRewardForHero } from '../../shared/familyInsights.js';
+import { isRealLifeRewardForHero } from '../../shared/todayRules.js';
 import {
   attachTwoTapConfirm,
   formatPurchaseConfirmLabel,
