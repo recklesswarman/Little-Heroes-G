@@ -440,6 +440,12 @@ function villainPicture(boss) {
   return resolvePublicAssetUrl(safeImageUrl(boss.image));
 }
 
+/** The four pictures of a parent's painted villain, or none. */
+function villainLooks(boss) {
+  const looks = Array.isArray(boss?.looks) ? boss.looks.map((url) => resolvePublicAssetUrl(safeImageUrl(url))) : [];
+  return looks.length === 4 && looks.every(Boolean) ? looks : null;
+}
+
 function listVillains() {
   const heroId = getActiveHeroId();
   const customs = (store.getParentCustomBosses ? store.getParentCustomBosses() : []) || [];
@@ -494,6 +500,7 @@ function showVillain(silent = false) {
   const index = getVillainIndex(selectedBossId);
   const custom = VILLAINS[index].id !== selectedBossId && selectedBossId !== 'sugar_boss';
   engine.nameVillain(index, custom ? villainName(getBattleBoss(selectedBossId)) : null);
+  engine.ownLooks(index, custom ? villainLooks(getBattleBoss(selectedBossId)) : null);
   engine.setBoss(index, silent);
 }
 

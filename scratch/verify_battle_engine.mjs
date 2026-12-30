@@ -166,6 +166,34 @@ test('a villain a parent made keeps its own name and never says another villain\
   assert.ok(!spoken.some((t) => t.includes(VILLAINS[0].name)), spoken.find((t) => t.includes(VILLAINS[0].name)));
 });
 
+test("a parent's four pictures stand in for the drawn villain once all are read", () => {
+  const images = [];
+  globalThis.Image = class {
+    constructor() {
+      this.width = this.height = 512;
+      images.push(this);
+    }
+  };
+  const drawn = [];
+  globalThis.document = { createElement: () => ({ getContext: () => ({ drawImage: (...args) => drawn.push(args) }) }) };
+  try {
+    const e = createBattleEngine({});
+    e.ownLooks(0, ['a', 'b', 'c', 'd']);
+    images.slice(0, 3).forEach((m) => m.onload());
+    assert.equal(e.ownSheet(0), null, 'not with three');
+    images[3].onload();
+    assert.equal(e.ownSheet(0).width, 1200);
+    assert.equal(e.sheet(0), e.ownSheet(0));
+    assert.deepEqual(drawn.map((a) => a.slice(1, 3)), [[0, 0], [600, 0], [0, 600], [600, 600]]);
+    assert.equal(e.ownSheet(1), null, 'only for its own place');
+    e.ownLooks(0, null);
+    assert.equal(e.ownSheet(0), null);
+  } finally {
+    delete globalThis.Image;
+    delete globalThis.document;
+  }
+});
+
 test('nothing the voices say uses a word families asked to avoid', () => {
   const lines = JSON.stringify(LINES);
   assert.ok(lines.length > 1000);

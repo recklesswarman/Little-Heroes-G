@@ -32,6 +32,21 @@ const S3 = (u) => {
 };
 const picture = (file) => resolvePublicAssetUrl(FOLDER + file);
 
+/** Four pictures as one, laid out as a drawn villain's are. */
+function twoByTwo(looks) {
+  const v = document.createElement('canvas');
+  v.width = v.height = 1200;
+  const q = v.getContext('2d');
+  looks.forEach((m, at) => {
+    const wide = m.naturalWidth || m.width,
+      high = m.naturalHeight || m.height,
+      size = Math.min(600 / wide, 600 / high);
+    q.drawImage(m, (at % 2) * 600 + (600 - wide * size) / 2, Math.floor(at / 2) * 600 + (600 - high * size) / 2, wide * size, high * size);
+  });
+  v.ok = true;
+  return v;
+}
+
 /**
  * @param {object} options
  * @param {object} [options.state] starting state (boss index, duo, hero, mate, loud, voice)
@@ -97,6 +112,30 @@ export function createBattleEngine(options = {}) {
         b.custom = false;
       });
       if (name && BOSS[i]) Object.assign(BOSS[i], { name, custom: true });
+    }
+    /** A parent's four pictures for the villain in this place. Until all are read, the drawn one shows. */
+    ownLooks(i, urls) {
+      const key = urls?.length === 4 ? [i, ...urls].join(' ') : '';
+      if ((this.own?.key || '') === key) return;
+      this.own = null;
+      if (!key || typeof Image === 'undefined') return;
+      const own = (this.own = { key, boss: i, sheet: null });
+      let left = 4;
+      const looks = urls.map((url) => {
+        const m = new Image();
+        m.onload = () => {
+          if (--left === 0 && this.own === own) own.sheet = twoByTwo(looks);
+        };
+        m.src = url;
+        return m;
+      });
+    }
+    ownSheet(B) {
+      return this.own?.boss === B ? this.own.sheet : null;
+    }
+    /** The villain's four pictures, two by two. */
+    sheet(B) {
+      return this.ownSheet(B) || this.pic(BOSS[B].pic);
     }
     setState(patch) {
       Object.assign(this.state, patch);
@@ -3435,7 +3474,8 @@ export function createBattleEngine(options = {}) {
       }
     }
     goldPic(m, k) {
-      if (this.gk === k) return this.gp;
+      if (this.gk === k && this.gm === m) return this.gp;
+      this.gm = m;
       const v = document.createElement('canvas');
       v.width = m.width;
       v.height = m.height;
@@ -3895,7 +3935,7 @@ export function createBattleEngine(options = {}) {
       const s = this.state,
         g = this.g,
         b = g.boss,
-        m = this.pic(BOSS[s.boss].pic);
+        m = this.sheet(s.boss);
       if (!m.ok) return;
       const hp = b.hp,
         st = win ? 3 : s.view !== 'play' && s.view !== 'away' ? 0 : hp <= 0.2 ? 2 : hp <= 0.5 ? 1 : 0,
@@ -4697,10 +4737,11 @@ export function createBattleEngine(options = {}) {
     }
     blobs() {
       const B = this.state.boss;
-      if (this.bk === B) return this.bs;
-      const pm = this.pic(BOSS[B].pic);
+      const pm = this.sheet(B);
+      if (this.bk === B && this.bm === pm) return this.bs;
       if (!pm.ok) return [];
       this.bk = B;
+      this.bm = pm;
       const av = document.createElement('canvas');
       av.width = av.height = 100;
       const aq = av.getContext('2d');
@@ -4938,6 +4979,8 @@ export function createBattleEngine(options = {}) {
         f = FC[B],
         F = m.width / 2,
         Z = 600,
+        // Where a drawn villain's eyes, mouth and arms are says nothing about a parent's one.
+        isOwn = !!this.ownSheet(B),
         cv = (k, w, h) => {
           const v = this[k] || (this[k] = document.createElement('canvas'));
           if (v.width !== w || v.height !== h) {
@@ -4955,7 +4998,7 @@ export function createBattleEngine(options = {}) {
         ice = g.frozen > 0;
       q.drawImage(m, (st % 2) * F, Math.floor(st / 2) * F, F, F, 0, 0, Z, Z);
       if (st < 3) this.muck(q);
-      this.face(q, st);
+      if (!isOwn) this.face(q, st);
       if (b.hit > 0.05 && !win) {
         q.globalCompositeOperation = 'source-atop';
         q.fillStyle = 'rgba(255, 255, 255, ' + b.hit * 0.3 + ')';
@@ -4965,7 +5008,7 @@ export function createBattleEngine(options = {}) {
         e = f.s[st],
         my = e[8] / 400,
         ey = (e[1] + e[5]) / 800,
-        mo = this.mouth() * 1.5,
+        mo = isOwn ? 0 : this.mouth() * 1.5,
         wide = ice ? 0 : (b.flinch || 0) * 0.7 + (g.dizzy > 0 ? 0.25 : 0),
         hs = [];
       let tot = 0;
@@ -4993,7 +5036,7 @@ export function createBattleEngine(options = {}) {
       }
       const o = cv('c3', Z + 80, Z + 160),
         th = f.a[1],
-        am = ice ? 0 : f.a[0],
+        am = ice || isOwn ? 0 : f.a[0],
         x0 = 40,
         up = ice ? 0 : (b.arm || 0) * 70 * Math.min(1, am / 9) + (win || g.end > 3.3 ? 26 : 0) * Math.min(1, am / 9),
         S = (u) => {
