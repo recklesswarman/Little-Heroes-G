@@ -32,6 +32,7 @@ import {
   getRateLimitStoreSize,
   resetRateLimitStoreForTest,
 } from "./storyEngine/requestRateLimit";
+import { STORY_TIMEOUT_MS, gemmaClient, kidsAiSecrets, kidsUseGemma } from "./kidsAi";
 import { createRequestLoggingMiddleware, createStoryLogger, logError, logWarn } from "./logging";
 
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -202,7 +203,8 @@ function errorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
 
-async function getGeminiClient() {
+async function getGeminiClient(timeoutMs?: number) {
+  if (kidsUseGemma()) return gemmaClient(timeoutMs);
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   const { GoogleGenAI } = await import("@google/genai");
@@ -359,7 +361,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
   });
 
   const handlePictureCheck = createPictureCheckHandler({
-    getClient: getGeminiClient,
+    getClient: () => getGeminiClient(),
     getModel: () => process.env.GEMINI_PICTURE_MODEL || undefined,
     getLogger: getRequestLogger,
     verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
@@ -367,7 +369,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
   });
 
   const handleBedtimeStory = createBedtimeStoryHandler({
-    getClient: getGeminiClient,
+    getClient: () => getGeminiClient(STORY_TIMEOUT_MS),
     getModel: () => process.env.GEMINI_STORY_MODEL || undefined,
     getLogger: getRequestLogger,
     verifyMember: (req: Request) => verifyVoiceApiMemberRequest(req, deps),
@@ -411,6 +413,7 @@ export function createVoiceApiApp(deps: VoiceApiDeps = {}) {
 export const voiceApiApp = createVoiceApiApp();
 
 export const api = onRequest(
-  { secrets: ["GEMINI_API_KEY"] },
+  // A whole story on Gemma may take longer than a function's usual 60 seconds.
+  { secrets: kidsAiSecrets(), ...(kidsUseGemma() ? { timeoutSeconds: 120 } : {}) },
   voiceApiApp
 );
