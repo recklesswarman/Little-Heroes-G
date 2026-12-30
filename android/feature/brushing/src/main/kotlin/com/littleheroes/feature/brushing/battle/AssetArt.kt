@@ -42,7 +42,34 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
     }
 
     override fun web(url: String): Picture = pictures.getOrPut(url) {
-        Loading().also { scope.launch { it.set(loadWebPicture(context, url, DRAWN)) } }
+        Loading().also {
+            scope.launch {
+                val read = loadWebPicture(context, url, DRAWN)
+                // A weapon is sized by what can be seen of it, not by the empty room around it.
+                it.set(read?.let { whole -> withContext(Dispatchers.Default) { trimmed(whole) } })
+            }
+        }
+    }
+
+    /** [whole] without its see-through edges. */
+    private fun trimmed(whole: Bitmap): Bitmap {
+        val row = IntArray(whole.width)
+        var left = whole.width
+        var top = whole.height
+        var right = -1
+        var bottom = -1
+        for (y in 0 until whole.height) {
+            whole.getPixels(row, 0, whole.width, 0, y, whole.width, 1)
+            for (x in row.indices) {
+                if (row[x] ushr 24 > FAINT) {
+                    left = minOf(left, x)
+                    right = maxOf(right, x)
+                    top = minOf(top, y)
+                    bottom = y
+                }
+            }
+        }
+        return if (right < left) whole else Bitmap.createBitmap(whole, left, top, right - left + 1, bottom - top + 1)
     }
 
     override fun sheet(looks: List<String>): Picture = pictures.getOrPut(looks.joinToString(" ")) {
@@ -88,6 +115,8 @@ internal class AssetArt(private val context: Context, private val scope: Corouti
         const val DRAWN = 300
         /** A drawn villain's four pictures are each this large on the stage. */
         const val CELL = 600
+        /** A dot this see-through, of 255, counts as empty. */
+        const val FAINT = 24
     }
 }
 

@@ -16,6 +16,7 @@ import com.littleheroes.feature.brushing.battle.BattleEngine
 import com.littleheroes.feature.brushing.battle.BattleSound
 import com.littleheroes.feature.brushing.battle.BattleState
 import com.littleheroes.feature.brushing.battle.CanvasPen
+import com.littleheroes.feature.brushing.battle.Surprise
 import com.littleheroes.feature.brushing.battle.Voice
 import com.littleheroes.feature.brushing.battle.battleTypeface
 import com.littleheroes.feature.brushing.battle.draw
@@ -37,6 +38,8 @@ fun BattleStill(villain: List<String>, weapon: String?, modifier: Modifier = Mod
         BattleEngine(art, NoSound, calm = true, state = BattleState(view = "play", run = false), night = false, chance = chance::nextDouble).also {
             if (villain.isNotEmpty()) it.ownLooks(it.state.boss, if (villain.size == 4) villain else List(4) { _ -> villain.first() })
             it.arm(weapon)
+            // A plain day: the villain's moods draw things over the warriors, such as a fast one's shadow.
+            it.g.sur = Surprise(place = it.g.sur.place)
         }
     }
     val pen = remember(context) { CanvasPen(battleTypeface(context)) }
