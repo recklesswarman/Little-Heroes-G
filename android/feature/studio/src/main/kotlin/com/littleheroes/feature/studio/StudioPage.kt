@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -205,7 +206,7 @@ private fun MakingPage(draft: NewThing, model: StudioViewModel, onBack: () -> Un
 }, preview = { Stage(draft.copy(picture = ""), isPainting = true) }) {
     Panel {
         Text(stringResource(R.string.studio_step_picture), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
-        Quiet(stringResource(R.string.studio_step_time))
+        Quiet(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_step_looks else R.string.studio_step_time))
         Quiet(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_step_coins else R.string.studio_step_price))
         Quiet(stringResource(R.string.studio_step_place))
     }
@@ -226,6 +227,7 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
         if (draft.kind in BESIDE_A_PET && pets.size > 1) {
             Choices(R.string.studio_try_on, 3, pets, { it.id == state.pet?.id }, { it.name }) { model.tryOn(it.id) }
         }
+        if (draft.looks.isNotEmpty()) FourLooks(draft.looks)
         Said(state.note)
         Panel {
             Text(draft.name, style = RowTitle)
@@ -288,6 +290,18 @@ private fun ItemPreview(state: StudioState, draft: NewThing) {
             if (!isWorn) WebPicture(draft.picture, null, Modifier.size(96.dp))
         }
         Text(label, style = RowTitle.copy(fontSize = 15.sp))
+    }
+}
+
+/** A villain as it looks while the teeth get clean. */
+@Composable
+private fun FourLooks(looks: List<String>) {
+    Heading(R.string.studio_looks)
+    val says = listOf(R.string.studio_look_1, R.string.studio_look_2, R.string.studio_look_3, R.string.studio_look_4)
+    Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(8.dp)) {
+        looks.zip(says).forEach { (look, say) ->
+            WebPicture(look, stringResource(say), Modifier.weight(1f).aspectRatio(1f).clip(MaterialTheme.shapes.medium).background(MaterialTheme.colorScheme.surfaceContainer).padding(4.dp))
+        }
     }
 }
 

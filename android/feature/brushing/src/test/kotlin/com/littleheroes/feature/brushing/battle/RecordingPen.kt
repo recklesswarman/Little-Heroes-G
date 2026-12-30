@@ -167,6 +167,7 @@ internal class RecordingArt(private val out: (List<Any>) -> Unit) : Art {
     private val names = ArrayDeque(listOf("sv", "c1", "c2", "c3"))
 
     override fun picture(file: String) = Named(file)
+    override fun sheet(looks: List<String>) = Named("sheet")
     override fun golden(picture: Picture) = Named("golden ${(picture as Named).name}")
     override fun layer(): Layer = object : Named(names.removeFirst(), 0.0, 0.0), Layer {
         override val pen = RecordingPen(name, out)

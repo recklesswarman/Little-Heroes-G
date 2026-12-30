@@ -198,6 +198,7 @@ internal class BrushingViewModel(
     private fun show(next: BrushingVillain, isSilent: Boolean) {
         villain = next
         engine.nameVillain(next.index, next.name.takeIf { next.isOwn })
+        engine.ownLooks(next.index, next.looks)
         engine.setBoss(next.index, isSilent)
     }
 

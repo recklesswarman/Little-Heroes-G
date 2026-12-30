@@ -24,30 +24,32 @@ internal fun BattleEngine.rig(m: Picture, st: Int, win: Boolean): Picture {
     val b = g.boss
     val f = FC[state.boss]
     val F = m.width / 2
+    // Where a drawn villain's eyes, mouth and arms are says nothing about a parent's one.
+    val isOwn = ownSheet(state.boss) != null
     val ice = g.frozen > 0
     c1.clear(Z, Z)
     val q = c1.pen
     q.drawImage(m, st % 2 * F, st / 2 * F, F, F, 0.0, 0.0, Z, Z)
     if (st < 3) muck(q)
-    face(q, st)
+    if (!isOwn) face(q, st)
     if (b.hit > 0.05 && !win) {
         q.isAtop = true
         q.fillStyle = rgba(255, 255, 255, b.hit * 0.3)
         q.fillRect(0.0, 0.0, Z, Z)
     }
-    sway(f, st, ice)
-    wave(f, ice, win)
+    sway(f, st, ice, isOwn)
+    wave(f, ice || isOwn, win)
     return c3
 }
 
 /** Strips across, each a little aside; the ones at the mouth and the eyes grow. */
-private fun BattleEngine.sway(f: Face, st: Int, ice: Boolean) {
+private fun BattleEngine.sway(f: Face, st: Int, ice: Boolean, isOwn: Boolean) {
     val b = g.boss
     val T = g.t
     val e = f.s[st]
     val mouthY = e[8] / 400
     val eyeY = (e[1] + e[5]) / 800
-    val mo = mouth() * 1.5
+    val mo = if (isOwn) 0.0 else mouth() * 1.5
     val wide = if (ice) 0.0 else b.flinch * 0.7 + (if (g.dizzy > 0) 0.25 else 0.0)
     val heights = DoubleArray(STRIPS) { i ->
         val v = (i + 0.5) / STRIPS

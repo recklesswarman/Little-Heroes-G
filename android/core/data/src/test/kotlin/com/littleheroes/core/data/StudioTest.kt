@@ -354,6 +354,37 @@ class StudioTest {
     }
 
     @Test
+    fun `a villain gets four looks, drawn from the first one`() = runTest {
+        val asked = mutableListOf<Fields>()
+        var status = 200
+        val setup = home(homeServer = { _, _, json ->
+            asked += parseJsonObject(json!!)!!
+            val url = "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png)
+            ServerAnswer(if (asked.size == 3) status else 200, toJson(mapOf("success" to true, "imageUrl" to url)).toString().encodeToByteArray())
+        })
+        val made = setup.services.studio.paint(StudioKind.Villain, "a sugar lump") as Painting.Made
+        assertEquals(4, made.looks.size)
+        assertEquals(made.picture, made.looks.first())
+        assertEquals(listOf(null, "2", "3", "4"), asked.map { it["look"]?.toString() })
+        assertEquals("the same seed", 1, asked.map { it["seed"] }.toSet().size)
+        assertNull(asked.first()["reference"])
+        assertTrue(asked.drop(1).all { it.text("reference")!!.startsWith(WEBP) })
+
+        setup.services.studio.give(blade.copy(id = "goblin", kind = StudioKind.Villain, name = "Crumb Goblin", coins = 90, picture = made.picture, looks = made.looks))
+        val saved = setup.list("parentCustomBosses").first()
+        assertEquals(4, (saved["looks"] as List<*>).size)
+        assertEquals((saved["looks"] as List<*>).first(), saved["image"])
+        assertEquals((1..4).map { "$HOME/studio/goblin-$it.webp" }, setup.helpers.uploaded.toList())
+        assertEquals(4, villainsFor(mapOf("parentCustomBosses" to listOf(saved)), "hero_1").single { it.id == "goblin" }.looks.size)
+        assertTrue("three aren't enough", villainsFor(mapOf("parentCustomBosses" to listOf(saved + ("looks" to (saved["looks"] as List<*>).take(3)))), "hero_1").single { it.id == "goblin" }.looks.isEmpty())
+
+        asked.clear()
+        status = 429
+        assertEquals("all four or none", Painting.Limit, setup.services.studio.paint(StudioKind.Villain, "a sugar lump"))
+        assertEquals(3, asked.size)
+    }
+
+    @Test
     fun `a drawing has to be whole, clear of the edges and colourful`() {
         assertTrue(isGoodThing(png))
         assertTrue("a sparkle beside it is fine", isGoodThing(png(isCutOut = true, Rect(300, 100, 500, 500), Rect(600, 100, 620, 120))))

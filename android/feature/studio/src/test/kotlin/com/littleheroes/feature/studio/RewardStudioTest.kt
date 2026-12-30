@@ -302,7 +302,10 @@ class RewardStudioTest {
     fun sendsAVillainToTheBattle() {
         open()
         press("Villain")
+        val look = "/assets/rewards/boots_rocket_jump.svg"
+        family.studio.painting = Painting.Made(look, List(4) { look })
         draw("a grumpy sock")
+        find("Its four looks in the battle")
         pick("Change")
         pick("3 minutes")
         savePicture("studio-villain-1")

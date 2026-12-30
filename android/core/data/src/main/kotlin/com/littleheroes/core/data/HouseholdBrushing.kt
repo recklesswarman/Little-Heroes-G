@@ -62,8 +62,13 @@ private fun Fields.toVillain(): BrushingVillain? {
     return BrushingVillain(
         id, name ?: "villain", index, isOwn = !isDrawn, seconds = number("battleDurationSec")?.takeIf { it > 0 }?.coerceAtMost(600)?.toInt(),
         picture = if (isDrawn) null else picture("image"),
+        looks = if (isDrawn) emptyList() else looks(),
     )
 }
+
+/** All four or none. */
+private fun Fields.looks(): List<String> =
+    (this["looks"] as? List<*>).orEmpty().mapNotNull { mapOf("look" to it).picture("look") }.takeIf { it.size == VILLAIN_LOOKS }.orEmpty()
 
 internal fun villainsFor(household: Fields, kidId: String): List<BrushingVillain> {
     val own = (household["parentCustomBosses"] as? List<*>).orEmpty().mapNotNull { it.asFields() }

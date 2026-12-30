@@ -184,4 +184,10 @@
     <string name="studio_collectible_for">For the shelf in Hero HQ.</string>
     <string name="studio_no_bonus">No bonus, just for the shelf</string>
     <string name="studio_on_shelf">On the Hero HQ shelf</string>
+    <string name="studio_step_looks">It draws four looks, one after another. This takes a few minutes, so stay on this page.</string>
+    <string name="studio_looks">Its four looks in the battle</string>
+    <string name="studio_look_1">At the start</string>
+    <string name="studio_look_2">Worried</string>
+    <string name="studio_look_3">Dizzy</string>
+    <string name="studio_look_4">Clean and good</string>
 </resources>

@@ -20,7 +20,8 @@ enum class StudioKind(internal val list: String, internal val soldAs: String?, i
 
 /** What came of asking for a picture. There is no stand-in: a failure says why. */
 sealed interface Painting {
-    data class Made(val picture: String) : Painting
+    /** [looks] has a villain's four pictures, [picture] being the first. */
+    data class Made(val picture: String, val looks: List<String> = emptyList()) : Painting
     /** Too many at once, or the day's pictures are used up. */
     data object Limit : Painting
     data object Offline : Painting
@@ -129,6 +130,8 @@ data class NewThing(
     val shape: String = "",
     /** The [StudioLook] it started from, unless it has a picture of its own. */
     val lookId: String? = null,
+    /** A painted villain's four pictures, [picture] being the first. */
+    val looks: List<String> = emptyList(),
 )
 
 /** A ready-made thing to start from. */
@@ -140,6 +143,9 @@ data class StudioLook(
         val all: List<StudioLook> by lazy { studioLooks() }
     }
 }
+
+/** Well, worried, dizzy and clean. */
+internal const val VILLAIN_LOOKS = 4
 
 /** What beating a villain can pay, as in the web's Studio. */
 val VILLAIN_COINS = 20L..120L

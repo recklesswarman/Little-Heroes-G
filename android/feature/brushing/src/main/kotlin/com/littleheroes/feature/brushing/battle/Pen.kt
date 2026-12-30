@@ -104,6 +104,9 @@ internal interface Art {
     /** @param file in the web's `assets/battle` folder */
     fun picture(file: String): Picture
 
+    /** Four pictures from the web, two by two, as a drawn villain's are. */
+    fun sheet(looks: List<String>): Picture
+
     /** The villain all in gold, or as it is until the gold one is ready. */
     fun golden(picture: Picture): Picture
     fun layer(): Layer
