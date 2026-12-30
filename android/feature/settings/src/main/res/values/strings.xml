@@ -37,6 +37,8 @@
     <string name="songs_video">Show a song video</string>
     <string name="songs_video_on">A song video plays while your child brushes.</string>
     <string name="songs_video_off">Off. Battles play the built-in beat.</string>
+    <string name="songs_small">Small song video</string>
+    <string name="songs_small_hint">The video stays in the corner, and the villain opens the battle.</string>
     <string name="songs_intro">Song plays before the battle</string>
     <string name="songs_seconds">%d s</string>
     <plurals name="songs_seconds_spoken">

@@ -1,5 +1,7 @@
 package com.littleheroes.feature.brushing
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
@@ -139,6 +141,25 @@ private fun Villains(model: BrushingViewModel) {
     }
 }
 
+// The villain opens the battle
+
+/** Under the song video, so nothing of it is over the player. A tap anywhere skips. */
+@Composable
+internal fun TapToSkip(model: BrushingViewModel) {
+    Box(Modifier.fillMaxSize().pointerInput(model) { detectTapGestures { model.startBattle() } })
+}
+
+@Composable
+internal fun BoxScope.OpeningPage(model: BrushingViewModel, onStop: () -> Unit) {
+    val u = LocalUnits.current
+    Box(Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(u.of(20, 10), u.of(18, 10))) {
+        RoundButton(BattleIcons.Close, stringResource(R.string.brushing_stop), onStop)
+    }
+    Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(u.of(20, 12))) {
+        WideButton(stringResource(R.string.brushing_skip), model::startBattle, icon = BattleIcons.Next, tone = Tone.Go, isBig = true)
+    }
+}
+
 // The song before the battle
 
 @Composable
@@ -214,7 +235,7 @@ internal fun BoxScope.PlayPage(model: BrushingViewModel, onStop: () -> Unit) {
     Column(Modifier.safeDrawingPadding().padding(horizontal = u.of(20, 10)).padding(top = u.of(18, 10))) {
         TopRow(model, onStop)
         // On an upright phone they keep to the room that the song leaves.
-        Row(Modifier.padding(top = u.of(14, 8)).width(if (u.isNarrow) (424 * u.unit).dp - 18.dp else u.of(330, 210)), Arrangement.spacedBy(u.of(8, 4))) {
+        Row(Modifier.padding(top = u.of(14, 8)).width(if (u.isNarrow) u.beside ?: ((424 * u.unit).dp - 18.dp) else u.of(330, 210)), Arrangement.spacedBy(u.of(8, 4))) {
             if (!u.isNarrow) WebPicture("/assets/battle/rex-tip.webp", null, Modifier.width(u.of(76, 42)))
             Column(Modifier.padding(top = if (u.isNarrow) 0.dp else u.of(8, 4)), Arrangement.spacedBy(u.of(8, 5))) {
                 if (u.isNarrow) {

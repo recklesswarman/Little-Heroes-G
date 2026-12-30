@@ -332,7 +332,7 @@ internal fun BattleEngine.bubble(c: Pen) {
     L.add(l)
     val bw = L.map { x -> c.measureText(x) }.max() + 44
     val bh = L.size * 30 + 30
-    val pan = V != "play" || state.opt
+    val pan = V != "play" && V != "taunt" || state.opt
     var x: Double
     var y: Double
     if (wide) {
@@ -342,7 +342,10 @@ internal fun BattleEngine.bubble(c: Pen) {
         x = if (pan) W - 24 - bw else 24.0
         y = if (pan) 24.0 else 250.0
     }
-    if (!pan) bubbleTop?.let { y = it }
+    if (!pan) {
+        bubbleTop?.let { y = it }
+        bubbleRight?.let { x = min(x, it - bw) }
+    }
     c.save()
     c.translate(x + bw / 2, y + bh / 2.0)
     c.scale(0.6 + k * 0.4 + sin(k * 3.14) * 0.12, 0.6 + k * 0.4 + sin(k * 3.14) * 0.12)

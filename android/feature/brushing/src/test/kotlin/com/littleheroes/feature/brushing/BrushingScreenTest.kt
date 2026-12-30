@@ -27,6 +27,13 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertWidthIsEqualTo
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import androidx.lifecycle.Lifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.littleheroes.core.camera.CameraState
@@ -130,7 +137,7 @@ class BrushingScreenTest {
                         song = events
                         isSongWanted = isWanted
                         volume = loudness
-                        Box(Modifier.fillMaxSize().background(Color(0xFF335577)))
+                        Box(Modifier.fillMaxSize().background(Color(0xFF335577)).testTag("song"))
                     }
                 }
             }
@@ -141,6 +148,12 @@ class BrushingScreenTest {
     private fun press(text: String) {
         compose.onNode(hasText(text) and hasClickAction()).performClick()
         compose.waitForIdle()
+    }
+
+    /** Starts, and skips the villain's opening. */
+    private fun start(button: String = "Start brushing") {
+        press(button)
+        if (model.screen == Screen.Opening) press("Skip")
     }
 
     private fun tap(name: String) {
@@ -248,7 +261,7 @@ class BrushingScreenTest {
     @Test
     fun stoppingWinsNothing() {
         open()
-        press("Start brushing")
+        start()
         assertEquals(Screen.Play, model.screen)
         seconds(30)
         tap("Stop brushing")
@@ -257,7 +270,7 @@ class BrushingScreenTest {
         seconds(200)
         assertTrue(fake.wins.isEmpty())
         press("Try again")
-        press("Start brushing")
+        start()
         assertEquals(120, model.seconds)
         assertEquals(0, closed)
     }
@@ -265,7 +278,7 @@ class BrushingScreenTest {
     @Test
     fun theClockWaitsForAPauseAndForOptions() {
         open()
-        press("Start brushing")
+        start()
         seconds(10)
         tap("Pause")
         shown("Paused. Tap play to go on.")
@@ -291,7 +304,7 @@ class BrushingScreenTest {
     @Test
     fun leavingTheAppHoldsTheBattle() {
         open()
-        press("Start brushing")
+        start()
         compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
         compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
         compose.waitForIdle()
@@ -303,7 +316,7 @@ class BrushingScreenTest {
         fake.setup.update { it.copy(floss = true) }
         open()
         shown("Floss first today. Then the battle!")
-        press("Start brushing")
+        start()
         shown("Floss first! Pop the sugar bugs hiding between the teeth.")
         savePicture("floss-wide")
         seconds(20)
@@ -320,7 +333,7 @@ class BrushingScreenTest {
         open("plaque_kraken")
         shown("Beat the Plaque Kraken!")
         assertFalse("nextVillain" in hero.calls)
-        press("Start brushing")
+        start()
         seconds(120 + 16)
         press("Fight again")
         shown("Beat the Plaque Kraken!")
@@ -340,7 +353,7 @@ class BrushingScreenTest {
         assertEquals("only the one that loads", 1, ownPictures())
         press("Crumb Goblin")
         press("Done")
-        press("Start brushing")
+        start()
         savePicture("own-play-wide")
         assertEquals("a drawn villain stands in", 0, ownPictures())
         seconds(120 + 16)
@@ -356,7 +369,7 @@ class BrushingScreenTest {
         assertEquals(0, ownPictures())
         press("Broken Picture")
         press("Done")
-        press("Start brushing")
+        start()
         seconds(120 + 16)
         savePicture("own-broken-wide")
         assertEquals(0, ownPictures())
@@ -366,7 +379,7 @@ class BrushingScreenTest {
     @Test
     fun theQuestSaysWhichBrushItIs() {
         open(Brush.Morning.chore)
-        press("Start brushing")
+        start()
         seconds(120 + 16)
         assertEquals(Brush.Morning, fake.wins.single().brush)
         press("Back to quests")
@@ -377,7 +390,7 @@ class BrushingScreenTest {
     fun usesTheHarderOfTwoLevels() {
         open()
         press("Brush together")
-        press("Start brushing")
+        start()
         assertEquals(BattleData.levels.getValue("hard").gap, model.engine.DF.gap, 0.0)
     }
 
@@ -386,7 +399,7 @@ class BrushingScreenTest {
         open()
         press("Brush together")
         press("A guest")
-        press("Start brushing")
+        start()
         seconds(120 + 16)
         reads("A guest brushed with you")
         reads("Great teamwork!")
@@ -403,7 +416,7 @@ class BrushingScreenTest {
         )) {
             fake.pay = pay
             open()
-            press("Start brushing")
+            start()
             seconds(120 + 16)
             shown(words)
         }
@@ -515,11 +528,11 @@ class BrushingScreenTest {
         shown("Rex can tell when you brush. Nothing is shown, saved or sent.")
         assertEquals("only when the kid picks it", 0, asked)
         savePicture("camera-ready-$shape")
-        press("Brush with the camera")
+        start("Brush with the camera")
         shown("Ask a grown-up to turn it on. Or play without it. You win just the same!")
         savePicture("camera-refused-$shape")
         isAllowed = true
-        press("Try the camera again")
+        start("Try the camera again")
         assertEquals(Screen.Play, model.screen)
         assertTrue(camera!!.isOn)
         tap("Options")
@@ -544,7 +557,7 @@ class BrushingScreenTest {
     fun theTeethWaitForAKidWhoStops() {
         camera = FakeCamera()
         open()
-        press("Brush with the camera")
+        start("Brush with the camera")
         watched(20, moves = true)
         assertTrue(model.hud.isBrushing)
         watched(7, moves = false)
@@ -562,7 +575,7 @@ class BrushingScreenTest {
     fun withoutTheCameraNobodyIsWatched() {
         camera = FakeCamera()
         open()
-        press("Brush without the camera")
+        start("Brush without the camera")
         time += 200_000
         seconds(60, moves = true)
         assertFalse(camera!!.isOn)
@@ -576,7 +589,7 @@ class BrushingScreenTest {
     fun triesTheOtherCameraAndThenGoesOnWithout() {
         camera = FakeCamera(hasFront = false)
         open()
-        press("Brush with the camera")
+        start("Brush with the camera")
         assertFalse(camera!!.isFront)
         assertTrue(model.isCameraOn)
         tap("Options")
@@ -584,11 +597,84 @@ class BrushingScreenTest {
 
         camera = FakeCamera(hasFront = false, hasBack = false)
         open()
-        press("Brush with the camera")
+        start("Brush with the camera")
         assertEquals(Screen.Play, model.screen)
         assertFalse(model.isCameraOn)
         time += 60_000
         seconds(30, moves = true)
         assertTrue(model.hud.isBrushing)
     }
+
+    private fun openingPages(shape: String) {
+        open()
+        press("Start brushing")
+        assertEquals(Screen.Opening, model.screen)
+        assertEquals("taunt", model.engine.state.view)
+        assertEquals("v", model.engine.g.talk?.who)
+        savePicture("opening-$shape")
+        seconds(4)
+        assertEquals(Screen.Opening, model.screen)
+        seconds(1)
+        assertEquals(Screen.Play, model.screen)
+        assertEquals("none of the brushing time is gone", 120, model.seconds)
+        assertNull(model.engine.g.en)
+    }
+
+    @Test
+    fun theVillainOpensOnItsSide() = openingPages("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun theVillainOpensUpright() = openingPages("tall")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun theVillainOpensOnAnUprightPhone() = openingPages("phone-upright")
+
+    @Test
+    fun aTapSkipsTheOpening() {
+        open()
+        press("Start brushing")
+        compose.onRoot().performTouchInput { click(center) }
+        compose.waitForIdle()
+        assertEquals(Screen.Play, model.screen)
+        assertEquals(120, model.seconds)
+    }
+
+    private fun smallVideoPages(shape: String) {
+        withSongs("aaaaaaaaaaa")
+        fake.setup.update { it.copy(songs = it.songs.copy(isSmall = true)) }
+        open()
+        press("Start brushing")
+        assertEquals(Screen.Opening, model.screen)
+        compose.runOnUiThread { song.loads(); song.plays(true) }
+        compose.waitForIdle()
+        assertTrue(isSongWanted)
+        // YouTube's smallest player, from the first moment.
+        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(200.dp)
+        savePicture("small-opening-$shape")
+        seconds(5)
+        assertEquals(Screen.Play, model.screen)
+        seconds(12, moves = true)
+        compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(200.dp).assertHeightIsEqualTo(200.dp)
+        savePicture("small-play-$shape")
+        // It never plays out of sight.
+        tap("Options")
+        assertFalse(isSongWanted)
+    }
+
+    @Test
+    fun theSmallVideoOnItsSide() = smallVideoPages("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun theSmallVideoUpright() = smallVideoPages("tall")
+
+    @Test
+    @Config(qualifiers = "w792dp-h360dp-land-mdpi")
+    fun theSmallVideoOnAPhone() = smallVideoPages("phone")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-mdpi")
+    fun theSmallVideoOnAnUprightPhone() = smallVideoPages("phone-upright")
 }

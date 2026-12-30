@@ -67,7 +67,7 @@ fun BrushingSongsPage(services: HeroServices, onBack: () -> Unit, modifier: Modi
             Panel { NotReady(state.saved, model::retry) }
             return@SettingsPage
         }
-        Panel { Video(settings, enabled = !state.busy, model::showVideo, model::setIntro) }
+        Panel { Video(settings, enabled = !state.busy, model::showVideo, model::showSmall, model::setIntro) }
         AddSong(state, isFull = settings.songs.size >= BrushingSongs.MAX_SONGS, model::type, model::add)
         SongList(settings.songs, enabled = !state.busy, model::remove, model::restoreStarters)
         Hint(stringResource(R.string.songs_random))
@@ -79,7 +79,7 @@ private val INTRO_CHOICES = listOf(0, 5, 10, 15)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Video(settings: SongSettings, enabled: Boolean, onShow: (Boolean) -> Unit, onIntro: (Int) -> Unit) {
+private fun Video(settings: SongSettings, enabled: Boolean, onShow: (Boolean) -> Unit, onSmall: (Boolean) -> Unit, onIntro: (Int) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .toggleable(settings.showVideo, enabled = enabled, role = Role.Switch, onValueChange = onShow),
@@ -97,6 +97,21 @@ private fun Video(settings: SongSettings, enabled: Boolean, onShow: (Boolean) ->
         Switch(settings.showVideo, onCheckedChange = null, enabled = enabled)
     }
     if (!settings.showVideo) return
+    Divider()
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .toggleable(settings.isSmall, enabled = enabled, role = Role.Switch, onValueChange = onSmall),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), Arrangement.spacedBy(2.dp)) {
+            Text(stringResource(R.string.songs_small), style = RowTitle)
+            Text(stringResource(R.string.songs_small_hint), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Switch(settings.isSmall, onCheckedChange = null, enabled = enabled)
+    }
+    // With the small video there is no big one before the battle.
+    if (settings.isSmall) return
     Divider()
     val title = stringResource(R.string.songs_intro)
     Text(title, style = RowTitle)

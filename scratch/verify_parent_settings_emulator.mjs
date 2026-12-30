@@ -46,7 +46,7 @@ await rejects(call(KID, 'saveParentSettings', { patch: { battleVideoEnabled: fal
 await rejects(call(KID, 'saveKidLearning', { heroId: 'set_a', gameDifficulty: 'easy' }), 'permission-denied');
 for (const args of [
   {}, { ops: [] }, { ops: 'all' }, { ops: [{}] }, { ops: Array(31).fill({ op: 'clearStorySafetyLog' }) },
-  { patch: { pin: '1234' } }, { patch: { battleVideoEnabled: 'no' } }, { patch: { battleVideoIntroDelaySec: 31 } },
+  { patch: { pin: '1234' } }, { patch: { battleVideoEnabled: 'no' } }, { patch: { battleSmallSongVideo: 'yes' } }, { patch: { battleVideoIntroDelaySec: 31 } },
   { patch: { battleVideoIntroDelaySec: 1.5 } }, { patch: { storyControls: { avoidTopics: [] } } },
   edit('pin', 'add', '1'), edit('blockedTopics', 'replace', 'ghosts'), edit('blockedTopics', 'add', '!'),
   edit('blockedTopics', 'add', { a: 1 }), edit('parentIdeas', 'add', 'See http://x.com 123'), edit('battleVideos', 'add', { id: 'nope' })

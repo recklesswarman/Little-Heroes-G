@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -186,21 +187,34 @@ internal fun BrushingPages(
         val isPhone = isPhoneWindow()
         val edges = WindowInsets.safeDrawing.asPaddingValues()
         val unit = (maxWidth.value / stage.W).toFloat()
-        val units = if (isPhone) {
-            Units(unit, stage.isWide, true, edges.calculateTopPadding(), edges.calculateRightPadding(LocalLayoutDirection.current))
-        } else {
-            Units(unit, stage.isWide)
-        }
+        val top = if (isPhone) edges.calculateTopPadding() else 0.dp
+        val right = if (isPhone) edges.calculateRightPadding(LocalLayoutDirection.current) else 0.dp
+        val small = if (model.isSongSmall && model.songId != null) smallSong(maxWidth, stage, unit, isPhone, top, right) else null
+        val units = Units(unit, stage.isWide, isPhone, top, right, beside = small?.let { it.x - 18.dp })
         // Below Rex's words, the song and the star, and above the villain's face.
-        LaunchedEffect(model.engine, units) { model.engine.bubbleTop = if (isPhone) (units.top.value + if (stage.isWide) 214 else 230) / unit.toDouble() else null }
+        LaunchedEffect(model.engine, units, small) {
+            model.engine.bubbleTop = when {
+                !isPhone -> null
+                small != null && !stage.isWide -> (small.y + SMALL_SONG + 6.dp).value / unit.toDouble()
+                else -> (units.top.value + if (stage.isWide) 214 else 230) / unit.toDouble()
+            }
+            model.engine.bubbleRight = small?.takeIf { stage.isWide }?.let { (it.x - 64.dp).value / unit.toDouble() }
+            model.engine.aside = when {
+                small == null -> Spot(0.0, 0.0)
+                !stage.isWide -> Spot(0.0, if (isPhone) 90.0 else 60.0)
+                else -> Spot(if (isPhone) -150.0 else 0.0, 0.0)
+            }
+        }
         CompositionLocalProvider(LocalUnits provides units) {
             BattlePicture(model, maxWidth.value.toDouble(), maxHeight.value.toDouble())
-            SongPlace(model, stage, isCalm, song)
+            if (model.screen == Screen.Opening) TapToSkip(model)
+            SongPlace(model, stage, isCalm, small, song)
             // Draws nothing: nobody has to see themselves brush.
             if (model.screen == Screen.Play && model.isCameraOn) camera?.Watch(model.isFront, model::cameraIs, model::see)
             when (model.screen) {
                 Screen.Ready -> if (model.setup != null && model.villain != null) ReadyPage(model, ways.backText, ways.back, askCamera)
                 Screen.Song -> SongPage(model, stage, ways.back)
+                Screen.Opening -> OpeningPage(model, ways.back)
                 Screen.Play -> if (model.isOptionsOpen) OptionsPage(model, askCamera) else PlayPage(model, leave)
                 Screen.Ending -> Unit
                 Screen.Win -> WinPage(model, ways)
@@ -260,9 +274,21 @@ private fun BattlePicture(model: BrushingViewModel, width: Double, height: Doubl
     }
 }
 
+/** The smallest a YouTube player may be is 200 by 200, and it has a white edge around that. */
+private val SMALL_SONG_EDGE = 4.dp
+internal val SMALL_SONG = 200.dp + SMALL_SONG_EDGE * 2
+
+internal data class Corner(val x: Dp, val y: Dp)
+
+/** The small video's place: the top right corner, under the buttons. */
+private fun smallSong(width: Dp, stage: Stage, unit: Float, isPhone: Boolean, top: Dp, right: Dp) = Corner(
+    width - right - SMALL_SONG - if (isPhone) 8.dp else 24.dp,
+    if (isPhone) 64.dp + top else max((96 * unit).dp, 100.dp),
+)
+
 /** Big before the battle, and in the corner during it. */
 @Composable
-private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, song: @Composable (String, Boolean, Int, SongEvents) -> Unit) {
+private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, corner: Corner?, song: @Composable (String, Boolean, Int, SongEvents) -> Unit) {
     val id = model.songId ?: return
     val u = LocalUnits.current
     val unit = u.unit
@@ -279,6 +305,26 @@ private fun SongPlace(model: BrushingViewModel, stage: Stage, isCalm: Boolean, s
             override fun failed() = model.songFailed()
             override fun ended() = model.songEnded()
         }
+    }
+    if (corner != null) {
+        // Square edges and nothing on top: all of the player can be seen.
+        Box(
+            Modifier.offset(corner.x, corner.y).size(SMALL_SONG).alpha(if (isShown) 1f else 0f)
+                .background(Color.White).padding(SMALL_SONG_EDGE).background(Color.Black).clearAndSetSemantics {},
+        ) {
+            song(id, model.isSongWanted, model.songLoudness, events)
+        }
+        if (isShown) {
+            // Beside it on a phone's side, where the shield button is under it, and else under it.
+            val beside = u.isPhone && u.isWide
+            Box(
+                if (beside) Modifier.offset(corner.x - 56.dp, corner.y) else Modifier.offset(corner.x, corner.y + SMALL_SONG + 6.dp).width(SMALL_SONG),
+                Alignment.CenterEnd,
+            ) {
+                SongMute(model)
+            }
+        }
+        return
     }
     val place = if (u.isPhone && u.isWide) songBeside(stage, u) else null
     val x = if (place == null) between(big.x, small.x) - lerp(0.dp, u.right, part) else lerp(place.first, (small.x * unit).dp - u.right, part)
