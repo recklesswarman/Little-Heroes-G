@@ -830,8 +830,8 @@ const defaultState = {
       name: 'Hero Rocket Badge',
       type: 'Sticker',
       category: 'Stickers',
-      image: '/assets/rewards/rocket_badge.svg',
-      assetUrl: '/assets/rewards/rocket_badge.svg'
+      image: '/assets/rewards/rocket_badge.webp',
+      assetUrl: '/assets/rewards/rocket_badge.webp'
     },
     {
       id: 'wizard_hat',
@@ -839,8 +839,8 @@ const defaultState = {
       name: 'Enchanted Wizard Hat',
       type: 'Accessory',
       category: 'Accessories',
-      image: '/assets/rewards/wizard_hat.svg',
-      assetUrl: '/assets/rewards/wizard_hat.svg'
+      image: '/assets/rewards/wizard_hat.webp',
+      assetUrl: '/assets/rewards/wizard_hat.webp'
     },
     {
       id: 'gem_trove',
@@ -848,8 +848,8 @@ const defaultState = {
       name: 'Crystal Gem Trove',
       type: 'Loot',
       category: 'Loot',
-      image: '/assets/rewards/gem_trove.svg',
-      assetUrl: '/assets/rewards/gem_trove.svg'
+      image: '/assets/rewards/gem_trove.webp',
+      assetUrl: '/assets/rewards/gem_trove.webp'
     },
     {
       id: 'star_trophy',
@@ -857,8 +857,8 @@ const defaultState = {
       name: 'Awesome Job Star',
       type: 'Trophy',
       category: 'Trophies',
-      image: '/assets/rewards/star_trophy.svg',
-      assetUrl: '/assets/rewards/star_trophy.svg'
+      image: '/assets/rewards/star_trophy.webp',
+      assetUrl: '/assets/rewards/star_trophy.webp'
     }
   ],
 
@@ -4226,6 +4226,7 @@ class Store {
     const validBonusTypes = new Set([
       'coin_boost',
       'xp_boost',
+      'hero_xp',
       'defense_boost',
       'damage_boost',
       'speed_boost',
@@ -4959,7 +4960,7 @@ class Store {
     const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil(baseCoins * (petBuffs.coin_boost / 100)) : 0;
     const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
     const finalCoins = baseCoins + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil(baseXP * (petBuffs.xp_boost / 100)) : 0;
+    const bonusXP = Math.ceil(baseXP * ((petBuffs.xp_boost || 0) + this.getHeroGearXp(currentHero)) / 100);
     const finalXP = baseXP + bonusXP;
 
     const sparksEarned = habit.sparks !== undefined && habit.sparks !== null && Number.isFinite(Number(habit.sparks)) ? Number(habit.sparks) : 15;
@@ -5181,7 +5182,7 @@ class Store {
     const gearBonusCoins = petBuffs.coin_boost > 0 ? Math.ceil((task.coins || 15) * (petBuffs.coin_boost / 100)) : 0;
     const bonusCoins = gearBonusCoins + habitSynergy.bonusCoins;
     const finalCoins = (task.coins || 15) + bonusCoins;
-    const bonusXP = petBuffs.xp_boost > 0 ? Math.ceil((task.xp || 20) * (petBuffs.xp_boost / 100)) : 0;
+    const bonusXP = Math.ceil((task.xp || 20) * ((petBuffs.xp_boost || 0) + this.getHeroGearXp(currentHero)) / 100);
     const finalXP = (task.xp || 20) + bonusXP;
     completionLog.coinsAwarded = finalCoins;
     if (habitSynergy.matched) {
@@ -6082,6 +6083,13 @@ class Store {
     const id = petId || this.state.selectedHero?.activePetId || 1;
     const equipped = this.getEquippedPetStudioGear(id);
     return calculateActiveGearBuffs(equipped);
+  }
+
+  /** XP percent from what the hero wears. Only 'hero_xp' items count (src/data/toyItems.js). */
+  getHeroGearXp(hero = this.state.selectedHero) {
+    const worn = hero?.equippedPetGear;
+    const item = worn && (this.state.digitalGear || []).find((g) => g?.id === worn || g?.title === worn);
+    return item?.statBonusType === 'hero_xp' ? Math.min(100, Math.max(0, Number(item.statBonusPercent) || 0)) : 0;
   }
 
   /** True when this hero matches item.targetChildProfile (legacy items without one default to 'all'). */

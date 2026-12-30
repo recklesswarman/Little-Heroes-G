@@ -1,5 +1,6 @@
 package com.littleheroes.feature.brushing
 
+import com.littleheroes.core.contract.BattleTunes
 import com.littleheroes.core.sound.Playing
 import com.littleheroes.core.sound.Recording
 import com.littleheroes.core.sound.Speaker
@@ -24,6 +25,9 @@ internal class BattleSpeaker(private val speaker: Speaker, private val scope: Co
     /** One at a time, so a small tablet never unpacks them all at once. */
     private val reading = Mutex()
 
+    private var tune: String? = null
+    private var music: Playing? = null
+
     /** Told when a file can be used. */
     var onHeard: (bank: String) -> Unit = {}
 
@@ -35,16 +39,37 @@ internal class BattleSpeaker(private val speaker: Speaker, private val scope: Co
         if (bank in files) return
         // Only the villain on the screen talks.
         if (isVillain(bank)) files.keys.removeAll(::isVillain)
+        read(bank, "battle/${BattleData.sounds.getValue(bank).file}")
+    }
+
+    private fun read(bank: String, path: String) {
         val file = File()
         files[bank] = file
         scope.launch {
             try {
-                file.recording = reading.withLock { speaker.load("web/assets/battle/${BattleData.sounds.getValue(bank).file}") }
+                file.recording = reading.withLock { speaker.load("web/assets/$path") }
                 onHeard(bank)
             } catch (_: IOException) {
                 file.hasFailed = true
             }
         }
+    }
+
+    override fun choose(item: String?) {
+        if (item == tune) return
+        music?.let(speaker::stop)
+        music = null
+        tune?.let(files::remove)
+        tune = item
+        if (item != null) read(item, "music/$item.webm")
+    }
+
+    override fun tune(volume: Double): Boolean {
+        val item = tune ?: return false
+        val recording = files[item]?.recording ?: return false
+        val playing = music ?: if (volume > 0) speaker.play(recording, BattleTunes.lead, BattleTunes.rounds.getValue(item), 0f, isLoop = true).also { music = it } else return true
+        playing.volume = volume.toFloat()
+        return true
     }
 
     private fun isVillain(bank: String) = bank.startsWith("v")

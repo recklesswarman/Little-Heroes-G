@@ -291,7 +291,7 @@ internal fun HomePage(state: HqUiState.Open, model: HqViewModel, go: (HqExit) ->
 
 @Composable
 private fun Doors(state: HqUiState.Open, model: HqViewModel, modifier: Modifier, isSmall: Boolean = false) {
-    Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.svg", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), modifier, isSmall) { model.open(HqPage.Trophies) }
+    Door("$WEB_ORIGIN/assets/rewards/golden_champion_cup.webp", stringResource(R.string.hq_trophy_room), stringResource(R.string.hq_trophy_room_detail), modifier, isSmall) { model.open(HqPage.Trophies) }
     Door(state.weapon?.picture, stringResource(R.string.hq_battle_gear), state.weapon?.title ?: stringResource(R.string.hq_no_battle_gear), modifier, isSmall) { model.open(HqPage.Gear) }
 }
 

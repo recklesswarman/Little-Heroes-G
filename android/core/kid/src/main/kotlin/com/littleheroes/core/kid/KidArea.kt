@@ -8,7 +8,7 @@ import com.littleheroes.core.data.KidProfile
 
 /** The parts of the kids' side. [tab] is the button that lights up in the main navigation, if any. */
 enum class KidArea {
-    Quests, Map, Pets, Shop, Arcade, Learning, Stories, Profile, HeroHq, Brushing;
+    Quests, Map, Pets, Shop, Arcade, Learning, Stories, Profile, HeroHq, Brushing, RexChat;
 
     val isTab get() = this <= Arcade
     val tab: KidArea? get() = if (this == Learning) Map else takeIf { it.isTab }

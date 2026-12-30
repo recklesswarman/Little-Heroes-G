@@ -66,9 +66,9 @@ class FakeKidHq(buddy: Pet, private val record: (String) -> Unit) : KidHqReposit
                 BrushingBadge("plaque_buster", "Plaque Buster", "Clean up the Plaque Kraken.", false),
             ),
             villains = listOf(
-                Villain("sugar_bandit", "Minty Sugar Buddy", "$WEB_ORIGIN/assets/bosses/sugar_bandit_v2_cleansed.jpg", 2, 94),
-                Villain("plaque_kraken", "Plaque Kraken", "$WEB_ORIGIN/assets/bosses/plaque_kraken.jpg", 0),
-                Villain("cavity_knight", "Cavity Knight", "$WEB_ORIGIN/assets/bosses/cavity_knight.jpg", 0),
+                Villain("sugar_bandit", "Minty Sugar Buddy", "$WEB_ORIGIN/assets/bosses/sugar_bandit_cleansed.webp", 2, 94),
+                Villain("plaque_kraken", "Plaque Kraken", "$WEB_ORIGIN/assets/bosses/plaque_kraken.webp", 0),
+                Villain("cavity_knight", "Cavity Knight", "$WEB_ORIGIN/assets/bosses/cavity_knight.webp", 0),
             ),
             weapons = listOf(
                 weapon("laser_toothbrush", "Laser Toothbrush Sword", 150).copy(isOwned = true, isInUse = true),

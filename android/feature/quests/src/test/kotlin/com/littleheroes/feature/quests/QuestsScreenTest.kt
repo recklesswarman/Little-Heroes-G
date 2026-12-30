@@ -389,6 +389,13 @@ class QuestsScreenTest {
     }
 
     @Test
+    @Config(qualifiers = "w360dp-h792dp-port-xhdpi", fontScale = 2f)
+    fun thePhoneInTheLargestText() {
+        show()
+        savePicture("quests-phone-largest-text")
+    }
+
+    @Test
     @Config(qualifiers = TALL)
     fun tallTabletWithNews() {
         quests.news.value = listOf(news(QuestNews.Kind.QuestAgain))
