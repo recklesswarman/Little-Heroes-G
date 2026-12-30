@@ -19,6 +19,8 @@ import sys
 from typing import Any, Generic, Literal, TypeVar
 from collections.abc import Callable
 
+from gemma_client import gemma_json, kids_use_gemma
+
 try:
     from agents.telemetry import (
         is_budget_stop_reason,
@@ -83,6 +85,32 @@ async def run_structured_agent(
     On exception, passes ``resp`` (which is ``None`` if ``chat()`` failed, or
     preserves token counts if parsing/validation failed) and ``target_logger``.
     """
+    # The parent's report stays where it was; the children's texts can move.
+    if kids_use_gemma() and feature != "parent_intelligence_agy":
+        try:
+            data = await gemma_json(
+                str(getattr(config, "system_instructions", "") or ""),
+                prompt,
+                response_model,
+                max_tokens=900,
+            )
+            return StructuredAgentResult(output=response_model(**data), outcome="ok")
+        except Exception as exc:  # noqa: BLE001
+            target_logger.warning(
+                "Gemma could not answer",
+                extra={
+                    "event": "gemma_failed",
+                    "feature": feature,
+                    "errorType": type(exc).__name__,
+                },
+            )
+            return StructuredAgentResult(
+                output=None,
+                outcome="error",
+                fallback_reason=f"exception:{type(exc).__name__}",
+                exception=exc,
+            )
+
     elapsed = start_timer()
     usage_logged = False
     resp: Any = None
@@ -91,9 +119,9 @@ async def run_structured_agent(
             resp = await agent.chat(prompt)
             latency_ms = elapsed()
             budget_exceeded = is_budget_stop_reason(getattr(resp, "stop_reason", None))
-            data = await resp.structured_output() if not budget_exceeded else None
-            if data and not budget_exceeded:
-                parsed = response_model(**data)
+            answered = await resp.structured_output() if not budget_exceeded else None
+            if answered and not budget_exceeded:
+                parsed = response_model(**answered)
                 log_agy_usage(
                     resp,
                     feature=feature,
