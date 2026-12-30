@@ -6,10 +6,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -37,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
@@ -137,10 +140,21 @@ private fun Hours(bedtime: Bedtime, ready: Boolean, onEnabled: (Boolean) -> Unit
 
     val clock = phoneClock()
     DayPicture(bedtime, clock)
-    Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        val tile = Modifier.weight(1f).fillMaxHeight()
-        TimeTile(stringResource(R.string.security_starts), clock.full(bedtime.start), ready, tile) { onPick(Edge.Start) }
-        TimeTile(stringResource(R.string.security_ends), clock.full(bedtime.end), ready, tile) { onPick(Edge.End) }
+    BoxWithConstraints {
+        val starts = @Composable { modifier: Modifier -> TimeTile(stringResource(R.string.security_starts), clock.full(bedtime.start), ready, modifier) { onPick(Edge.Start) } }
+        val ends = @Composable { modifier: Modifier -> TimeTile(stringResource(R.string.security_ends), clock.full(bedtime.end), ready, modifier) { onPick(Edge.End) } }
+        // In large text a time breaks inside its "PM" when the two share a line.
+        if (maxWidth / LocalDensity.current.fontScale < 230.dp) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                starts(Modifier.fillMaxWidth())
+                ends(Modifier.fillMaxWidth())
+            }
+        } else {
+            Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                starts(Modifier.weight(1f).fillMaxHeight())
+                ends(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
     }
 }
 

@@ -1,5 +1,6 @@
 package com.littleheroes.feature.meals
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -45,7 +46,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
-private const val PHONE = "w411dp-h914dp-xhdpi"
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
 private const val TABLET = "w1280dp-h800dp-land-mdpi"
 
 @RunWith(RobolectricTestRunner::class)
@@ -84,8 +85,10 @@ class MealPlannerPageTest {
     }
 
     private fun savePicture(name: String) {
+        compose.waitForIdle()
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     private fun everyPage(shape: String) {
@@ -98,7 +101,9 @@ class MealPlannerPageTest {
         compose.onNodeWithContentDescription("Meal settings").performScrollTo().performClick()
         reads("Maple Street School")
         savePicture("settings-$shape")
-        press("Back")
+        // Back scrolls away with the page in large text.
+        compose.onNode(hasText("Back") and hasClickAction()).performScrollTo().performClick()
+        compose.waitForIdle()
         assertEquals(0, closed)
         press("Back")
         assertEquals(1, closed)
@@ -250,4 +255,14 @@ class MealPlannerPageTest {
         gone("Turkey sandwich")
         reads("Tacos")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun everyPageOnAPhoneWithLargestText() = everyPage("phone-largest-text")
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun everyPageOnAWiderPhone() = everyPage("phone-wide")
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"

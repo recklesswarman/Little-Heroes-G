@@ -218,10 +218,14 @@ private fun SideRail(current: ParentTab, onPick: (ParentTab) -> Unit) {
 @Composable
 private fun TabIcon(tab: ParentTab) = Icon(painterResource(tab.icon), contentDescription = null)
 
-/** Shrinks a little when large text meets a small phone, but stays readable. */
+/** Shrinks when large text meets a small phone, down to 11 dp, so that the whole word stays. */
 @Composable
-private fun TabLabel(tab: ParentTab) = Text(
-    stringResource(tab.label),
-    maxLines = 1,
-    autoSize = TextAutoSize.StepBased(minFontSize = 11.sp, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
-)
+private fun TabLabel(tab: ParentTab) {
+    // 11 sp in very large text is already too wide for "Security".
+    val smallest = with(LocalDensity.current) { minOf(11.dp, 11.sp.toDp()).toSp() }
+    Text(
+        stringResource(tab.label),
+        maxLines = 1,
+        autoSize = TextAutoSize.StepBased(minFontSize = smallest, maxFontSize = LocalTextStyle.current.fontSize, stepSize = 0.5.sp),
+    )
+}

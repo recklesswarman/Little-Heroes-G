@@ -1,5 +1,6 @@
 package com.littleheroes.feature.insights
 
+import com.littleheroes.core.testing.assertFits
 import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,9 +26,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
+private const val PHONE = "w360dp-h792dp-port-xhdpi"
+
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = [36, 37], qualifiers = "w411dp-h914dp-xhdpi")
+@Config(sdk = [36, 37], qualifiers = PHONE)
 class ActivityPageTest {
     @get:Rule
     val compose = createAndroidComposeRule<ComponentActivity>()
@@ -44,6 +47,7 @@ class ActivityPageTest {
         compose.waitForIdle()
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
         file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        compose.assertFits(name)
     }
 
     @Test
@@ -63,4 +67,14 @@ class ActivityPageTest {
         compose.onNodeWithText("Juniper traded points for a reward").performScrollTo().assertIsDisplayed()
         picture("activity-coins")
     }
+
+    @Test
+    @Config(qualifiers = PHONE, fontScale = 2f)
+    fun largestText() = theListCanBeNarrowedToCoins()
+
+    @Test
+    @Config(qualifiers = WIDE_PHONE)
+    fun widerPhone() = theListCanBeNarrowedToCoins()
 }
+
+private const val WIDE_PHONE = "w411dp-h914dp-xhdpi"
