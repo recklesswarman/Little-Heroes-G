@@ -403,11 +403,11 @@ jobs:
       matrix:
         include:
           - part: pics1
-            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest'
+            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest --no-build-cache'
           - part: pics2
-            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest'
+            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest --no-build-cache'
           - part: pics3
-            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest'
+            tasks: ':feature:brushing:testDebugUnitTest :feature:settings:testDebugUnitTest --no-build-cache'
           - part: lint and builds
             tasks: lintDebug assembleDebug assembleRelease
     name: android (${{ matrix.part }})
