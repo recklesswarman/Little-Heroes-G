@@ -192,9 +192,11 @@ internal fun BrushingPages(
         val small = if (model.isSongSmall && model.songId != null) smallSong(maxWidth, stage, unit, isPhone, top, right) else null
         val units = Units(unit, stage.isWide, isPhone, top, right, beside = small?.let { it.x - 18.dp })
         // Below Rex's words, the song and the star, and above the villain's face.
-        LaunchedEffect(model.engine, units, small) {
+        LaunchedEffect(model.engine, units, small, model.screen) {
             model.engine.bubbleTop = when {
                 !isPhone -> null
+                // On its side, the villain's words stay above the warriors and the Skip button.
+                stage.isWide && model.screen == Screen.Opening -> (units.top.value + 70) / unit.toDouble()
                 small != null && !stage.isWide -> (small.y + SMALL_SONG + 6.dp).value / unit.toDouble()
                 else -> (units.top.value + if (stage.isWide) 214 else 230) / unit.toDouble()
             }

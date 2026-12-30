@@ -156,7 +156,8 @@ internal fun BoxScope.OpeningPage(model: BrushingViewModel, onStop: () -> Unit) 
     Box(Modifier.align(Alignment.TopStart).safeDrawingPadding().padding(u.of(20, 10), u.of(18, 10))) {
         RoundButton(BattleIcons.Close, stringResource(R.string.brushing_stop), onStop)
     }
-    Box(Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(u.of(20, 12))) {
+    // On a wide screen it stands aside, so it covers no warrior.
+    Box(Modifier.align(if (u.isWide) Alignment.BottomEnd else Alignment.BottomCenter).safeDrawingPadding().padding(u.of(20, 12))) {
         WideButton(stringResource(R.string.brushing_skip), model::startBattle, icon = BattleIcons.Next, tone = Tone.Go, isBig = true)
     }
 }
