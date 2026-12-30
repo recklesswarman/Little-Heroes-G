@@ -1,5 +1,8 @@
 package com.littleheroes.core.data
 
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import java.io.File
 import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.LedgerIds
@@ -44,7 +47,48 @@ internal class HouseholdStudio(
     private val shrink: Shrink = ::shrinkPicture,
     scope: CoroutineScope,
     stopTimeoutMillis: Long,
+    /** Where an unfinished villain waits. Without one it lasts as long as the app runs. */
+    private val draftFile: File? = null,
 ) : StudioRepository {
+    private data class Unfinished(val household: String, val idea: String, val seed: Int, val looks: List<String>)
+
+    private val unfinished = MutableStateFlow<Unfinished?>(null)
+
+    override val villainDraft = combine(unfinished, account) { saved, now ->
+        saved?.takeIf { it.household == (now as? Account.Ready)?.householdCode }?.let { VillainDraft(it.idea, it.looks) }
+    }
+
+    init {
+        if (draftFile != null) scope.launch { withContext(background) { readDraft() }?.let { unfinished.compareAndSet(null, it) } }
+    }
+
+    private fun readDraft(): Unfinished? {
+        val saved = try {
+            draftFile?.takeIf { it.isFile }?.readText()?.let(::parseJsonObject)
+        } catch (_: IOException) {
+            null
+        } ?: return null
+        val looks = (saved["looks"] as? List<*>).orEmpty().filterIsInstance<String>()
+        if (looks.isEmpty()) return null
+        return Unfinished(saved.text("household") ?: return null, saved.text("idea") ?: return null, saved.number("seed")?.toInt() ?: return null, looks)
+    }
+
+    /** A draft that can't be written still lasts as long as the app runs. */
+    private suspend fun keepDraft(next: Unfinished?) {
+        unfinished.value = next
+        val file = draftFile ?: return
+        withContext(background) {
+            try {
+                if (next == null) file.delete()
+                else file.writeText(toJson(mapOf("household" to next.household, "idea" to next.idea, "seed" to next.seed, "looks" to next.looks)).toString())
+            } catch (_: IOException) {
+                file.delete()
+            }
+        }
+    }
+
+    override suspend fun dropVillainDraft() = keepDraft(null)
+
     override val things = account.sharedLive(scope, stopTimeoutMillis) { home ->
         documents.watch("households/${home.householdCode}", *LISTS, DELETED).mapNotNull { seen -> seen.value?.let(::thingsIn) }
     }
@@ -117,7 +161,9 @@ internal class HouseholdStudio(
 
         if (isVillain) {
             session.withParent(WaitingTask(ParentTask.GiveThing, thing.name)) { payFor(code, thing) }
-            return heroErrors { documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) } }
+            heroErrors { documents.edit(home, "stateSnapshot.${thing.kind.list}") { it.withFirst(saved) } }
+            if (unfinished.value?.looks == thing.looks) dropVillainDraft()
+            return
         }
         val soldAs = thing.kind.soldAs ?: throw HeroException(Reason.Refused)
         // The server first, as in HouseholdRewards. A gift is the kids' from now on, and its box only unwraps it.
@@ -187,27 +233,36 @@ internal class HouseholdStudio(
     }
 
     /**
-     * The first look, and the others drawn from it with its seed, one after another. All four or nothing. The
+     * The first look, and the others drawn from it with its seed, one after another. Each is kept as it comes. The
      * others aren't checked as a thing is, since foam may lie apart from the villain.
      */
     private suspend fun paintVillain(idea: String): Painting {
-        val seed = Random.nextInt(1, Int.MAX_VALUE - DRAWINGS)
-        var used = seed
-        var first: Painting = Painting.Failed
-        for (again in 0 until DRAWINGS) {
-            used = seed + again
-            first = paintOnce(StudioKind.Villain, idea, used) ?: continue
-            break
+        val household = (account.value as? Account.Ready)?.householdCode.orEmpty()
+        val words = KidWords.tidy(idea).take(300)
+        var draft = unfinished.value?.takeIf { it.household == household && it.idea == words }
+        if (draft == null) {
+            val seed = Random.nextInt(1, Int.MAX_VALUE - DRAWINGS)
+            var first: Painting = Painting.Failed
+            var used = seed
+            for (again in 0 until DRAWINGS) {
+                used = seed + again
+                first = paintOnce(StudioKind.Villain, idea, used) ?: continue
+                break
+            }
+            val one = (first as? Painting.Made ?: return first).picture
+            draft = Unfinished(household, words, used, listOf(one))
+            keepDraft(draft)
         }
-        val one = (first as? Painting.Made ?: return first).picture
+        val one = draft.looks.first()
         val reference = paintedBytes(one)?.let { withContext(background) { thingPicture(it, REFERENCE_SIDE, shrink) } } ?: return Painting.Failed
-        val looks = mutableListOf(one)
-        for (look in 2..VILLAIN_LOOKS) {
-            when (val next = paintOnce(StudioKind.Villain, idea, used, look, reference)) {
-                is Painting.Made -> looks += next.picture
+        var looks = draft.looks
+        for (look in looks.size + 1..VILLAIN_LOOKS) {
+            when (val next = paintOnce(StudioKind.Villain, idea, draft.seed, look, reference)) {
+                is Painting.Made -> looks = looks + next.picture
                 null -> return Painting.Failed
                 else -> return next
             }
+            keepDraft(draft.copy(looks = looks))
         }
         return Painting.Made(one, looks)
     }

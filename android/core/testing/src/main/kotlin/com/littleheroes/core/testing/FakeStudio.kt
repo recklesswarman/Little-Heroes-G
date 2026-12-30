@@ -1,5 +1,6 @@
 package com.littleheroes.core.testing
 
+import com.littleheroes.core.data.VillainDraft
 import com.littleheroes.core.data.GoalHabit
 import com.littleheroes.core.data.NewThing
 import com.littleheroes.core.data.Painting
@@ -12,6 +13,13 @@ import kotlinx.coroutines.flow.update
 
 /** One thing of most kinds. */
 class FakeStudio internal constructor(private val record: (String) -> Unit) : StudioRepository {
+    override val villainDraft = MutableStateFlow<VillainDraft?>(null)
+
+    override suspend fun dropVillainDraft() {
+        record("dropVillainDraft")
+        villainDraft.value = null
+    }
+
     override val things = MutableStateFlow(
         listOf(
             StudioThing("t1", StudioKind.PetGear, "Cyber Visor", "/assets/rewards/boots_rocket_jump.svg", StudioWay.Gift, 150),

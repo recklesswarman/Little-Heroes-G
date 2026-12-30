@@ -16,6 +16,7 @@ import com.littleheroes.core.data.StudioKind
 import com.littleheroes.core.data.StudioLook
 import com.littleheroes.core.data.StudioPrices
 import com.littleheroes.core.data.StudioWay
+import com.littleheroes.core.data.VillainDraft
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -53,6 +54,8 @@ internal data class StudioState(
     val petId: String? = null,
     /** The ready-made one picked when nothing more can be drawn. */
     val look: StudioLook? = null,
+    /** A villain that was started and not sent yet. */
+    val unfinished: VillainDraft? = null,
 ) {
     /** The pets of the kid it is for, or of all kids. */
     val tryOn: List<Pet> get() = (draft?.heroId?.let { listOf(pets[it].orEmpty()) } ?: pets.values.toList()).flatten().distinctBy { it.id }
@@ -75,6 +78,7 @@ internal class StudioViewModel(private val services: HeroServices, private val n
                 _state.update { it.copy(habits = habits, draft = it.draft?.run { if (goalHabit in habits) this else copy(goalHabit = GoalHabit.BrushTeeth) }) }
             }
         }
+        viewModelScope.launch { services.studio.villainDraft.catch { }.collect { draft -> _state.update { it.copy(unfinished = draft) } } }
         viewModelScope.launch { services.studio.blockedTopics.catch { }.collect { blocked = it } }
         viewModelScope.launch {
             services.family.kids.catch { }.flatMapLatest { kids ->
@@ -132,6 +136,17 @@ internal class StudioViewModel(private val services: HeroServices, private val n
         paint(draft.kind, idea, from = Step.Idea) { withOwn(it.picture, idea).copy(looks = it.looks) }
     }
 
+    /** Draws what the started villain is missing. */
+    fun goOn() {
+        val unfinished = _state.value.unfinished ?: return
+        typeIdea(unfinished.idea)
+        make()
+    }
+
+    fun throwAway() {
+        viewModelScope.launch { services.studio.dropVillainDraft() }
+    }
+
     /** The same idea, drawn once more. The words stay as the parent left them. */
     fun newPicture() {
         val draft = _state.value.draft ?: return
@@ -142,6 +157,8 @@ internal class StudioViewModel(private val services: HeroServices, private val n
     private fun paint(kind: StudioKind, idea: String, from: Step, place: NewThing.(Painting.Made) -> NewThing) {
         _state.update { it.copy(step = Step.Making, note = null) }
         painting = viewModelScope.launch {
+            // A new picture is asked for, so the looks kept for this idea aren't it.
+            if (from == Step.Item && kind == StudioKind.Villain) services.studio.dropVillainDraft()
             val answer = services.studio.paint(kind, idea)
             _state.update {
                 if (answer is Painting.Made) it.copy(step = Step.Item, draft = it.draft?.place(answer), isDrawn = true)

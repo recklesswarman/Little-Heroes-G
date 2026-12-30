@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
+import com.littleheroes.core.data.VillainDraft
 import com.littleheroes.core.data.GearHelp
 import com.littleheroes.core.data.GearPlace
 import com.littleheroes.core.data.GoalHabit
@@ -155,6 +156,17 @@ class RewardStudioTest {
         press("Publish to the shop")
         val made = family.studio.given.single()
         assertEquals(listOf(StudioKind.Trophy, 200L), listOf(made.kind, made.coins))
+    }
+
+    @Test
+    fun goesOnWithAStartedVillain() {
+        family.studio.villainDraft.value = VillainDraft("a grumpy sock", List(2) { "/assets/rewards/boots_rocket_jump.svg" })
+        open()
+        press("Villain")
+        find("2 of 4 looks are drawn")
+        savePicture("studio-villain-started")
+        pick("Go on with it")
+        assertTrue("paint a grumpy sock" in family.calls)
     }
 
     @Test

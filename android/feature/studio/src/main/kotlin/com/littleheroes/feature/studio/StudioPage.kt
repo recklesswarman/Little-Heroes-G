@@ -189,6 +189,15 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
         MainButton(stringResource(R.string.studio_make), model::make, Modifier.weight(1f), enabled = state.idea.isNotBlank())
     }) {
         Said(state.note)
+        val started = state.unfinished
+        if (draft.kind == StudioKind.Villain && started != null) Panel {
+            Text(stringResource(R.string.studio_started, started.looks.size), style = RowTitle)
+            Quiet(started.idea)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SideButton(stringResource(R.string.studio_throw_away), model::throwAway, Modifier.weight(1f))
+                MainButton(stringResource(R.string.studio_go_on), model::goOn, Modifier.weight(1f))
+            }
+        }
         if (draft.kind in COLLECTIBLES) Choices(R.string.studio_collectible, 2, COLLECTIBLES, { it == draft.kind }, { stringResource(it.words) }, model::switchTo)
         Field(R.string.studio_idea_label, state.idea, 200, state.problems[Words.Idea], R.string.studio_idea_example, isLast = true) { model.typeIdea(it) }
         Quiet(stringResource(R.string.studio_make_how), Modifier.padding(horizontal = 4.dp))

@@ -154,6 +154,9 @@ data class StudioLook(
 /** Well, worried, dizzy and clean. */
 internal const val VILLAIN_LOOKS = 4
 
+/** A villain with some of its looks drawn, kept on this device until it is given or thrown away. */
+data class VillainDraft(val idea: String, val looks: List<String>)
+
 /** What beating a villain can pay, as in the web's Studio. */
 val VILLAIN_COINS = 20L..120L
 
@@ -163,6 +166,14 @@ interface StudioRepository {
      * thing it is, never a photo or a name. When it isn't made, the ready-made picture stays.
      */
     suspend fun paint(kind: StudioKind, idea: String): Painting
+
+    /**
+     * A villain's looks are kept as they are drawn. Painting the same idea goes on where it stopped, and draws
+     * only what is missing.
+     */
+    val villainDraft: Flow<VillainDraft?>
+
+    suspend fun dropVillainDraft()
 
     /** A photo of a drawing, made small. It goes only to the family's own folder, when the thing is given. */
     suspend fun pictureOf(photo: ByteArray): String?

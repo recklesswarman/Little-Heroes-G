@@ -378,10 +378,22 @@ class StudioTest {
         assertEquals(4, villainsFor(mapOf("parentCustomBosses" to listOf(saved)), "hero_1").single { it.id == "goblin" }.looks.size)
         assertTrue("three aren't enough", villainsFor(mapOf("parentCustomBosses" to listOf(saved + ("looks" to (saved["looks"] as List<*>).take(3)))), "hero_1").single { it.id == "goblin" }.looks.isEmpty())
 
+        assertNull("given, so nothing is left to finish", setup.services.studio.villainDraft.first())
+
         asked.clear()
         status = 429
         assertEquals("all four or none", Painting.Limit, setup.services.studio.paint(StudioKind.Villain, "a sugar lump"))
         assertEquals(3, asked.size)
+        assertEquals(2, setup.services.studio.villainDraft.first()!!.looks.size)
+
+        asked.clear()
+        status = 200
+        val finished = setup.services.studio.paint(StudioKind.Villain, "a sugar lump") as Painting.Made
+        assertEquals("only what was missing", listOf("3", "4"), asked.map { it["look"]?.toString() })
+        assertEquals(4, finished.looks.size)
+
+        setup.services.studio.dropVillainDraft()
+        assertNull(setup.services.studio.villainDraft.first())
     }
 
     @Test
