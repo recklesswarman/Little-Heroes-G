@@ -24,7 +24,10 @@ export const WEB_RULES = [
   'src/constants/routines.js',
   // Which build latest.json offers, for the alert about a new version of the Android app.
   'shared/androidRelease.js',
-  ...['controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
+  // The weekly new shop items: the studio's prompts, Gemma, and the check of every text a kid may read.
+  'shared/studioPrompts.js',
+  'shared/ai/gemma.js',
+  ...['companionGuard', 'controls', 'memory', 'bible', 'seeds', 'seedPool', 'seedPoolReviewed', 'safety', 'json', 'ledger', 'friendNames']
     .map((name) => `shared/storyEngine/${name}.js`)
 ];
 

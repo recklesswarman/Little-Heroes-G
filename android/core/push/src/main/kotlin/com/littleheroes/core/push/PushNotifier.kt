@@ -88,6 +88,11 @@ object PushNotifier {
 
             PushKind.AppUpdate -> context.getString(R.string.push_update_title, alert.refId) to context.getString(R.string.push_update_body)
 
+            // Nothing about the items: a kid may see the phone.
+            PushKind.WeeklyTheme -> context.getString(R.string.push_theme_title) to context.getString(R.string.push_theme_body)
+
+            PushKind.WeeklyItems -> context.getString(R.string.push_items_title) to context.getString(R.string.push_items_body)
+
             PushKind.Approved -> {
                 val title = context.resources.getQuantityString(R.plurals.push_approved_title, alert.count, alert.count)
                 val body = if (alert.count > 1) {

@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The weekly new shop items, boards 397 to 404 in docs/sketches/weekly-items. -->
+<resources>
+    <plurals name="weekly_things_waiting">
+        <item quantity="one">%d thing waiting for you</item>
+        <item quantity="other">%d things waiting for you</item>
+    </plurals>
+    <string name="weekly_day_time">%1$s, %2$s</string>
+    <string name="weekly_day_at_time">%1$s at %2$s</string>
+
+    <string name="weekly_ask">Pick a theme for this week\'s new shop items</string>
+    <string name="weekly_surprise">Surprise me</string>
+    <string name="weekly_pick">Pick a theme</string>
+    <plurals name="weekly_to_check">
+        <item quantity="one">%d new item to check</item>
+        <item quantity="other">%d new items to check</item>
+    </plurals>
+    <string name="weekly_theme_to_check">%1$s: %2$s</string>
+    <string name="weekly_see">See the items</string>
+
+    <string name="weekly_title">New shop items</string>
+    <string name="weekly_your_theme">Your theme</string>
+    <string name="weekly_ideas">Or tap an idea</string>
+    <string-array name="weekly_theme_ideas">
+        <item>Space</item>
+        <item>Under the sea</item>
+        <item>Dinosaurs</item>
+        <item>Snow day</item>
+        <item>Garden</item>
+        <item>Pirates</item>
+    </string-array>
+    <string name="weekly_use_theme">Use this theme</string>
+    <plurals name="weekly_you_get">
+        <item quantity="one">You get %1$d new item. It is ready %2$s. Kids see nothing until you approve.</item>
+        <item quantity="other">You get %1$d new items, one for each part of the shop. They are ready %2$s. Kids see nothing until you approve.</item>
+    </plurals>
+    <string name="weekly_this_week">This week</string>
+    <string name="weekly_theme_week">%s week</string>
+    <string name="weekly_surprise_week">A surprise theme</string>
+    <string name="weekly_no_theme">No theme yet</string>
+    <string name="weekly_when_made">The new items are made %s. Then they wait in your Inbox.</string>
+    <string name="weekly_change_theme">Change the theme</string>
+    <string name="weekly_season">If you don\'t pick a theme, the app finds one that fits the season.</string>
+
+    <string name="weekly_loading">Loading the new items</string>
+    <string name="weekly_cant_load">The new items can\'t load</string>
+    <string name="weekly_try_again">Try again</string>
+    <string name="weekly_not_saved">That didn\'t work. %s</string>
+    <plurals name="weekly_items_to_check">
+        <item quantity="one">%d item to check</item>
+        <item quantity="other">%d items to check</item>
+    </plurals>
+    <string name="weekly_tap_one">Tap one to see more</string>
+    <string name="weekly_approve_all">Approve all %d</string>
+    <plurals name="weekly_trying">
+        <item quantity="one">%d more is still being made. It comes to your Inbox too.</item>
+        <item quantity="other">%d more are still being made. They come to your Inbox too.</item>
+    </plurals>
+    <plurals name="weekly_left_out">
+        <item quantity="one">%d item couldn\'t be made this week.</item>
+        <item quantity="other">%d items couldn\'t be made this week.</item>
+    </plurals>
+    <plurals name="weekly_coins">
+        <item quantity="one">%s coin</item>
+        <item quantity="other">%s coins</item>
+    </plurals>
+
+    <string name="weekly_part_weapon">Weapon</string>
+    <string name="weekly_part_hero_gear">Hero gear</string>
+    <string name="weekly_part_pet_gear">Pet gear</string>
+    <string name="weekly_part_accessory">Accessory</string>
+    <string name="weekly_part_furniture">Furniture</string>
+    <string name="weekly_part_pet_toy">Pet toy</string>
+    <string name="weekly_part_snack">Snack</string>
+    <string name="weekly_part_sticker">Sticker</string>
+    <string name="weekly_part_badge">Badge</string>
+    <string name="weekly_part_trophy">Trophy</string>
+    <string name="weekly_part_loot">Loot</string>
+
+    <string name="weekly_bonus_battle">%d%% stronger in the brushing battle</string>
+    <string name="weekly_bonus_xp">%d%% more XP</string>
+    <string name="weekly_bonus_coins">%d%% more coins</string>
+    <plurals name="weekly_bonus_shield">
+        <item quantity="one">The Minty Shield lasts %d second longer</item>
+        <item quantity="other">The Minty Shield lasts %d seconds longer</item>
+    </plurals>
+    <string name="weekly_bonus_joy">Raises a pet\'s joy by %d</string>
+    <string name="weekly_bonus_hunger">Fills a pet\'s tummy by %d</string>
+    <string name="weekly_bonus_energy">Raises a pet\'s energy by %d</string>
+
+    <string name="weekly_price">Price</string>
+    <string name="weekly_less">Lower: %s</string>
+    <string name="weekly_more">Higher: %s</string>
+    <string name="weekly_change">Change</string>
+    <string name="weekly_make_again">Make again</string>
+    <string name="weekly_making_again">Making a new picture</string>
+    <string name="weekly_no_more_tries">You can\'t make this one again.</string>
+    <string name="weekly_deny">Deny</string>
+    <string name="weekly_approve">Approve</string>
+    <string name="weekly_deny_item">Deny %s</string>
+    <string name="weekly_approve_item">Approve %s</string>
+    <string name="weekly_name">Name</string>
+    <string name="weekly_story">Story</string>
+    <string name="weekly_save">Save</string>
+    <string name="weekly_cancel">Cancel</string>
+
+    <string name="weekly_all_checked">All checked</string>
+    <plurals name="weekly_in_shop">
+        <item quantity="one">%d new item is in the shop</item>
+        <item quantity="other">%d new items are in the shop</item>
+    </plurals>
+    <string name="weekly_none_in_shop">No new items were added</string>
+    <string name="weekly_kids_alert">The kids get an alert.</string>
+    <plurals name="weekly_denied">
+        <item quantity="one">The item you denied was not added.</item>
+        <item quantity="other">The %d items you denied were not added.</item>
+    </plurals>
+    <string name="weekly_open_rewards">Open Rewards</string>
+    <string name="weekly_back_to_inbox">Back to Inbox</string>
+
+    <string name="weekly_settings">Weekly new items</string>
+    <string name="weekly_every_week">New items every week</string>
+    <string name="weekly_ask_at">Ask me for a theme</string>
+    <string name="weekly_make_at">Make the items</string>
+    <string name="weekly_parts">Parts of the shop</string>
+    <string name="weekly_all_parts">All %d</string>
+    <string name="weekly_some_parts">%1$d of %2$d</string>
+    <string name="weekly_max_price">Most a price can be</string>
+    <string name="weekly_theme_row">This week\'s theme</string>
+    <string name="weekly_settings_detail">Items wait in your Inbox until you approve them. Turning this off keeps everything that is already in the shop.</string>
+    <string name="weekly_settings_offline">These settings can\'t load without a connection.</string>
+    <string name="weekly_time">Time</string>
+    <string name="weekly_times_apart">Make the items 1 hour to 4 days after the question.</string>
+    <string name="weekly_one_part">Keep at least one part.</string>
+</resources>

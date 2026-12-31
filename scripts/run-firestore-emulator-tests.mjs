@@ -33,6 +33,7 @@ export const FIRESTORE_EMULATOR_SCRIPTS = [
   'scratch/verify_habit_goals_emulator.mjs',
   'scratch/verify_push_alerts_emulator.mjs',
   'scratch/verify_ledger_missed_chores_emulator.mjs',
+  'scratch/verify_weekly_items_emulator.mjs',
 ];
 
 const SCRIPT_PATH = fileURLToPath(import.meta.url);

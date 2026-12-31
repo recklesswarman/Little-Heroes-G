@@ -52,7 +52,7 @@ A page has to fit these devices, whatever size its sketch has:
 | 321 to 354 | [Kids: talking with Rex](rex-chat/pictures.md), [notes](rex-chat/README.md) | `feature/rexchat`, comes with #1054 |
 | 355 to 389 | [Kids and parent: Spelling Words](spelling-words/pictures.md), [notes](spelling-words/README.md) | `feature/learning`, `feature/spelling` |
 | 390 to 396 | [Parent: App updates](app-updates/pictures.md), [notes](app-updates/README.md) | `feature/updates` |
-| 397 to 404 | [Parent: weekly shop items](weekly-items/pictures.md), [notes](weekly-items/README.md) | not built yet (#1037) |
+| 397 to 404 | [Parent: weekly shop items](weekly-items/pictures.md), [notes](weekly-items/README.md) | `feature/inbox` |
 | 405 to 409 | [Kids: goals for days in a row](habit-goals/pictures.md), [notes](habit-goals/README.md) | `feature/quests`, `feature/gifts` |
 | 416 to 448 | [Parent: the new reward studio](ai-studio/README.md), [how to build it](ai-studio/HANDOFF.md) | `feature/studio` |
 
