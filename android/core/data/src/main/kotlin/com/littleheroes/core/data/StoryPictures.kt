@@ -19,6 +19,7 @@ enum class StoryScene(internal val key: String, internal val field: String) {
 
 internal const val PAINT_PATH = "/api/story/illustration"
 internal const val STUDIO_PICTURE_PATH = "/api/studio/picture"
+internal const val STUDIO_DRAWING_PATH = "/api/studio/drawing"
 internal const val STUDIO_WORDS_PATH = "/api/studio/words"
 
 /** The web's limit for one document is 900,000. This leaves room for the words. */

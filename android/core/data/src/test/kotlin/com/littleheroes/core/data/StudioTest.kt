@@ -472,6 +472,28 @@ class StudioTest {
     }
 
     @Test
+    fun `a drawing goes to its own route, with words or without`() = runTest {
+        val asked = mutableListOf<Pair<String, Fields>>()
+        val answer: Fields = mapOf("success" to true, "imageUrl" to "data:image/png;base64," + java.util.Base64.getEncoder().encodeToString(png))
+        val setup = home(homeServer = { path, _, json ->
+            asked += path to parseJsonObject(json!!)!!
+            ServerAnswer(200, toJson(answer).toString().encodeToByteArray())
+        })
+        val drawing = byteArrayOf(1, 2, 3)
+        for (idea in listOf("", "a stripy buddy")) assertTrue(setup.services.studio.paintDrawing(StudioKind.Toy, idea, drawing) is Painting.Made)
+        assertEquals(listOf("/api/studio/drawing", "/api/studio/drawing"), asked.map { it.first })
+        assertEquals(setOf("kind", "idea", "seed", "avoidTopics", "drawing"), asked.first().second.keys)
+        assertEquals(listOf("pet_toy", "", "data:image/jpeg;base64,AQID"), listOf("kind", "idea", "drawing").map { asked.first().second[it] })
+        assertEquals(Painting.Failed, setup.services.studio.paintDrawing(StudioKind.Toy, "a monster", drawing))
+        assertEquals("a bad word isn't sent", 2, asked.size)
+
+        asked.clear()
+        val villain = setup.services.studio.paintDrawing(StudioKind.Villain, "", drawing) as Painting.Made
+        assertEquals(4, villain.looks.size)
+        assertEquals(listOf("/api/studio/drawing") + List(3) { "/api/studio/picture" }, asked.map { it.first })
+    }
+
+    @Test
     fun `a photo stays with the family`() = runTest {
         val setup = home(homeServer = { _, _, _ -> error("A photo never goes to the server") })
         val picture = setup.services.studio.pictureOf(png)!!
