@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="drawing_add">Add a drawing</string>
+    <string name="drawing_from">A photo of the drawing</string>
+    <string name="drawing_camera">Take a photo</string>
+    <string name="drawing_gallery">Choose a photo</string>
+    <string name="drawing_no_camera">The camera can\'t be used. Allow it in the settings of this device, or choose a photo.</string>
+    <string name="drawing_not_read">The photo couldn\'t be opened. Try another one.</string>
+    <string name="drawing_title">Check the drawing</string>
+    <string name="drawing_photo">Photo of the drawing</string>
+    <string name="drawing_drag">Drag the corners to the paper</string>
+    <string name="drawing_corner_1">Top left corner</string>
+    <string name="drawing_corner_2">Top right corner</string>
+    <string name="drawing_corner_3">Bottom left corner</string>
+    <string name="drawing_corner_4">Bottom right corner</string>
+    <string name="drawing_corner_in">Move in</string>
+    <string name="drawing_corner_out">Move out</string>
+    <string name="drawing_inside">Only what is inside the corners is used</string>
+    <string name="drawing_inside_detail">Make it 3D sends it to our picture service, without the photo\'s place or date. Use as it is doesn\'t. Never use a photo of a person.</string>
+    <string name="drawing_confirm">This is a drawing, with no people in it</string>
+    <string name="drawing_as_is">Use as it is</string>
+    <string name="drawing_make_solid">Make it 3D</string>
+    <string name="drawing_refused">Nothing was sent</string>
+    <string name="drawing_refused_detail">This doesn\'t look like a drawing on paper. It stayed on this device.</string>
+    <string name="drawing_again">Take another photo</string>
+    <string name="drawing_words">Describe it in words instead</string>
+    <string name="drawing_failed">The drawing couldn\'t be used. Try another photo.</string>
+    <string name="drawing_limit">No more 3D pictures for now. Try again later or tomorrow, or use the drawing as it is.</string>
+    <string name="drawing_step">The drawing is checked on this device first.</string>
+    <string name="drawing_which">How the drawing looks</string>
+    <string name="drawing_solid">Made in 3D</string>
+    <string name="drawing_flat">The drawing</string>
+</resources>

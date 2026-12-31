@@ -33,6 +33,7 @@ dependencies {
     implementation(project(":feature:brushing"))
     implementation(project(":feature:herohq"))
     implementation(libs.androidx.activity.compose)
+    implementation(libs.androidx.core)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
 

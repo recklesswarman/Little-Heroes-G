@@ -79,7 +79,7 @@ private fun areas(mask: BooleanArray, width: Int, height: Int): Int {
 }
 
 /** The picture at the size that it is checked in. */
-private class Reduced(val width: Int, val height: Int) {
+internal class Reduced(val width: Int, val height: Int) {
     val red = FloatArray(width * height)
     val green = FloatArray(width * height)
     val blue = FloatArray(width * height)
@@ -114,7 +114,7 @@ private class Reduced(val width: Int, val height: Int) {
 }
 
 /** The colour of the empty sheet in each cell of the picture, which has the light that falls on it. */
-private class Sheet(private val across: Int, val red: FloatArray, val green: FloatArray, val blue: FloatArray) {
+internal class Sheet(private val across: Int, val red: FloatArray, val green: FloatArray, val blue: FloatArray) {
     fun cell(x: Int, y: Int) = y / CELL * across + x / CELL
 
     companion object {
@@ -181,19 +181,19 @@ private class Sheet(private val across: Int, val red: FloatArray, val green: Flo
     }
 }
 
-private fun lightOf(red: Float, green: Float, blue: Float) = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+internal fun lightOf(red: Float, green: Float, blue: Float) = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
 // The numbers were tried on made-up drawings in different light and on photos of people and things.
 private const val SMALLEST = 64
 private const val SIDE = 256
-private const val CELL = 8
+internal const val CELL = 8
 
 /** Of 255. */
 private const val DARKEST_SHEET = 90f
 private const val LIGHTEST = 1.2f
-private const val PAPER_LIGHT = 0.86f
-private const val PAPER_COLOUR = 0.12f
-private const val PAPER_PART = 0.45f
+internal const val PAPER_LIGHT = 0.86f
+internal const val PAPER_COLOUR = 0.12f
+internal const val PAPER_PART = 0.45f
 private const val DRAWN_PART = 0.01f
 private const val EDGE = 6
 private const val EDGE_PART = 0.8f

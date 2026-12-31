@@ -1,10 +1,6 @@
 package com.littleheroes.feature.studio
 
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
-import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly
 import androidx.annotation.DrawableRes
 import androidx.annotation.StringRes
 import androidx.compose.foundation.background
@@ -55,14 +51,12 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -84,8 +78,6 @@ import androidx.compose.ui.unit.sp
 import androidx.core.graphics.toColorInt
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.littleheroes.core.camera.loadPhoto
-import com.littleheroes.core.camera.toJpeg
 import com.littleheroes.core.contract.KidWords
 import com.littleheroes.core.contract.HabitGoals
 import com.littleheroes.core.data.GearHelp
@@ -114,8 +106,6 @@ import com.littleheroes.core.pictures.NightField
 import com.littleheroes.core.pictures.WebPicture
 import com.littleheroes.feature.brushing.BattleStill
 import com.littleheroes.feature.herohq.FurnitureInRoom
-import kotlinx.coroutines.launch
-import java.io.IOException
 
 /** One tile makes both. */
 private val COLLECTIBLES = listOf(StudioKind.Badge, StudioKind.Trophy)
@@ -146,7 +136,8 @@ fun RewardStudioPage(services: HeroServices, onBack: () -> Unit, modifier: Modif
             isWide && draft != null && (state.step == Step.Idea || state.step == Step.Kinds) -> StartPage(state, draft, model, back)
             state.step == Step.Kinds || draft == null -> KindsPage(state, model, onBack, Modifier)
             state.step == Step.Idea -> IdeaPage(state, draft, model, back, Modifier)
-            state.step == Step.Making -> MakingPage(draft, model, back, Modifier)
+            state.step == Step.Drawing -> DrawingPage(state, model, back)
+            state.step == Step.Making -> MakingPage(draft, state.photo != null, model, back, Modifier)
             state.step == Step.Limit -> LimitPage(state, draft, model, back, Modifier)
             state.step == Step.Item -> ItemPage(state, draft, model, back, Modifier)
             state.step == Step.Change -> ChangePage(state, draft, model, back, Modifier)
@@ -234,20 +225,9 @@ private fun IdeaPage(state: StudioState, draft: NewThing, model: StudioViewModel
 /** A photo of a drawing, or make it from the words. */
 @Composable
 private fun ideaButtons(state: StudioState, model: StudioViewModel): @Composable RowScope.() -> Unit {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val pick = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-        if (uri != null) scope.launch {
-            val photo = try {
-                loadPhoto(context, uri).toJpeg()
-            } catch (_: IOException) {
-                null
-            }
-            model.usePhoto(photo)
-        }
-    }
+    val addDrawing = rememberDrawingPhoto(model::openPhoto)
     return {
-        SideButton(stringResource(R.string.studio_photo), { pick.launch(PickVisualMediaRequest(ImageOnly)) }, Modifier.weight(1f), icon = R.drawable.studio_photo)
+        SideButton(stringResource(R.string.drawing_add), addDrawing, Modifier.weight(1f), icon = R.drawable.studio_photo)
         MainButton(stringResource(R.string.studio_make), model::make, Modifier.weight(1f), enabled = state.idea.isNotBlank())
     }
 }
@@ -286,10 +266,11 @@ private fun IdeaForm(state: StudioState, draft: NewThing, model: StudioViewModel
 }
 
 @Composable
-private fun MakingPage(draft: NewThing, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_making_title), onBack, modifier, foot = {
+private fun MakingPage(draft: NewThing, isFromDrawing: Boolean, model: StudioViewModel, onBack: () -> Unit, modifier: Modifier) = Frame(stringResource(R.string.studio_making_title), onBack, modifier, foot = {
     SideButton(stringResource(R.string.studio_cancel), model::cancel, Modifier.weight(1f))
 }, preview = { Stage(draft.copy(picture = ""), isPainting = true) }) {
     Panel {
+        if (isFromDrawing) Quiet(stringResource(R.string.drawing_step))
         Text(stringResource(R.string.studio_step_picture), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = RowTitle)
         Quiet(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_step_looks else R.string.studio_step_time))
         Quiet(stringResource(if (draft.kind == StudioKind.Villain) R.string.studio_step_coins else R.string.studio_step_price))
@@ -314,6 +295,9 @@ private fun ItemPage(state: StudioState, draft: NewThing, model: StudioViewModel
             if (draft.kind in BESIDE_A_PET && pets.size > 1) PetChips(pets, state.pet?.id, model::tryOn)
         }
     }) {
+        state.versions?.let { both ->
+            Choices(R.string.drawing_which, 2, listOf(true, false), { it == (draft.picture == both.solid.picture) }, { stringResource(if (it) R.string.drawing_solid else R.string.drawing_flat) }, model::show)
+        }
         if (draft.looks.isNotEmpty()) FourLooks(draft.looks)
         Said(state.note)
         Panel {
@@ -709,7 +693,7 @@ private val GoalHabit.words
 // Parts
 
 @Composable
-private fun Frame(
+internal fun Frame(
     title: String, onBack: (() -> Unit)?, modifier: Modifier, foot: (@Composable RowScope.() -> Unit)? = null,
     /** On a tablet it stands on the left, and above the rest otherwise. */
     preview: (@Composable (isWide: Boolean) -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
@@ -754,7 +738,7 @@ private fun Stage(draft: NewThing, isPainting: Boolean) {
 }
 
 @Composable
-private fun Said(note: Note?) {
+internal fun Said(note: Note?) {
     if (note != null) Notice(note.words(), isError = note.isError)
 }
 
