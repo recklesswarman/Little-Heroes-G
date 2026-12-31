@@ -178,7 +178,6 @@
     <string name="messages_new">New from your kids</string>
     <string name="messages_from_kids">From your kids</string>
     <string name="messages_new_mark">New</string>
-    <string name="messages_voice">Voice message</string>
     <string name="messages_answer_to">Answer to “%s”</string>
     <string name="messages_answer_to_voice">Answer to your voice message</string>
     <string name="messages_answer">Answer %s</string>
@@ -195,7 +194,10 @@
     <string name="voice_play_yours">Play your message</string>
     <string name="voice_stop_playing">Stop playing</string>
     <string name="voice_record">Record your voice</string>
-    <string name="voice_record_detail">Up to %d seconds</string>
+    <plurals name="voice_record_detail">
+        <item quantity="one">Up to %d second</item>
+        <item quantity="other">Up to %d seconds</item>
+    </plurals>
     <string name="voice_recording_all">Recording for all kids</string>
     <string name="voice_recording_one">Recording for %s</string>
     <string name="voice_recording_spoken">The microphone is on</string>

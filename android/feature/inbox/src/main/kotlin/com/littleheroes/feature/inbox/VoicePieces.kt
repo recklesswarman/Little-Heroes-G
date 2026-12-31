@@ -141,7 +141,7 @@ internal fun RecordButton(onClick: () -> Unit, enabled: Boolean) = Column(horizo
         Picture(R.drawable.inbox_mic, Modifier.padding(end = 8.dp).size(24.dp))
         Text(stringResource(R.string.voice_record), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
-    Text(stringResource(R.string.voice_record_detail, MAX_VOICE_SECONDS), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
+    Text(pluralStringResource(R.plurals.voice_record_detail, MAX_VOICE_SECONDS, MAX_VOICE_SECONDS), Modifier.padding(top = 6.dp), style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
 }
 
 @Composable
