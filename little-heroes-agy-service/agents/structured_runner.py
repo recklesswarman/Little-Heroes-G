@@ -19,7 +19,12 @@ import sys
 from typing import Any, Generic, Literal, TypeVar
 from collections.abc import Callable
 
-from gemma_client import QUICK_TIMEOUT_SECONDS, gemma_json, kids_use_gemma
+from gemma_client import (
+    QUICK_TIMEOUT_SECONDS,
+    REPORT_TIMEOUT_SECONDS,
+    gemma_json,
+    kids_use_gemma,
+)
 
 try:
     from agents.telemetry import (
@@ -85,16 +90,17 @@ async def run_structured_agent(
     On exception, passes ``resp`` (which is ``None`` if ``chat()`` failed, or
     preserves token counts if parsing/validation failed) and ``target_logger``.
     """
-    # The parent's report stays where it was; the children's texts can move.
-    if kids_use_gemma() and feature != "parent_intelligence_agy":
+    if kids_use_gemma():
+        # The parent's report is long, and the web server's relay waits 45 seconds for it.
+        is_report = feature == "parent_intelligence_agy"
         try:
             data = await gemma_json(
                 str(getattr(config, "system_instructions", "") or ""),
                 prompt,
                 response_model,
-                max_tokens=900,
-                # Battle coach and proactive: the only others that come here.
-                timeout=QUICK_TIMEOUT_SECONDS,
+                max_tokens=2000 if is_report else 900,
+                # The others that come here are battle coach and proactive.
+                timeout=REPORT_TIMEOUT_SECONDS if is_report else QUICK_TIMEOUT_SECONDS,
             )
             return StructuredAgentResult(output=response_model(**data), outcome="ok")
         except Exception as exc:  # noqa: BLE001

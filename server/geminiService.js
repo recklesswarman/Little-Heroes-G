@@ -206,12 +206,12 @@ export async function handleChatRequest(req, res, options = {}) {
       userMessage = promptParts.userMessage;
     }
 
-    // A parent's own assistant is not a children's text and stays where it was.
-    const useGemma = !isParentAssistant && kidsUseGemma();
+    const useGemma = kidsUseGemma();
     const ai = typeof options?.getClient === 'function'
       ? await options.getClient(body.apiKey)
-      : await (isParentAssistant ? ensureGeminiClient(body.apiKey) : ensureKidsAiClient(body.apiKey));
-    const restingReply = () => res.json({
+      : await ensureKidsAiClient(body.apiKey);
+    // A parent gets an error to show; a child gets a friendly line from the pet.
+    const restingReply = () => isParentAssistant ? res.status(503).json({ error: 'The assistant can’t answer just now. Try again later.' }) : res.json({
       success: true,
       reply: safeCompanionLine({ petName: persona.name, childName: childName || 'Little Hero', seed: message.length }),
       petId: normalizedPetId,

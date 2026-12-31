@@ -1,4 +1,4 @@
-"""Gemma through the image Worker's POST /text, for the children's texts when KIDS_TEXT_AI=gemma.
+"""Gemma through the image Worker's POST /text, for every text when KIDS_TEXT_AI=gemma.
 
 With the setting on, Google is never asked instead: a failure raises, and the caller answers with its ready-made
 line. TEXT_API_SECRET is the Worker's secret.
@@ -17,6 +17,8 @@ DEFAULT_WORKER_URL = "https://little-heroes-free-image-api.recklesswarman.worker
 # for battle-coach and proactive, so these stay under it and the friendly line arrives.
 CHAT_TIMEOUT_SECONDS = 15.0
 QUICK_TIMEOUT_SECONDS = 7.0
+# A parent's report: the relay gives up after 45 seconds.
+REPORT_TIMEOUT_SECONDS = 40.0
 
 
 def kids_use_gemma() -> bool:
