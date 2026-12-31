@@ -439,6 +439,15 @@ class RewardsViewModelTest {
     }
 
     @Test
+    fun offersTheWebsitesKindsOfBonusAndKeepsAnOldOne() {
+        val pet = listOf(GearBonusKind.Coins, GearBonusKind.Xp, GearBonusKind.Damage)
+        assertEquals(pet, bonusChoices("Capes", GearBonusKind.Coins))
+        assertEquals(pet + GearBonusKind.Defense, bonusChoices("Armor", GearBonusKind.Defense))
+        assertEquals(listOf(GearBonusKind.Damage, GearBonusKind.Speed), bonusChoices("Weapons", GearBonusKind.Speed))
+        assertEquals(listOf(GearBonusKind.Speed), bonusChoices("Avatar Gear", GearBonusKind.Speed))
+    }
+
+    @Test
     fun onlyGearHasABonus() = runTest(main) {
         assertNull(openItem("Theme:t1", Part.Shop).state.value.row?.bonus)
         assertNull(openItem("Reward:r1").state.value.row?.bonus)

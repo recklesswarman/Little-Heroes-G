@@ -51,6 +51,7 @@ import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.max
@@ -195,8 +196,17 @@ internal fun BrushingPages(
         val small = if (model.isSongSmall && !isPhone && model.songId != null) smallSong(maxWidth, stage, unit) else null
         val units = Units(unit, stage.isWide, isPhone, top, right, beside = small?.let { it.x - 18.dp })
         // Below Rex's words, the song and the star, and above the villain's face.
-        LaunchedEffect(model.engine, units, small, model.screen) {
+        val isSongShown = model.songId != null && model.isSongOn
+        LaunchedEffect(model.engine, units, small, model.screen, isSongShown) {
+            // Power buttons stand in the bottom corners, so the names stay in from them.
+            val side = max(edges.calculateLeftPadding(LayoutDirection.Ltr), edges.calculateRightPadding(LayoutDirection.Ltr))
+            model.engine.buttonsEdge = (side + units.of(20, 12) + units.of(138, 88) + 8.dp).value / unit.toDouble()
             model.engine.bubbleTop = when {
+                // On a tablet on its side the villain's words go under the video's sound button.
+                !isPhone && stage.isWide && small == null && isSongShown -> {
+                    val video = max((stage.songSmall.y * unit).dp, 64.dp + units.top)
+                    (video + songSize(stage, units, isBig = false).height + 6.dp + units.of(64, 48) + 10.dp).value / unit.toDouble()
+                }
                 !isPhone -> null
                 // On its side, the villain's words stay above the warriors and the Skip button.
                 stage.isWide && model.screen == Screen.Opening -> (units.top.value + 70) / unit.toDouble()
