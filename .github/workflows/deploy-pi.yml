@@ -294,6 +294,9 @@ jobs:
             git clone -q https://github.com/recklesswarman/Little-Heroes-G.git "$REPO_DIR"
             GIT_SRC="$REPO_DIR"
           fi
+          # Kids' texts never go to Gemini. Set before the restart; a value already in the file is left alone.
+          ENV_FILE="$HOME/apps/little-heroes.env"
+          grep -q '^KIDS_TEXT_AI=' "$ENV_FILE" 2>/dev/null || printf '\nKIDS_TEXT_AI=gemma\n' >> "$ENV_FILE"
           git -C "$GIT_SRC" fetch -q origin "$DEPLOY_SHA"
           TMP_UPDATE="$(mktemp)"
           trap 'rm -f "$TMP_UPDATE"' EXIT

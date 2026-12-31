@@ -137,6 +137,33 @@ await check('Rex chat: a message on a blocked topic never leaves the app; replie
   assert.strictEqual((await agy.talkToRexAGY('hi rex', 'hero_1', 'rex')).reply, 'Hi Zoe! Let us brush our teeth!');
   } finally { globalThis.Date = RealDate; }
 });
+await check('Rex service reply: a blocked one awards no habit and opens no screen; a good one does both', async () => {
+  pinClockToNoon();
+  const { toggleHabitIsland, dispatchCustomEvent } = store;
+  const household = store.state.household;
+  const acted = [];
+  store.toggleHabitIsland = (id) => acted.push(`habit ${id}`);
+  store.dispatchCustomEvent = (name, detail) => { if (name === 'rex-navigate') acted.push(`open ${detail.view}`); };
+  store.state.household = { ...household, syncCode: 'TEST-ONLY' };
+  const service = (reply) => {
+    globalThis.fetch = async (url) => (String(url).endsWith('/api/rex/chat')
+      ? json({ reply, habitAwarded: 'teeth', suggestedAction: 'navigate:quest_map' })
+      : { ...json({}), ok: false, status: 503 });
+  };
+  try {
+    service('Rex found a zombie!');
+    const blocked = await agy.talkToRexAGY('hi rex', 'hero_1', 'rex');
+    assert.ok(!/zombie/i.test(blocked.reply));
+    assert.deepStrictEqual(acted, []);
+    service('Hi Zoe! Let us brush our teeth!');
+    await agy.talkToRexAGY('hi rex', 'hero_1', 'rex');
+    assert.deepStrictEqual(acted, ['habit teeth', 'open quest_map']);
+  } finally {
+    Object.assign(store, { toggleHabitIsland, dispatchCustomEvent });
+    store.state.household = household;
+    globalThis.Date = RealDate;
+  }
+});
 await check('battle coach text is checked too', async () => {
   mockAgy({ coach_text: 'Smash the monster!', suggested_move: 'scrub' });
   const coach = await agy.getBattleCoachAdvice('boss1', 50, 2, 70, 'laser_toothbrush', 'Zoe');

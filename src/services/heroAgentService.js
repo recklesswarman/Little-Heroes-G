@@ -248,18 +248,20 @@ export async function talkToRexAGY(message, heroId = null, petId = null) {
         const data = await res.json();
         const hasErrorNote = typeof data?.parentNote === 'string' && data.parentNote.toLowerCase().includes('error');
         if (data?.reply && !hasErrorNote) {
+          // Checked first: a blocked reply loses its habit award and navigation before either can run.
+          const safe = guardRexData(data, safetyCtx);
           // Handle optional habit award
-          if (data.habitAwarded) {
-            store.toggleHabitIsland?.(data.habitAwarded);
+          if (safe.habitAwarded) {
+            store.toggleHabitIsland?.(safe.habitAwarded);
           }
           // Handle suggested navigation action
-          if (data.suggestedAction) {
-            const [action, target] = data.suggestedAction.split(':');
+          if (safe.suggestedAction) {
+            const [action, target] = safe.suggestedAction.split(':');
             if (action === 'navigate' && target) {
               store.dispatchCustomEvent?.('rex-navigate', { view: target });
             }
           }
-          return guardRexData(data, safetyCtx); // Full structured response, checked before a child sees it
+          return safe;
         }
       }
     } catch (err) {

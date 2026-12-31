@@ -6,7 +6,7 @@ Writes 24 fixed bedtime stories against the **live** app and scores them. It cal
 - the image Worker, for the character sheet and two pictures per chapter;
 - the picture check (`/api/gemini/picture-check`).
 
-Optionally, Gemini also grades each finished story. Run it after changing prompts, the story engine or the picture pipeline, to see whether quality went up or down.
+Optionally, Gemma also grades each finished story. Run it after changing prompts, the story engine or the picture pipeline, to see whether quality went up or down.
 
 ## Running it
 
@@ -15,16 +15,16 @@ Optionally, Gemini also grades each finished story. Run it after changing prompt
   - whether pictures are drawn;
   - which app to test.
 
-  The report appears on the run's summary page. The full results and a picture gallery (`index.html`) are saved as the run's `story-eval` artifact for 30 days. Gemini grading uses the `GEMINI_API_KEY` repository secret.
+  The report appears on the run's summary page. The full results and a picture gallery (`index.html`) are saved as the run's `story-eval` artifact for 30 days. Grading uses the `TEXT_API_SECRET` repository secret (the one the weekly seed refresh already uses).
 - **Locally:** `node scripts/story-eval/run.mjs`. Options:
   - `--picture-stories 0` for text only;
   - `--stories 6` for a quick spread;
-  - set `GEMINI_API_KEY` to get the grading.
+  - set `TEXT_API_SECRET` to get the grading.
 - **Score saved results again** (after a scoring change; nothing is fetched): `node scripts/story-eval/run.mjs --rescore story-eval-out/report.json`
 
 ### Running time and cost
 
-- **Text:** all 24 stories, about 96 chapter calls on the live app's Gemini quota, plus 24 grading calls.
+- **Text:** all 24 stories, about 96 chapter calls through the live app, plus 24 grading calls, all from the family's daily text allowance.
 - **Pictures:** only a fixed set of 6 stories by default (`PICTURE_STORY_IDS` in `cases.js`), about 55 pictures with redraws.
   - Workers AI's free plan allows 10,000 neurons a day, about 100 story pictures. That allowance is shared with the family's own story nights (about 9 pictures each), and it resets at 00:00 UTC.
   - A run never asks for more than 70 pictures (`--max-pictures`), and it stops drawing as soon as the Worker reports the allowance is used up. Pictures it didn't draw are left out of the scores.
@@ -50,8 +50,8 @@ A run takes about 15 minutes and stays under each route's per-minute limit.
   - pictures drawn and redrawn, and why;
   - on the kept picture: front-on poses, lettering, pink or purple, the pet's colour, and both characters visible.
 
-  Each kept picture is judged by the same Gemini check the app runs.
-- **Gemini grade (1–5):** coherence, calm for bedtime, ending payoff, fit for the age, character consistency (names, looks and pronouns) and fun.
+  Each kept picture is judged by the same check the app runs.
+- **Gemma grade (1–5):** coherence, calm for bedtime, ending payoff, fit for the age, character consistency (names, looks and pronouns) and fun. Gemma also writes the stories, so it is grading its own work: read the grades as a comparison between runs, not as an outside opinion.
 
 ## Baseline
 
