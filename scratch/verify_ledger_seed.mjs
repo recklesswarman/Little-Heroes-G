@@ -80,9 +80,11 @@ async function run() {
   const { inviteToken: tabletInvite } = await call(PARENT, 'createInviteToken', {});
   await call(TABLET, 'joinHousehold', { deviceId: 'tablet_1', deviceLabel: 'Family Tablet', inviteToken: tabletInvite });
 
+  const rulesNow = async () => (await hRef.collection('reward_rules').get()).docs.map((d) => d.data());
+  const firstRules = await rulesNow();
   const dry = await seedHousehold(db, CODE, { nowMs: NOW });
   assert.equal(dry.apply, false);
-  assert.equal((await hRef.collection('reward_rules').get()).size, 0, 'dry run writes nothing');
+  assert.deepEqual(await rulesNow(), firstRules, 'dry run writes nothing');
 
   const applied = await seedHousehold(db, CODE, { apply: true, nowMs: NOW });
   assert.equal(applied.applied, true);
