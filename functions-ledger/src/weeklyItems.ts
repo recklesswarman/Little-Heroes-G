@@ -28,6 +28,8 @@ const DAY_MINUTES = 24 * 60;
 export const MAX_DRAWINGS = 3;
 /** "Make again" for one item. */
 export const MAX_REMAKES = 3;
+/** The picture service fails in the same way when it is down and when it refuses one idea. This many items in a row: it is down. */
+const OFFLINE_IN_A_ROW = 3;
 /** A new drawing isn't started after this, so the run ends before its time is up. */
 const RUN_MS = 420_000;
 const LEASE_MS = 10 * MINUTE_MS;
@@ -432,6 +434,7 @@ async function makeSeries(db: Firestore, code: string, week: string, tools: Tool
     }
 
     let stopped = false;
+    let offline = 0;
     for (const part of PARTS) {
       while (!stopped && series.items[part]?.status === "new" && tools.now() - start < RUN_MS) {
         const item = series.items[part];
@@ -448,7 +451,11 @@ async function makeSeries(db: Firestore, code: string, week: string, tools: Tool
           }
           return now;
         });
-        stopped = "problem" in drawn && drawn.problem !== "bad";
+        const problem = "problem" in drawn ? drawn.problem : null;
+        offline = problem === "offline" ? offline + 1 : 0;
+        stopped = problem === "limit" || problem === "unchecked" || offline >= OFFLINE_IN_A_ROW;
+        // The next run tries this item again.
+        if (problem === "offline") break;
       }
     }
     await announce(db, hRef, week, before.data(), tools.now());
@@ -645,6 +652,14 @@ export async function handleRemakeWeeklyItem(db: Firestore, code: string, auth: 
   });
   const drawn = await tools.draw(item, randomInt(1, 2_147_483_000), ai);
   if ("problem" in drawn) {
+    if (drawn.problem === "offline") {
+      // Nothing was drawn, so it doesn't count.
+      await changeSeries(db, hRef, week, (series) => {
+        const found = series.items[part];
+        if (found) found.remakes = Math.max(0, found.remakes - 1);
+      });
+      throw new HttpsError("unavailable", "Pictures can't be made right now");
+    }
     if (drawn.problem === "limit") throw new HttpsError("failed-precondition", "No more pictures today");
     throw new HttpsError("failed-precondition", "The new picture didn't work out. The old one is still there.");
   }

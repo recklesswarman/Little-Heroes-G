@@ -1,6 +1,6 @@
 // Drawing one picture for the weekly shop items, and the checks before a parent sees it. The measured checks and the final
 // size are those of the app's studio (isGoodThing and thingPicture in StoryPictures.kt). Keep them the same.
-import { errorSummary, logLedgerWarn } from "./logging";
+import { errorSummary, logLedgerError, logLedgerWarn } from "./logging";
 import { STUDIO_MODEL, buildStudioPrompt } from "./webRules/studioPrompts.js";
 import { createGemmaClient } from "./webRules/gemma.js";
 import { wordsFor, type Part } from "./weeklyParts";
@@ -18,7 +18,7 @@ export type Drawn =
   | { picture: Buffer }
   /**
    * `limit` and `offline`: no picture was made, so it doesn't count as a try. `bad` cost a picture that can't be used, and
-   * `unchecked` one that nobody could check. All but `bad` end the run.
+   * `unchecked` one that nobody could check. `limit` and `unchecked` end the run, and `offline` does when it goes on.
    */
   | { problem: "limit" | "offline" | "bad" | "unchecked" };
 
@@ -143,11 +143,26 @@ export const drawPicture: Draw = async (thing, seed, ai) => {
     return { problem: "offline" };
   }
   if (answer.status === 429) return { problem: "limit" };
-  if (!answer.ok) return { problem: "bad" };
+  if (answer.status >= 500 || answer.status === 408) {
+    logLedgerWarn("weekly_items_offline", "The picture service has a problem", { status: answer.status });
+    return { problem: "offline" };
+  }
+  if ([401, 403, 404, 405].includes(answer.status)) {
+    logLedgerError("weekly_items_setup", "The picture service refuses these requests, so its address or access is wrong", { status: answer.status });
+    return { problem: "offline" };
+  }
+  if (!answer.ok) {
+    logLedgerWarn("weekly_items_refused", "The picture service refused one item", { status: answer.status, part: thing.part });
+    return { problem: "bad" };
+  }
   try {
     const { dataUri, model, cutout } = await answer.json() as Record<string, unknown>;
     const data = /^data:image\/(?:png|webp);base64,(.+)$/s.exec(String(dataUri ?? ""))?.[1];
-    if (model !== STUDIO_MODEL || cutout !== true || !data) return { problem: "bad" };
+    if (model !== STUDIO_MODEL || cutout !== true || !data) {
+      // It cost a picture, and the next one would most likely end the same way.
+      logLedgerError("weekly_items_setup", "The picture service sent another model's picture, or one that isn't cut out", { model: String(model ?? "").slice(0, 80), cutout: cutout === true });
+      return { problem: "unchecked" };
+    }
     const picture = await finishPicture(Buffer.from(data, "base64"));
     if (!picture || !await looksRight(picture, `${thing.name}, ${wordsFor(thing.part, thing.form)}: ${thing.idea}`, ai)) return { problem: "bad" };
     return { picture };
