@@ -140,8 +140,12 @@ test("the picture service: what each answer means", async (t) => {
   assert.ok("picture" in await ask(json(good)));
   assert.equal((await ask(json({}, 429))).problem, "limit");
   assert.equal((await ask(() => { throw new Error("no network"); })).problem, "offline");
-  assert.equal((await ask(json({}, 502))).problem, "bad");
-  assert.equal((await ask(json({ ...good, model: "other" }))).problem, "bad");
-  assert.equal((await ask(json({ ...good, cutout: false }))).problem, "bad");
+  // Down, or set up wrong: no picture was made, so no try is used up.
+  for (const status of [500, 502, 503, 504, 408, 401, 403, 404, 405]) assert.equal((await ask(json({}, status))).problem, "offline", String(status));
+  assert.equal((await ask(json({}, 400))).problem, "bad", "this one item was refused");
+  assert.equal((await ask(json({ ...good, model: "other" }))).problem, "unchecked");
+  assert.equal((await ask(json({ ...good, cutout: false }))).problem, "unchecked");
+  const no = saying("{\"shows_it\":false,\"letters\":false,\"people\":false,\"scary\":false}");
+  assert.equal((await ask(json(good), no)).problem, "bad");
   assert.equal((await ask(json(good), down)).problem, "unchecked");
 });
