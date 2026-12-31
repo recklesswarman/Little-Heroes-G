@@ -16,7 +16,7 @@ const TAIL = ' Only this one object, no character, no extra objects, nobody wear
 const LOOKS = {
   2: 'it looks worried and annoyed, mouth a little open, one eyebrow raised, and a few patches of white toothpaste foam sit on its head and one shoulder.',
   3: 'it looks dizzy and tired, eyes half closed, tongue out, thick white toothpaste foam with bubbles covers the top of its head and both shoulders.',
-  4: 'now it is friendly and good, and freshly washed. Its own colors stay exactly as they are: it is not repainted, faded or turned brown. Big friendly smile with white teeth, round happy eyes with black pupils, relaxed eyebrows, no drips, no foam, and it holds a teal toothbrush.'
+  4: 'now it is friendly and good. Big friendly smile with white teeth, round happy eyes with black pupils, relaxed eyebrows, and it holds a teal toothbrush. The body keeps exactly the same color, just as light and bright as in image 0.'
 };
 
 /** The picture prompt. A villain has four looks; looks 2 to 4 are drawn from look 1. */
