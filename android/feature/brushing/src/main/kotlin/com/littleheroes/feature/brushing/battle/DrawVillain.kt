@@ -310,6 +310,7 @@ internal fun BattleEngine.bubble(c: Pen) {
     val g = this.g
     val q = g.bub
     val b = g.boss
+    bubbleAt = null
     if (q == null || g.t > q.end) {
         return
     }
@@ -346,6 +347,7 @@ internal fun BattleEngine.bubble(c: Pen) {
         bubbleTop?.let { y = it }
         bubbleRight?.let { x = min(x, it - bw) }
     }
+    bubbleAt = Stage.Area(x, y, bw, bh.toDouble())
     c.save()
     c.translate(x + bw / 2, y + bh / 2.0)
     c.scale(0.6 + k * 0.4 + sin(k * 3.14) * 0.12, 0.6 + k * 0.4 + sin(k * 3.14) * 0.12)

@@ -326,7 +326,10 @@ class RewardsTabTest {
         compose.onNodeWithText("Digital shop").performClick()
         compose.onNodeWithText("Star cape").performClick()
         compose.onNodeWithText("Extra coin drops").performScrollTo().assertIsSelected()
-        compose.onNodeWithText("Happiness & joy").performScrollTo().performClick().assertIsSelected()
+        // Only what the website offers for a cape.
+        compose.onNodeWithText("Happiness & joy").assertDoesNotExist()
+        compose.onNodeWithText("Defense & armor").assertDoesNotExist()
+        compose.onNodeWithText("AR toothbrush damage").performScrollTo().performClick().assertIsSelected()
         val percent = hasSetTextAction() and hasText("Bonus in percent")
         compose.onNode(percent).performScrollTo().performTextReplacement("201")
         compose.onNodeWithText("Done").performScrollTo().performClick()
@@ -335,7 +338,7 @@ class RewardsTabTest {
         compose.onNode(percent).performTextReplacement("40")
         compose.onNodeWithText("Done").performScrollTo().performClick()
         compose.onNodeWithText("Ocean theme").assertIsDisplayed().performClick()
-        assertEquals("setGearBonus g1 Joy 40", services.calls.last())
+        assertEquals("setGearBonus g1 Damage 40", services.calls.last())
         compose.onNodeWithText("Bonus in percent").assertDoesNotExist()
     }
 

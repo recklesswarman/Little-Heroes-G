@@ -94,7 +94,7 @@ internal fun ItemPage(
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
                         keyboardActions = KeyboardActions(onDone = { onDone() }),
                     )
-                    BonusKinds(bonus.kind, actions::chooseBonus)
+                    BonusKinds((row.item as? Priced.Shop)?.item?.category.orEmpty(), bonus.kind, actions::chooseBonus)
                     SaveStatus(row, Field.Bonus)
                 }
             }
@@ -129,10 +129,25 @@ private fun About(item: Priced.Reward) {
     }
 }
 
+private val petClothes = setOf("pet gear", "masks", "capes", "armor", "boots")
+
+/**
+ * The kinds the web offers for this item, as bonusChoices in src/data/gearBonus.js does. The one it has now is always
+ * there, so an older item still says what it gives.
+ */
+internal fun bonusChoices(category: String, chosen: GearBonusKind): List<GearBonusKind> {
+    val offered = when (category.lowercase()) {
+        in petClothes -> listOf(GearBonusKind.Coins, GearBonusKind.Xp, GearBonusKind.Damage)
+        "weapons" -> listOf(GearBonusKind.Damage)
+        else -> emptyList()
+    }
+    return (offered + chosen).distinct()
+}
+
 @Composable
-private fun BonusKinds(chosen: GearBonusKind, onChoose: (GearBonusKind) -> Unit) {
+private fun BonusKinds(category: String, chosen: GearBonusKind, onChoose: (GearBonusKind) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        GearBonusKind.entries.forEach { kind ->
+        bonusChoices(category, chosen).forEach { kind ->
             val label = when (kind) {
                 GearBonusKind.Coins -> R.string.rewards_bonus_coins
                 GearBonusKind.Xp -> R.string.rewards_bonus_xp

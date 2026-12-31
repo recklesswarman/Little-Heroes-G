@@ -69,6 +69,13 @@ internal class BattleEngine(
     /** Where the villain's words have to end, when the small song video is beside them. */
     var bubbleRight: Double? = null
 
+    /** How far in from each side the page's round buttons reach at the bottom. */
+    var buttonsEdge = 0.0
+
+    /** Where the villain's words and the two names were last drawn. */
+    var bubbleAt: Stage.Area? = null
+    val namesAt = arrayOfNulls<Stage.Area>(2)
+
     /** How far the villain steps out of the small song video's way. */
     var aside = Spot(0.0, 0.0)
 
