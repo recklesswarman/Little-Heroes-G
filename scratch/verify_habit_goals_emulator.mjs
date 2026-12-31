@@ -133,7 +133,7 @@ async function family(code, { household = {}, at = on(1) } = {}) {
   assert.ok((await bed()).reachedAt, 'done again the same day, and approved days later');
 
   // Brushing battles: every day waits by itself, and the answers come in the wrong order.
-  const brush = async (day, slot) => requestOf(await f.does('toothbrush_battle', 'sugar_bandit', on(day), 'a', { taskId: slot, cycleId: `b${day}${slot}` }));
+  const brush = async (day, slot) => requestOf(await f.does('toothbrush_battle', 'sugar_bandit', on(day), 'a', { petId: '1', taskId: slot, cycleId: `b${day}${slot}` }));
   const brushes = [await brush(7, 'morning_brush'), await brush(8, 'bedtime_brush'), await brush(9, 'morning_brush')];
   const evening = await brush(9, 'bedtime_brush');
   for (const requestId of [brushes[2], evening, brushes[0]]) await answer('approveTaskPoints', requestId, 9);

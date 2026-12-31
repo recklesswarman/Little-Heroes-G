@@ -701,7 +701,7 @@ async function run() {
       const brush = (day, cycle) => dispatchLedgerAction(adminDb, KID_AUTH, {
         action: 'recordActivity',
         code: CODE,
-        args: { heroId: 'hero_a', activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush', cycleId: cycle }
+        args: { heroId: 'hero_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush', cycleId: cycle }
       }, { nowMs: MORNING + day * DAY });
       const answer = async (action, requestId, day) => {
         const at = { nowMs: MORNING + day * DAY + 3_600_000 };

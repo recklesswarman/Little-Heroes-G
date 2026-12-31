@@ -22,6 +22,8 @@ export const WEB_RULES = [
   'shared/spelling.js',
   // The chores and habits a new family starts with.
   'src/constants/routines.js',
+  // Everything a new family's shop sells and every other pay, from scripts/ledger/write_new_family.mjs.
+  'shared/newFamily.js',
   // Which build latest.json offers, for the alert about a new version of the Android app.
   'shared/androidRelease.js',
   // The weekly new shop items: the studio's prompts, Gemma, and the check of every text a kid may read.

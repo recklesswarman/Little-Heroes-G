@@ -1,5 +1,5 @@
 import { FieldPath, FieldValue, Firestore, QueryDocumentSnapshot, Timestamp, Transaction } from "firebase-admin/firestore";
-import { starterLists, writeFirstRules, writeStarterLists } from "./starterChores";
+import { starterLists, writeFirstShopAndRules, writeStarterLists } from "./starterChores";
 import { HttpsError } from "firebase-functions/v2/https";
 import {
   AuthContext,
@@ -892,7 +892,7 @@ async function dispatchLedgerActionInner(
         levelUpBonusTokens: curvesMod.HERO_LEVEL_UP_BONUS_TOKENS
       });
       tx.set(hRef.collection("ledger_config").doc("household"), { timeZone });
-      writeFirstRules(tx, hRef, nowIso);
+      writeFirstShopAndRules(tx, hRef, nowIso);
       if (starter) writeStarterLists(tx, hRef, starter, nowIso);
 
       if (firstHero && firstHero.id) {

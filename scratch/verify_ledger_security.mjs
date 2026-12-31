@@ -170,7 +170,7 @@ async function run() {
     await rejects(call(KID, 'grantItem', { heroId: 'hero_a', kind: 'hq_furniture', itemId: 'gold_throne', reason: 'parent_gift' }, T),
       'permission-denied', 'kid uses a parent-only reason');
 
-    const badge = await call(KID, 'grantItem', { heroId: 'hero_a', kind: 'badge', itemId: 'mint_knight_badge', reason: 'battle_badge', uniqueSuffix: 'b1' }, T);
+    const badge = await call(KID, 'grantItem', { heroId: 'hero_a', kind: 'badge', itemId: 'enamel_guardian', reason: 'battle_badge', uniqueSuffix: 'b1' }, T);
     assert.equal(badge.alreadyDone, false, 'a free badge is granted');
     // A parent can mark a paid item as a milestone reward.
     await call(TABLET, 'upsertCatalog', { kind: 'hq_furniture', itemId: 'gold_throne', title: 'Gold Throne', costCoins: 100, grantReasons: ['hq_milestone', 'bogus'] }, T);

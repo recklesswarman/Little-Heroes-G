@@ -87,7 +87,7 @@ const stamps = async () => (await hRef.get()).data().parentSettings.fieldStamps;
 await putRule(rewardRuleItemDocId('toothbrush_battle', 'sugar_bandit'), { tokens: 50, points: 15, xp: 75, active: true });
 await putRule(rewardRuleItemDocId('toothbrush_battle', 'fizz_serpent'), { tokens: 50, points: 15, active: false });
 await putRule(rewardRuleItemDocId('toothbrush_battle', 'homemade_1'), { tokens: 120, points: 30, active: true });
-await hRef.collection('reward_rules').doc('toothbrush_battle').delete();
+for (const ruleId of ['toothbrush_battle', rewardRuleItemDocId('toothbrush_battle', 'cookie_colossus')]) await hRef.collection('reward_rules').doc(ruleId).delete();
 const later = NOW + 5 * 60_000;
 await hRef.set({ parentSettings: { toothbrushBattleTokens: 50, toothbrushBattlePoints: 15, fieldStamps: { toothbrushBattleTokens: later } } }, { merge: true });
 

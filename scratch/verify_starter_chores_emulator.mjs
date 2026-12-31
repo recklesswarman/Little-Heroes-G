@@ -12,7 +12,7 @@ import { rewardRuleItemDocId } from '../shared/ledger/ids.js';
 import { buildStarterHabitIslands } from '../shared/heroPersonalizationPresets.js';
 import { ROUTINES, HABIT_ISLANDS } from '../src/constants/routines.js';
 import { starterListIds } from '../src/state/starterLists.js';
-import { buildRewardRules } from '../scripts/ledger/seed_ledger.mjs';
+import { FIRST_CATALOG, FIRST_RULES } from '../shared/newFamily.js';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp, getApps } = ledgerRequire('firebase-admin/app');
@@ -85,12 +85,19 @@ const levelBefore = await levelOf();
 const brushed = await call('STARTER1', 'recordActivity', { heroId: 'kid_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'cookie_colossus', cycleId: '2026-12-25_morning_brush' });
 // Each new level brings 50 coins of its own.
 assert.equal((await balances()).HABIT_TOKENS - after.HABIT_TOKENS - 50 * ((await levelOf()) - levelBefore), 50, JSON.stringify(brushed));
-const isKind = (rule) => rule.ruleId === rule.activityType;
-const plain = ({ updatedAt, ...rule }) => rule;
-const byRule = (a, b) => a.ruleId.localeCompare(b.ruleId);
-// Big arcade games have their amounts in the code (shared/ledger/playRewards.js).
-const older = buildRewardRules({}).filter((rule) => isKind(rule) && rule.activityType !== 'arcade').map(plain).sort(byRule);
-assert.deepEqual((await listOf('STARTER1', 'reward_rules')).filter(isKind).map(plain).sort(byRule), older);
+const plain = ({ updatedAt, ...entry }) => entry;
+const byId = (id) => (a, b) => a[id].localeCompare(b[id]);
+const others = (await listOf('STARTER1', 'reward_rules')).filter((rule) => !['task', 'habit'].includes(rule.activityType));
+assert.deepEqual(others.map(plain).sort(byId('ruleId')), [...FIRST_RULES].sort(byId('ruleId')));
+
+// --- The whole shop is there from the start: a theme can be bought at once ---
+const shop = (await hRef('STARTER1').collection('catalog').get()).docs.map((d) => ({ docId: d.id, ...plain(d.data()) }));
+assert.deepEqual(shop.sort(byId('docId')), [...FIRST_CATALOG].sort(byId('docId')));
+const theme = FIRST_CATALOG.filter((entry) => entry.kind === 'theme' && entry.costCoins > 0).sort((a, b) => a.costCoins - b.costCoins)[0];
+await call('STARTER1', 'adjust', { heroId: 'kid_a', currency: 'HABIT_TOKENS', amount: theme.costCoins, memo: 'test', clientUuid: 'coins_1' });
+const rich = await balances();
+await call('STARTER1', 'purchase', { heroId: 'kid_a', kind: 'theme', itemId: theme.itemId, clientUuid: 'theme_1' });
+assert.equal(rich.HABIT_TOKENS - (await balances()).HABIT_TOKENS, theme.costCoins);
 
 // --- No list, or an item the server doesn't know: the lists stay where they were ---
 for (const [code, asked] of [['STARTER2', undefined], ['STARTER3', { tasks: ['made_up'], habits: [] }]]) {
