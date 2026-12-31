@@ -102,29 +102,6 @@ class FirebaseAILogicService {
   }
 
   /**
-   * A model for bedtime stories (the shared story engine runs in the browser through it when the
-   * server route is unreachable). Same model family as the server engine; override per build with
-   * VITE_FIREBASE_STORY_MODEL. Safety filters are set to the strictest level. null when AI is not ready.
-   */
-  getStoryModel() {
-    if (!this.isAiReady || !this.ai || typeof this._getGenerativeModel !== 'function') return null;
-    if (!this._storyModel) {
-      try {
-        const name = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_STORY_MODEL) || 'gemini-3.7-flash';
-        this._storyModel = this._getGenerativeModel(this.ai, {
-          model: name,
-          generationConfig: { temperature: 0.8 },
-          safetySettings: CHAT_SAFETY_SETTINGS
-        });
-      } catch (e) {
-        console.warn('Story model unavailable in the browser:', e?.message || e);
-        return null;
-      }
-    }
-    return this._storyModel;
-  }
-
-  /**
    * Calls the app's own free Cloudflare Workers AI image generator directly from the browser
    * (same worker + no-API-key pattern as bedtimeIllustrationService). Returns a data: URI, or
    * null on failure/timeout so callers fall back to the procedural generate3DIcon() vector art.

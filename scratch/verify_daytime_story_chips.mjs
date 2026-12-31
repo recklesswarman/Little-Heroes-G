@@ -1,6 +1,6 @@
 import './setup_mock_env.js';
 import assert from 'node:assert';
-import { buildRequest, generateBedtimeStory } from '../shared/storyEngine/engine.js';
+import { buildRequest, generateBedtimeStory, generateBedtimeChapter } from '../shared/storyEngine/engine.js';
 import { buildBiblePrompt } from '../shared/storyEngine/bible.js';
 import { buildChapterPrompt } from '../shared/storyEngine/writer.js';
 import { handleBedtimeStoryRequest } from '../server/geminiService.js';
@@ -304,7 +304,6 @@ await check('avoidTopics, blocked terms, and prompt injections are stripped from
 
 // 5. Server endpoint + in-browser engine + backward compatibility
 await check('in-browser engine and Express server handler accept extended daytime payload and remain backward compatible with legacy payloads', async () => {
-  const prevGetStoryModel = firebaseAI.getStoryModel;
   const capturedPrompts = [];
   const words = (n, w) => Array.from({ length: n }, () => w).join(' ');
   const bibleJson = JSON.stringify({
@@ -337,75 +336,75 @@ await check('in-browser engine and Express server handler accept extended daytim
     sceneMood: 'tranquil'
   });
 
-  try {
-    firebaseAI.getStoryModel = () => ({
-      generateContent: async (rq) => {
-        const prompt = rq.contents[0].parts[0].text;
-        capturedPrompts.push(prompt);
-        return { response: { text: () => (prompt.includes('planning a calming') ? bibleJson : chapterJson) } };
-      }
-    });
+  const session = {
+    id: 'story_browser_test',
+    heroId: 'hero_1',
+    heroName: 'Liam',
+    petName: 'Rex the T-Rex',
+    petId: '1',
+    realmId: 'space',
+    moralId: 'brave_dark',
+    customWish: '',
+    userChoices: [],
+    acts: [],
+    childContext: {
+      activePet: { name: 'Rex the T-Rex', shortName: 'Rex', backstory: 'A gentle dino who loves stargazing' },
+      gearAndChoices: { magicItem: 'Starlight Lantern', equippedWeapon: { title: 'Laser Toothbrush Saber' } },
+      daytimeAccomplishments: { taskTitles: ['Brushed Teeth Clean'], expeditions: ["Rex's Crystal Cavern Expedition"] },
+      antiRepetition: {}
+    },
+    selectedDaytimeContext: {
+      chores: ['Brushed Teeth Clean'],
+      expeditions: ["Rex's Crystal Cavern Expedition"],
+      equippedGear: 'Laser Toothbrush Saber'
+    }
+  };
 
-    const session = {
-      id: 'story_browser_test',
-      heroId: 'hero_1',
-      heroName: 'Liam',
-      petName: 'Rex the T-Rex',
-      petId: '1',
-      realmId: 'space',
-      moralId: 'brave_dark',
-      customWish: '',
-      userChoices: [],
-      acts: [],
-      childContext: {
-        activePet: { name: 'Rex the T-Rex', shortName: 'Rex', backstory: 'A gentle dino who loves stargazing' },
-        gearAndChoices: { magicItem: 'Starlight Lantern', equippedWeapon: { title: 'Laser Toothbrush Saber' } },
-        daytimeAccomplishments: { taskTitles: ['Brushed Teeth Clean'], expeditions: ["Rex's Crystal Cavern Expedition"] },
-        antiRepetition: {}
-      },
-      selectedDaytimeContext: {
-        chores: ['Brushed Teeth Clean'],
-        expeditions: ["Rex's Crystal Cavern Expedition"],
-        equippedGear: 'Laser Toothbrush Saber'
-      }
-    };
+  // The browser engine takes the same session, and weaves offline.
+  const browserOut = await bedtimeStoryService.runEngineInBrowser(session, 1, realm, moral, '');
+  assert.strictEqual(browserOut.generationSource, 'procedural');
 
-    const browserOut = await bedtimeStoryService.runEngineInBrowser(session, 1, realm, moral, '');
-    assert.strictEqual(browserOut.generationSource, 'llm');
-    assert.ok(capturedPrompts.length >= 2, 'planned bible and wrote chapter');
-    assert.ok(capturedPrompts[0].includes('Brushed Teeth Clean') && capturedPrompts[0].includes('Laser Toothbrush Saber'), 'bible prompt includes daytime context');
-    assert.ok(capturedPrompts[1].includes("Rex's Crystal Cavern Expedition") && capturedPrompts[1].includes('A gentle dino who loves stargazing'), 'chapter prompt includes daytime context');
+  // What the server sends to its model from that session's request
+  await generateBedtimeChapter({
+    generate: async (prompt) => {
+      capturedPrompts.push(prompt);
+      return prompt.includes('planning a calming') ? bibleJson : chapterJson;
+    },
+    request: buildRequest(bedtimeStoryService.buildStoryRequestBody(session, 1, '', { realm, moral }), { realm, moral }),
+    chapterIndex: 0,
+    proceduralChapter: (idx) => generateProceduralBedtimeStory(realm.id, moral.id, 'Liam', 'Rex', '', idx, [], 7 + idx)
+  });
+  assert.ok(capturedPrompts.length >= 2, 'planned bible and wrote chapter');
+  assert.ok(capturedPrompts[0].includes('Brushed Teeth Clean') && capturedPrompts[0].includes('Laser Toothbrush Saber'), 'bible prompt includes daytime context');
+  assert.ok(capturedPrompts[1].includes("Rex's Crystal Cavern Expedition") && capturedPrompts[1].includes('A gentle dino who loves stargazing'), 'chapter prompt includes daytime context');
 
-    // Express handler with legacy payload (no daytime fields at all) -> 4-chapter story without errors
-    const res = {
-      statusCode: 200,
-      status(c) { this.statusCode = c; return this; },
-      json(payload) { this.body = payload; return this; }
-    };
-    await handleBedtimeStoryRequest({
-      body: { heroName: 'Liam', petName: 'Rex', realmId: 'space', moralId: 'brave_dark' },
-      headers: {},
-      socket: { remoteAddress: '127.0.0.1' }
-    }, res, { verifyMember: async () => ({ ok: true, uid: 'daytime-story-uid', householdCode: 'TEST1234' }) });
-    assert.strictEqual(res.statusCode, 200);
-    assert.strictEqual(res.body.success, true);
-    assert.strictEqual(res.body.chapters.length, 4, 'legacy request generates 4 chapters cleanly');
+  // Express handler with legacy payload (no daytime fields at all) -> 4-chapter story without errors
+  const res = {
+    statusCode: 200,
+    status(c) { this.statusCode = c; return this; },
+    json(payload) { this.body = payload; return this; }
+  };
+  await handleBedtimeStoryRequest({
+    body: { heroName: 'Liam', petName: 'Rex', realmId: 'space', moralId: 'brave_dark' },
+    headers: {},
+    socket: { remoteAddress: '127.0.0.1' }
+  }, res, { verifyMember: async () => ({ ok: true, uid: 'daytime-story-uid', householdCode: 'TEST1234' }) });
+  assert.strictEqual(res.statusCode, 200);
+  assert.strictEqual(res.body.success, true);
+  assert.strictEqual(res.body.chapters.length, 4, 'legacy request generates 4 chapters cleanly');
 
-    // Direct engine legacy request without daytime fields
-    const legacyReq = buildRequest({ heroName: 'Liam', petName: 'Rex' }, { realm, moral });
-    assert.deepStrictEqual(legacyReq.daytimeAccomplishments, []);
-    assert.deepStrictEqual(legacyReq.petExpeditions, []);
-    assert.strictEqual(legacyReq.equippedGear, '');
-    assert.strictEqual(legacyReq.petBackstory, '');
-    const legacyStory = await generateBedtimeStory({
-      generate: null,
-      request: legacyReq,
-      proceduralChapter: (idx) => generateProceduralBedtimeStory(realm.id, moral.id, 'Liam', 'Rex', '', idx, [], 42 + idx)
-    });
-    assert.strictEqual(legacyStory.chapters.length, 4);
-  } finally {
-    firebaseAI.getStoryModel = prevGetStoryModel;
-  }
+  // Direct engine legacy request without daytime fields
+  const legacyReq = buildRequest({ heroName: 'Liam', petName: 'Rex' }, { realm, moral });
+  assert.deepStrictEqual(legacyReq.daytimeAccomplishments, []);
+  assert.deepStrictEqual(legacyReq.petExpeditions, []);
+  assert.strictEqual(legacyReq.equippedGear, '');
+  assert.strictEqual(legacyReq.petBackstory, '');
+  const legacyStory = await generateBedtimeStory({
+    generate: null,
+    request: legacyReq,
+    proceduralChapter: (idx) => generateProceduralBedtimeStory(realm.id, moral.id, 'Liam', 'Rex', '', idx, [], 42 + idx)
+  });
+  assert.strictEqual(legacyStory.chapters.length, 4);
 });
 
 if (failed > 0) {

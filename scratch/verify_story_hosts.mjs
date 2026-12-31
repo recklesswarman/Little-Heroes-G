@@ -1,7 +1,6 @@
 import './setup_mock_env.js';
 import assert from 'node:assert';
 import { readFileSync } from 'node:fs';
-import { makeFirebaseGenerate } from '../src/services/firebaseEngineAdapter.js';
 import { offlineChapter } from '../shared/storyEngine/engine.js';
 import { offlineBedtimeResponse } from '../server/geminiService.js';
 
@@ -29,23 +28,6 @@ const reply = (text) => ({ response: { text: () => text } });
 
 console.log('story engine on every host');
 
-await check('the browser adapter: JSON mode and no-thinking first, plain retry second, empty/blocked replies throw', async () => {
-  assert.strictEqual(makeFirebaseGenerate(null), null);
-  assert.strictEqual(makeFirebaseGenerate({}), null);
-  const seen = [];
-  const model = { generateContent: async (req) => { seen.push(req.generationConfig); return reply('hello'); } };
-  const gen = makeFirebaseGenerate(model);
-  assert.strictEqual(await gen('p', { json: true, temperature: 0.9, maxOutputTokens: 3000 }), 'hello');
-  assert.deepStrictEqual(seen[0], { temperature: 0.9, maxOutputTokens: 3000, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } });
-  await gen('p');
-  assert.ok(!('responseMimeType' in seen[1]));
-  let calls = 0;
-  const flaky = makeFirebaseGenerate({ generateContent: async (req) => { calls++; if (req.generationConfig.thinkingConfig) throw new Error('unsupported thinkingConfig'); return reply('ok'); } });
-  assert.strictEqual(await flaky('p'), 'ok');
-  assert.strictEqual(calls, 2);
-  await assert.rejects(makeFirebaseGenerate({ generateContent: async () => reply('   ') })('p'), /empty or blocked/);
-  await assert.rejects(makeFirebaseGenerate({ generateContent: async () => ({ response: { text: () => { throw new Error('blocked by safety'); } } }) })('p'), /blocked/);
-});
 await check('Firebase Hosting routes /api/gemini/** to the Functions API before the catch-all', () => {
   const cfg = JSON.parse(readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
   const rewrites = (Array.isArray(cfg.hosting) ? cfg.hosting[0] : cfg.hosting).rewrites;
@@ -81,7 +63,7 @@ await check('when the server route fails, the reply is a chapter for the child w
 
 // ---- the app's tiers -------------------------------------------------------------------------------
 const realFetch = globalThis.fetch;
-const realFlags = { ready: firebaseAI.isAiReady, getStoryModel: firebaseAI.getStoryModel };
+const realFlags = { ready: firebaseAI.isAiReady, model: firebaseAI.model, ai: firebaseAI.ai, make: firebaseAI._getGenerativeModel };
 let storyCalls;
 function mockFetch(route) {
   storyCalls = [];
@@ -108,32 +90,28 @@ function newSession() {
     customWish: '', userChoices: [], acts: [], childContext: { activePet: { name: 'Rex the T-Rex', shortName: 'Rex' }, antiRepetition: {} }
   };
 }
-async function runAct(routeOrNull, { ai = true } = {}) {
+// Google's model in the browser stands ready, and writes down any question it is asked.
+async function runAct(routeOrNull) {
   const modelCalls = [];
   mockFetch(routeOrNull || (() => { throw new TypeError('network down'); }));
-  firebaseAI.isAiReady = ai;
-  firebaseAI.getStoryModel = () => (ai ? modelFor(modelCalls) : null);
+  firebaseAI.isAiReady = true;
+  firebaseAI.ai = {};
+  firebaseAI.model = modelFor(modelCalls);
+  firebaseAI._getGenerativeModel = () => modelFor(modelCalls);
   const session = newSession();
   bedtimeStoryService.activeSession = session;
   const act = await bedtimeStoryService.generateAct(1, '');
   return { act, session, modelCalls };
 }
 
-await check('a host with no route (HTML page, 404, 500 or no network) runs the engine in the browser with the model', async () => {
+await check('when the server can\'t be reached (HTML page, 404, 500 or no network) the story is woven offline and Google is not asked', async () => {
   for (const route of [htmlRoute, () => ({ ok: false, status: 404, headers: { get: () => 'text/html' }, json: async () => ({}) }), () => ({ ok: false, status: 500, headers: { get: () => 'application/json' }, json: async () => ({ error: 'x' }) }), null]) {
     const { act, session, modelCalls } = await runAct(route);
     assert.ok(act.text.includes(HERO) && act.text.length > 100, 'story text with the hero');
-    assert.deepStrictEqual(modelCalls, ['plan', 'chapter'], `model calls: ${modelCalls}`);
-    assert.strictEqual(session.storyBible?.title, 'The Lantern Who Hummed', 'the plan travels with the session');
-    assert.strictEqual(act.scenePlan?.scenes?.length, 2, 'pictures are planned too');
+    assert.deepStrictEqual(modelCalls, []);
+    assert.ok(session.storyBible && session.storyBible.characters[0].name === HERO, 'the plan travels with the session');
   }
   assert.ok(!storyCalls.some(c => c.agy), 'the old AGY narrator is never called');
-});
-await check('with no AI at all the browser engine still plans and weaves an offline chapter with the child\'s name', async () => {
-  const { act, session, modelCalls } = await runAct(htmlRoute, { ai: false });
-  assert.deepStrictEqual(modelCalls, []);
-  assert.ok(act.text.includes(HERO), act.text.slice(0, 80));
-  assert.ok(session.storyBible && session.storyBible.characters[0].name === HERO);
 });
 await check('a working server route is used as before (the browser engine is not run)', async () => {
   const serverChapter = { success: true, chapterText: `${HERO} stepped onto the moonlit path and listened to the quiet.`, title: 'Chapter 1: Server', storyBible: JSON.parse(bibleJson) };
@@ -153,7 +131,9 @@ await check('every route is sent the same request: hero, pet species, avatar loo
 
 globalThis.fetch = realFetch;
 firebaseAI.isAiReady = realFlags.ready;
-firebaseAI.getStoryModel = realFlags.getStoryModel;
+firebaseAI.model = realFlags.model;
+firebaseAI.ai = realFlags.ai;
+firebaseAI._getGenerativeModel = realFlags.make;
 if (failed) { console.error(`${failed} check(s) failed`); process.exit(1); }
 console.log('all passed');
 process.exit(0);
