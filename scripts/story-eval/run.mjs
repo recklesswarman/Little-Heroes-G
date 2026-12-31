@@ -6,7 +6,7 @@
  *   2. the four chapters come from the app's own story route, each carrying the plan and recaps of the chapters before;
  *   3. each chapter's two pictures are drawn from the planned scenes with the sheet as reference, checked, and drawn once
  *      more when the check says so (like bedtimeIllustrationService.generateChapterIllustration);
- *   4. optionally, Gemini grades the finished story (GEMINI_API_KEY).
+ *   4. optionally, Gemma grades the finished story (TEXT_API_SECRET, from the family's daily text allowance).
  *
  * Writes report.json, report.md and a picture gallery (index.html + pictures/) to --out.
  *
@@ -28,7 +28,7 @@ import { mkdirSync, writeFileSync, readFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { evalCases, pictureCases } from './cases.js';
-import { scoreStoryText, aggregate, judgePrompt, parseJudge, compareToBaseline, renderMarkdown } from './score.js';
+import { scoreStoryText, aggregate, compareToBaseline, renderMarkdown, gradeStories } from './score.js';
 import {
   characterSheetSignature, characterSheetPrompt, characterSheetSeed, heroHairFor, petSkinFor
 } from '../../shared/storyEngine/characterSheet.js';
@@ -36,7 +36,7 @@ import { parsePoseVerdict, sheetRejected, shouldRedrawForPose, redrawLine } from
 import { scenePromptFromPlan, buildDetailedPrompt, extractSceneMoment } from '../../shared/storyEngine/scenes.js';
 import { lookForAvatarId, DEFAULT_HERO_LOOK_DETAILED } from '../../shared/storyEngine/avatarLook.js';
 import { petSpeciesFromName } from '../../shared/storyEngine/engine.js';
-import { DEFAULT_STORY_MODEL } from '../../shared/storyEngine/gemini.js';
+import { createGemmaClient } from '../../shared/ai/gemma.js';
 
 // The same values as the app (src/services/bedtimeIllustrationService.js, characterSheetService.js); verify_story_eval.mjs
 // checks they still match.
@@ -327,26 +327,11 @@ async function main() {
   }));
   await browser.close();
 
-  // ---- 4. Gemini grading ----
-  const key = process.env.GEMINI_API_KEY || '';
-  if (args.judge && key) {
-    const { GoogleGenAI } = await import('@google/genai');
-    const ai = new GoogleGenAI({ apiKey: key });
-    const model = process.env.GEMINI_JUDGE_MODEL || process.env.GEMINI_STORY_MODEL || DEFAULT_STORY_MODEL;
-    for (const r of results) {
-      if (!r.text?.complete) continue;
-      try {
-        const res = await ai.models.generateContent({
-          model, contents: [{ parts: [{ text: judgePrompt(r.case, r.bible, r.chapters) }] }],
-          config: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json', thinkingConfig: { thinkingBudget: 0 } }
-        });
-        r.judge = parseJudge(res?.text || '');
-      } catch (err) {
-        log(`grading ${r.case.id} failed: ${String(err?.message || err).slice(0, 100)}`);
-      }
-    }
-  } else if (args.judge) {
-    log('No GEMINI_API_KEY: Gemini grading skipped.');
+  // ---- 4. Gemma grading ----
+  if (args.judge) {
+    const client = createGemmaClient();
+    if (client) await gradeStories(client, results, log);
+    else log('No TEXT_API_SECRET: grading skipped.');
   }
 
   // ---- report ----

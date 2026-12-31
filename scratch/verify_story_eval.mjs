@@ -5,9 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { evalCases, evenSpread, pictureCases, REALMS, MORALS, PETS, AVATARS, STORY_COUNT } from '../scripts/story-eval/cases.js';
 import {
-  scoreStoryText, summarizePictures, summarizeSheets, parseJudge, judgePrompt, aggregate, compareToBaseline, renderMarkdown,
+  scoreStoryText, summarizePictures, summarizeSheets, parseJudge, judgePrompt, gradeStories, aggregate, compareToBaseline, renderMarkdown,
   placeUsed, mentionShare, redrawReasons, JUDGE_AREAS
 } from '../scripts/story-eval/score.js';
+import { createGemmaClient } from '../shared/ai/gemma.js';
 import { petSkinFor } from '../shared/storyEngine/characterSheet.js';
 import { skinFamily } from '../shared/storyEngine/picturePose.js';
 import { AVATAR_LOOKS } from '../shared/storyEngine/avatarLook.js';
@@ -151,7 +152,7 @@ await test('picture and sheet measures', () => {
   assert.equal(sh.rejectedFinalShare, 0.5);
 });
 
-await test('Gemini grading: the prompt carries the story and plan; only a full, in-range answer counts', () => {
+await test('grading: the prompt carries the story and plan; only a full, in-range answer counts', () => {
   const prompt = judgePrompt(c, bible, chapters);
   assert.ok(prompt.includes('age 5-6') || prompt.includes('aged 5-6'));
   assert.ok(prompt.includes('Planted detail: a smooth prism crystal') && prompt.includes('Chapter 4: Four'));
@@ -179,15 +180,35 @@ await test('the run summary, the baseline comparison and the report', () => {
   assert.deepEqual(worse.map((w) => [w.key, w.worse]), [['text.completeShare', true], ['pictures.frontOnShare', false]]);
   assert.deepEqual(compareToBaseline(sum, null), []);
   const md = renderMarkdown(sum, results, { meta: { base: 'https://x', build: 'v1', pictures: true }, comparison: worse });
-  for (const h of ['# Story evaluation: 2 stories', '## Story text', '## Pictures', '## Gemini grading', '## Per story', 'got worse than the baseline']) assert.ok(md.includes(h), h);
+  for (const h of ['# Story evaluation: 2 stories', '## Story text', '## Pictures', '## Gemma grading', '## Per story', 'got worse than the baseline']) assert.ok(md.includes(h), h);
   assert.ok(md.includes('chapter 2: no text'), 'errors are shown');
+});
+
+await test('grading runs on Gemma: complete stories only, and a bad or refused answer leaves no grade', async () => {
+  const good = JSON.stringify({ coherence: 4, bedtimeCalm: 5, endingPayoff: 3, ageFit: 4, characterConsistency: 5, fun: 4, note: 'ok' });
+  const answers = [good, 'not json', null];
+  const sent = [];
+  const client = createGemmaClient({ env: { TEXT_API_SECRET: 'test-only' }, fetchImpl: async (url, init) => {
+    sent.push({ url, body: JSON.parse(init.body) });
+    const content = answers.shift();
+    return content === null ? { ok: false, status: 429 } : { ok: true, json: async () => ({ result: { choices: [{ message: { content } }] } }) };
+  } });
+  const story = (complete) => ({ case: evalCases()[0], bible: null, chapters: [{ title: 'One', text: 'A quiet night.' }], text: { complete } });
+  const results = [story(true), story(false), story(true), story(true)];
+  const logged = [];
+  await gradeStories(client, results, (m) => logged.push(m));
+  assert.equal(sent.length, 3);
+  assert.ok(sent[0].url.endsWith('/text') && sent[0].body.response_format.type === 'json_object');
+  assert.equal(results[0].judge.bedtimeCalm, 5);
+  assert.ok(!results[1].judge && !results[2].judge && !results[3].judge);
+  assert.equal(logged.length, 2);
 });
 
 await test('the workflow is started by hand only and the key reaches only the evaluation step', async () => {
   const wf = readFileSync('.github/workflows/story-eval.yml', 'utf8');
   assert.ok(/^on:\n  workflow_dispatch:/m.test(wf), 'workflow_dispatch only');
   assert.ok(!/schedule:|pull_request:|push:/.test(wf));
-  assert.equal((wf.match(/secrets\.GEMINI_API_KEY/g) || []).length, 1);
+  assert.equal((wf.match(/secrets\.TEXT_API_SECRET/g) || []).length, 1);
   assert.ok(!/\$\{\{ inputs\.[a-z]+ \}\}"?\s*\\?$/m.test(wf.split('run: |')[1] || ''), 'inputs reach the shell through env, not inline');
   assert.ok(wf.includes('docs/story-eval/baseline-summary.json'));
   assert.ok(/picture_stories:[\s\S]*?default: '3'/.test(wf) && wf.includes('--max-pictures 35'), 'pictures for 3 stories, at most 35, by default: about half the daily allowance');

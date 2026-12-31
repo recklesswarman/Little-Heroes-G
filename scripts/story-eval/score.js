@@ -3,7 +3,7 @@
  * live routes returned, these turn it into numbers, and scratch/verify_story_eval.mjs tests them.
  *
  * Text measures are deliberately simple and explainable (word matches, counts); they flag likely problems rather than
- * prove quality. The optional Gemini grading (judgePrompt/parseJudge) covers what counts cannot see.
+ * prove quality. The optional Gemma grading (gradeStories) covers what counts cannot see.
  */
 import { skinFamily, petColourMismatch, shouldRedrawForPose } from '../../shared/storyEngine/picturePose.js';
 
@@ -182,7 +182,7 @@ export function summarizeSheets(allSheets = []) {
 
 export const JUDGE_AREAS = ['coherence', 'bedtimeCalm', 'endingPayoff', 'ageFit', 'characterConsistency', 'fun'];
 
-/** The Gemini grading prompt for one finished story. */
+/** The grading prompt for one finished story. */
 export function judgePrompt(c, bible, chapters) {
   const dna = bible?.plotDNA || {};
   const plan = [
@@ -225,6 +225,23 @@ export function parseJudge(text) {
   }
   out.note = Array.from(String(raw.note || ''), (ch) => (ch.charCodeAt(0) <= 0x1f || ch === '<' || ch === '>' ? ' ' : ch)).join('').slice(0, 240);
   return out;
+}
+
+/** Sets `judge` on each complete story. A story that cannot be graded is logged and left without a grade. */
+export async function gradeStories(client, results, log = () => {}) {
+  for (const r of results) {
+    if (!r.text?.complete) continue;
+    try {
+      const res = await client.models.generateContent({
+        contents: [{ parts: [{ text: judgePrompt(r.case, r.bible, r.chapters) }] }],
+        config: { temperature: 0, maxOutputTokens: 1024, responseMimeType: 'application/json' }
+      });
+      r.judge = parseJudge(res?.text || '');
+      if (!r.judge) log(`grading ${r.case.id} failed: the answer could not be read`);
+    } catch (err) {
+      log(`grading ${r.case.id} failed: ${String(err?.message || err).slice(0, 100)}`);
+    }
+  }
 }
 
 const mean = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
@@ -287,7 +304,7 @@ export const WATCHED = [
   ['pictures.pinkPurpleShare', 'Kept pictures pink/purple', 'lower', 0.05],
   ['pictures.petColourRightShare', 'Pet the right colour', 'higher', 0.1],
   ['pictures.bothCharactersShare', 'Both characters in the picture', 'higher', 0.1],
-  ['judge.overall', 'Gemini grade (1-5)', 'higher', 0.3]
+  ['judge.overall', 'Gemma grade (1-5)', 'higher', 0.3]
 ];
 
 const at = (obj, path) => path.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
@@ -357,7 +374,7 @@ export function renderMarkdown(summary, results, { meta = {}, comparison = [] } 
     lines.push(`| Median time per picture | ${p.medianMs ? `${(p.medianMs / 1000).toFixed(1)} s` : 'n/a'} |`, '');
   }
   if (j.stories) {
-    lines.push(`## Gemini grading (${j.stories} stories, 1-5)`, '', '| Area | Average |', '|---|---|');
+    lines.push(`## Gemma grading (${j.stories} stories, 1-5)`, '', '| Area | Average |', '|---|---|');
     for (const k of JUDGE_AREAS) lines.push(`| ${k} | ${num(j[k])} |`);
     lines.push(`| **overall** | **${num(j.overall)}** |`, '');
   }
@@ -370,6 +387,6 @@ export function renderMarkdown(summary, results, { meta = {}, comparison = [] } 
     const note = String(r.error || r.judge?.note || '').replace(/\|/g, '/').slice(0, 120);
     lines.push(`| ${r.case.id} | ${r.case.realmId} | ${r.case.moralId} | ${r.case.petName} | ${r.case.ageBand} | ${tx.spine ? '✓' : '✗'} | ${pct(tx.placesUsed)} | ${tx.plantPaidOff ? '✓' : '✗'} | ${(tx.words || []).join('/')} | ${front} | ${grade} | ${note} |`);
   }
-  lines.push('', 'Text measures are word-match heuristics: they flag likely problems, not proof. Picture measures come from the same Gemini picture check the app uses, on the picture that was kept (checked again after a redraw).');
+  lines.push('', 'Text measures are word-match heuristics: they flag likely problems, not proof. Picture measures come from the same picture check the app uses, on the picture that was kept (checked again after a redraw).');
   return lines.join('\n');
 }
