@@ -4,6 +4,7 @@ import com.littleheroes.core.data.MissedChore
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.HeroMessage
 import com.littleheroes.core.data.InboxRepository
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.Reason
@@ -35,7 +36,9 @@ class TestFamily(val fake: FakeHeroServices = FakeHeroServices()) : HeroServices
     val missedList get() = fake.inbox.missed as MutableStateFlow<List<MissedChore>>
     val messageList get() = fake.inbox.messages as MutableStateFlow<List<KidMessage>>
 
-    override val inbox = object : InboxRepository {
+    val fromKidsList get() = fake.inbox.fromKids as MutableStateFlow<List<HeroMessage>>
+
+    override val inbox = object : InboxRepository by fake.inbox {
         override val requests get() = requestSource ?: fake.inbox.requests
         override val messages get() = fake.inbox.messages
         override val missed get() = fake.inbox.missed
@@ -68,6 +71,13 @@ class TestFamily(val fake: FakeHeroServices = FakeHeroServices()) : HeroServices
             clientIds += clientId
             gate?.await()
             fake.inbox.sendMessage(heroId, text, clientId)
+            return alertAt
+        }
+
+        override suspend fun sendVoice(heroId: String?, audio: ByteArray, clientId: String): Instant? {
+            clientIds += clientId
+            gate?.await()
+            fake.inbox.sendVoice(heroId, audio, clientId)
             return alertAt
         }
     }

@@ -125,6 +125,10 @@ data class KidMessage(
     /** A name from shared/ledger/messages.js, such as "heart". */
     val reply: String? = null,
     val repliedAt: Instant? = null,
+    /** How long the recording is. Null when it was written. */
+    val voiceSeconds: Int? = null,
+    /** On the parents' side: this parent hasn't seen the emoji in [reply] yet. */
+    val isReplyNew: Boolean = false,
 )
 
 /** One bedtime for the whole household. */

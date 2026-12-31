@@ -40,6 +40,8 @@ internal data class InboxState(
     val answering: Set<String> = emptySet(),
     /** Why the last such answer didn't arrive. */
     val missedProblem: Pair<Reason, String?>? = null,
+    /** Kids' messages and answers that this parent hasn't read or heard. */
+    val newMessages: Int = 0,
 )
 
 internal class InboxViewModel(private val services: HeroServices, private val queue: DecisionQueue) : ViewModel() {
@@ -61,13 +63,18 @@ internal class InboxViewModel(private val services: HeroServices, private val qu
         )
     }
 
+    private val newMessages = combine(services.inbox.fromKids.keepTrying(), services.inbox.messages.keepTrying()) { fromKids, sent ->
+        fromKids.value.orEmpty().count { it.isNew } + sent.value.orEmpty().count { it.isReplyNew }
+    }
+
     val state: StateFlow<InboxState> = combine(
         requestsState,
         services.inbox.missed.keepTrying(),
         answering,
         missedProblem,
-    ) { state, missed, sending, problem ->
-        state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem)
+        newMessages,
+    ) { state, missed, sending, problem, new ->
+        state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem, newMessages = new)
     }.stateIn(viewModelScope, WhileShown, InboxState())
 
     fun count(chore: MissedChore) = answer(chore) { services.inbox.countMissed(it) }

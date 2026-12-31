@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":core:contract"))
     implementation(project(":core:data"))
     implementation(project(":core:design"))
+    implementation(project(":core:voice"))
     implementation(project(":core:kid"))
     implementation(project(":feature:gifts"))
     implementation(libs.androidx.activity.compose)

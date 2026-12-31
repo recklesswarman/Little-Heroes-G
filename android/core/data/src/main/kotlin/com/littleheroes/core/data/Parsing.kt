@@ -115,7 +115,7 @@ internal fun Doc.toRequest(): ApprovalRequest? {
 }
 
 /** Null for a message past its end date: the server deletes those up to a day late. */
-internal fun Doc.toMessage(now: Instant): KidMessage? {
+internal fun Doc.toMessage(now: Instant, parentUid: String? = null): KidMessage? {
     if (fields.time("expireAt")?.isBefore(now) == true) return null
     return KidMessage(
         id = id,
@@ -125,6 +125,8 @@ internal fun Doc.toMessage(now: Instant): KidMessage? {
         sentAt = fields.time("sentAt") ?: return null,
         reply = fields.text("reply"),
         repliedAt = fields.time("repliedAt"),
+        voiceSeconds = fields.voiceSeconds(),
+        isReplyNew = parentUid != null && fields.text("reply") != null && fields.isUnseenBy(parentUid),
     )
 }
 

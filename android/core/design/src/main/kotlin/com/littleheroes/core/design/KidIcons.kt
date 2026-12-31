@@ -42,4 +42,9 @@ object KidIcons {
     val TryAgain by lazy { kidIcon("M5 12a7 7 0 1 1 2 5M5 12V7M5 12h5") }
     val Message by lazy { kidIcon("M4 12l16-8-5 16-4-6zM11 14l9-10") }
     val Heart by lazy { kidIcon(filled = listOf("M12 20C5 15 3 11.500 3 8.500a4.500 4.500 0 0 1 9-1 4.500 4.500 0 0 1 9 1c0 3-2 6.500-9 11.500z")) }
+    val Microphone by lazy { kidIcon("M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3z", "M5.5 11a6.500 6.500 0 0 0 13 0M12 17.500V21") }
+    val Play by lazy { kidIcon(filled = listOf("M8 5l11 7-11 7z")) }
+    val Stop by lazy { kidIcon(filled = listOf("M7 7h10v10H7z")) }
+    val Write by lazy { kidIcon("M4 20l1-5L16 4l4 4L9 19z") }
+    val Bin by lazy { kidIcon("M5 7h14M9 7V4h6v3M7 7l1 13h8l1-13") }
 }

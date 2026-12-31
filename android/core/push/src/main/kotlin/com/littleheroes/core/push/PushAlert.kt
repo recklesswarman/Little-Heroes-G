@@ -7,6 +7,9 @@ enum class PushKind(val wire: String, val isParent: Boolean) {
     Reply("reply", isParent = true),
     Missed("missed", isParent = true),
 
+    /** A kid told the parents something. No text means it was spoken. */
+    KidMessage("kid_message", isParent = true),
+
     /** Monday: time to add spelling words. */
     Spelling("spelling", isParent = true),
 
@@ -33,6 +36,7 @@ data class PushAlert(
 ) {
     fun toDestination(): PushDestination = when (kind) {
         PushKind.Request, PushKind.Reply, PushKind.Missed -> PushDestination.ParentInbox
+        PushKind.KidMessage -> PushDestination.ParentMessages
         PushKind.Spelling -> PushDestination.ParentSpelling
         PushKind.AppUpdate -> PushDestination.ParentUpdates
         PushKind.Shop -> PushDestination.KidShop(heroId)
@@ -79,6 +83,11 @@ sealed interface PushDestination {
         override val isParent: Boolean = true
     }
 
+    /** The messages page of the Inbox. */
+    data object ParentMessages : PushDestination {
+        override val isParent: Boolean = true
+    }
+
     data object ParentSpelling : PushDestination {
         override val isParent: Boolean = true
     }
@@ -113,6 +122,7 @@ sealed interface PushDestination {
             val heroId = intent.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
             return when (kind) {
                 PushKind.Request, PushKind.Reply, PushKind.Missed -> ParentInbox
+                PushKind.KidMessage -> ParentMessages
                 PushKind.Spelling -> ParentSpelling
                 PushKind.AppUpdate -> ParentUpdates
                 PushKind.Shop -> KidShop(heroId)

@@ -46,7 +46,7 @@ fun HeroApp(
         when (pushDestination) {
             null -> Unit
             // Never change device.role from an incoming Intent (other apps can start MainActivity).
-            is PushDestination.ParentInbox, is PushDestination.ParentSpelling, is PushDestination.ParentUpdates ->
+            is PushDestination.ParentInbox, is PushDestination.ParentMessages, is PushDestination.ParentSpelling, is PushDestination.ParentUpdates ->
                 if (device.role != DeviceRole.Parent) onConsumePush()
             is PushDestination.KidQuests -> {
                 if (device.role == DeviceRole.Kid) {

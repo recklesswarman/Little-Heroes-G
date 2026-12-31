@@ -247,6 +247,8 @@ private fun UnlockModel.onKey(event: KeyEvent): Boolean {
 @Composable
 private fun WaitingTask.words(): String = when (task) {
     ParentTask.SendMessage -> stringResource(R.string.unlock_for_message)
+    ParentTask.HearMessage -> stringResource(R.string.unlock_for_hearing)
+    ParentTask.DeleteMessage -> stringResource(R.string.unlock_for_message_removal)
     ParentTask.SetBedtime -> stringResource(R.string.unlock_for_bedtime)
     ParentTask.ChangeSongs -> stringResource(R.string.unlock_for_songs)
     ParentTask.ChangeScreenTime -> named(R.string.unlock_for_screen_time)

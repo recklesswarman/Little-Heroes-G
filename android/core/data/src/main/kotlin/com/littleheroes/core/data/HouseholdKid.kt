@@ -462,6 +462,7 @@ internal class HouseholdKid(
     override val pictureBooks: PictureBooksRepository = HouseholdPictureBooks(home, server, StorySafetyLog(home))
     private val daily = HouseholdQuests(home, activities, helpers, pets)
     override val quests: QuestRepository = daily
+    override val parentTalk: ParentTalkRepository = HouseholdParentTalk(home)
     override val brushing: BrushingRepository = HouseholdBrushing(home, recorder, daily)
     override val storybook: StorybookRepository = HouseholdStorybook(home, activities, daily)
     override val storyMaker: StoryMakerRepository = HouseholdStoryMaker(home, activities, daily, storybook, StorySafetyLog(home), server, idToken, lookStore = looks)

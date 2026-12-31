@@ -1,6 +1,12 @@
 package com.littleheroes.feature.inbox
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -97,7 +103,7 @@ internal fun InboxPage(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                item(key = "header") { Header(state.requests?.size, onOpenMessage, width) }
+                item(key = "header") { Header(state.requests?.size, state.newMessages, onOpenMessage, width) }
                 if (!online && requests.isNotEmpty()) {
                     item(key = "offline") { Notice(stringResource(R.string.inbox_offline_banner), rowWidth) }
                 }
@@ -140,8 +146,12 @@ private fun ListTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Header(count: Int?, onOpenMessage: () -> Unit, modifier: Modifier) {
-    val messageLabel = stringResource(R.string.inbox_message_label)
+private fun Header(count: Int?, newMessages: Int, onOpenMessage: () -> Unit, modifier: Modifier) {
+    val messageLabel = if (newMessages == 0) {
+        stringResource(R.string.inbox_message_label)
+    } else {
+        pluralStringResource(R.plurals.inbox_message_new_label, newMessages, newMessages)
+    }
     PageHeader(
         title = stringResource(R.string.inbox_title),
         modifier = modifier,
@@ -151,11 +161,24 @@ private fun Header(count: Int?, onOpenMessage: () -> Unit, modifier: Modifier) {
             else -> pluralStringResource(R.plurals.inbox_waiting, count, count)
         },
     ) {
-        SideButton(
-            stringResource(R.string.inbox_message),
-            onOpenMessage,
-            Modifier.semantics { contentDescription = messageLabel },
-        )
+        Box {
+            SideButton(stringResource(R.string.inbox_message), onOpenMessage, spoken = messageLabel, icon = R.drawable.inbox_send)
+            if (newMessages > 0) NewCount(newMessages, Modifier.align(Alignment.TopEnd))
+        }
+    }
+}
+
+/** On the corner of the Message button, which says the same to TalkBack. */
+@Composable
+private fun NewCount(count: Int, modifier: Modifier) {
+    val colors = MaterialTheme.colorScheme
+    Box(
+        modifier.offset(x = 6.dp, y = (-6).dp).defaultMinSize(minWidth = 26.dp, minHeight = 26.dp)
+            .background(colors.surface, CircleShape).padding(2.dp).background(colors.secondary, CircleShape).padding(horizontal = 6.dp)
+            .clearAndSetSemantics {},
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (count > 99) "99+" else count.toString(), style = MaterialTheme.typography.labelLarge, color = colors.onSecondary)
     }
 }
 

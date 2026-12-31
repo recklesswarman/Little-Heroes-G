@@ -80,7 +80,7 @@ fun kidText(size: TextUnit): TextStyle =
     MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.38f, letterSpacing = 0.sp)
 
 /** Green is the usual one. Blue starts a battle, and gold sends a photo. */
-enum class KidTone(internal val edge: Color) { Green(KidColors.buttonEdge), Blue(Color(0xFF1F6FA8)), Gold(Color(0xFFA86A12)) }
+enum class KidTone(val edge: Color) { Green(KidColors.buttonEdge), Blue(Color(0xFF1F6FA8)), Gold(Color(0xFFA86A12)) }
 
 /** The one big button. While [busy] it can't be pressed again. [spoken] is for TalkBack, when many buttons say the same. */
 @Composable

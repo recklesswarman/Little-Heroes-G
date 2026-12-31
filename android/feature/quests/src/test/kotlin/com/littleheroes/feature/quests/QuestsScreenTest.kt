@@ -64,7 +64,13 @@ import com.littleheroes.core.kid.KidPlace
 import com.littleheroes.core.kid.KidScope
 import com.littleheroes.core.kid.QuestPicture
 import com.littleheroes.core.testing.FakeHeroServices
+import com.littleheroes.core.testing.FakeVoice
 import com.littleheroes.core.testing.assertReachable
+import java.util.concurrent.TimeUnit
+import org.robolectric.shadows.ShadowLooper
+import org.junit.Assert.assertFalse
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.performTextInput
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -96,6 +102,7 @@ class QuestsScreenTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val services = FakeHeroServices()
+    private val device = FakeVoice()
     private val quests get() = services.kid.quests
     private val opened = mutableListOf<KidPlace>()
     private val spoken = mutableListOf<String>()
@@ -353,7 +360,7 @@ class QuestsScreenTest {
         compose.setContent {
             LittleHeroesTheme {
                 CompositionLocalProvider(LocalReadAloud provides voice, LocalActivityResultRegistryOwner provides android) {
-                    Surface(Modifier.fillMaxSize().then(frame)) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera) }
+                    Surface(Modifier.fillMaxSize().then(frame)) { QuestsScreen(KidScope(services, services.kid.juniper, nav), photoOf, camera, device.tools) }
                 }
             }
         }
@@ -367,10 +374,99 @@ class QuestsScreenTest {
         onNodeWithContentDescription(description)
     }
 
-    private fun savePicture(name: String) {
-        compose.assertReachable(name)
+    private fun savePicture(name: String, inBox: Boolean = false) {
+        if (!inBox) compose.assertReachable(name)
         val file = File("build/screenshots/$name.png").apply { parentFile?.mkdirs() }
-        file.outputStream().use { compose.onRoot().captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+        file.outputStream().use { (if (inBox) compose.onNode(isDialog()) else compose.onRoot()).captureToImage().asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun later(millis: Long) {
+        ShadowLooper.idleMainLooper(millis, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+    }
+
+    /** On a wide page the cards stand beside the list, elsewhere in it. */
+    private fun beside(words: String) =
+        if (compose.onAllNodesWithContentDescription(words).fetchSemanticsNodes().isEmpty()) find(words) else compose.onNodeWithContentDescription(words)
+
+    private fun aVoiceMessage() = quests.messages.update { all -> all.map { it.copy(text = "Voice message", voiceSeconds = 12) } }
+
+    /** A kid hears the message, answers it out loud, and then says something of their own. */
+    private fun talks(picture: String) {
+        aVoiceMessage()
+        show()
+        savePicture("talk-$picture")
+        beside("Hear the message from your parent").performClick()
+        later(50)
+        assertEquals(listOf("recording m1"), services.calls)
+        assertTrue(device.isPlaying)
+        beside("Answer with my voice").performClick()
+        later(7_050)
+        assertTrue(device.isOn)
+        savePicture("talk-recording-$picture", inBox = true)
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        savePicture("talk-yours-$picture", inBox = true)
+        // A tap next to the box must not lose it.
+        compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }
+        compose.onNodeWithText("Send to my parent").performScrollTo().performClick()
+        later(50)
+        savePicture("talk-sent-$picture", inBox = true)
+        assertEquals("say 40 m1", services.calls.last())
+        press("OK")
+        savePicture("talk-answered-$picture")
+        compose.onNodeWithText("You answered with your voice.").assertExists()
+        beside("Talk to a parent").performClick()
+        later(31_000)
+        compose.onNodeWithText("0:30").assertExists()
+        assertFalse(device.isOn)
+        compose.onNodeWithText("Send to my parent").performScrollTo().performClick()
+        later(50)
+        assertEquals("say 40 null", services.calls.last())
+    }
+
+    @Test
+    fun talkingOnAWideTablet() = talks("wide")
+
+    @Test
+    @Config(qualifiers = TALL)
+    fun talkingOnATallTablet() = talks("tall")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-xhdpi")
+    fun talkingOnAPhone() = talks("phone")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-port-xhdpi", fontScale = 1.5f)
+    fun talkingWithLargeText() = talks("phone-large-text")
+
+    @Test
+    fun aKidWritesAndNothingIsLostWithoutInternet() {
+        show()
+        compose.onNodeWithContentDescription("Write to a parent").performClick()
+        compose.onNode(hasSetTextAction()).performTextInput("Can we have pancakes?")
+        savePicture("talk-write", inBox = true)
+        services.failWith = Reason.Offline
+        press("Send to my parent")
+        compose.onNodeWithText("There is no internet right now. Your message is still here.").assertIsDisplayed()
+        savePicture("talk-offline", inBox = true)
+        services.failWith = null
+        press("Send to my parent")
+        compose.onNodeWithText("Sent!").assertIsDisplayed()
+        // Once without internet, and once more.
+        assertEquals(List(2) { "write Can we have pancakes?" }, services.calls)
+    }
+
+    @Test
+    fun withoutTheMicrophoneAKidCanWrite() {
+        device.isAllowed = false
+        show()
+        compose.onNodeWithContentDescription("Talk to a parent").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf<Any?>(Manifest.permission.RECORD_AUDIO), asked)
+        savePicture("talk-mic-off", inBox = true)
+        assertFalse(device.isOn)
+        press("Write instead")
+        compose.onNode(hasSetTextAction()).assertExists()
     }
 
     @Test

@@ -1,6 +1,17 @@
 package com.littleheroes.feature.inbox
 
+import android.Manifest
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -50,6 +61,9 @@ import com.littleheroes.core.data.Bedtime
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.VOICE_REPLY
+import com.littleheroes.core.voice.VoiceProblem
+import com.littleheroes.core.voice.VoiceState
 import com.littleheroes.core.design.MainButton
 import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
@@ -64,13 +78,34 @@ private const val COUNT_FROM = 40
 @Composable
 internal fun MessagePage(viewModel: MessageViewModel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val voice by viewModel.voice.state.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     // "Sent" is old news the next time the page opens.
     val leave = {
-        viewModel.dismissResult()
+        viewModel.leave()
         onBack()
     }
     BackHandler(onBack = leave)
+    // The microphone goes off with the screen.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.voice.leave() }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(viewModel, lifecycle) { lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) { viewModel.readWhatIsOpen() } }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) viewModel.voice.record() else viewModel.voice.refused()
+    }
+    val record = {
+        focus.clearFocus()
+        viewModel.dismissResult()
+        if (viewModel.voice.isAllowed) viewModel.voice.record() else ask.launch(Manifest.permission.RECORD_AUDIO)
+    }
+    var deleting by rememberSaveable { mutableStateOf<List<String>?>(null) }
+    deleting?.let { ids ->
+        AskToDelete(onYes = {
+            deleting = null
+            viewModel.delete(ids)
+        }) { deleting = null }
+    }
+    val isMakingVoice = voice.recording != null || voice.note != null
 
     val send = @Composable { width: Modifier ->
         Column(width, verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -92,20 +127,44 @@ internal fun MessagePage(viewModel: MessageViewModel, onBack: () -> Unit, modifi
         val short = isShort(maxHeight)
         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
             ScrollingPage(Modifier.weight(1f)) {
-                PageHeader(stringResource(R.string.message_title), onBack = leave)
+                PageHeader(stringResource(R.string.messages_title), onBack = leave)
                 Column(Modifier.padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (!isMakingVoice && state.fromKids.isNotEmpty()) {
+                        FromKids(state.fromKids, state.kids, voice, viewModel::hear, onDelete = { deleting = listOf(it.id) }) { message ->
+                            viewModel.sendTo(message.heroId)
+                            record()
+                        }
+                        VoiceTrouble(voice.problem.takeIf { it == VoiceProblem.NotLoaded })
+                        state.deleteProblem?.let { Notice(stringResource(R.string.message_not_deleted, whyText(it)), isError = true) }
+                    }
                     Section(stringResource(R.string.message_who))
                     KidPicker(state.kids, state.heroId, viewModel::sendTo)
-                    Section(stringResource(R.string.message_text))
-                    MessageField(viewModel.text, viewModel::write, enabled = !state.sending)
-                    ReadyLines(viewModel::write)
-                    if (short) send(Modifier.fillMaxWidth())
+                    val kid = state.heroId?.let(state.kids::named)
+                    val seconds = voice.recording
+                    val note = voice.note
+                    when {
+                        seconds != null -> Recording(seconds, kid, viewModel.voice::drop, viewModel.voice::finish)
+                        note != null -> {
+                            Section(stringResource(R.string.voice_yours))
+                            ReadyToSend(note, voice, viewModel.voice::toggleNote, record, viewModel.voice::drop, enabled = !state.sending)
+                            Tip(R.drawable.inbox_mic) { Text(whoHears(kid), style = MaterialTheme.typography.bodyLarge) }
+                        }
+                        else -> {
+                            Section(stringResource(R.string.message_text))
+                            MessageField(viewModel.text, viewModel::write, enabled = !state.sending)
+                            ReadyLines(viewModel::write)
+                            RecordButton(record, enabled = !state.sending)
+                        }
+                    }
+                    VoiceTrouble(voice.problem.takeIf { it != VoiceProblem.NotLoaded || isMakingVoice || state.fromKids.isEmpty() })
+                    if (short && seconds == null) send(Modifier.fillMaxWidth())
+                    if (isMakingVoice) return@Column
                     Tip(R.drawable.inbox_speaker) { Text(hint(state.bedtime), style = MaterialTheme.typography.bodyLarge) }
                     if (state.recent.isNotEmpty()) Section(stringResource(R.string.message_recent))
-                    state.recent.forEach { SentCard(it, state.kids) }
+                    state.recent.forEach { sent -> SentCard(sent, state.kids, voice, { viewModel.hear(sent) }) { deleting = sent.copies.map { it.id } } }
                 }
             }
-            if (!short) send(Modifier.widthIn(max = PageWidth).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp))
+            if (!short && voice.recording == null) send(Modifier.widthIn(max = PageWidth).padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp))
         }
     }
 }
@@ -230,30 +289,34 @@ private fun Result(result: SendResult) = when (result) {
 }
 
 @Composable
-private fun SentCard(message: SentMessage, kids: List<Kid>) {
+private fun SentCard(message: SentMessage, kids: List<Kid>, voice: VoiceState, onHear: () -> Unit, onDelete: () -> Unit) {
     val (answered, waiting) = message.copies.partition { it.reply != null }
     val time = timeAgo(message.sentAt, short = true)
-    Panel(Modifier.semantics(mergeDescendants = true) {}) {
-        answered.forEach { Answer(it, kidName(kids.named(it.heroId))) }
-        if (answered.isEmpty()) {
-            Text(
-                if (message.forEveryone) {
-                    stringResource(R.string.message_sent_all)
-                } else {
-                    stringResource(R.string.message_sent_one, kidName(kids.named(message.copies.first().heroId)))
-                },
-                style = MaterialTheme.typography.titleMedium,
-            )
-        }
-        Column {
-            Quiet(stringResource(if (answered.isEmpty()) R.string.message_quote_unanswered else R.string.message_quote, message.text, time))
+    Panel {
+        Column(Modifier.semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            answered.forEach { Answer(it, kidName(kids.named(it.heroId))) }
             if (answered.isEmpty()) {
-                Quiet(stringResource(R.string.message_no_answer))
-            } else if (waiting.isNotEmpty()) {
-                val names = waiting.map { kidName(kids.named(it.heroId)) }.joinToString()
-                Quiet(stringResource(R.string.message_no_answer_from, names))
+                Text(
+                    if (message.forEveryone) {
+                        stringResource(R.string.message_sent_all)
+                    } else {
+                        stringResource(R.string.message_sent_one, kidName(kids.named(message.copies.first().heroId)))
+                    },
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
+            Column {
+                Quiet(stringResource(if (answered.isEmpty()) R.string.message_quote_unanswered else R.string.message_quote, message.text, time))
+                if (answered.isEmpty()) {
+                    Quiet(stringResource(R.string.message_no_answer))
+                } else if (waiting.isNotEmpty()) {
+                    val names = waiting.map { kidName(kids.named(it.heroId)) }.joinToString()
+                    Quiet(stringResource(R.string.message_no_answer_from, names))
+                }
             }
         }
+        message.voiceSeconds?.let { MessageVoice(message.id, it, stringResource(R.string.voice_play_yours), voice, onHear) }
+        DeleteButton(stringResource(R.string.message_delete_yours, message.text), onDelete, Modifier.align(Alignment.End))
     }
 }
 
@@ -271,6 +334,7 @@ private fun Answer(copy: KidMessage, name: String) {
         "laugh" -> "😂" to R.string.message_reply_laugh
         "party" -> "🎉" to R.string.message_reply_party
         "hug" -> "🤗" to R.string.message_reply_hug
+        VOICE_REPLY -> "🎤" to R.string.message_reply_voice
         else -> "💬" to R.string.message_reply_other
     }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {

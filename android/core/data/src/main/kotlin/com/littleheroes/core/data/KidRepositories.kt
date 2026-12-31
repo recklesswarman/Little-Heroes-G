@@ -211,4 +211,5 @@ interface KidServices {
     val storyMaker: StoryMakerRepository
     val words: WordHelpRepository
     val rex: RexTalkRepository
+    val parentTalk: ParentTalkRepository
 }

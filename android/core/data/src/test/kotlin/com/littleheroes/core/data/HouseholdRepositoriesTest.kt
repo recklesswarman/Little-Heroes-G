@@ -157,9 +157,9 @@ class HouseholdRepositoriesTest {
         val messages = setup.services.inbox.messages.first()
         val query = setup.documents.watchAllQueries.last { it.path == "$HOME/kid_messages" }
         assertEquals("sentAt" to true, query.orderBy)
-        assertEquals(40L, query.limit)
-        assertEquals(40, setup.documents.watchAllEmittedCounts["$HOME/kid_messages"])
-        assertEquals(40, messages.size)
+        assertEquals(80L, query.limit)
+        assertEquals(80, setup.documents.watchAllEmittedCounts["$HOME/kid_messages"])
+        assertEquals(80, messages.size)
 
         val newestTen = messages.groupBy { it.sentAt to it.text }.values.take(10)
         assertEquals(10, newestTen.size)
