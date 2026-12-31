@@ -452,8 +452,8 @@ jobs:
           import base64, glob, io, os, tarfile
           from PIL import Image
           sets = {
-              'pics1': ['small-opening-phone', 'small-play-phone', 'play-phone'],
-              'pics2': ['gear-wide', 'gear-wrong-bonus', 'small-play-s10'],
+              'pics1': ['play-wide', 'play-s10', 'play-tall', 'rewards-gear-tablet'],
+              'pics2': ['small-play-wide', 'small-opening-wide', 'rewards-gear-wrong-bonus', 'small-play-phone'],
           }
           out = io.BytesIO()
           with tarfile.open(fileobj=out, mode='w') as tar:
