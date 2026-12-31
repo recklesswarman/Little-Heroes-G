@@ -82,7 +82,7 @@ try {
   };
   const battle = (heroId, goldenVillain, nowMs) =>
     call(KID, 'recordActivity', {
-      heroId, activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush',
+      heroId, petId: '1', activityType: 'toothbrush_battle', activityId: 'sugar_bandit', taskId: 'morning_brush',
       cycleId: `win_${heroId}_${nowMs}`, metadata: { combatStats: { goldenVillain } }
     }, nowMs);
   const coinsOf = async (heroId) => (await hRef.collection('wallets').doc(heroId).get()).data().balances.HABIT_TOKENS;

@@ -10,15 +10,7 @@
     "uuid": "^11.1.1",
     "@grpc/grpc-js": "^1.14.5",
     "google-gax": "^6.14.0",
-    "workbox-build": {
-      "glob": "^14.0.6"
-    },
-    "archiver-utils": {
-      "glob": "^14.0.6"
-    },
-    "exegesis": {
-      "glob": "^14.0.6"
-    }
+    "glob": "^15.0.14"
   },
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 3000",
