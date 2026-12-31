@@ -213,7 +213,13 @@ internal fun BrushingPages(
                 small != null && !stage.isWide -> (small.y + SMALL_SONG + 6.dp).value / unit.toDouble()
                 else -> (units.top.value + if (stage.isWide) 214 else 230) / unit.toDouble()
             }
-            model.engine.bubbleRight = small?.takeIf { stage.isWide }?.let { (it.x - 64.dp).value / unit.toDouble() }
+            model.engine.bubbleRight = when {
+                small != null && stage.isWide -> (small.x - 64.dp).value / unit.toDouble()
+                // A phone on its side has its video in the corner while the villain talks, so the words stop before it.
+                isPhone && stage.isWide && model.screen == Screen.Opening && isSongShown ->
+                    stage.songSmall.x - (units.right.value + 8) / unit.toDouble()
+                else -> null
+            }
             model.engine.aside = when {
                 small == null -> Spot(0.0, 0.0)
                 !stage.isWide -> Spot(0.0, 60.0)
