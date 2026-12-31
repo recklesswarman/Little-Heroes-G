@@ -199,6 +199,7 @@ def test_all_14_built_in_bosses_and_24_companions_are_grounded():
         "sour_scorpion",
         "marshmallow_mammoth",
         "jawbreaker_bear",
+        "slimy_sour_slushie",
     }
     assert set(BUILT_IN_BOSSES.keys()) == expected_boss_ids
 
@@ -212,7 +213,7 @@ def test_all_14_built_in_bosses_and_24_companions_are_grounded():
         assert boss_data["shieldName"] in prompt
         assert boss_data["attackName"] in prompt
 
-    # Default subagent prompt also knows all 14 built-in bosses
+    # Default subagent prompt also knows all 15 built-in bosses
     default_prompt = build_battle_coach_system_prompt()
     for boss_data in BUILT_IN_BOSSES.values():
         assert boss_data["name"] in default_prompt

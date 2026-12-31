@@ -72,7 +72,7 @@ internal fun BattleEngine.fx(key: String, vol: Double = 0.5, gap: Double = 0.0, 
 internal fun BattleEngine.bfx(vol: Double, gap: Double) {
     if (g.t - g.lastB < (if (gap != 0.0) gap else 0.16)) return
     g.lastB = g.t
-    fx("v" + state.boss + "abc"[floorInt(random() * 3)], vol)
+    fx("v" + voiceOf(state.boss) + "abc"[floorInt(random() * 3)], vol)
 }
 
 /** Every recorded way to say [key]. */
@@ -84,12 +84,14 @@ internal fun BattleEngine.pool(who: String, key: String): List<Line> {
 
     val found = when {
         who == "t" || lines.getValue("t").containsKey(key) -> all("t", "t", key, key)
-        who == "v" -> all("v$boss", "v$boss", key, key) + all("y", "y", "$boss$key", "$boss$key")
+        // The extra lines in "y" are about the drawn villain's looks.
+        who == "v" -> voiceOf(boss).let { all("v$it", "v$it", key, key) } + if (isRenamed(boss)) emptyList() else all("y", "y", "$boss$key", "$boss$key")
         else -> all("rex", "rex", key, key) + all("x", "x", key, key)
     }
-    // The recordings say the drawn villain's own name, so a renamed one skips those.
+    // The recordings say the drawn villain's own name and looks, so a parent's villain skips those.
     if (!isRenamed(boss)) return found
-    return if (key == "n$boss") emptyList() else found.filter { BOSS[boss].name !in it.text }
+    if (key == "n$boss") return emptyList()
+    return if (who != "v") found else found.filter { BOSS[0].name !in it.text && "crown" !in it.text }
 }
 
 /** @param pri 1 may be skipped, 2 waits for its turn, 3 interrupts. */
@@ -154,7 +156,7 @@ internal fun BattleEngine.talkStep() {
     // The kid's own music takes the place of the plain beat.
     val hasTune = sound.tune(if (hasBeat) TUNE * lvl(state.loud) * (if (g.talk != null) 0.5 else 1.0) else 0.0)
     if (hasBeat && !hasTune) fx("beat", 0.4, 0.5, 1.0)
-    sound.prepare("v" + state.boss)
+    sound.prepare("v" + voiceOf(state.boss))
 }
 
 /** Opens with the villain's voice. */

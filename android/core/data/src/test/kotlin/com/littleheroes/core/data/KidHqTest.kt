@@ -36,7 +36,7 @@ class KidHqTest {
         assertTrue(HqSpot.entries.all { hq.placed(it) != null })
         assertEquals(listOf("rookie_hero_crest"), hq.trophies.map { it.id })
         assertEquals(listOf("rookie_hero_crest", null, null, null), hq.shelf)
-        assertEquals(14, hq.villains.size)
+        assertEquals(15, hq.villains.size)
         assertTrue(hq.villains.all { it.timesCleaned == 0 && it.picture.startsWith(WEB_ORIGIN) })
         assertEquals("Sugar Bandit King", hq.villains.first().name)
         assertEquals(listOf("enamel_guardian"), hq.badges.filter { it.isEarned }.map { it.id })

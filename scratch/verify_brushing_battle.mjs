@@ -114,7 +114,7 @@ await test('picking a villain: every villain is offered, one is chosen, the choi
   open();
   byId('battle-pick-villain-btn').click();
   const buttons = [...document.querySelectorAll('.villain-switch-btn')];
-  assert.equal(buttons.length, 14);
+  assert.equal(buttons.length, 15);
   assert.equal(buttons.filter((b) => b.getAttribute('aria-pressed') === 'true').length, 1);
   const other = buttons.find((b) => b.getAttribute('aria-pressed') === 'false').getAttribute('data-villain-id');
   document.querySelectorAll('.villain-switch-btn').find((b) => b.getAttribute('data-villain-id') === other).click();
@@ -399,7 +399,7 @@ await test("a parent's own villain shows its own picture in the list and on the 
   try {
     open();
     byId('battle-pick-villain-btn').click();
-    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 17, 'each villain once');
+    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 18, 'each villain once');
     assert.match(button('ai_boss_1'), /<img class="bh-own" src="https:\/\/example\.com\/goblin\.png\?a=1&amp;b=2" alt=""/);
     assert.match(button('ai_boss_1'), /background-image/, 'the ready-made face stays under it, for a picture that does not load');
     for (const id of ['ai_boss_2', 'ai_boss_3', 'sugar_bandit']) {
@@ -418,7 +418,7 @@ await test("a parent's own villain shows its own picture in the list and on the 
     store.state.parentCustomBosses = own.slice(1);
     open();
     byId('battle-pick-villain-btn').click();
-    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 16);
+    assert.equal(document.querySelectorAll('.villain-switch-btn').length, 17);
     assert.equal(button('ai_boss_1'), undefined);
     assert.doesNotMatch(hud(), /goblin\.png/);
   } finally {

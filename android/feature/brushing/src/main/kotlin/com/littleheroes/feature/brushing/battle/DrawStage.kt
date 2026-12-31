@@ -144,7 +144,34 @@ internal fun BattleEngine.draw(c: Pen) {
         c.save()
         c.translate(o.x, o.y)
         c.rotate(o.r + o.a * 4)
-        if (m.ok) {
+        // The Slushie throws sour ice cubes instead of candy.
+        if (s.boss == 14 && !isRenamed(14)) {
+            val q = r * 0.85
+            c.beginPath()
+            c.moveTo(-q, -q * 0.6)
+            c.quadraticCurveTo(-q, -q, -q * 0.6, -q)
+            c.lineTo(q * 0.6, -q)
+            c.quadraticCurveTo(q, -q, q, -q * 0.6)
+            c.lineTo(q, q * 0.6)
+            c.quadraticCurveTo(q, q, q * 0.6, q)
+            c.lineTo(-q * 0.6, q)
+            c.quadraticCurveTo(-q, q, -q, q * 0.6)
+            c.closePath()
+            c.fillStyle = 0xFFBDEFFF
+            c.fill()
+            c.lineWidth = 7.0
+            c.strokeStyle = 0xFF0C1A26
+            c.stroke()
+            c.fillStyle = 0xFFA3E635
+            c.beginPath()
+            c.moveTo(-q, -q * 0.7)
+            c.quadraticCurveTo(0.0, -q * 1.35, q, -q * 0.7)
+            c.quadraticCurveTo(q * 0.6, q * 0.1, q * 0.25, -q * 0.45)
+            c.quadraticCurveTo(-q * 0.2, q * 0.35, -q * 0.45, -q * 0.4)
+            c.quadraticCurveTo(-q * 0.8, -q * 0.1, -q, -q * 0.7)
+            c.closePath()
+            c.fill()
+        } else if (m.ok) {
             c.drawImage(m, -r * 1.25, -r * 1.25, r * 2.5, r * 2.5)
         }
         c.restore()
