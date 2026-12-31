@@ -80,6 +80,7 @@ export const REWARD_ASSET_MAP = {
   trophy_sour_scorpion: `${REWARD_ASSET_BASE_PATH}/trophy_sour_scorpion.svg`,
   trophy_marshmallow_mammoth: `${REWARD_ASSET_BASE_PATH}/trophy_marshmallow_mammoth.svg`,
   trophy_jawbreaker_bear: `${REWARD_ASSET_BASE_PATH}/trophy_jawbreaker_bear.svg`,
+  trophy_slimy_sour_slushie: `${REWARD_ASSET_BASE_PATH}/trophy_slimy_sour_slushie.svg`,
   trophy_flawless_zones: `${REWARD_ASSET_BASE_PATH}/trophy_flawless_zones.svg`,
   trophy_flawless_zone: `${REWARD_ASSET_BASE_PATH}/trophy_flawless_zones.svg`,
   trophy_flawless_sweep: `${REWARD_ASSET_BASE_PATH}/trophy_flawless_sweep.svg`,

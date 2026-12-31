@@ -27,8 +27,8 @@ const start = (options = {}, seconds = 120) => {
   return e;
 };
 
-test('all 14 villains are drawn, named and in the random order', () => {
-  assert.equal(VILLAINS.length, 14);
+test('all 15 villains are drawn, named and in the random order', () => {
+  assert.equal(VILLAINS.length, 15);
   assert.deepEqual(VILLAINS.map((v) => v.id).sort(), HYGIENE_BOSSES.map((b) => b.id).sort());
   assert.deepEqual([...ROTATING_VILLAINS].sort(), VILLAINS.map((v) => v.id).sort());
   for (const v of VILLAINS) assert.ok(v.name && v.trophy && v.pic, v.id);
@@ -192,6 +192,21 @@ test("a parent's villain never borrows the drawn villain's special attack or loo
     }
     e.destroy();
   });
+});
+
+test('the Slushie freezes the teeth and each block of ice takes three taps', () => {
+  const e = start({ state: { boss: 14 } });
+  e.special();
+  assert.equal(e.g.sp.k, 14);
+  assert.equal(e.g.sp.I.length, 5);
+  step(e, 2);
+  const block = e.g.sp.I[0];
+  e.spHit(block);
+  e.spHit(block);
+  assert.ok(!block.dead);
+  e.spHit(block);
+  assert.ok(block.dead);
+  e.destroy();
 });
 
 test("a parent's four pictures stand in for the drawn villain once all are read", () => {

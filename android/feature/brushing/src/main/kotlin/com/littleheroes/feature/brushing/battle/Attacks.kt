@@ -212,6 +212,13 @@ internal fun BattleEngine.special() {
     if (k == 13) {
         I.add(Target(x = W + 160, y = BY + 90, r = 138.0, hp = 12, top = 12, a = 0.0))
     }
+    // Brain freeze: a block of ice drops onto every tooth, one after another.
+    if (k == 14) {
+        for (i in 0 until 5) {
+            val p = tooth(i)
+            I.add(Target(i = i, x = p.x, y = p.y - 20, r = 76.0, hp = 3, top = 3, a = -i * 0.3))
+        }
+    }
     g.sp = Special(k = k, I = I, t = 0.0, n = I.size, help = 3 * DF.help, lim = 17.0)
 }
 
@@ -361,7 +368,7 @@ internal fun BattleEngine.spHit(o: Target, auto: Boolean = false) {
     if (P == null || o.dead || o.a < 0) {
         return
     }
-    val C = listOf(listOf(0xFFFFB03B, 0xFFFFE0A0), listOf(0xFF54E98A, 0xFF1C8F4D), listOf(0xFFFF8A3D, 0xFFFFD76A), listOf(0xFFB58ADF, 0xFF6F4A9E), listOf(0xFFA5E6FF, 0xFFFFFFFF), listOf(0xFFC98B4A, 0xFF5A3413), listOf(0xFF8FF0FF, 0xFFFFFFFF), listOf(0xFF5FE0C0, 0xFFFFD98A), listOf(0xFFFF8AC0, 0xFF7FE3FF), listOf(0xFFFFF0B0, 0xFFFFD34D), listOf(0xFFE8942A, 0xFFFFD27A), listOf(0xFFD9FF5C, 0xFFFFF27A), listOf(0xFFFFFFFF, 0xFFFFD3E4), listOf(0xFFFF5AC8, 0xFF5FF0FF))[P.k]
+    val C = listOf(listOf(0xFFFFB03B, 0xFFFFE0A0), listOf(0xFF54E98A, 0xFF1C8F4D), listOf(0xFFFF8A3D, 0xFFFFD76A), listOf(0xFFB58ADF, 0xFF6F4A9E), listOf(0xFFA5E6FF, 0xFFFFFFFF), listOf(0xFFC98B4A, 0xFF5A3413), listOf(0xFF8FF0FF, 0xFFFFFFFF), listOf(0xFF5FE0C0, 0xFFFFD98A), listOf(0xFFFF8AC0, 0xFF7FE3FF), listOf(0xFFFFF0B0, 0xFFFFD34D), listOf(0xFFE8942A, 0xFFFFD27A), listOf(0xFFD9FF5C, 0xFFFFF27A), listOf(0xFFFFFFFF, 0xFFFFD3E4), listOf(0xFFFF5AC8, 0xFF5FF0FF), listOf(0xFFBDEFFF, 0xFFA3E635))[P.k]
     if (P.k == 6 && !o.real) {
         o.dead = true
         word("Boo!", o.x, o.y, 0xFFFFFFFF, 76.0)
@@ -379,9 +386,9 @@ internal fun BattleEngine.spHit(o: Target, auto: Boolean = false) {
     fx(if (P.k == 0 || P.k == 10) "wipe" else if (P.k == 4) "pop" else "v" + P.k + "abc"[g.combo % 3], 0.6, 0.05)
     if (o.hp <= 0) {
         o.dead = true
-        fx(if (P.k in listOf(0, 4, 9, 10, 12)) "pop" else if (P.k == 2) "bounce" else "zap", 0.5)
+        fx(if (P.k in listOf(0, 4, 9, 10, 12, 14)) "pop" else if (P.k == 2) "bounce" else "zap", 0.5)
         pop(o.x, o.y, C, 24, 420.0)
-        word(listOf("Clean!", "Wiggle off!", "Bounce!", "Smash!", "Pop!", "Crumbs!", "Found you!", "Crack!", "Swish!", "Popped!", "Clean!", "Zing!", "Squish!", "Candy crash!")[P.k], o.x, o.y - 40, 0xFFFFD76A, 50.0)
+        word(listOf("Clean!", "Wiggle off!", "Bounce!", "Smash!", "Pop!", "Crumbs!", "Found you!", "Crack!", "Swish!", "Popped!", "Clean!", "Zing!", "Squish!", "Candy crash!", "Shatter!")[P.k], o.x, o.y - 40, 0xFFFFD76A, 50.0)
         if (P.k == 2) {
             hurt(g.boss.x, g.boss.y, true)
         }

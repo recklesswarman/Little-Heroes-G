@@ -45,6 +45,8 @@ class BattleParityTest {
         compare(Scenario(seed = 9, boss = 2, name = "Captain Goo", every = 90))
         // Stands in for the Plaque Kraken, so it must not bring up tentacles.
         compare(Scenario(seed = 11, boss = 1, total = 120, name = "Grumpy Cocoa Cube", every = 90))
+        // Long enough to see the Slushie's ice cubes and its frozen teeth.
+        compare(Scenario(seed = 12, boss = 14, total = 120, hasTouches = false, every = 30))
         compare(Scenario(seed = 10, boss = 11, isCalm = true, every = 90))
     }
 

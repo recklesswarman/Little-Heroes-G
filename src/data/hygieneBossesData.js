@@ -411,6 +411,35 @@ export const HYGIENE_BOSSES = [
     bombName: "Rainbow Ring Roller",
     cleansedTitle: 'Rainbow Cuddle Bear 🌈',
     cleansedAvatar: '🌈✨'
+  },
+  {
+    id: "slimy_sour_slushie",
+    name: "The Slimy Sour Slushie",
+    title: "Brain Freeze Slurper",
+    avatar: "🥤",
+    image: "/assets/bosses/slimy_sour_slushie.webp",
+    cleansedImage: "/assets/bosses/slimy_sour_slushie_cleansed.webp",
+    color: "#84cc16",
+    accentBorder: "border-lime-500",
+    gradient: "from-lime-400/20 via-sky-500/10 to-yellow-400/5",
+    maxHp: 128,
+    shieldHp: 9,
+    shieldMilestones: [70, 30],
+    shieldName: "Frosty Slime Shell",
+    attackName: "Brain Freeze Blast",
+    description: "Drips sour, icy slime into every gap and freezes sugar onto your teeth!",
+    weakness: "Warm Up Every Tooth",
+    difficulty: "Master Hero Battle",
+    // Same as the server's fallback battle rule, so no reward seeding is needed.
+    rewardCoins: 50,
+    rewardXP: 75,
+    rewardSparks: 15,
+    trophyRelicId: 'trophy_slimy_sour_slushie',
+    meshType: 'slimy_sour_slushie',
+    bombColor: '#84cc16',
+    bombName: "Sour Ice Cube",
+    cleansedTitle: 'Minty Chill Buddy 🧊',
+    cleansedAvatar: '🧊✨'
   }
 ];
 
