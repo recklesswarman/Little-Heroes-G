@@ -1,6 +1,6 @@
 # The app's sketches
 
-These are all 409 screens that the owner approved for the Android app, as pictures. Every kid, name, number, code and school in them is made up.
+These are the screens of the Android app that the owner approved, as pictures. Every kid, name, number, code and school in them is made up.
 
 ## How to open them
 
@@ -8,6 +8,7 @@ These are all 409 screens that the owner approved for the Android app, as pictur
 - **In a copy of the repository:** `docs/sketches/<group>/<number>-<name>.webp`. An agent can open these files as pictures with its file tool. To find a screen by its number: `ls docs/sketches/*/042-*`.
 - **When somebody says "board 42" or "screen 42"**, it is the picture whose name starts with `042-`.
 - **Sizes:** the pictures are drawings at 1280 x 800, 800 x 1280 (names that end in `Tall`) and 412 x 906. These are **not** the sizes of the devices. See [the devices](#the-devices).
+- **Boards that show the app:** 168, 169, 237 to 239, 418, 419, 431 and 449 to 451 are the app's own pictures, made by its tests, with drawn stand-ins for the song video.
 - **They stand still.** In the owner's own copy the buttons, games and battles work. Where a picture leaves a question open, read the code of the finished page or ask the owner.
 
 ## The devices
@@ -28,7 +29,7 @@ A page has to fit these devices, whatever size its sketch has:
 
 | Screens | Group | Where it is in `android/` |
 |---|---|---|
-| 1 to 8, 80 to 88, 237 to 239, 264 | [Parent: Inbox, Rewards, Security, More, messages, Story controls, Brushing songs, Learning level](parent-main/README.md) | `app` (`ParentTabs`, `MoreTab`), `feature/inbox`, `feature/rewards`, `feature/security`, `feature/settings` |
+| 1 to 8, 80 to 88, 237 to 239, 264, 451 | [Parent: Inbox, Rewards, Security, More, messages, Story controls, Brushing songs, Learning level](parent-main/README.md) | `app` (`ParentTabs`, `MoreTab`), `feature/inbox`, `feature/rewards`, `feature/security`, `feature/settings` |
 | 9 to 11 | [Kids: the daily screen and alerts](kid-daily/README.md) | `feature/quests`, `core/push` |
 | 12 to 15 | [Kids: the brushing battle](battle/README.md) | `feature/brushing` |
 | 16 to 19 | [Kids: the shop](kid-shop/README.md) | `feature/shop` |
@@ -39,7 +40,7 @@ A page has to fit these devices, whatever size its sketch has:
 | 93 to 110 | [Kids: profile and hero pictures](kid-profile/README.md) | `feature/profile` |
 | 111 to 132 | [Kids: Hero HQ, trophies, battle gear](hero-hq/README.md) | `feature/herohq` |
 | 133 to 162 | [Kids: learning games, Letter Sounds, Math Lab](learning-games/README.md) | `feature/learning` |
-| 163 to 184, 201 to 236, 240 to 263, 265 to 280 | [Kids: every villain, power and surprise in the battle](battle-more/README.md) | `feature/brushing` |
+| 163 to 184, 201 to 236, 240 to 263, 265 to 280, 449, 450 | [Kids: every villain, power and surprise in the battle](battle-more/README.md) | `feature/brushing` |
 | 185 to 200 | [Kids: Dino Workout](dino-workout/README.md) | `feature/workout` |
 | 281 to 292 | [Parent: kids and household](parent-kids/README.md) | `feature/settings` |
 | 293 to 297 | [Parent: tasks and routines](parent-tasks/README.md) | `feature/settings` |
@@ -53,7 +54,7 @@ A page has to fit these devices, whatever size its sketch has:
 | 390 to 396 | [Parent: App updates](app-updates/pictures.md), [notes](app-updates/README.md) | `feature/updates` |
 | 397 to 404 | [Parent: weekly shop items](weekly-items/pictures.md), [notes](weekly-items/README.md) | `feature/inbox` |
 | 405 to 409 | [Kids: goals for days in a row](habit-goals/pictures.md), [notes](habit-goals/README.md) | `feature/quests`, `feature/gifts` |
-| 416 to 448 | [Parent: the new reward studio](ai-studio/README.md), [how to build it](ai-studio/HANDOFF.md) | not built yet (#1034) |
+| 416 to 448 | [Parent: the new reward studio](ai-studio/README.md), [how to build it](ai-studio/HANDOFF.md) | `feature/studio` |
 
 More pictures: [widgets](widgets), and the finished pages on a phone and a small tablet: [phone-menu](phone-menu), [phone-pages](phone-pages), [small-tablet](small-tablet), [spelling-app](spelling-app), [spelling-website](spelling-website).
 
@@ -78,7 +79,7 @@ The owner has the original, and it opens only for them. No agent has to wait for
 
 ## A new screen
 
-1. The next free number is **449**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
+1. The next free number is **452**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
 2. Show it to the owner, in the owner's copy or as pictures, and **wait for the yes**.
 3. Then add the pictures here, in the group's folder, with a line on what it does, and build it.
 

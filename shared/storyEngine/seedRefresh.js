@@ -204,7 +204,7 @@ export const isStorySpark = (text) => storySparkProblems(text).length === 0;
 /** Model output -> candidate strings (anything that is not an array of strings becomes []). */
 export function parseCandidates(output) {
   const parsed = parseJsonLoose(output);
-  return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string').slice(0, 10) : [];
+  return Array.isArray(parsed) ? parsed.filter(x => typeof x === 'string').slice(0, 10).map(x => x.replace(/\bcock(s?)\b/gi, 'rooster$1')) : []; // the old folk tales' word
 }
 
 const tokens = (t) => tokenize(t);

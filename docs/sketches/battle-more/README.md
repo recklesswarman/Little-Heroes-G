@@ -1,6 +1,6 @@
 # Kids: every villain, power and surprise in the battle
 
-Screens 163 to 280. Built in: `feature/brushing`. Everything in the pictures is made up. How to use them: [../README.md](../README.md).
+Screens 163 to 280, 449 and 450. Built in: `feature/brushing`. Everything in the pictures is made up. How to use them: [../README.md](../README.md).
 
 | | | |
 |---|---|---|
@@ -37,3 +37,12 @@ Screens 163 to 280. Built in: `feature/brushing`. Everything in the pictures is 
 | **273. Brushing battle, the villain gets clean bit by bit, and the mega bubble, tablet on its side**<br><img src="273-BattleClean.webp" width="420" alt="Brushing battle, the villain gets clean bit by bit, and the mega bubble, tablet on its side"> | **274. Brushing battle, the villain gets clean bit by bit, and the mega bubble, tablet upright**<br><img src="274-BattleCleanTall.webp" width="300" alt="Brushing battle, the villain gets clean bit by bit, and the mega bubble, tablet upright"> | **275. Brushing battle, brush together, get ready, tablet on its side**<br><img src="275-BattleDuoReady.webp" width="420" alt="Brushing battle, brush together, get ready, tablet on its side"> |
 | **276. Brushing battle, brush together, get ready, tablet upright**<br><img src="276-BattleDuoReadyTall.webp" width="300" alt="Brushing battle, brush together, get ready, tablet upright"> | **277. Brushing battle, brush together, high five, tablet on its side**<br><img src="277-BattleDuo.webp" width="420" alt="Brushing battle, brush together, high five, tablet on its side"> | **278. Brushing battle, brush together, high five, tablet upright**<br><img src="278-BattleDuoTall.webp" width="300" alt="Brushing battle, brush together, high five, tablet upright"> |
 | **279. Brushing battle, the victory party, tablet on its side**<br><img src="279-BattleParty.webp" width="420" alt="Brushing battle, the victory party, tablet on its side"> | **280. Brushing battle, the victory party, tablet upright**<br><img src="280-BattlePartyTall.webp" width="300" alt="Brushing battle, the victory party, tablet upright"> | |
+
+## The villain's opening
+
+Added with #1113, approved by the owner on 30 December. It opens the battle when "Show a song video" is off, or when "Small song video" is on: the villain taunts the tooth warriors for 5 seconds, and a tap or **Skip** goes on. With the small video the song starts at once in the corner, at 200 x 200 dp on a tablet. On a phone it keeps the phone's corner size.
+
+| Board | Phone, 360 x 792 | Tab A9+ | Tab S10 Lite |
+|---|---|---|---|
+| **449. The villain opens the battle** | <img src="449-BattleOpening.webp" width="150" alt="The villain opens the battle, phone"> | <img src="449-BattleOpening-A9.webp" width="300" alt="The villain opens the battle, Tab A9+"> | <img src="449-BattleOpening-S10.webp" width="300" alt="The villain opens the battle, Tab S10 Lite"> |
+| **450. The opening with the small song video** | <img src="450-BattleOpeningSmallVideo.webp" width="150" alt="The opening with the small song video, phone"> | <img src="450-BattleOpeningSmallVideo-A9.webp" width="300" alt="The opening with the small song video, Tab A9+"> | <img src="450-BattleOpeningSmallVideo-S10.webp" width="300" alt="The opening with the small song video, Tab S10 Lite"> |

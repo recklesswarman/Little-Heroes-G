@@ -77,9 +77,10 @@ jobs:
         run: |
           stage="$RUNNER_TEMP/seed-refresh-artifact"
           rm -rf "$stage"
-          mkdir -p "$stage/shared/storyEngine" "$stage/functions/src"
+          mkdir -p "$stage/shared/storyEngine" "$stage/functions/src" "$stage/functions-ledger/src"
           cp shared/storyEngine/seedPoolReviewed.js "$stage/shared/storyEngine/seedPoolReviewed.js"
           cp -R functions/src/storyEngine "$stage/functions/src/storyEngine"
+          cp -R functions-ledger/src/webRules "$stage/functions-ledger/src/webRules"
           cp "$SEED_REPORT_FILE" "$stage/seed-report.md"
       - name: Upload refreshed seed artifact
         if: steps.diff.outputs.changed == 'true'
@@ -137,6 +138,8 @@ jobs:
           cp "$stage/shared/storyEngine/seedPoolReviewed.js" shared/storyEngine/seedPoolReviewed.js
           rm -rf functions/src/storyEngine
           cp -R "$stage/functions/src/storyEngine" functions/src/storyEngine
+          rm -rf functions-ledger/src/webRules
+          cp -R "$stage/functions-ledger/src/webRules" functions-ledger/src/webRules
       - name: Open pull request
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
@@ -146,13 +149,13 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -b "$branch"
-          git add shared/storyEngine functions/src/storyEngine
+          git add shared/storyEngine functions/src/storyEngine functions-ledger/src/webRules
           git commit -m "Add reviewed story seeds ($(date -u +%Y-%m-%d))"
           git push origin "$branch"
           {
             cat "$SEED_REPORT_FILE"
             echo
-            echo "Review every line above. To remove a seed, delete its line in \`shared/storyEngine/seedPoolReviewed.js\` only (the pencil icon on the Files changed tab). A 'Sync story engine copies' run then updates the Functions copy by itself within about a minute: wait for that commit from github-actions before merging. Tests and build already passed in the workflow."
+            echo "Review every line above. To remove a seed, delete its line in \`shared/storyEngine/seedPoolReviewed.js\` only (the pencil icon on the Files changed tab). A 'Sync story engine copies' run then updates the two Functions copies by itself within about a minute: wait for that commit from github-actions before merging. Tests and build already passed in the workflow."
           } > "$RUNNER_TEMP/pr-body.md"
           gh pr create --base main --head "$branch" --title "Story seeds: weekly refresh" --body-file "$RUNNER_TEMP/pr-body.md"
       - name: Notify failure via ntfy

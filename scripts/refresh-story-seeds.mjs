@@ -152,7 +152,8 @@ if (modelCalls > 0 && modelFailures === modelCalls) {
 if (!added.length) { log('No new seeds this week.'); process.exit(0); }
 
 writeFileSync(REVIEWED_FILE, serializeReviewed([...REVIEWED_SEEDS, ...added]));
-execFileSync('node', [join(root, 'scripts', 'sync-story-engine.mjs')], { stdio: 'inherit' });
+// Both Functions packages have a copy, and tests fail when one is behind.
+for (const sync of ['sync-story-engine.mjs', 'sync-ledger-core.mjs']) execFileSync('node', [join(root, 'scripts', sync)], { stdio: 'inherit' });
 
 const report = [`### ${added.length} new story seed(s) to review`, '', ...added.map(s => `- \`${s.id}\` (${s.kind}/${s.season}, ${s.source}): ${s.text}`), '', '### Run notes', ...summary].join('\n');
 if (process.env.SEED_REPORT_FILE) writeFileSync(process.env.SEED_REPORT_FILE, report + '\n');
