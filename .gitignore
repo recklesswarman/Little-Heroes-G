@@ -19,3 +19,5 @@ copilot-worktrees/
 *.tfstate
 *.tfstate.*
 infra/monitoring/terraform.tfvars
+
+firestore-debug.log

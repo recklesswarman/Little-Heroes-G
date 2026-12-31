@@ -121,6 +121,19 @@ class VoiceMessageTest {
     }
 
     @Test
+    fun aMarkThatDoesNotArriveIsTriedOnceForEachOpening() = runTest {
+        family.fromKidsList.value = listOf(written)
+        family.marksArrive = false
+        val model = open()
+        repeat(2) { opening ->
+            val page = backgroundScope.launch { model.readWhatIsOpen() }
+            advanceTimeBy(60_000)
+            assertEquals(List(opening + 1) { "lost markSeen" }, family.calls)
+            page.cancel()
+        }
+    }
+
+    @Test
     fun aMessageThatCannotBePlayedStaysNew() = runTest {
         family.fromKidsList.value = listOf(spoken)
         device.canPlay = false

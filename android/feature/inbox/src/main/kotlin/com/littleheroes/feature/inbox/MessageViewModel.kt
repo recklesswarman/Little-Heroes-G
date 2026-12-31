@@ -123,13 +123,16 @@ internal class MessageViewModel(
 
     /** While the page is open: everything that can be read at a glance is read. A recording has to be heard. */
     suspend fun readWhatIsOpen() {
+        // Once for each opening of the page: without a connection the mark comes back, and it would be sent again and again.
+        val tried = mutableSetOf<String>()
         combine(services.inbox.fromKids.keepTrying(), services.inbox.messages.keepTrying()) { fromKids, sent ->
             val written = fromKids.value.orEmpty().filter { it.isNew && it.voiceSeconds == null }.map { it.id }
             written to sent.value.orEmpty().filter { it.isReplyNew }.map { it.id }
         }.collect { (written, answered) ->
-            if (written.isEmpty() && answered.isEmpty()) return@collect
+            val new = (written + answered).filter { tried.add(it) }
+            if (new.isEmpty()) return@collect
             justRead.update { it + written }
-            services.inbox.markSeen(written + answered)
+            services.inbox.markSeen(new)
         }
     }
 

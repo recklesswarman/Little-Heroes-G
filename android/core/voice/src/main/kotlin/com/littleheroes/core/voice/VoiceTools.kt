@@ -7,6 +7,7 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import com.littleheroes.core.data.MAX_VOICE_SECONDS
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -62,7 +63,7 @@ private class DeviceRecorder(private val context: Context) : VoiceRecorder {
             new.setAudioSamplingRate(16_000)
             new.setAudioEncodingBitRate(32_000)
             // The app stops it first. This is in case the app is held up.
-            new.setMaxDuration(MAX_VOICE_SECONDS * 1000)
+            new.setMaxDuration(MAX_VOICE_SECONDS * 1000 + 500)
             new.setOutputFile(file)
             new.prepare()
             new.start()
@@ -118,6 +119,8 @@ private object DevicePlayer : VoicePlayer {
                 player.setDataSource(InMemory(audio))
                 player.prepareAsync()
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (_: IOException) {
             false
         } catch (_: IllegalStateException) {
