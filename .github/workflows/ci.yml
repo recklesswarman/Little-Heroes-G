@@ -441,7 +441,7 @@ jobs:
       - name: TEMP failures
         if: failure()
         run: |
-          grep -E "^e: |FAILED|AssertionError|Error:|^ +at com\.littleheroes" /tmp/gradle.log | head -60 | awk '{printf "%s%%0A", $0}' | { read -r all || true; echo "::notice title=errors::${all}"; }
+          grep -E "the words|covers a name|^e: |FAILED|AssertionError|Error:|^ +at com\.littleheroes" /tmp/gradle.log | head -60 | awk '{printf "%s%%0A", $0}' | { read -r all || true; echo "::notice title=errors::${all}"; }
       - name: TEMP pack pictures
         if: always() && startsWith(matrix.part, 'pics')
         env:
@@ -452,8 +452,8 @@ jobs:
           import base64, glob, io, os, tarfile
           from PIL import Image
           sets = {
-              'pics1': ['play-wide', 'play-s10', 'play-tall', 'play-phone'],
-              'pics2': ['small-play-wide', 'small-opening-s10', 'small-play-tall', 'play-phone-upright'],
+              'pics1': ['small-opening-phone', 'small-play-phone', 'play-phone'],
+              'pics2': ['gear-wide', 'gear-wrong-bonus', 'small-play-s10'],
           }
           out = io.BytesIO()
           with tarfile.open(fileobj=out, mode='w') as tar:
