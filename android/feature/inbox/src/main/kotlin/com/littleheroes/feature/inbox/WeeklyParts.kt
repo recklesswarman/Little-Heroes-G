@@ -1,7 +1,6 @@
 package com.littleheroes.feature.inbox
 
 import androidx.annotation.DrawableRes
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -148,19 +149,23 @@ internal fun Coins(price: Int, style: TextStyle, modifier: Modifier = Modifier) 
     val number = NumberFormat.getIntegerInstance().format(price)
     val spoken = pluralStringResource(R.plurals.weekly_coins, price, number)
     Row(modifier.clearAndSetSemantics { contentDescription = spoken }, Arrangement.spacedBy(5.dp), Alignment.CenterVertically) {
-        Image(painterResource(com.littleheroes.core.pictures.R.drawable.kid_coin), null, Modifier.size(with(LocalDensity.current) { 16.sp.toDp() }))
+        Icon(painterResource(com.littleheroes.core.pictures.R.drawable.kid_coin), null, Modifier.size(with(LocalDensity.current) { 16.sp.toDp() }), MaterialTheme.colorScheme.tertiary)
         Text(number, style = style)
     }
 }
+
+/** The dark gray round button of the sketches. */
+@Composable
+internal fun quietButton() = IconButtonDefaults.filledTonalIconButtonColors(MaterialTheme.colorScheme.surfaceContainerHighest, MaterialTheme.colorScheme.onSurface)
 
 /** A value between a − and a +. [spoken] is what TalkBack says it is. */
 @Composable
 internal fun Stepper(name: String, canLess: Boolean, canMore: Boolean, onTurn: (up: Boolean) -> Unit, value: @Composable (Modifier) -> Unit) {
     Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Text(name, Modifier.weight(1f), style = RowTitle)
-        FilledTonalIconButton({ onTurn(false) }, Modifier.size(48.dp), canLess) { NamedIcon(R.drawable.inbox_minus, stringResource(R.string.weekly_less, name)) }
+        FilledTonalIconButton({ onTurn(false) }, Modifier.size(48.dp), canLess, colors = quietButton()) { NamedIcon(R.drawable.inbox_minus, stringResource(R.string.weekly_less, name)) }
         Box(Modifier.widthIn(min = 64.dp), Alignment.Center) { value(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        FilledTonalIconButton({ onTurn(true) }, Modifier.size(48.dp), canMore) { NamedIcon(R.drawable.inbox_plus, stringResource(R.string.weekly_more, name)) }
+        FilledTonalIconButton({ onTurn(true) }, Modifier.size(48.dp), canMore, colors = quietButton()) { NamedIcon(R.drawable.inbox_plus, stringResource(R.string.weekly_more, name)) }
     }
 }
 

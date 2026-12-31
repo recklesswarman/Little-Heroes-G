@@ -18,6 +18,7 @@ The way in to the settings is a "Weekly new items" row under Family and habits i
 ## Where the built pages differ
 
 - There are 11 parts, not 12: music is left out, because a tune is code and not a picture.
+- The words "New color of ..." on board 402 are left out: every item gets its own new picture, so none is a new color of a shop item.
 - The settings have one more row, "This week's theme", while the theme can still be changed. Without it there is no way back to board 399.
 - The pictures and the theme show on the Inbox card only while the parent has the app unlocked. Until then it says how many items wait. No device can read more than numbers before a parent proves who they are.
 - A line says how many items are still being made, and how many couldn't be made.

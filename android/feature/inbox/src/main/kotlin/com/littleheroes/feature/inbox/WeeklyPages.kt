@@ -43,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.pluralStringResource
@@ -198,8 +199,8 @@ internal fun Choice(text: String, isOn: Boolean, modifier: Modifier) {
     Surface(
         Modifier.clip(CircleShape).then(modifier),
         shape = CircleShape,
-        color = if (isOn) colors.primaryContainer else colors.surfaceContainer,
-        contentColor = if (isOn) colors.onPrimaryContainer else colors.onSurface,
+        color = if (isOn) colors.primary.copy(alpha = 0.2f).compositeOver(colors.surfaceContainer) else colors.surfaceContainer,
+        contentColor = colors.onSurface,
         border = BorderStroke(2.dp, if (isOn) colors.primary else colors.surfaceContainerHighest),
     ) {
         Box(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 8.dp), Alignment.Center) { Text(text, style = MaterialTheme.typography.titleMedium) }
@@ -320,7 +321,7 @@ private fun ItemRow(item: WeeklyItem, busy: Boolean, onOpen: () -> Unit, onAnswe
         val stacked = maxWidth / LocalDensity.current.fontScale < 280.dp
         val answers = @Composable {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilledTonalIconButton({ onAnswer(false) }, Modifier.size(48.dp), !busy) { NamedIcon(R.drawable.inbox_close, stringResource(R.string.weekly_deny_item, item.name)) }
+                FilledTonalIconButton({ onAnswer(false) }, Modifier.size(48.dp), !busy, colors = quietButton()) { NamedIcon(R.drawable.inbox_close, stringResource(R.string.weekly_deny_item, item.name)) }
                 FilledIconButton({ onAnswer(true) }, Modifier.size(48.dp), !busy) { NamedIcon(R.drawable.inbox_check, stringResource(R.string.weekly_approve_item, item.name)) }
             }
         }
