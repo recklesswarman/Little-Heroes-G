@@ -17,7 +17,7 @@ function assert(cond, msg) {
   }
 }
 
-const FALLBACK_PAY_BOSS_IDS = ['donut_dragon', 'popcorn_crab', 'syrup_snail', 'sour_scorpion', 'marshmallow_mammoth', 'jawbreaker_bear'];
+const FALLBACK_PAY_BOSS_IDS = ['donut_dragon', 'popcorn_crab', 'syrup_snail', 'sour_scorpion', 'marshmallow_mammoth', 'jawbreaker_bear', 'slimy_sour_slushie'];
 const NEW_BOSS_IDS = ['fizz_serpent', 'cookie_colossus', 'gummy_ghost', ...FALLBACK_PAY_BOSS_IDS];
 const NEW_HAZARD_IDS = ['donut', 'cupcake', 'chocolate_bar', 'pudding_cup'];
 const REQUIRED_BOSS_FIELDS = ['name', 'title', 'avatar', 'color', 'maxHp', 'shieldHp', 'shieldMilestones', 'attackName', 'weakness', 'rewardCoins', 'rewardXP', 'rewardSparks', 'trophyRelicId', 'bombColor', 'bombName', 'cleansedTitle', 'cleansedAvatar'];

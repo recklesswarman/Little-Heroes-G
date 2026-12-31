@@ -103,7 +103,9 @@ export const SOUNDS = {
       n40: [135.104, 0.942],
       n50: [136.147, 1.05],
       n60: [137.297, 0.96],
-      n70: [138.358, 1.02]
+      n70: [138.358, 1.02],
+      s140: [139.681, 2.068],
+      n140: [141.95, 1.404]
     }
   },
   fx: {
@@ -193,7 +195,12 @@ export const SOUNDS = {
       v10r: [41.315, 1.42],
       v11r: [42.835, 0.82],
       v12r: [43.755, 1.12],
-      v13r: [44.975, 1.22]
+      v13r: [44.975, 1.22],
+      // The Slushie grunts with the Sour Scorpion's sounds.
+      v14a: [36.275, 0.18],
+      v14b: [36.555, 0.26],
+      v14c: [36.915, 0.22],
+      v14r: [42.835, 0.82]
     }
   },
   v0: {
@@ -432,6 +439,25 @@ export const SOUNDS = {
       dizzy0: [15.548, 1.318],
       away0: [16.966, 2.01],
       thanks0: [19.076, 1.876]
+    }
+  },
+  v14: {
+    file: 'sound-v14.webm',
+    at: {
+      intro0: [0.096, 2.682],
+      taunt0: [2.978, 1.448],
+      taunt1: [4.625, 1.437],
+      taunt2: [6.263, 1.589],
+      taunt3: [8.051, 1.345],
+      taunt4: [9.597, 1.429],
+      special0: [11.225, 1.051],
+      hurt0: [12.476, 0.815],
+      hurt1: [13.491, 1.115],
+      hurt2: [14.806, 1.01],
+      rage0: [16.015, 1.248],
+      dizzy0: [17.463, 1.012],
+      away0: [18.675, 1.116],
+      thanks0: [19.991, 2.117]
     }
   },
   t: {
@@ -717,12 +743,14 @@ export const LINES = {
     s11: ['Sour stings! Tap each target, quick!'],
     s12: ['Bouncing marshmallows! Squish them!'],
     s13: ['Giant jawbreaker! Tap off every layer!'],
+    s14: ['Brain freeze! Tap the ice off your teeth!'],
     n8: ['The Donut Dragon!'],
     n9: ['The Popcorn Crab!'],
     n10: ['The Syrup Snail!'],
     n11: ['The Sour Scorpion!'],
     n12: ['The Marshmallow Mammoth!'],
     n13: ['The Jawbreaker Bear!'],
+    n14: ['The Slimy Sour Slushie!'],
     n0: ['The Sugar Bandit!'],
     n1: ['The Plaque Kraken!'],
     n2: ['The Cavity Knight!'],
@@ -872,6 +900,16 @@ export const LINES = {
       dizzy: ['Too much rolling.'],
       away: ['Ha ha! The bear rolls away!'],
       thanks: ['All my colors shine! Bear hug!']
+    },
+    {
+      intro: ['I am the Slimy Sour Slushie! Slurp, slurp, splat!'],
+      taunt: ['One sip, and your teeth will shiver!', 'Sour, slimy, and super cold!', 'Drip, drop! I slime every tooth!', "Chill out! You can't scrub me!", 'My straw is aimed at your molars!'],
+      special: ['Brain freeze blast!'],
+      hurt: ['Ow! My straw!', 'Eek! You are melting me!', 'Hey! Mind my lemon!'],
+      rage: ["Now I'm frozen with fury!"],
+      dizzy: ["I'm all slush and mush."],
+      away: ['Ha ha! Slurp you later!'],
+      thanks: ['Fresh and cool, and not sour at all! Thank you!']
     }
   ],
   t: {
@@ -1124,6 +1162,15 @@ export const VILLAINS = [
     sky: ['#1c3a9a', '#294db8', '#8ff3ff'],
     wob: 4,
     id: 'jawbreaker_bear'
+  },
+  {
+    name: 'Slimy Sour Slushie',
+    friend: 'Minty Chill Buddy',
+    trophy: 'Frosty Cup',
+    pic: 'villain-slimy-sour-slushie.webp',
+    sky: ['#15527f', '#1c6a9c', '#d9ff5c'],
+    wob: 7,
+    id: 'slimy_sour_slushie'
   }
 ];
 
@@ -1190,7 +1237,7 @@ export const HELPER_NAMES = ['The Tooth Fairy!', 'Wally the Whale!', 'Comet the 
 export const HERO_COLORS = ['#ffd76a', '#8fd0ff'];
 // Villains that can come back as friends, and how each villain makes its entrance.
 export const FRIEND_VILLAINS = [0, 3, 5, 6, 8, 12, 10];
-export const ENTRANCES = [0, 1, 4, 4, 1, 2, 1, 4, 3, 4, 5, 4, 4, 2];
+export const ENTRANCES = [0, 1, 4, 4, 1, 2, 1, 4, 3, 4, 5, 4, 4, 2, 1];
 
 // Where the eyes and mouth sit on each villain picture, so it can blink and talk.
 export const FACES = [
@@ -1339,6 +1386,16 @@ export const FACES = [
       [203, 93, 16, 12, 256, 93, 12, 12, 141],
       [199, 111, 18, 7, 259, 111, 14, 7, 159],
       [174, 89, 12, 12, 231, 90, 11, 13, 131]
+    ]
+  },
+  {
+    l: '#1f7fd6',
+    a: [8, 0.2],
+    s: [
+      [172, 239, 12, 14, 226, 239, 12, 14, 292],
+      [172, 223, 17, 17, 230, 223, 17, 17, 284],
+      [168, 226, 18, 10, 228, 226, 18, 10, 276],
+      [203, 230, 17, 19, 248, 230, 17, 19, 278]
     ]
   }
 ];

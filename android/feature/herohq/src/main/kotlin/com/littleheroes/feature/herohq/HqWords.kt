@@ -129,6 +129,7 @@ internal val trophyWords: Map<String, TrophyWords> = mapOf(
     "trophy_syrup_snail" to TrophyWords(R.string.hq_trophy_syrup_snail_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
     "trophy_sour_scorpion" to TrophyWords(R.string.hq_trophy_sour_scorpion_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
     "trophy_marshmallow_mammoth" to TrophyWords(R.string.hq_trophy_marshmallow_mammoth_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
+    "trophy_slimy_sour_slushie" to TrophyWords(R.string.hq_trophy_slimy_sour_slushie_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
     "trophy_jawbreaker_bear" to TrophyWords(R.string.hq_trophy_jawbreaker_bear_name, R.string.hq_villain_trophy_how, R.string.hq_villain_trophy_about, R.string.hq_villain_trophy_praise),
 )
 

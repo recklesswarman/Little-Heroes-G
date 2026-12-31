@@ -27,8 +27,8 @@ const start = (options = {}, seconds = 120) => {
   return e;
 };
 
-test('all 14 villains are drawn, named and in the random order', () => {
-  assert.equal(VILLAINS.length, 14);
+test('all 15 villains are drawn, named and in the random order', () => {
+  assert.equal(VILLAINS.length, 15);
   assert.deepEqual(VILLAINS.map((v) => v.id).sort(), HYGIENE_BOSSES.map((b) => b.id).sort());
   assert.deepEqual([...ROTATING_VILLAINS].sort(), VILLAINS.map((v) => v.id).sort());
   for (const v of VILLAINS) assert.ok(v.name && v.trophy && v.pic, v.id);
@@ -164,6 +164,49 @@ test('a villain a parent made keeps its own name and never says another villain\
   step(e, 13);
   assert.ok(spoken.length > 3);
   assert.ok(!spoken.some((t) => t.includes(VILLAINS[0].name)), spoken.find((t) => t.includes(VILLAINS[0].name)));
+});
+
+test("a parent's villain never borrows the drawn villain's special attack or looks", () => {
+  VILLAINS.forEach((v, boss) => {
+    const said = [];
+    const e = createBattleEngine({ state: { boss }, onSpeak: (line) => line && said.push(line) });
+    let specials = 0;
+    const special = e.special.bind(e);
+    e.special = () => {
+      specials++;
+      special();
+    };
+    e.nameVillain(boss, 'Grumpy Cocoa Cube');
+    e.begin(180);
+    for (let left = 180; left >= 0; left--) {
+      e.setClock(left);
+      step(e, 1);
+    }
+    step(e, 13);
+    assert.equal(specials, 0, v.id);
+    for (const key of ['intro', 'taunt', 'hurt', 'rage', 'dizzy', 'away', 'thanks']) {
+      for (const q of e.pool('v', key)) {
+        assert.equal(q.bank, 'v0', `${v.id} ${key}`);
+        assert.doesNotMatch(q.text, /crown|Sugar Bandit|tentacle|arms/i);
+      }
+    }
+    e.destroy();
+  });
+});
+
+test('the Slushie freezes the teeth and each block of ice takes three taps', () => {
+  const e = start({ state: { boss: 14 } });
+  e.special();
+  assert.equal(e.g.sp.k, 14);
+  assert.equal(e.g.sp.I.length, 5);
+  step(e, 2);
+  const block = e.g.sp.I[0];
+  e.spHit(block);
+  e.spHit(block);
+  assert.ok(!block.dead);
+  e.spHit(block);
+  assert.ok(block.dead);
+  e.destroy();
 });
 
 test("a parent's four pictures stand in for the drawn villain once all are read", () => {
