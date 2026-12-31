@@ -9,7 +9,7 @@
 import './setup_mock_env.js';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { CHAT_SAFETY_SETTINGS, guardCompanionReply } from '../shared/storyEngine/companionGuard.js';
+import { guardCompanionReply } from '../shared/storyEngine/companionGuard.js';
 import { PETS_DATABASE } from '../src/data/petsData.js';
 import { store } from '../src/state/store.js';
 import { guardStudioField } from '../src/services/studioSafety.js';
@@ -40,11 +40,9 @@ firebaseAI.resolveItemGraphic = async () => 'data:image/png;base64,iVBORw0KGgo='
 const nonRexPet = PETS_DATABASE.find((p) => String(p.id) === '2'); // Raptor the Velociraptor (🦎)
 assert.ok(nonRexPet && nonRexPet.shortName === 'Raptor', 'PETS_DATABASE contains non-Rex pet Raptor');
 
-await check('firebaseAILogicService.js configures CHAT_SAFETY_SETTINGS on this.model and removes hardcoded Rex / five legacy pets', () => {
+await check('firebaseAILogicService.js asks no Google model and has no hardcoded Rex / five legacy pets', () => {
   const src = readFileSync(new URL('../src/services/firebaseAILogicService.js', import.meta.url), 'utf8');
-  assert.ok(src.includes('safetySettings: CHAT_SAFETY_SETTINGS'), 'this.model sets safetySettings: CHAT_SAFETY_SETTINGS');
-  assert.equal(CHAT_SAFETY_SETTINGS.length, 4);
-  assert.ok(CHAT_SAFETY_SETTINGS.every((s) => s.threshold === 'BLOCK_LOW_AND_ABOVE'));
+  assert.ok(!/firebase\/ai|gemini-/.test(src), 'the parent studio goes through the server to Gemma');
   assert.ok(!src.includes('Rex the Dino, Aqua Drake, Bella Bunny, Barnaby Bear, Pip Phoenix'), 'five legacy pets list removed from gear prompt');
   assert.ok(!src.includes('Spoken battle cheer by Rex the Dino'), 'hardcoded Rex battle cheer removed from weapon prompt');
   assert.ok(!src.includes('Rex loves these tasty treats'), 'hardcoded Rex food fallback removed');

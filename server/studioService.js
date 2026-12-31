@@ -225,3 +225,51 @@ export function createStudioWordsHandler(deps = {}) {
 }
 
 export const handleStudioWordsRequest = createStudioWordsHandler();
+
+// The website's gear designer writes its own prompt, so it is bounded and answered only as JSON.
+const PROMPT_MAX = 8000;
+
+/**
+ * POST /api/studio/idea { prompt, picture? } → { text }, for the website's parent studio: a designed item as JSON, or
+ * what a child's drawing shows. Gemma writes it. Nothing is kept or logged; the page checks every word before use.
+ */
+export function createStudioIdeaHandler({ fetchImpl = null, env = process.env, logger = null, getAdminAuthImpl = getMemberCheckAdminAuth,
+  getAdminDbImpl = getMemberCheckAdminDb, verifyIdTokenImpl = null } = {}) {
+  const log = logger || defaultLogger;
+  return async function studioIdeaHandler(req, res) {
+    const auth = await verifyImageProxyAuth(req, { env, getAdminAuthImpl, getAdminDbImpl, verifyIdTokenImpl });
+    if (!auth.ok) {
+      res.setHeader?.('Cache-Control', 'no-store');
+      return res.status(auth.status).json({ success: false, error: auth.error });
+    }
+    const { prompt, picture } = req.body || {};
+    if (typeof prompt !== 'string' || !prompt.trim() || prompt.length > PROMPT_MAX || (picture !== undefined && !isPicture(picture))) {
+      return refuse(res, 400, 'request');
+    }
+    if (isRateLimited(getImageRateLimitKey(req, auth), ILLUSTRATION_LIMIT_PER_MIN, 60_000)) return refuse(res, 429, 'limit');
+    const ai = createGemmaClient({ env, ...(fetchImpl ? { fetchImpl } : {}), timeoutMs: 20_000 });
+    if (!ai) return refuse(res, 503, 'offline');
+    const parts = [{ text: prompt }];
+    if (picture) {
+      const [, mimeType, data] = /^data:([^;]+);base64,(.*)$/.exec(picture);
+      parts.push({ inlineData: { mimeType, data } });
+    }
+    try {
+      const answer = await ai.models.generateContent({
+        contents: [{ role: 'user', parts }],
+        config: {
+          systemInstruction: 'You design things for a gentle game for children of 3 to 9. Nothing scary, violent or rude. Answer only with JSON.',
+          responseMimeType: 'application/json',
+          maxOutputTokens: 700
+        }
+      });
+      return res.json({ success: true, text: String(answer.text || '') });
+    } catch (err) {
+      log.warn?.('Studio idea failed', { event: 'studio_idea_failed', status: err?.status || 0 });
+      if (err?.status === 429) return refuse(res, 429, 'limit');
+      return refuse(res, err?.status === 503 ? 503 : 502, err?.status === 503 ? 'offline' : 'failed');
+    }
+  };
+}
+
+export const handleStudioIdeaRequest = createStudioIdeaHandler();

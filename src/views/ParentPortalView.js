@@ -8198,13 +8198,13 @@ export function attachParentPortalListeners() {
       } else {
         parentInsightsError = activeParentInsights
           ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
-          : 'We could not reach Gemini to analyze family habits. No advice was generated.';
+          : 'We could not reach the helper to analyze family habits. No advice was generated.';
       }
     } catch (err) {
       console.warn('Could not generate AI insights:', err);
       parentInsightsError = activeParentInsights
         ? 'We could not refresh the AI analysis right now. Your previous report is still shown below.'
-        : 'We could not reach Gemini to analyze family habits. No advice was generated.';
+        : 'We could not reach the helper to analyze family habits. No advice was generated.';
     } finally {
       isLoadingInsights = false;
       store.notify(['parent_portal']);
