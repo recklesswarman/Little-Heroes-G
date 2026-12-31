@@ -1158,7 +1158,7 @@ export async function handleGetParentInsights(
     `Chores Done: ${metricsSummary.totalChores} (${metricsSummary.approvedChores} approved, ${metricsSummary.pendingChores} pending)`,
     `Active Days: ${metricsSummary.activeDays}/7`,
     `Reading Homework Sessions: ${metricsSummary.readingSessions}`,
-    `Brushing Sessions: ${metricsSummary.brushSessions} (Morning Routines: ${metricsSummary.morningRoutines}, Hygiene Battles: ${metricsSummary.hygieneBattles})`,
+    `Brushing Sessions: ${metricsSummary.brushSessions} (Morning Routines: ${metricsSummary.morningRoutines}, Toothbrush Battle Games Played: ${metricsSummary.hygieneBattles})`,
     `Workouts & Movement: ${metricsSummary.totalMovementSessions} sessions (${metricsSummary.totalMovementMinutes} mins, ${metricsSummary.feverBursts} fever bursts)`,
     `Learning Games: ${metricsSummary.totalGames} games (${metricsSummary.totalGameStars} stars${metricsSummary.uniqueSubjects.length > 0 ? `, subjects: ${metricsSummary.uniqueSubjects.join(", ")}` : ""})`,
     `Bedtime Stories: ${metricsSummary.bedtimeStories} | Picture Books Opened: ${metricsSummary.pictureBooksOpened} | Starlight Arcade Sessions: ${metricsSummary.arcadeSessions}`,

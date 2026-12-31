@@ -223,7 +223,7 @@ def _sanitize_metrics_summary(
             if len(unique_subjects) >= 12:
                 break
 
-    return {
+    counted = {
         "totalChores": _safe_int(raw.get("totalChores"), 0),
         "approvedChores": _safe_int(raw.get("approvedChores"), 0),
         "activeDays": _safe_int(raw.get("activeDays"), 0),
@@ -247,6 +247,8 @@ def _sanitize_metrics_summary(
         "petJoy": _safe_int(raw.get("petJoy"), 0),
         "petHygiene": _safe_int(raw.get("petHygiene"), 0),
     }
+    # A count the app didn't send is unknown, not zero: the report must not say a kid did none.
+    return {key: value for key, value in counted.items() if key in raw}
 
 
 class PillarScore(BaseModel):
