@@ -58,7 +58,7 @@ class MoreTabTest {
         show()
         compose.onRoot().savePicture("more-with-pages")
         compose.assertReachable("more-with-pages")
-        for ((row, words) in mapOf("Kids and household" to "Your family", "Tasks and routines" to "At a set time", "Learning level" to "Every level can win the battle", "Spelling words" to "This week", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Story controls" to "Whole family", "Rex companion" to "How Rex talks", "App updates" to "On this phone")) {
+        for ((row, words) in mapOf("Kids and household" to "Your family", "Tasks and routines" to "At a set time", "Learning level" to "Every level can win the battle", "Spelling words" to "This week", "Brushing songs" to "Your list", "Reward studio" to "What do you want to make", "Weekly new items" to "New items every week", "Story controls" to "Whole family", "Rex companion" to "How Rex talks", "App updates" to "On this phone")) {
             compose.onNodeWithText(row).assert(!onWeb).performScrollTo().performClick()
             compose.onNodeWithText(words, substring = true).assertExists()
             compose.runOnUiThread { compose.activity.onBackPressedDispatcher.onBackPressed() }

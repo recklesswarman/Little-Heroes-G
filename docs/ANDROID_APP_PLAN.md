@@ -401,3 +401,24 @@ Versions come from Google's Maven and Maven Central. Not yet confirmed by a test
 - **The kids' games** in the app are in `:feature:learning`, package `spelling`, behind the Spelling Words card on the map's Learn page. Words that need practice come first, and each word counts once a round for `spellingKnown`. A missed word comes back at the end of the round, but not in the practice test. A practice test also keeps what the kid wrote in `spellingTests`.
 - **Wrong letters and wrong spellings** are made from the word itself (`Puzzles.kt`). None may be a real word or another word of the list, so each is looked up in `core/contract/src/main/resources/words/english.txt`. That is the free SCOWL list, see `android/licenses/scowl-words.txt`. It has rude words too, so that one is never offered, and it is never shown or read aloud. A word without two safe wrong answers is left out of that one game.
 - **The Monday reminder** is one alert for the parents at 6 PM on Monday, the day new words come home, in the family's time zone, sent by the scheduled Function `ledgerSpellingReminder` through the same queue as the other alerts, so bedtime holds it back too. It is on from a kid's first list until a parent switches it off, and comes when the list got no words in the last 3 days, so last week's words don't count (`needsNewWords`; a week keeps `addedAt`, when words last came in). It names no kid and no word, and opens Spelling words. The search for those kids needs the index on `spelling.settings.newWordsReminder` in `firestore.indexes.json`.
+
+## Weekly new shop items (#1037): where things are kept
+
+- **The settings and how far a week is** are in `households/{code}/ledger_config/weekly_items`, which the family's devices may read. It has numbers only: no theme, name or picture. It is off until a parent turns it on.
+- **The waiting items** are in `households/{code}/series_drafts/{week}`, their pictures in Storage under `series_drafts/`. No device can read either, so no kid sees an item early, and `firestore.rules` and `storage.rules` did not change. A parent's app gets them from the `ledger` Function, after the PIN.
+- **The clock** is the scheduled Function `ledgerWeeklyItems`, every half hour, on the family's own time zone. What fails is tried again on the next run until the end of the day after the making, and then left out. A lease keeps two runs from drawing the same week.
+- **The making** is in `weeklyItems.ts` and `weeklyPicture.ts`: names, stories and a surprise theme from Gemma, the picture from the paid picture service (never the free one), cut out, then looked at by Gemma. An item whose picture can't be checked is not shown. When the picture service is down or set up wrong, no try is used up, the run stops after three items in a row, and the next run half an hour later goes on. At most 3 drawings an item, and 3 more tries by hand (`ledgerPictures`, the one Function a parent calls that draws). The daily stop of the picture service holds for these too.
+- **Prices and bonuses** come from the table for the 120 new items (`weeklyParts.ts`), never from a model.
+- **An approved item** goes in `digitalGear` (furniture in `parentCustomFurniture`) and the server's catalog in one transaction, with an ID made of the week and the part, so a second tap adds nothing twice. It is taken out of the shop on the Rewards tab like any other shop item.
+- **The two alerts**, `weekly_theme` and `weekly_items`, go to parents' devices only and are the only ones that bedtime doesn't hold back.
+- **The pages** are in `:feature:inbox` (`Weekly*.kt`), the settings under More.
+
+## Voice messages between parents and kids: where things are kept
+
+- **Messages** of both directions are in `kid_messages`. A parent's message has a `heroId`. A kid's has `fromHeroId` and `toParent: true` instead, so an older app doesn't show it to a kid. With a recording it also has `voice: {clipId, seconds}`.
+- **Recordings** are in `voice_clips`, which no device can read. `getVoiceMessage` gives one to a parent, or to the kid it is for or from. They are AAC of at most 30 seconds, and the server counts the frames itself. Firestore deletes them after 30 days (`expireAt`).
+- **New or not:** `seenBy` lists the parents who read or heard a message, and `markMessagesSeen` adds to it. A message from before this has no list and counts as seen.
+- **A voice answer** sets `reply: "voice"` on the parent's message, and is a message of its own with `replyTo`.
+- **The daily limit** for each kid (20) is counted in `voice_counts`.
+- **In the app:** `:core:voice` records and plays (`VoiceNotes`), `:feature:inbox` has the parents' page and `:feature:quests` the kids' card (`KidTalk.kt`).
+- On a shared tablet the app tells the server which kid is playing, as it does for quests. A kid who opens a sibling's profile can hear that sibling's messages.

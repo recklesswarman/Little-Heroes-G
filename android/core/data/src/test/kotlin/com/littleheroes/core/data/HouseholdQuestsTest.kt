@@ -330,4 +330,18 @@ class HouseholdQuestsTest {
         assertEquals(5, quests.brushingDays.first())
         assertTrue("heart" in messageReplies)
     }
+
+    @Test
+    fun `a kid talks to the parents, and never answers another kid's message`() = runTest {
+        val setup = plays()
+        val parents = setup.services.kid.parentTalk
+        parents.write(" Can we have pancakes? ", "uuid-1")
+        assertEquals("Can we have pancakes?", setup.server.last("sendParentMessage").args["text"])
+        parents.say(byteArrayOf(1, 2, 3), "uuid-2")
+        val said = setup.server.last("sendParentMessage").args
+        assertEquals(listOf<Any?>("AQID", "hero_1", "uuid-2"), listOf("audio", "heroId", "clientUuid").map { said[it] })
+        val forOtis = KidMessage("m2", "hero_2", "For Otis", false, START)
+        assertEquals(Reason.NoLongerThere, reasonOf { parents.say(byteArrayOf(1), "uuid-3", forOtis) })
+        assertEquals(2, setup.server.calls.count { it.action == "sendParentMessage" })
+    }
 }

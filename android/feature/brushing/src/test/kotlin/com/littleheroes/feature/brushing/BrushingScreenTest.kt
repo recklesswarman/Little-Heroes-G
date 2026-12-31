@@ -55,6 +55,11 @@ import com.littleheroes.feature.brushing.battle.Seeded
 import com.littleheroes.feature.brushing.battle.Silent
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.update
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.unit.DpRect
+import androidx.compose.ui.unit.width
+import com.littleheroes.feature.brushing.battle.Bubble
+import com.littleheroes.feature.brushing.battle.Stage
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
@@ -198,6 +203,27 @@ class BrushingScreenTest {
         compose.onNodeWithTag("song", useUnmergedTree = true).assertWidthIsEqualTo(width).assertHeightIsEqualTo(height)
     }
 
+    /** A long line from the villain, which stays. */
+    private fun sayALot() = compose.runOnUiThread { model.engine.g.bub = Bubble("You will never ever brush all of my sticky sugar away", model.engine.g.t, model.engine.g.t + 600) }
+
+    /** The villain's words are clear of the video and its sound button, and the names are clear of the power buttons. */
+    private fun assertNothingCovered(shape: String) {
+        compose.onRoot().captureToImage() // Draws what was last said.
+        val unit = compose.onRoot().getUnclippedBoundsInRoot().width.value / model.engine.W.toFloat()
+        fun Stage.Area.onScreen() = DpRect((x * unit).dp, (y * unit).dp, ((x + width) * unit).dp, ((y + height) * unit).dp)
+        fun DpRect.meets(other: DpRect) = left < other.right && other.left < right && top < other.bottom && other.top < bottom
+        val words = model.engine.bubbleAt!!.onScreen()
+        val video = compose.onNodeWithTag("song", useUnmergedTree = true).getUnclippedBoundsInRoot()
+        val sound = compose.onNodeWithContentDescription("Turn the song’s sound off").getUnclippedBoundsInRoot()
+        assertFalse("$shape: the words $words cover the video $video", words.meets(video))
+        assertFalse("$shape: the words $words meet the sound button $sound", words.meets(sound))
+        if (model.screen != Screen.Play || !model.engine.state.duo) return
+        for (button in listOf("Blast", "Shield")) {
+            val at = compose.onNodeWithContentDescription(button, substring = true).getUnclippedBoundsInRoot()
+            model.engine.namesAt.forEach { name -> assertFalse("$shape: $button covers a name", name!!.onScreen().meets(at)) }
+        }
+    }
+
     private fun everyPage(shape: String) {
         withSongs("aaaaaaaaaaa", "bbbbbbbbbbb")
         fake.golden = true
@@ -222,7 +248,9 @@ class BrushingScreenTest {
         seconds(12, moves = true)
         compose.onNodeWithContentDescription("Golden Plaque Kraken", substring = true).assertIsDisplayed()
         if (shape.startsWith("phone")) assertVideo(160.dp, 90.dp) else assertVideo(280.dp, 200.dp)
+        sayALot()
         savePicture("play-$shape")
+        assertNothingCovered(shape)
         tap("Options")
         shown("Song video on")
         savePicture("options-$shape")
@@ -682,12 +710,16 @@ class BrushingScreenTest {
         val (width, height) = if (shape.startsWith("phone")) 160.dp to 90.dp else 200.dp to 200.dp
         assertVideo(width, height)
         waitForVillain()
+        sayALot()
         savePicture("small-opening-$shape")
+        assertNothingCovered(shape)
         seconds(5)
         assertEquals(Screen.Play, model.screen)
         seconds(12, moves = true)
         assertVideo(width, height)
+        sayALot()
         savePicture("small-play-$shape")
+        assertNothingCovered(shape)
         // It never plays out of sight.
         tap("Options")
         assertFalse(isSongWanted)

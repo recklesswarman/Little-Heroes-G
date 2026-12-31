@@ -67,6 +67,7 @@ const handleStoryIllustrationRequest = lazyHandler('./server/imageGenService.js'
 const handleStudioPictureRequest = lazyHandler('./server/studioService.js', 'handleStudioPictureRequest');
 const handleStudioDrawingRequest = lazyHandler('./server/studioService.js', 'handleStudioDrawingRequest');
 const handleStudioWordsRequest = lazyHandler('./server/studioService.js', 'handleStudioWordsRequest');
+const handleStudioIdeaRequest = lazyHandler('./server/studioService.js', 'handleStudioIdeaRequest');
 const handleDictionaryRequest = lazyHandler('./server/dictionaryService.js', 'handleDictionaryRequest');
 const handlePhonicsRequest = lazyHandler('./server/phonicsService.js', 'handlePhonicsRequest');
 const handleStoryWeaverBooksRequest = lazyHandler('./server/storyweaverService.js', 'handleStoryWeaverBooksRequest');
@@ -266,6 +267,7 @@ app.post('/api/studio/picture', requireImageAuth, handleStudioPictureRequest);
 app.post('/api/studio/drawing', requireImageAuth, handleStudioDrawingRequest);
 // Reward studio: names, a story and a spoken line, written by Gemma through the Worker (needs TEXT_API_SECRET).
 app.post('/api/studio/words', requireImageAuth, handleStudioWordsRequest);
+app.post('/api/studio/idea', requireImageAuth, handleStudioIdeaRequest);
 
 // StoryWeaver picture-book search proxy (CC BY 4.0 books, attribution kept in the view)
 app.get('/api/storyweaver/books', handleStoryWeaverBooksRequest);

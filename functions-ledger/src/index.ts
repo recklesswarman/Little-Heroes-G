@@ -1,13 +1,14 @@
 import { initializeApp, getApps } from "firebase-admin/app";
 import { getFirestore, initializeFirestore, Firestore } from "firebase-admin/firestore";
-import { onCall, onRequest } from "firebase-functions/v2/https";
-import { dispatchLedgerAction } from "./handler";
+import { HttpsError, onCall, onRequest, type CallableRequest } from "firebase-functions/v2/https";
+import { dispatchLedgerAction, type DispatchOptions } from "./handler";
 import { runLedgerCallableWithTrace } from "./logging";
 import { createLedgerHealthHandler } from "./health";
 import { createMirrorWalletSummaryTrigger } from "./mirrorWalletSummary";
 import { createAlertSweepJob, createAlertTrigger } from "./push";
 import { createAppUpdateAlertJob, readAppVersion } from "./appUpdateAlert";
 import { createSpellingReminderJob } from "./spellingReminder";
+import { DRAWING, createWeeklyItemsJob, liveTools } from "./weeklyItems";
 import { createNightlyReconcileJob } from "./reconcileNightly";
 import { createTestDataCleanupJob } from "./testDataCleanup";
 
@@ -25,6 +26,10 @@ function getDb(): Firestore {
   }
   return dbInstance;
 }
+
+// A trigger on a document makes its own connection for the event before our code runs, and then
+// these settings are refused. So on Google's servers ours is made first.
+if (process.env.K_SERVICE) getDb();
 
 function extractCallerIp(rawRequest?: {
   ip?: string;
@@ -47,6 +52,26 @@ function extractCallerIp(rawRequest?: {
   return typeof remote === "string" && remote.trim() ? remote.trim() : null;
 }
 
+function runLedger(request: CallableRequest, options: Pick<DispatchOptions, "weekly"> = {}) {
+  const auth = request.auth
+    ? {
+        uid: request.auth.uid,
+        email: request.auth.token?.email ?? null,
+        emailVerified: Boolean(request.auth.token?.email_verified),
+        signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null,
+        signedInAtMs: Number(request.auth.token?.auth_time) * 1000 || null
+      }
+    : null;
+  const callerIp = extractCallerIp(request.rawRequest);
+  return runLedgerCallableWithTrace(request, (traceCtx, cleanData) =>
+    dispatchLedgerAction(getDb(), auth, cleanData, {
+      requestId: traceCtx.requestId,
+      callerIp,
+      ...options
+    })
+  );
+}
+
 export const ledger = onCall(
   {
     region: "us-central1",
@@ -54,23 +79,15 @@ export const ledger = onCall(
     maxInstances: 10,
     memory: "256MiB"
   },
+  async (request) => runLedger(request)
+);
+
+/** Draws one of the weekly items again. Apart from `ledger`, because it needs more memory, more time and Gemma's secret. */
+export const ledgerPictures = onCall(
+  { ...DRAWING, maxInstances: 2, timeoutSeconds: 120 },
   async (request) => {
-    const auth = request.auth
-      ? {
-          uid: request.auth.uid,
-          email: request.auth.token?.email ?? null,
-          emailVerified: Boolean(request.auth.token?.email_verified),
-          signInProvider: request.auth.token?.firebase?.sign_in_provider ?? null,
-          signedInAtMs: Number(request.auth.token?.auth_time) * 1000 || null
-        }
-      : null;
-    const callerIp = extractCallerIp(request.rawRequest);
-    return runLedgerCallableWithTrace(request, (traceCtx, cleanData) =>
-      dispatchLedgerAction(getDb(), auth, cleanData, {
-        requestId: traceCtx.requestId,
-        callerIp
-      })
-    );
+    if (request.data?.action !== "remakeWeeklyItem") throw new HttpsError("invalid-argument", "Unsupported action");
+    return runLedger(request, { weekly: liveTools });
   }
 );
 
@@ -79,6 +96,7 @@ export const ledgerSendAlert = createAlertTrigger(getDb, readAppVersion);
 export const ledgerAlertSweep = createAlertSweepJob(getDb, readAppVersion);
 export const ledgerAppUpdateAlert = createAppUpdateAlertJob(getDb);
 export const ledgerSpellingReminder = createSpellingReminderJob(getDb);
+export const ledgerWeeklyItems = createWeeklyItemsJob(getDb);
 export const ledgerReconcileNightly = createNightlyReconcileJob(getDb);
 export const testDataCleanupNightly = createTestDataCleanupJob(getDb);
 export const ledgerHealth = onRequest(

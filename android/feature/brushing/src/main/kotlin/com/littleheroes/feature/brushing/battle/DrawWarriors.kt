@@ -681,12 +681,14 @@ internal fun BattleEngine.duoDraw(c: Pen) {
     for (d in listOf(0, 1)) {
         val p = tooth(if (d != 0) 3 else 0)
         val q = tooth(if (d != 0) 4 else 1)
-        val x = (p.x + q.x) / 2
         val y = if (W > H) H - 19 else TY + 158
         val n = if (d != 0) s.mate else s.hero
         c.fontSize = 21.0
         c.textAlign = "center"
         val w = c.measureText(n) + 34
+        // In from the middle of its two warriors when a button stands there.
+        val x = if (d != 0) min((p.x + q.x) / 2, W - buttonsEdge - w / 2) else max((p.x + q.x) / 2, buttonsEdge + w / 2)
+        namesAt[d] = Stage.Area(x - w / 2, y - 16, w, 32.0)
         c.lineWidth = 7.0
         c.strokeStyle = 0xFF0C1A26
         c.fillStyle = DC[d]

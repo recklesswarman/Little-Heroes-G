@@ -211,6 +211,16 @@ BUILT_IN_BOSSES: dict[str, dict[str, Any]] = {
         "description": "Curls inside a giant rock-hard candy and rolls over your teeth, one sugary layer at a time.",
         "isCustom": False,
     },
+    "slimy_sour_slushie": {
+        "id": "slimy_sour_slushie",
+        "name": "The Slimy Sour Slushie",
+        "title": "Brain Freeze Slurper",
+        "shieldName": "Frosty Slime Shell",
+        "attackName": "Brain Freeze Blast",
+        "weakness": "Warm Up Every Tooth",
+        "description": "Drips sour, icy slime into every gap and freezes sugar onto your teeth.",
+        "isCustom": False,
+    },
 }
 
 BOSS_ID_ALIASES: dict[str, str] = {

@@ -6,6 +6,7 @@
 import { DocumentReference, Transaction } from "firebase-admin/firestore";
 import * as ids from "./core/ids.js";
 import { buildStarterHabitIslands } from "./webRules/heroPersonalizationPresets.js";
+import { FIRST_CATALOG, FIRST_RULES } from "./webRules/newFamily.js";
 import { HABIT_ISLANDS, ROUTINES } from "./webRules/routines.js";
 
 type Item = Record<string, unknown> & { id: string; coins: number; points: number };
@@ -34,6 +35,19 @@ export function starterLists(asked: unknown): StarterLists | null {
   const tasks = pick(lists.tasks, byId(builtInTasks), builtInTasks);
   const habits = pick(lists.habits, byId([...(buildStarterHabitIslands(FOCUS_HABITS) as Item[]), ...builtInHabits]), builtInHabits);
   return tasks && habits ? { tasks, habits } : null;
+}
+
+/**
+ * What a new family's shop sells and what everything but chores, habits and games pays: the same
+ * as the families from before the ledger got. Without an entry the server sells and pays nothing.
+ */
+export function writeFirstShopAndRules(tx: Transaction, hRef: DocumentReference, nowIso: string): void {
+  for (const { docId, ...entry } of FIRST_CATALOG) {
+    tx.set(hRef.collection("catalog").doc(docId), { ...entry, updatedAt: nowIso });
+  }
+  for (const rule of FIRST_RULES) {
+    tx.set(hRef.collection("reward_rules").doc(rule.ruleId), { ...rule, updatedAt: nowIso });
+  }
 }
 
 export function writeStarterLists(tx: Transaction, hRef: DocumentReference, lists: StarterLists, nowIso: string): void {

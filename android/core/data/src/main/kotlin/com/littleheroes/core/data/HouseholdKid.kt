@@ -335,7 +335,8 @@ internal class HouseholdActivities(
                 else -> key
             },
             "title" to activity.title,
-            "petId" to kid.fields.text("activePetId"),
+            // Sparks need a pet to go to, and every kid has the first one.
+            "petId" to (kid.fields.text("activePetId") ?: FIRST_PET),
             // Always sent, also at once: a second try after midnight has to land on the same day.
             "occurredAt" to home.now().toString(),
             "requestedTokens" to activity.coins,

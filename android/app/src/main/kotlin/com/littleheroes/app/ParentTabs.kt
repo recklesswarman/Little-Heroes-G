@@ -80,23 +80,28 @@ fun ParentTabs(
 ) {
     val timesLocked by idleLock.timesLocked.collectAsStateWithLifecycle()
     val kid by rememberSaveable { mutableStateOf(idleLock.takeKidToShow()) }
+    var wantsRewards by remember { mutableStateOf(false) }
     TabFrame(
         owner = account.uid,
         securityVisit = timesLocked,
         first = if (kid == null) ParentTab.Inbox else ParentTab.More,
-        toTab = when (pushDestination) {
+        toTab = if (wantsRewards) ParentTab.Rewards else when (pushDestination) {
             is PushDestination.ParentInbox, is PushDestination.ParentMessages -> ParentTab.Inbox
             is PushDestination.ParentSpelling, is PushDestination.ParentUpdates -> ParentTab.More
             is PushDestination.KidQuests, is PushDestination.KidBrushing, is PushDestination.KidShop, null -> null
         },
         // For a kid's message, the spelling words and a new version, the tab still has to open the page.
-        onTabShown = { if (it == ParentTab.Inbox && pushDestination != PushDestination.ParentMessages) onConsumePush() },
+        onTabShown = {
+            if (it == ParentTab.Inbox && pushDestination != PushDestination.ParentMessages) onConsumePush()
+            if (it == ParentTab.Rewards) wantsRewards = false
+        },
     ) { tab ->
         when (tab) {
             ParentTab.Inbox -> InboxTab(
                 services,
                 toMessages = pushDestination == PushDestination.ParentMessages,
                 onAlertShown = onConsumePush,
+                onOpenRewards = { wantsRewards = true },
             )
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)

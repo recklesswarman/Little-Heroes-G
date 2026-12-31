@@ -142,7 +142,7 @@ jobs:
               src/state/*|src/data/*|\
               src/services/rewardRules.js|src/services/giveAgain.js|src/utils/giftDelivery.js|src/utils/mapRewardRules.js|src/services/walletService.js|src/services/ledgerClient.js|src/services/domainSyncService.js|src/services/ledgerFacade.js|src/services/screenMinutes.js|src/services/telemetryService.js|src/services/streamLifecycleMonitor.js|src/services/serverApi.js|src/services/adaptiveMasteryEngine.js|src/services/offlinePersonalization.js|src/services/analyticsLazy.js|src/services/analyticsService.js|src/services/journeyCoordinator.js|src/services/localVoiceService.js|src/services/sensorPermissionService.js|src/services/voiceFacade.js|src/services/voiceService.js|\
               src/utils/adjustableTimer.js|src/utils/ariaControls.js|src/utils/assetUrl.js|src/utils/canvasAccessibility.js|src/utils/canvasAnimationLoop.js|src/utils/dynamicWaypoints.js|src/utils/emojiArt.js|src/utils/escapeHtml.js|src/utils/gameIcons.js|src/utils/graphicsGenerator.js|src/utils/heroProfileMerge.js|src/utils/householdHeuristics.js|src/utils/icon.js|src/utils/idGenerator.js|src/utils/itemModel.js|src/utils/liveAnnouncer.js|src/utils/modalDialogA11y.js|src/utils/reducedMotion.js|src/utils/rewardGraphics.js|src/utils/safeConfetti.js|src/utils/safeImageUrl.js|src/utils/safeSplineUrl.js|src/utils/secureRandom.js|src/utils/taskVisuals.js|src/utils/telemetrySchema.js|src/utils/userCopy.js|\
-              scratch/setup_mock_env.js|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
+              scratch/setup_mock_env.js|scratch/_make_aac.mjs|scratch/verify_*emulator*.mjs|scratch/verify_ledger_*.mjs|scratch/verify_household_admin_reader.mjs|scratch/verify_phase5_subcollections_and_hardening.mjs|scratch/_require_firestore_emulator.mjs)
                 ledger_emulator=true
                 ;;
             esac
@@ -435,6 +435,23 @@ jobs:
         run: |
           read -ra tasks <<< "${TASKS}"
           ./gradlew "${tasks[@]}" --continue
+      # The pages as the tests draw them (made-up family), for whoever reviews the change.
+      - name: Keep the test pictures
+        if: always() && matrix.part == 'tests'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-screenshots
+          path: android/**/build/screenshots/*.png
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Keep the lint reports
+        if: failure() && matrix.part != 'tests'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-lint
+          path: android/**/build/reports/lint-results-*.txt
+          if-no-files-found: ignore
+          retention-days: 3
 
   # Required status check gate for branch protection and Merge Queue on main.
   test:

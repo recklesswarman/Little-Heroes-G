@@ -48,6 +48,9 @@ class FakeStudio internal constructor(private val record: (String) -> Unit) : St
     var painting: Painting = Painting.Made("/assets/rewards/boots_rocket_jump.svg")
 
     override suspend fun paint(kind: StudioKind, idea: String) = painting.also { record("paint $idea") }
+
+    override suspend fun paintDrawing(kind: StudioKind, idea: String, drawing: ByteArray) = painting.also { record("paintDrawing $idea") }
+
     /** What asking the server for names and a story gives. Null is a server that can't. */
     var said: ThingWords? = null
 

@@ -72,6 +72,9 @@
     <string name="unlock_for_stories">This changes the story controls.</string>
     <string name="unlock_for_rex">This changes Rex\'s settings.</string>
     <string name="unlock_for_update">This looks for a new version of the app.</string>
+    <string name="unlock_for_weekly_items">This changes the weekly new items.</string>
+    <string name="unlock_for_theme">This sets the theme for the new shop items.</string>
+    <string name="unlock_for_new_items">This opens the new shop items to check.</string>
     <string name="unlock_for_spelling">This changes the spelling words for %s.</string>
     <string name="unlock_for_story_voice">This changes who reads to %s.</string>
     <string name="unlock_for_kid_stories">This changes the stories for %s.</string>

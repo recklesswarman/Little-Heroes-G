@@ -2,15 +2,39 @@ import { secureRandomInteger } from '../utils/secureRandom.js';
 import { app, isFirebaseAvailable, isNodeOfflineMode } from '../config/firebase.js';
 import { generate3DIcon } from '../utils/graphicsGenerator.js';
 import { THREE_D_ASSETS, getThreeDAssetsByCategory, matchBestThreeDAsset } from '../data/threeDAssetCatalog.js';
+import { prepareReferenceImage } from './bedtimeIllustrationService.js';
 import { getHouseholdAuthHeaders, serverApiUrl, tracedFetch } from './serverApi.js';
 import { safeIconName } from '../data/materialIconSubset.js';
 import { reportError } from './telemetryService.js';
-import { CHAT_SAFETY_SETTINGS, companionSafetyRule, cleanTopics } from '../../shared/storyEngine/companionGuard.js';
+import { companionSafetyRule, cleanTopics } from '../../shared/storyEngine/companionGuard.js';
 import { householdAvoidTopics } from './companionSafety.js';
 import { guardStudioField, sanitizeStudioItem } from './studioSafety.js';
 import { resolveUnifiedPet } from '../state/petProfileResolver.js';
 import { getCompanionCopy } from '../utils/userCopy.js';
 import { formatStatBonusName, petBonus } from '../data/gearBonus.js';
+
+/**
+ * Asks the server (POST /api/studio/idea) with a prompt, or [prompt, { inlineData }] for a child's drawing, and answers
+ * in the shape the generators below read. Throws when there is no answer, and they then design the item themselves.
+ */
+async function askStudio(input) {
+  const [prompt, image] = [input].flat();
+  let picture;
+  if (image?.inlineData) {
+    const full = `data:${image.inlineData.mimeType};base64,${image.inlineData.data}`;
+    // A phone photo is far over the server's limit, so it goes small.
+    picture = (await prepareReferenceImage(full)) || full;
+  }
+  const res = await tracedFetch(serverApiUrl('/api/studio/idea'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...await getHouseholdAuthHeaders() },
+    body: JSON.stringify({ prompt: String(prompt).slice(0, 8000), ...(picture ? { picture } : {}) }),
+    signal: AbortSignal.timeout(25000)
+  });
+  if (!res.ok) throw new Error(`The studio service answered ${res.status}`);
+  const { text } = await res.json();
+  return { response: { text: () => String(text || '') } };
+}
 
 const READING_LEVEL_GUIDANCE = {
   pre_reader: 'Pre-reader (ages 3-5): use very short, simple, playful words and upbeat 5-8 word sentences.',
@@ -76,52 +100,15 @@ class FirebaseAILogicService {
   }
 
   async init() {
-    // Firebase AI Logic has no emulator: under Node tests it would call live Vertex AI.
+    // Under Node tests there is no server to ask, so the built-in designer answers.
     if (!isFirebaseAvailable || !app || isNodeOfflineMode) {
-      console.log("Firebase AI Logic running in intelligent local offline mode");
+      console.log("Parent studio running in local offline mode");
       return;
     }
 
-    try {
-      const { getAI, getGenerativeModel, GoogleAIBackend } = await import('firebase/ai');
-      this.ai = getAI(app, { backend: new GoogleAIBackend() });
-      this._getGenerativeModel = getGenerativeModel;
-      this.model = getGenerativeModel(this.ai, {
-        model: "gemini-2.5-flash-lite",
-        generationConfig: {
-          temperature: 0.7,
-          topP: 0.95
-        },
-        safetySettings: CHAT_SAFETY_SETTINGS
-      });
-      this.isAiReady = true;
-      console.log("🔥 Firebase AI Logic (Gemini API) initialized successfully!");
-    } catch (e) {
-      console.warn("Firebase AI Logic fallback to client generator:", e.message);
-    }
-  }
-
-  /**
-   * A model for bedtime stories (the shared story engine runs in the browser through it when the
-   * server route is unreachable). Same model family as the server engine; override per build with
-   * VITE_FIREBASE_STORY_MODEL. Safety filters are set to the strictest level. null when AI is not ready.
-   */
-  getStoryModel() {
-    if (!this.isAiReady || !this.ai || typeof this._getGenerativeModel !== 'function') return null;
-    if (!this._storyModel) {
-      try {
-        const name = (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FIREBASE_STORY_MODEL) || 'gemini-3.7-flash';
-        this._storyModel = this._getGenerativeModel(this.ai, {
-          model: name,
-          generationConfig: { temperature: 0.8 },
-          safetySettings: CHAT_SAFETY_SETTINGS
-        });
-      } catch (e) {
-        console.warn('Story model unavailable in the browser:', e?.message || e);
-        return null;
-      }
-    }
-    return this._storyModel;
+    // Gemma writes, through the app's own server: the page holds no key for it.
+    this.model = { generateContent: askStudio };
+    this.isAiReady = true;
   }
 
   /**
@@ -350,7 +337,7 @@ class FirebaseAILogicService {
     let icon = defaults.icon;
     let petVoiceLine = `Woohoo! ${ctx.companion.shortName} loves this awesome ${name}! Super hero power!`;
 
-    // Attempt Gemini AI Structured Generation
+    // Attempt AI structured generation
     if (this.isAiReady && this.model) {
       try {
         const aiPrompt = `You are a legendary 3D superhero pet gear designer for a kids (ages 3-9) adventure app called "Little Hero Adventures".
@@ -1096,7 +1083,7 @@ Generate a cute 3D companion pet. Return ONLY valid JSON:
   }
 
   /**
-   * Multimodal Gemini 2.5 Vision: Generates 3D content from child drawing / photo upload
+   * Gemma reads the picture: Generates 3D content from child drawing / photo upload
    */
   async generate3DContentFromImage(options = {}) {
     const ctx = buildStudioPromptContext(options);

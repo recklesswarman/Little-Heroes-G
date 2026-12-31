@@ -51,6 +51,7 @@ import com.littleheroes.core.design.Notice
 import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.ScrollingPage
 import com.littleheroes.core.design.SideButton
+import com.littleheroes.feature.inbox.WeeklyItemsPage
 import com.littleheroes.feature.insights.ActivityPage
 import com.littleheroes.feature.insights.AskPage
 import com.littleheroes.feature.insights.CoachingPage
@@ -78,7 +79,7 @@ import kotlinx.coroutines.launch
 /** The family board stays on the website: its one address from CLAUDE.md, and the `fridge` route in src/routing/routeManifest.js. */
 private const val FRIDGE_URL = "https://littleheroes-g1--little-heroes-quest-8842.us-east4.hosted.app/fridge"
 
-private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex, Spelling, AppUpdates }
+private enum class MorePage { Kids, Tasks, LearningLevel, BrushingSongs, Meals, RewardStudio, WeeklyItems, ScreenTime, Bedtime, TabletInternet, StoryControls, Progress, Skills, Activity, Coaching, Ask, SundayReport, Rex, Spelling, AppUpdates }
 
 private class MoreRow(@param:StringRes val name: Int, @param:DrawableRes val icon: Int, val page: MorePage)
 
@@ -91,6 +92,7 @@ private val SECTIONS = listOf(
         MoreRow(R.string.more_songs, R.drawable.ic_more_songs, MorePage.BrushingSongs),
         MoreRow(R.string.more_meals, R.drawable.ic_more_meals, MorePage.Meals),
         MoreRow(R.string.more_studio, R.drawable.ic_more_studio, MorePage.RewardStudio),
+        MoreRow(R.string.more_new_items, R.drawable.ic_more_new_items, MorePage.WeeklyItems),
     ),
     R.string.more_safety to listOf(
         MoreRow(R.string.more_screen_time, R.drawable.ic_more_time, MorePage.ScreenTime),
@@ -150,6 +152,7 @@ fun MoreTab(
         MorePage.BrushingSongs -> BrushingSongsPage(services, back, modifier)
         MorePage.Meals -> MealPlannerPage(services, back, modifier)
         MorePage.RewardStudio -> RewardStudioPage(services, back, modifier)
+        MorePage.WeeklyItems -> WeeklyItemsPage(services, back, modifier)
         MorePage.ScreenTime -> ScreenTimePage(
             services,
             back,

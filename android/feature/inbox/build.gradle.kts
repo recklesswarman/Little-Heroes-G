@@ -26,6 +26,7 @@ android {
 dependencies {
     implementation(project(":core:data"))
     implementation(project(":core:design"))
+    implementation(project(":core:pictures"))
     implementation(project(":core:voice"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)

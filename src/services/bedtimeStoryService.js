@@ -8,7 +8,6 @@
  */
 
 import { store, findKidAvatarByUrl } from '../state/store.js';
-import { firebaseAI } from './firebaseAILogicService.js';
 import { getMemberAuthHeaders } from './memberAuthClient.js';
 import { stopCompanionAudio } from './voiceService.js';
 import { speakStoryChapter, stopStoryAudio, prepareStoryAudio } from './storyAudioService.js';
@@ -29,7 +28,6 @@ import {
   offlineChapter,
   generateBedtimeChapter
 } from '../../shared/storyEngine/engine.js';
-import { makeFirebaseGenerate } from './firebaseEngineAdapter.js';
 import { memoryForRequest } from '../../shared/storyEngine/memory.js';
 import { lookForAvatarId } from '../../shared/storyEngine/avatarLook.js';
 import { reportError, ignoreExpectedError } from './telemetryService.js';
@@ -1278,21 +1276,19 @@ class BedtimeStoryService {
   }
 
   /**
-   * Run the shared story engine in the browser: the fallback for hosts with no backend route (GitHub
-   * Pages, classic Firebase Hosting). With Firebase AI ready the model writes the story; without it the
-   * engine still plans from the child's memory and controls and uses the offline weaver.
+   * Run the shared story engine in the browser: the fallback when the server route can't be reached.
+   * It plans from the child's memory and controls and uses the offline weaver. No model is asked here:
+   * the children's texts are written only by the server.
    */
   async runEngineInBrowser(session, actNumber, realm, moral, previousChoice, { pastTitles = [], recentArchetypes = [] } = {}) {
     const body = this.buildStoryRequestBody(session, actNumber, previousChoice, { realm, moral, pastTitles, recentArchetypes });
     const request = buildRequest(body, { realm, moral });
-    const model = firebaseAI.getStoryModel?.() || null;
-    const generate = makeFirebaseGenerate(model);
     const seed = session.childContext?.antiRepetition?.deterministicSeed ?? null;
     const baseSeed = typeof seed === 'number' && !isNaN(seed) ? seed : Date.now();
     const proceduralOpts = buildProceduralOptions(request);
     const { generateProceduralBedtimeStory } = await loadProceduralFallback();
     const out = await generateBedtimeChapter({
-      generate,
+      generate: null,
       request,
       chapterIndex: actNumber - 1,
       bible: session.storyBible || null,

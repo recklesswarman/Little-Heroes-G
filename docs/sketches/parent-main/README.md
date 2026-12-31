@@ -1,6 +1,6 @@
 # Parent: Inbox, Rewards, Security, More, messages, Story controls, Brushing songs, Learning level
 
-Screens 1 to 264. Built in: `app` (`ParentTabs`, `MoreTab`), `feature/inbox`, `feature/rewards`, `feature/security`, `feature/settings`. Everything in the pictures is made up. How to use them: [../README.md](../README.md).
+Screens 1 to 264, and 451. Built in: `app` (`ParentTabs`, `MoreTab`), `feature/inbox`, `feature/rewards`, `feature/security`, `feature/settings`. Everything in the pictures is made up. How to use them: [../README.md](../README.md).
 
 | | | |
 |---|---|---|
@@ -11,3 +11,11 @@ Screens 1 to 264. Built in: `app` (`ParentTabs`, `MoreTab`), `feature/inbox`, `f
 | **84. Who reads aloud**<br><img src="084-ParentStoriesVoice.webp" width="300" alt="Who reads aloud"> | **85. Story friends**<br><img src="085-ParentStoriesFriends.webp" width="300" alt="Story friends"> | **86. Blocked topics**<br><img src="086-ParentStoriesTopics.webp" width="300" alt="Blocked topics"> |
 | **87. Story ideas**<br><img src="087-ParentStoriesIdeas.webp" width="300" alt="Story ideas"> | **88. Safety log**<br><img src="088-ParentStoriesLog.webp" width="300" alt="Safety log"> | **237. Brushing songs**<br><img src="237-ParentSongs.webp" width="300" alt="Brushing songs"> |
 | **238. Brushing songs, one added**<br><img src="238-ParentSongsAdded.webp" width="300" alt="Brushing songs, one added"> | **239. Brushing songs, a video that can’t play**<br><img src="239-ParentSongsBad.webp" width="300" alt="Brushing songs, a video that can’t play"> | **264. Learning level, sets how hard the battle is**<br><img src="264-ParentLevels.webp" width="300" alt="Learning level, sets how hard the battle is"> |
+
+## Small song video
+
+Added with #1113. Board 451 is Brushing songs with the switch on; "Song plays before the battle" is hidden then. Boards 237 to 239 show it off.
+
+| Board | Phone, 360 x 792 | Tab A9+ | Tab S10 Lite |
+|---|---|---|---|
+| **451. Brushing songs, small song video on** | <img src="451-ParentSongsSmall.webp" width="150" alt="Brushing songs with the small video on, phone"> | <img src="451-ParentSongsSmall-A9.webp" width="300" alt="Brushing songs with the small video on, Tab A9+"> | <img src="451-ParentSongsSmall-S10.webp" width="300" alt="Brushing songs with the small video on, Tab S10 Lite"> |

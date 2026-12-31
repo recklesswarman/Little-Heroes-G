@@ -32,6 +32,8 @@ fun createHeroServices(context: Context): HeroServices {
         signIn = FirebaseSignIn(FirebaseAuth.getInstance(firebase)),
         documents = FirestoreDocuments { FirebaseFirestore.getInstance(firebase) },
         transport = FunctionsTransport(functions),
+        // Two pictures drawn and checked can take most of this.
+        pictureTransport = FunctionsTransport(functions, "ledgerPictures", timeoutSeconds = 125),
         device = SavedDevice(app),
         passkeyOrigin = { passkeyOrigin(app) },
         scope = scope,
@@ -74,6 +76,7 @@ class FirebaseHeroServices internal constructor(
     updateParts: UpdateParts = UpdateParts(),
     studioDraft: File? = null,
     played: PlayedStore = MemoryPlayed(),
+    pictureTransport: LedgerTransport = transport,
 ) : HeroServices {
     private val ledger = Ledger(transport) { device.deviceId }
     private val household = HouseholdAccount(signIn, ledger, documents, device, scope, now)
@@ -101,6 +104,7 @@ class FirebaseHeroServices internal constructor(
     override val people: PeopleRepository = HouseholdPeople(documents, household.account, streams, ledger, session, scope, stopTimeoutMillis)
     override val rex: RexRepository = HouseholdRex(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val spelling: SpellingRepository = HouseholdSpelling(documents, household.account, ledger, session, scope, stopTimeoutMillis)
+    override val weeklyItems: WeeklyItemsRepository = HouseholdWeeklyItems(documents, household.account, ledger, Ledger(pictureTransport) { device.deviceId }, session, scope, stopTimeoutMillis)
     override val storyReading: StoryReadingRepository = PiReading(server, household.account, signIn::idToken)
     override val storyControls: StoryControlsRepository = HouseholdStories(documents, household.account, ledger, session, scope, stopTimeoutMillis)
     override val push: PushRepository = HouseholdPush(ledger)

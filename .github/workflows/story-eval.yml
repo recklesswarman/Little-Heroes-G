@@ -2,8 +2,8 @@ name: Story evaluation
 
 # Started by hand only (Actions > Story evaluation > Run workflow). Writes the 24 fixed stories of
 # scripts/story-eval/cases.js against the live app (story route, image Worker, picture check), scores them, and
-# has Gemini grade each finished story when the GEMINI_API_KEY secret is set. Uses the live app's Gemini quota
-# (about 96 chapter calls) and Workers AI pictures: by default only 6 of the stories get pictures and a run never
+# has Gemma grade each finished story when the TEXT_API_SECRET secret is set. Uses the live app's daily text
+# allowance (about 96 chapter calls and 24 grades) and Workers AI pictures: by default only 6 of the stories get pictures and a run never
 # asks for more than 70, because the free plan's daily allowance (about 100 pictures) is shared with the family.
 #
 # The report (report.md, also shown on the run's summary page), the full results and a picture gallery are
@@ -47,8 +47,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: Run the evaluation
         env:
-          # Only this step sees the key; it is used for the grading calls only.
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          # Only this step sees the secret; it is used for the grading calls only.
+          TEXT_API_SECRET: ${{ secrets.TEXT_API_SECRET }}
           STORIES: ${{ inputs.stories }}
           PICTURE_STORIES: ${{ inputs.picture_stories }}
           BASE: ${{ inputs.base }}

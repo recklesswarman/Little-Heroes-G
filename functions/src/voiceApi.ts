@@ -275,6 +275,10 @@ async function probeGeminiReachability(apiKey: string, timeoutMs = VOICE_HEALTH_
 }
 
 async function checkVoiceApiReadiness(timeoutMs = voiceHealthTimeoutMs): Promise<VoiceHealthResult> {
+  // With Gemma writing, Google is not asked at all. Its secret is what has to be there.
+  if (kidsUseGemma()) {
+    return (process.env.TEXT_API_SECRET || "").trim() ? { ok: true } : { ok: false, error: "TEXT_API_SECRET is not set" };
+  }
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
     return { ok: false, error: "GEMINI_API_KEY is not configured" };

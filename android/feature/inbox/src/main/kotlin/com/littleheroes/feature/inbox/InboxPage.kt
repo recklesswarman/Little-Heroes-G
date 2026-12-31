@@ -50,6 +50,7 @@ import com.littleheroes.core.design.PageHeader
 import com.littleheroes.core.design.Panel
 import com.littleheroes.core.design.SideButton
 import java.text.NumberFormat
+import java.time.LocalDate
 
 @Composable
 internal fun InboxPage(
@@ -57,6 +58,7 @@ internal fun InboxPage(
     listState: LazyListState,
     onOpenRequest: (ApprovalRequest) -> Unit,
     onOpenMessage: () -> Unit,
+    onOpenWeekly: (LocalDate, WeeklyStart) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -103,9 +105,12 @@ internal fun InboxPage(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                item(key = "header") { Header(state.requests?.size, state.newMessages, onOpenMessage, width) }
+                item(key = "header") { Header(state.requests?.size, state.weekly.forInbox.size, state.newMessages, onOpenMessage, width) }
                 if (!online && requests.isNotEmpty()) {
                     item(key = "offline") { Notice(stringResource(R.string.inbox_offline_banner), rowWidth) }
+                }
+                items(state.weekly.forInbox, key = { "weekly ${it.week}" }) { glance ->
+                    WeeklyCard(glance, state.weekly.settings, state.newItems[glance.week], { onOpenWeekly(glance.week, it) }, rowWidth)
                 }
                 // A wide screen puts the two lists side by side.
                 if (wide) {
@@ -131,7 +136,7 @@ internal fun InboxPage(
                     }
                     items(state.missed, key = { "missed ${it.id}" }) { missedCard(it, rowWidth) }
                 }
-                if (requests.isEmpty() && state.missed.isEmpty()) item(key = "nothing") { NothingToShow(state, online, width) }
+                if (state.isNothing) item(key = "nothing") { NothingToShow(state, online, width) }
                 if (short && requests.size > 1) item(key = "all") { approveAll(rowWidth) }
             }
             Notices(state, viewModel, rowWidth.padding(bottom = if (!short && requests.size > 1) 8.dp else 16.dp))
@@ -146,7 +151,7 @@ private fun ListTitle(text: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun Header(count: Int?, newMessages: Int, onOpenMessage: () -> Unit, modifier: Modifier) {
+private fun Header(count: Int?, others: Int, newMessages: Int, onOpenMessage: () -> Unit, modifier: Modifier) {
     val messageLabel = if (newMessages == 0) {
         stringResource(R.string.inbox_message_label)
     } else {
@@ -155,9 +160,10 @@ private fun Header(count: Int?, newMessages: Int, onOpenMessage: () -> Unit, mod
     PageHeader(
         title = stringResource(R.string.inbox_title),
         modifier = modifier,
-        detail = when (count) {
-            null -> null
-            0 -> stringResource(R.string.inbox_nothing_waiting)
+        detail = when {
+            count == null -> null
+            others > 0 -> pluralStringResource(R.plurals.weekly_things_waiting, count + others, count + others)
+            count == 0 -> stringResource(R.string.inbox_nothing_waiting)
             else -> pluralStringResource(R.plurals.inbox_waiting, count, count)
         },
     ) {

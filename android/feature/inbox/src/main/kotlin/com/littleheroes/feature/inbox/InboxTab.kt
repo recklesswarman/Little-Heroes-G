@@ -21,17 +21,18 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.voice.VoiceTools
 import java.time.Clock
+import java.time.LocalDate
 
-private enum class Page { List, Request, Message }
+private enum class Page { List, Request, Message, Weekly }
 
 /**
- * Inbox tab, with its request and message pages. Handles its own Back. [toMessages] is true when a tapped
+ * Inbox tab, with its request, message and new item pages. Handles its own Back. [toMessages] is true when a tapped
  * alert asks for the messages.
  */
 @Composable
-fun InboxTab(services: HeroServices, modifier: Modifier = Modifier, toMessages: Boolean = false, onAlertShown: () -> Unit = {}) {
+fun InboxTab(services: HeroServices, modifier: Modifier = Modifier, toMessages: Boolean = false, onAlertShown: () -> Unit = {}, onOpenRewards: () -> Unit = {}) {
     val context = LocalContext.current
-    InboxTab(services, Clock.systemUTC(), modifier, remember { VoiceTools.of(context) }, toMessages, onAlertShown)
+    InboxTab(services, Clock.systemUTC(), modifier, remember { VoiceTools.of(context) }, toMessages, onAlertShown, onOpenRewards)
 }
 
 @Composable
@@ -42,9 +43,12 @@ internal fun InboxTab(
     tools: VoiceTools,
     toMessages: Boolean = false,
     onAlertShown: () -> Unit = {},
+    onOpenRewards: () -> Unit = {},
 ) {
     var page by rememberSaveable { mutableStateOf(Page.List) }
     var requestId by rememberSaveable { mutableStateOf("") }
+    var week by rememberSaveable { mutableStateOf(LocalDate.MIN) }
+    var weeklyStart by rememberSaveable { mutableStateOf(WeeklyStart.Theme) }
     val listState = rememberLazyListState()
     val inbox = viewModel<InboxViewModel>(factory = InboxViewModel.factory(services))
     val goBack = { page = Page.List }
@@ -78,6 +82,11 @@ internal fun InboxTab(
                     page = Page.Request
                 },
                 onOpenMessage = { page = Page.Message },
+                onOpenWeekly = { its, start ->
+                    week = its
+                    weeklyStart = start
+                    page = Page.Weekly
+                },
                 modifier = modifier,
             )
             Page.Request -> RequestPage(
@@ -86,6 +95,10 @@ internal fun InboxTab(
                 onBack = goBack,
                 modifier = modifier,
             )
+            Page.Weekly -> WeeklyPages(services, week, weeklyStart, goBack, modifier) {
+                goBack()
+                onOpenRewards()
+            }
             // Kept with the tab, so a half-written message is still there after going back.
             Page.Message -> MessagePage(
                 viewModel = viewModel(factory = MessageViewModel.factory(services, tools)),

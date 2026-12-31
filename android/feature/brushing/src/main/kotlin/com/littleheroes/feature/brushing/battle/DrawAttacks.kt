@@ -551,8 +551,65 @@ internal fun BattleEngine.drawOver(c: Pen) {
                 c.ellipse(-R0 * 0.5, -R0 * 0.62, 20.0, 9.0, -0.7, 0.0, 6.28)
                 c.fill()
             }
+            if (P.k == 14) {
+                val u = min(1.0, o.a * 3)
+                c.translate(0.0, -(1 - u) * 320)
+                c.scale(S, S)
+                fun block() {
+                    c.beginPath()
+                    c.moveTo(-50.0, -68.0)
+                    c.quadraticCurveTo(0.0, -78.0, 50.0, -68.0)
+                    c.quadraticCurveTo(70.0, -66.0, 70.0, -46.0)
+                    c.quadraticCurveTo(78.0, 0.0, 68.0, 48.0)
+                    c.quadraticCurveTo(66.0, 68.0, 46.0, 68.0)
+                    c.quadraticCurveTo(0.0, 76.0, -46.0, 68.0)
+                    c.quadraticCurveTo(-68.0, 66.0, -68.0, 46.0)
+                    c.quadraticCurveTo(-76.0, 0.0, -70.0, -46.0)
+                    c.quadraticCurveTo(-70.0, -66.0, -50.0, -68.0)
+                    c.closePath()
+                }
+                c.globalAlpha = 0.72
+                block()
+                both(0xFFBDEFFF, 10.0)
+                c.globalAlpha = 1.0
+                c.fillStyle = 0xFFA3E635
+                c.beginPath()
+                c.moveTo(-62.0, -62.0)
+                c.quadraticCurveTo(0.0, -86.0, 62.0, -62.0)
+                c.quadraticCurveTo(58.0, -30.0, 44.0, -48.0)
+                c.quadraticCurveTo(26.0, -12.0, 10.0, -52.0)
+                c.quadraticCurveTo(-8.0, -28.0, -24.0, -52.0)
+                c.quadraticCurveTo(-44.0, -20.0, -62.0, -62.0)
+                c.closePath()
+                c.fill()
+                c.fillStyle = 0xD9FFFFFF
+                c.beginPath()
+                c.ellipse(-38.0, -8.0, 10.0, 26.0, 0.2, 0.0, 6.28)
+                c.fill()
+                // One crack for every tap.
+                c.strokeStyle = INK
+                c.lineWidth = 6.0
+                if (o.hp < 3) {
+                    c.beginPath()
+                    c.moveTo(56.0, -40.0)
+                    c.lineTo(16.0, -14.0)
+                    c.lineTo(32.0, 8.0)
+                    c.lineTo(-4.0, 30.0)
+                    c.stroke()
+                }
+                if (o.hp < 2) {
+                    c.beginPath()
+                    c.moveTo(-58.0, 30.0)
+                    c.lineTo(-20.0, 14.0)
+                    c.lineTo(-30.0, -6.0)
+                    c.lineTo(-2.0, -28.0)
+                    c.moveTo(-20.0, 14.0)
+                    c.lineTo(6.0, 54.0)
+                    c.stroke()
+                }
+            }
             c.restore()
-            if (!(P.k in listOf(0, 1, 6, 8, 10, 11))) {
+            if (!(P.k in listOf(0, 1, 6, 8, 10, 11, 14))) {
                 c.strokeStyle = 0xE6FFFFFF
                 c.lineWidth = 5.0
                 c.setLineDash(16.0, 13.0)

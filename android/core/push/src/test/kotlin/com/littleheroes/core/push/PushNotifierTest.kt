@@ -67,6 +67,13 @@ class PushNotifierTest {
     }
 
     @Test
+    fun `the alerts about new shop items give nothing away`() {
+        fun words(kind: PushKind) = PushNotifier.formatMessage(context, PushAlert(kind, count = 1, text = "Moon Foam Blaster", refId = "2026-12-26", heroId = null))
+        assertEquals("Pick a theme for this week's new shop items" to "Tap to choose one, or let the app surprise you.", words(PushKind.WeeklyTheme))
+        assertEquals("New shop items to check" to "Tap to approve them. Kids see nothing before that.", words(PushKind.WeeklyItems))
+    }
+
+    @Test
     fun `a new version is announced until the phone has it`() {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         shadowOf(context.packageManager).getInternalMutablePackageInfo(context.packageName).longVersionCode = 4

@@ -30,8 +30,11 @@ export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
-  | "request" | "reply" | "spelling" | "app_update" | "missed" | "kid_message" // to parents
+  | "request" | "reply" | "spelling" | "app_update" | "missed" | "weekly_theme" | "weekly_items" | "kid_message" // to parents
   | "approved" | "redo" | "reward_approved" | "reward_rejected" | "shop" | "message"; // to kids
+
+/** The two alerts about the weekly shop items come at the time the parent chose, also at bedtime (the owner's decision, #1037). */
+const ANY_TIME: ReadonlySet<unknown> = new Set<AlertKind>(["weekly_theme", "weekly_items"]);
 
 export interface Alert {
   to: "parent" | "kid";
@@ -203,7 +206,7 @@ export async function handleUnregisterPush(
 
 /**
  * Takes the due alerts out of the queue. Runs in a transaction, so an alert that two runs
- * both see is taken once. At bedtime nothing is taken, and the alerts wait until it ends.
+ * both see is taken once. At bedtime all but ANY_TIME wait until it ends.
  */
 async function takeDueAlerts(
   db: Firestore,
@@ -220,8 +223,12 @@ async function takeDueAlerts(
     const due = queue.docs.filter((d) => isDue(d) || (shopDue && d.data().kind === "shop"));
     const quietUntil = quietUntilMs(household.data(), nowMs);
     if (quietUntil !== null) {
-      for (const d of due) tx.update(d.ref, { dueAt: Timestamp.fromMillis(quietUntil) });
-      return [];
+      const now = due.filter((d) => d.data().to === "parent" && ANY_TIME.has(d.data().kind));
+      for (const d of due) {
+        if (now.includes(d)) tx.delete(d.ref);
+        else tx.update(d.ref, { dueAt: Timestamp.fromMillis(quietUntil) });
+      }
+      return now.map((d) => d.data());
     }
     for (const d of due) tx.delete(d.ref);
     return due.map((d) => d.data());

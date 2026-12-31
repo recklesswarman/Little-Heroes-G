@@ -135,6 +135,46 @@ class HouseholdRepositoriesTest {
     }
 
     @Test
+    fun `a voice message goes out and is heard, and only the PIN deletes one`() = runTest {
+        val setup = Setup(this).unlocked { emptyMap<String, Any?>() }
+        val inbox = setup.services.inbox
+        assertNull(inbox.sendVoice(null, byteArrayOf(1, 2, 3), "uuid-1"))
+        assertEquals("sendKidMessage", setup.server.calls.last().action)
+        assertEquals("AQID", setup.server.calls.last().args["audio"])
+        assertFalse("text" in setup.server.calls.last().args)
+        setup.server.answer = { mapOf("audio" to "AQID", "seconds" to 9L) }
+        assertEquals(listOf<Byte>(1, 2, 3), inbox.recording("m1").toList())
+        inbox.deleteMessages(listOf("m1", "m2"))
+        assertEquals("deleteMessages" to listOf("m1", "m2"), setup.server.calls.last().let { it.action to it.args["messageIds"] })
+    }
+
+    @Test
+    fun `what a kid says is new for each parent until this one has seen it`() = runTest {
+        val setup = Setup(this)
+        setup.putKids("hero_1")
+        fun put(id: String, vararg more: Pair<String, Any?>) =
+            setup.documents.put("$HOME/kid_messages/$id", "text" to "Hi", "sentAt" to START.toString(), *more)
+        put("k1", "fromHeroId" to "hero_1", "toParent" to true, "seenBy" to emptyList<String>(), "voice" to mapOf("clipId" to "c", "seconds" to 9L))
+        put("k2", "fromHeroId" to "hero_1", "toParent" to true, "seenBy" to listOf("another_parent"))
+        put("m1", "heroId" to "hero_1", "reply" to "heart", "seenBy" to emptyList<String>())
+        put("m2", "heroId" to "hero_1", "reply" to "heart")
+        val inbox = setup.services.inbox
+        val fromKids = inbox.fromKids.first()
+        assertEquals(mapOf("k1" to 9, "k2" to null), fromKids.associate { it.id to it.voiceSeconds })
+        assertTrue(fromKids.all { it.isNew })
+        // A kid's own message is no message to a kid. An answer from before the marks isn't new.
+        assertEquals(mapOf("m1" to true, "m2" to false), inbox.messages.first().associate { it.id to it.isReplyNew })
+        inbox.markSeen(listOf("k1", "m1"))
+        assertEquals(listOf("k2"), inbox.fromKids.first().filter { it.isNew }.map { it.id })
+        assertTrue(inbox.messages.first().none { it.isReplyNew })
+        inbox.markSeen(listOf("k1"))
+        assertEquals(listOf("markMessagesSeen"), setup.server.actions())
+        setup.server.answer = { throw refusal(Code.UNAVAILABLE, "UNAVAILABLE") }
+        inbox.markSeen(listOf("k2"))
+        assertEquals(listOf("k2"), inbox.fromKids.first().filter { it.isNew }.map { it.id })
+    }
+
+    @Test
     fun `messages read only the bounded newest slice and keep all 3 kid copies of the 10 newest broadcasts`() = runTest {
         val setup = Setup(this)
         val kids = listOf("hero_1", "hero_2", "hero_3")

@@ -69,6 +69,13 @@ internal class BattleEngine(
     /** Where the villain's words have to end, when the small song video is beside them. */
     var bubbleRight: Double? = null
 
+    /** How far in from each side the page's round buttons reach at the bottom. */
+    var buttonsEdge = 0.0
+
+    /** Where the villain's words and the two names were last drawn. */
+    var bubbleAt: Stage.Area? = null
+    val namesAt = arrayOfNulls<Stage.Area>(2)
+
     /** How far the villain steps out of the small song video's way. */
     var aside = Spot(0.0, 0.0)
 
@@ -139,6 +146,9 @@ internal class BattleEngine(
     }
 
     fun isRenamed(i: Int) = renamed?.first == i
+
+    /** A parent's villain has no tentacles or shell to talk about, so it sounds like the first one, plain lines only. */
+    fun voiceOf(i: Int) = if (isRenamed(i)) 0 else i
 
     fun villainName(i: Int) = renamed?.takeIf { it.first == i }?.second ?: BattleData.villains[i].name
 

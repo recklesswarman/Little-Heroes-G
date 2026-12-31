@@ -342,7 +342,7 @@ export function createBattleEngine(options = {}) {
           this.an = this.ac.createAnalyser();
           this.an.fftSize = 512;
           this.bus.talk.connect(this.an);
-          for (const k of ['fx', 'g', 'rex', 'x', 'y', 't', 'v' + this.state.boss]) this.load(k);
+          for (const k of ['fx', 'g', 'rex', 'x', 'y', 't', 'v' + this.voiceOf(this.state.boss)]) this.load(k);
         }
         if (this.ac.state === 'suspended')
           Promise.resolve(this.ac.resume())
@@ -412,7 +412,7 @@ export function createBattleEngine(options = {}) {
       const g = this.g;
       if (g.t - (g.lastB ?? -9) < (gap || 0.16)) return;
       g.lastB = g.t;
-      this.fx('v' + this.state.boss + 'abc'[Math.floor(Math.random() * 3)], vol ?? 0.55);
+      this.fx('v' + this.voiceOf(this.state.boss) + 'abc'[Math.floor(Math.random() * 3)], vol ?? 0.55);
     }
     say(who, key, pri) {
       const s = this.state,
@@ -472,7 +472,7 @@ export function createBattleEngine(options = {}) {
       const s = this.state;
       if (this.ac && this.bus) {
         if (!s.song && s.beat && s.view === 'play' && s.run && !s.opt) this.fx('beat', 0.4, 0.5, 1);
-        this.load('v' + s.boss);
+        this.load('v' + this.voiceOf(s.boss));
       }
     }
     roll() {
@@ -942,6 +942,12 @@ export function createBattleEngine(options = {}) {
         for (let i = 0; i < 6; i++)
           I.push({ i, x: -120, y: 0, d: i % 2 ? -1 : 1, r: 64 + (i % 3) * 10, hp: 1, top: 1, a: -i * 0.95 });
       if (k === 13) I.push({ x: W + 160, y: BY + 90, r: 138, hp: 12, top: 12, a: 0 });
+      // Brain freeze: a block of ice drops onto every tooth, one after another.
+      if (k === 14)
+        for (let i = 0; i < 5; i++) {
+          const p = this.tooth(i);
+          I.push({ i, x: p.x, y: p.y - 20, r: 76, hp: 3, top: 3, a: -i * 0.3 });
+        }
       g.sp = { k, I, t: 0, n: I.length, help: 3 * DF.help, lim: 17 };
     }
     spStep(dt) {
@@ -1093,7 +1099,8 @@ export function createBattleEngine(options = {}) {
         ['#e8942a', '#ffd27a'],
         ['#d9ff5c', '#fff27a'],
         ['#ffffff', '#ffd3e4'],
-        ['#ff5ac8', '#5ff0ff']
+        ['#ff5ac8', '#5ff0ff'],
+        ['#bdefff', '#a3e635']
       ][P.k];
       if (P.k === 6 && !o.real) {
         o.dead = 1;
@@ -1110,7 +1117,7 @@ export function createBattleEngine(options = {}) {
       this.fx(P.k === 0 || P.k === 10 ? 'wipe' : P.k === 4 ? 'pop' : 'v' + P.k + 'abc'[g.combo % 3], 0.6, 0.05);
       if (o.hp <= 0) {
         o.dead = 1;
-        this.fx([0, 4, 9, 10, 12].includes(P.k) ? 'pop' : P.k === 2 ? 'bounce' : 'zap', 0.5);
+        this.fx([0, 4, 9, 10, 12, 14].includes(P.k) ? 'pop' : P.k === 2 ? 'bounce' : 'zap', 0.5);
         this.pop(o.x, o.y, C, 24, 420);
         this.word(
           [
@@ -1127,7 +1134,8 @@ export function createBattleEngine(options = {}) {
             'Clean!',
             'Zing!',
             'Squish!',
-            'Candy crash!'
+            'Candy crash!',
+            'Shatter!'
           ][P.k],
           o.x,
           o.y - 40,
@@ -1206,7 +1214,7 @@ export function createBattleEngine(options = {}) {
         this.act('roar', 1.3);
         g.mad = 1.3;
         g.shake = 0.8;
-        this.fx('v' + s.boss + 'r', 0.8);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.8);
         this.say('v', 'rage', 3);
         g.q = ['rex', 'rage', 2, g.t];
         g.next = Math.max(g.next, 3);
@@ -1279,6 +1287,8 @@ export function createBattleEngine(options = {}) {
       let k = pick();
       if (k === g.lk) k = pick();
       g.lk = k;
+      // The special attack belongs to the drawn villain (tentacles, fire swords), so a parent's villain throws candy.
+      if (k === 'special' && BOSS[s.boss].custom) k = 'candy';
       if (S.mood === 4 && Math.random() < 0.3) k = Math.random() < 0.5 ? 'dodge' : 'peek';
       if (S.mood === 2 && Math.random() < 0.3) k = 'lunge';
       g.next = S.mood === 1 ? 5.2 : 4;
@@ -1311,7 +1321,7 @@ export function createBattleEngine(options = {}) {
       }
       if (k === 'lunge') {
         this.act('lunge', 1);
-        this.fx('v' + s.boss + 'r', 0.75);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.75);
         g.shake = 0.6;
         for (const t of g.teeth) t.jump = 1;
         g.next = 2.4;
@@ -1360,7 +1370,7 @@ export function createBattleEngine(options = {}) {
       }
       if (near && s.view === 'ready' && p.y < TY + PY - 90) {
         this.act('hop', 0.8);
-        this.fx('v' + s.boss + 'r', 0.5, 0.8);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.5, 0.8);
         this.say('v', 'taunt', 1);
         return;
       }
@@ -2023,8 +2033,65 @@ export function createBattleEngine(options = {}) {
             c.ellipse(-R0 * 0.5, -R0 * 0.62, 20, 9, -0.7, 0, 6.28);
             c.fill();
           }
+          if (P.k === 14) {
+            const u = Math.min(1, o.a * 3);
+            c.translate(0, -(1 - u) * 320);
+            c.scale(S, S);
+            const block = () => {
+              c.beginPath();
+              c.moveTo(-50, -68);
+              c.quadraticCurveTo(0, -78, 50, -68);
+              c.quadraticCurveTo(70, -66, 70, -46);
+              c.quadraticCurveTo(78, 0, 68, 48);
+              c.quadraticCurveTo(66, 68, 46, 68);
+              c.quadraticCurveTo(0, 76, -46, 68);
+              c.quadraticCurveTo(-68, 66, -68, 46);
+              c.quadraticCurveTo(-76, 0, -70, -46);
+              c.quadraticCurveTo(-70, -66, -50, -68);
+              c.closePath();
+            };
+            c.globalAlpha = 0.72;
+            block();
+            both('#bdefff', 10);
+            c.globalAlpha = 1;
+            c.fillStyle = '#a3e635';
+            c.beginPath();
+            c.moveTo(-62, -62);
+            c.quadraticCurveTo(0, -86, 62, -62);
+            c.quadraticCurveTo(58, -30, 44, -48);
+            c.quadraticCurveTo(26, -12, 10, -52);
+            c.quadraticCurveTo(-8, -28, -24, -52);
+            c.quadraticCurveTo(-44, -20, -62, -62);
+            c.closePath();
+            c.fill();
+            c.fillStyle = 'rgba(255, 255, 255, .85)';
+            c.beginPath();
+            c.ellipse(-38, -8, 10, 26, 0.2, 0, 6.28);
+            c.fill();
+            // One crack for every tap.
+            c.strokeStyle = INK;
+            c.lineWidth = 6;
+            if (o.hp < 3) {
+              c.beginPath();
+              c.moveTo(56, -40);
+              c.lineTo(16, -14);
+              c.lineTo(32, 8);
+              c.lineTo(-4, 30);
+              c.stroke();
+            }
+            if (o.hp < 2) {
+              c.beginPath();
+              c.moveTo(-58, 30);
+              c.lineTo(-20, 14);
+              c.lineTo(-30, -6);
+              c.lineTo(-2, -28);
+              c.moveTo(-20, 14);
+              c.lineTo(6, 54);
+              c.stroke();
+            }
+          }
           c.restore();
-          if (![0, 1, 6, 8, 10, 11].includes(P.k)) {
+          if (![0, 1, 6, 8, 10, 11, 14].includes(P.k)) {
             c.strokeStyle = 'rgba(255, 255, 255, .9)';
             c.lineWidth = 5;
             c.setLineDash([16, 13]);
@@ -2739,7 +2806,7 @@ export function createBattleEngine(options = {}) {
       this.g.stick = [];
       this.setState({ boss: i });
       if (silent) return;
-      this.load('v' + i);
+      this.load('v' + this.voiceOf(i));
       this.act('hop', 0.8);
       this.say('rex', 'n' + i, 3);
     }
@@ -2999,7 +3066,34 @@ export function createBattleEngine(options = {}) {
         c.save();
         c.translate(o.x, o.y);
         c.rotate(o.r + o.a * 4);
-        if (m.ok) c.drawImage(m, -r * 1.25, -r * 1.25, r * 2.5, r * 2.5);
+        // The Slushie throws sour ice cubes instead of candy.
+        if (this.state.boss === 14 && !BOSS[14].custom) {
+          const q = r * 0.85;
+          c.beginPath();
+          c.moveTo(-q, -q * 0.6);
+          c.quadraticCurveTo(-q, -q, -q * 0.6, -q);
+          c.lineTo(q * 0.6, -q);
+          c.quadraticCurveTo(q, -q, q, -q * 0.6);
+          c.lineTo(q, q * 0.6);
+          c.quadraticCurveTo(q, q, q * 0.6, q);
+          c.lineTo(-q * 0.6, q);
+          c.quadraticCurveTo(-q, q, -q, q * 0.6);
+          c.closePath();
+          c.fillStyle = '#bdefff';
+          c.fill();
+          c.lineWidth = 7;
+          c.strokeStyle = '#0c1a26';
+          c.stroke();
+          c.fillStyle = '#a3e635';
+          c.beginPath();
+          c.moveTo(-q, -q * 0.7);
+          c.quadraticCurveTo(0, -q * 1.35, q, -q * 0.7);
+          c.quadraticCurveTo(q * 0.6, q * 0.1, q * 0.25, -q * 0.45);
+          c.quadraticCurveTo(-q * 0.2, q * 0.35, -q * 0.45, -q * 0.4);
+          c.quadraticCurveTo(-q * 0.8, -q * 0.1, -q, -q * 0.7);
+          c.closePath();
+          c.fill();
+        } else if (m.ok) c.drawImage(m, -r * 1.25, -r * 1.25, r * 2.5, r * 2.5);
         c.restore();
       }
       if (s.phase === 'floss' && V === 'play') this.floss(c);
@@ -4428,15 +4522,22 @@ export function createBattleEngine(options = {}) {
         };
       if (who === 't' || LN.t[key]) A('t', LN.t[key], key);
       else if (who === 'v') {
-        A('v' + B, LN.v[B][key], key);
-        A('y', LN.y[B + key], B + key);
+        const b = this.voiceOf(B);
+        A('v' + b, LN.v[b][key], key);
+        // The extra lines are about the drawn villain's looks.
+        if (!BOSS[B].custom) A('y', LN.y[B + key], B + key);
       } else {
         A('rex', LN.rex[key], key);
         A('x', LN.x[key], key);
       }
-      // The recordings say the drawn villain's own name, so a renamed one skips those.
-      if (BOSS[B].custom) return key === 'n' + B ? [] : O.filter((q) => !q.text.includes(VILLAINS[B].name));
-      return O;
+      // The recordings say the drawn villain's own name and looks, so a parent's villain skips those.
+      if (!BOSS[B].custom) return O;
+      if (key === 'n' + B) return [];
+      return who !== 'v' ? O : O.filter((q) => !q.text.includes(VILLAINS[0].name) && !q.text.includes('crown'));
+    }
+    /** A parent's villain has no tentacles or shell to talk about, so it sounds like the first one, plain lines only. */
+    voiceOf(B) {
+      return BOSS[B].custom ? 0 : B;
     }
     bossPic(b) {
       return BOSS[b].pic;
@@ -5157,7 +5258,7 @@ export function createBattleEngine(options = {}) {
         g.shake = 1;
         b.arm = 1;
         this.fx('slam', 0.9);
-        this.fx('v' + B + 'r', 0.7);
+        this.fx('v' + this.voiceOf(B) + 'r', 0.7);
         this.pop(
           b.x,
           GY - 60,

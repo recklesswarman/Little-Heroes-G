@@ -204,7 +204,7 @@
         <item quantity="other">%d seconds left</item>
     </plurals>
     <string name="voice_cancel">Cancel</string>
-    <string name="voice_stop">Stop</string>
+    <string name="voice_finish">Stop</string>
     <string name="voice_yours">Your voice message</string>
     <string name="voice_again">Again</string>
     <string name="voice_hears_all">Only your kids and the parents can hear it. It is deleted after 30 days.</string>

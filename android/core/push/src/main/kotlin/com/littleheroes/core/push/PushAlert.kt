@@ -15,6 +15,10 @@ enum class PushKind(val wire: String, val isParent: Boolean) {
 
     /** A new version of this app. The alert's refId is its number. */
     AppUpdate("app_update", isParent = true),
+
+    /** Time to pick a theme for the week's new shop items, and later: the items are ready to check. */
+    WeeklyTheme("weekly_theme", isParent = true),
+    WeeklyItems("weekly_items", isParent = true),
     Approved("approved", isParent = false),
     Redo("redo", isParent = false),
     RewardApproved("reward_approved", isParent = false),
@@ -35,7 +39,7 @@ data class PushAlert(
     val heroId: String?,
 ) {
     fun toDestination(): PushDestination = when (kind) {
-        PushKind.Request, PushKind.Reply, PushKind.Missed -> PushDestination.ParentInbox
+        PushKind.Request, PushKind.Reply, PushKind.Missed, PushKind.WeeklyTheme, PushKind.WeeklyItems -> PushDestination.ParentInbox
         PushKind.KidMessage -> PushDestination.ParentMessages
         PushKind.Spelling -> PushDestination.ParentSpelling
         PushKind.AppUpdate -> PushDestination.ParentUpdates
@@ -121,7 +125,7 @@ sealed interface PushDestination {
             val kind = PushKind.fromWire(intent.getStringExtra(PushAlert.EXTRA_KIND)) ?: return null
             val heroId = intent.getStringExtra(PushAlert.EXTRA_HERO_ID)?.trim()?.ifEmpty { null }
             return when (kind) {
-                PushKind.Request, PushKind.Reply, PushKind.Missed -> ParentInbox
+                PushKind.Request, PushKind.Reply, PushKind.Missed, PushKind.WeeklyTheme, PushKind.WeeklyItems -> ParentInbox
                 PushKind.KidMessage -> ParentMessages
                 PushKind.Spelling -> ParentSpelling
                 PushKind.AppUpdate -> ParentUpdates

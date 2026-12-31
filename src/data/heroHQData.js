@@ -736,6 +736,19 @@ export function getTrophiesForDisplay(storeState = {}, progressionStats = null) 
     });
   }
 
+  if (hasDefeatedBoss('slimy_sour_slushie', 'trophy_slimy_sour_slushie')) {
+    trophies.push({
+      id: 'trophy_slimy_sour_slushie',
+      title: "Slimy Sour Slushie's Frosty Cup",
+      category: '3D Colosseum Arena',
+      emoji: '🥤',
+      iconColor: 'from-lime-400 to-sky-500',
+      dateEarned: 'Boss Cleansed',
+      lore: 'A frosty cup, scrubbed so clean that not one drop of sour slime is left!',
+      rexPraise: 'You melted the brain freeze! The Slimy Sour Slushie is cool, clean and your new friend!'
+    });
+  }
+
   // 2c. Flawless Zone Transition Trophies
   const maxFlawlessZones = Math.max(
     Number(safeState.flawlessZonesCount) || 0,

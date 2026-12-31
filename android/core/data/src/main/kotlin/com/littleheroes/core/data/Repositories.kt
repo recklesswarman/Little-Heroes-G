@@ -51,6 +51,7 @@ enum class ParentTask {
     Approve, Reject, SendMessage, HearMessage, DeleteMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, GiveAgain, ChangeShopItem, ChangeGearBonus,
     ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangeScreenTime, TabletInternet, SendReport, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
     AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid, ChangeChore, RemoveChore, ChangeRoutines, ChangeRex, ChangeSpelling, UpdateApp,
+    ChangeWeeklyItems, PickTheme, CheckNewItems,
 }
 
 /** An action that waits for the PIN, so the parent can see what entering it will do. */
@@ -210,6 +211,7 @@ interface HeroServices {
     val chores: ChoresRepository
     val rex: RexRepository
     val spelling: SpellingRepository
+    val weeklyItems: WeeklyItemsRepository
     val homeScreen: HomeScreenRepository
     val fridge: FridgeRepository
     val updates: UpdatesRepository

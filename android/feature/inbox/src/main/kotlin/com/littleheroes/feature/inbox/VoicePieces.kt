@@ -165,7 +165,7 @@ internal fun Recording(seconds: Int, kid: Kid?, onCancel: () -> Unit, onStop: ()
                 Modifier.weight(1.6f).heightIn(min = 56.dp),
                 shape = MaterialTheme.shapes.medium,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.onSecondary),
-            ) { Text(stringResource(R.string.voice_stop), style = MaterialTheme.typography.titleMedium) }
+            ) { Text(stringResource(R.string.voice_finish), style = MaterialTheme.typography.titleMedium) }
         }
     }
 }

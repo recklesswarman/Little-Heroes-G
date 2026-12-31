@@ -427,7 +427,7 @@ internal fun BattleEngine.extra(dt: Double) {
         act("roar", 1.3)
         g.mad = 1.3
         g.shake = 0.8
-        fx("v" + s.boss + "r", 0.8)
+        fx("v" + voiceOf(s.boss) + "r", 0.8)
         say("v", "rage", 3)
         g.q = Cue("rex", "rage", 2, g.t)
         g.next = max(g.next, 3.0)
@@ -657,7 +657,7 @@ internal fun BattleEngine.enStep(dt: Double) {
         g.shake = 1.0
         b.arm = 1.0
         fx("slam", 0.9)
-        fx("v" + B + "r", 0.7)
+        fx("v" + voiceOf(B) + "r", 0.7)
         pop(b.x, GY - 60, if (E.k == 1) listOf(0xFF7FD8FF, 0xFFFFFFFF, 0xFFBFEFFF) else listOf(0xFFC4476B, 0xFFFFA9BD, 0xFFFFFFFF), 60, 620.0)
         for (t in g.teeth) {
             t.jump = 1.0
@@ -790,7 +790,7 @@ internal fun BattleEngine.setBoss(i: Int, silent: Boolean = false) {
     if (silent) {
         return
     }
-    sound.prepare("v" + i)
+    sound.prepare("v" + voiceOf(i))
     act("hop", 0.8)
     say("rex", "n" + i, 3)
 }
