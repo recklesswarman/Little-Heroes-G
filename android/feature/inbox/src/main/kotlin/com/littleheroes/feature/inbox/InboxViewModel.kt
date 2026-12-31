@@ -46,6 +46,8 @@ internal data class InboxState(
     val answering: Set<String> = emptySet(),
     /** Why the last such answer didn't arrive. */
     val missedProblem: Pair<Reason, String?>? = null,
+    /** Kids' messages and answers that this parent hasn't read or heard. */
+    val newMessages: Int = 0,
     val weekly: WeeklyOverview = WeeklyOverview(),
     /** The new items of the weeks that wait, with their pictures. Only while the parent has the app unlocked. */
     val newItems: Map<LocalDate, ItemSeries> = emptyMap(),
@@ -70,6 +72,10 @@ internal class InboxViewModel(private val services: HeroServices, private val qu
             tooLate = answers.tooLate,
             trouble = requests.trouble ?: kids.trouble,
         )
+    }
+
+    private val newMessages = combine(services.inbox.fromKids.keepTrying(), services.inbox.messages.keepTrying()) { fromKids, sent ->
+        fromKids.value.orEmpty().count { it.isNew } + sent.value.orEmpty().count { it.isReplyNew }
     }
 
     private val weekly = services.weeklyItems.overview.keepTrying().map { it.value ?: WeeklyOverview() }
@@ -98,8 +104,9 @@ internal class InboxViewModel(private val services: HeroServices, private val qu
         services.inbox.missed.keepTrying(),
         answering,
         missedProblem,
-    ) { state, missed, sending, problem ->
-        state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem)
+        newMessages,
+    ) { state, missed, sending, problem, new ->
+        state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem, newMessages = new)
     }
 
     val state: StateFlow<InboxState> = combine(inboxState, weekly, newItems) { state, overview, items ->

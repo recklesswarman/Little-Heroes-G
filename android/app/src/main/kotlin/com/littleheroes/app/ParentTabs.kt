@@ -86,18 +86,23 @@ fun ParentTabs(
         securityVisit = timesLocked,
         first = if (kid == null) ParentTab.Inbox else ParentTab.More,
         toTab = if (wantsRewards) ParentTab.Rewards else when (pushDestination) {
-            is PushDestination.ParentInbox -> ParentTab.Inbox
+            is PushDestination.ParentInbox, is PushDestination.ParentMessages -> ParentTab.Inbox
             is PushDestination.ParentSpelling, is PushDestination.ParentUpdates -> ParentTab.More
             is PushDestination.KidQuests, is PushDestination.KidBrushing, is PushDestination.KidShop, null -> null
         },
-        // For the spelling words and a new version, More still has to open the page.
+        // For a kid's message, the spelling words and a new version, the tab still has to open the page.
         onTabShown = {
-            if (it == ParentTab.Inbox) onConsumePush()
+            if (it == ParentTab.Inbox && pushDestination != PushDestination.ParentMessages) onConsumePush()
             if (it == ParentTab.Rewards) wantsRewards = false
         },
     ) { tab ->
         when (tab) {
-            ParentTab.Inbox -> InboxTab(services, onOpenRewards = { wantsRewards = true })
+            ParentTab.Inbox -> InboxTab(
+                services,
+                toMessages = pushDestination == PushDestination.ParentMessages,
+                onAlertShown = onConsumePush,
+                onOpenRewards = { wantsRewards = true },
+            )
             ParentTab.Rewards -> RewardsTab(services)
             ParentTab.Security -> SecurityTab(services)
             ParentTab.More -> MoreTab(

@@ -412,3 +412,13 @@ Versions come from Google's Maven and Maven Central. Not yet confirmed by a test
 - **An approved item** goes in `digitalGear` (furniture in `parentCustomFurniture`) and the server's catalog in one transaction, with an ID made of the week and the part, so a second tap adds nothing twice. It is taken out of the shop on the Rewards tab like any other shop item.
 - **The two alerts**, `weekly_theme` and `weekly_items`, go to parents' devices only and are the only ones that bedtime doesn't hold back.
 - **The pages** are in `:feature:inbox` (`Weekly*.kt`), the settings under More.
+
+## Voice messages between parents and kids: where things are kept
+
+- **Messages** of both directions are in `kid_messages`. A parent's message has a `heroId`. A kid's has `fromHeroId` and `toParent: true` instead, so an older app doesn't show it to a kid. With a recording it also has `voice: {clipId, seconds}`.
+- **Recordings** are in `voice_clips`, which no device can read. `getVoiceMessage` gives one to a parent, or to the kid it is for or from. They are AAC of at most 30 seconds, and the server counts the frames itself. Firestore deletes them after 30 days (`expireAt`).
+- **New or not:** `seenBy` lists the parents who read or heard a message, and `markMessagesSeen` adds to it. A message from before this has no list and counts as seen.
+- **A voice answer** sets `reply: "voice"` on the parent's message, and is a message of its own with `replyTo`.
+- **The daily limit** for each kid (20) is counted in `voice_counts`.
+- **In the app:** `:core:voice` records and plays (`VoiceNotes`), `:feature:inbox` has the parents' page and `:feature:quests` the kids' card (`KidTalk.kt`).
+- On a shared tablet the app tells the server which kid is playing, as it does for quests. A kid who opens a sibling's profile can hear that sibling's messages.

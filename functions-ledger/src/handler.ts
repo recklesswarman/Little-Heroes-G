@@ -30,6 +30,7 @@ import {
   handleListPasskeys
 } from "./passkeys";
 import { handleReplyToMessage, handleSendKidMessage, handleSetBedtime } from "./family";
+import { handleDeleteMessages, handleGetVoiceMessage, handleMarkMessagesSeen, handleSendParentMessage } from "./voiceMessages";
 import { handleLogStorySafety, handleSaveKidLearning, handleSaveKidProfile, handleSaveParentSettings } from "./settings";
 import { handleSaveScreenMinutes } from "./screenMinutes";
 import { handleSaveSpelling } from "./spelling";
@@ -474,7 +475,8 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
 const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward", "removeMissedChore"]);
 
 const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush",
-  "saveWeeklyItems", "setWeeklyTheme", "getWeeklySeries", "changeWeeklyItem", "answerWeeklyItems", "remakeWeeklyItem"]);
+  "saveWeeklyItems", "setWeeklyTheme", "getWeeklySeries", "changeWeeklyItem", "answerWeeklyItems", "remakeWeeklyItem",
+  "sendParentMessage", "getVoiceMessage", "markMessagesSeen", "deleteMessages"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -808,6 +810,18 @@ async function dispatchLedgerActionInner(
   }
   if (action === "replyToMessage") {
     return handleReplyToMessage(db, code, auth, args, nowMs);
+  }
+  if (action === "sendParentMessage") {
+    return handleSendParentMessage(db, code, auth, args, nowMs, formatDayInTimeZone);
+  }
+  if (action === "getVoiceMessage") {
+    return handleGetVoiceMessage(db, code, auth, args, nowMs);
+  }
+  if (action === "markMessagesSeen") {
+    return handleMarkMessagesSeen(db, code, auth, args, nowMs);
+  }
+  if (action === "deleteMessages") {
+    return handleDeleteMessages(db, code, auth, args, nowMs);
   }
 
   if (action === "registerPush") {

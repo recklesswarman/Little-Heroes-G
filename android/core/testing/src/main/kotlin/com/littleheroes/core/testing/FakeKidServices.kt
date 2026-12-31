@@ -6,6 +6,8 @@ import com.littleheroes.core.data.ActivityRepository
 import com.littleheroes.core.data.MissedNote
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.KidMessage
+import com.littleheroes.core.data.ParentTalkRepository
+import com.littleheroes.core.data.VOICE_REPLY
 import com.littleheroes.core.data.KidProfile
 import com.littleheroes.core.data.KidServices
 import com.littleheroes.core.data.KidSpelling
@@ -53,6 +55,20 @@ class FakeKidServices(private val record: (String) -> Unit, spellingLists: Flow<
     override val wallet = MutableStateFlow(
         KidWallet(goldPoints = 140, heldGoldPoints = 0, coins = 85, xp = 1200, pets = mapOf("1" to PetProgress(sparks = 120, xp = 2300))),
     )
+
+    override val parentTalk = Talk()
+
+    inner class Talk : ParentTalkRepository {
+        override suspend fun say(audio: ByteArray, clientId: String, answerTo: KidMessage?) {
+            record("say ${audio.size} ${answerTo?.id}")
+            if (answerTo != null) quests.messages.update { all -> all.map { if (it.id == answerTo.id) it.copy(reply = VOICE_REPLY) else it } }
+        }
+        override suspend fun write(text: String, clientId: String) = record("write $text")
+        override suspend fun recording(message: KidMessage): ByteArray {
+            record("recording ${message.id}")
+            return byteArrayOf(1, 2, 3)
+        }
+    }
 
     override val playTime = Time()
 

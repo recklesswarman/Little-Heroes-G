@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="push_channel_parent_name">Parent alerts</string>
-    <string name="push_channel_parent_description">Requests waiting for your answer, replies from your heroes, and reminders you turned on</string>
+    <string name="push_channel_parent_description">Requests waiting for your answer, messages and replies from your heroes, and reminders you turned on</string>
     <string name="push_channel_kid_name">Hero updates</string>
     <string name="push_channel_kid_description">Approved quests, rewards, shop items, and messages from home</string>
     <string name="push_lock_screen_title">Little Heroes</string>
@@ -20,6 +20,13 @@
 
     <string name="push_reply_title">New reply from your hero</string>
     <string name="push_reply_body">Tap to see their reply.</string>
+
+    <plurals name="push_kid_message_title">
+        <item quantity="one">New message from your hero</item>
+        <item quantity="other">%d new messages from your heroes</item>
+    </plurals>
+    <string name="push_kid_message_voice_body">A voice message. Tap to listen.</string>
+    <string name="push_kid_message_many_body">Tap to see and hear them.</string>
 
     <string name="push_spelling_title">New spelling words?</string>
     <string name="push_spelling_body">Tap to add the words for the new week.</string>

@@ -48,7 +48,7 @@ interface AccountRepository {
 }
 
 enum class ParentTask {
-    Approve, Reject, SendMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, GiveAgain, ChangeShopItem, ChangeGearBonus,
+    Approve, Reject, SendMessage, HearMessage, DeleteMessage, AddReward, ChangeReward, RemoveReward, TakeBack, GiveThing, GiveAgain, ChangeShopItem, ChangeGearBonus,
     ChangeLevel, ChangeSongs, ChangeStories, ChangeKidStories, ChangeStoryVoice, SetBedtime, ChangeScreenTime, TabletInternet, SendReport, ChangePin, Pair, LogOutDevice, AddPasskey, RemovePasskey, OpenParentSide,
     AddParent, RemoveParent, RemoveKid, ChangeBalance, AddKid, ChangeKid, ChangeChore, RemoveChore, ChangeRoutines, ChangeRex, ChangeSpelling, UpdateApp,
     ChangeWeeklyItems, PickTheme, CheckNewItems,
@@ -104,8 +104,11 @@ interface InboxRepository {
     /** Waiting requests, oldest first. */
     val requests: Flow<List<ApprovalRequest>>
 
-    /** Newest first. */
+    /** To the kids, newest first. */
     val messages: Flow<List<KidMessage>>
+
+    /** From the kids, newest first. */
+    val fromKids: Flow<List<HeroMessage>>
 
     /** Chores the server refused, the longest ago first. */
     val missed: Flow<List<MissedChore>> get() = flowOf(emptyList())
@@ -125,6 +128,18 @@ interface InboxRepository {
      * Returns when the alert will show if bedtime holds it back.
      */
     suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant?
+
+    /** The same with a recording: AAC, up to [MAX_VOICE_SECONDS] long. */
+    suspend fun sendVoice(heroId: String?, audio: ByteArray, clientId: String): Instant?
+
+    /** The recording of a message to or from a kid. */
+    suspend fun recording(messageId: String): ByteArray
+
+    /** This parent has read or heard these. Never asks for the PIN: without a connection they stay new. */
+    suspend fun markSeen(messageIds: List<String>)
+
+    /** For good, for the kids too, with their recordings. */
+    suspend fun deleteMessages(messageIds: List<String>)
 }
 
 interface RewardsRepository {

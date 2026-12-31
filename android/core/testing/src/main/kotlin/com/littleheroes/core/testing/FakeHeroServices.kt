@@ -35,6 +35,7 @@ import com.littleheroes.core.data.FamilyReward
 import com.littleheroes.core.data.FamilyStories
 import com.littleheroes.core.data.GearBonus
 import com.littleheroes.core.data.HeroException
+import com.littleheroes.core.data.HeroMessage
 import com.littleheroes.core.data.HeroServices
 import com.littleheroes.core.data.HomemadePet
 import com.littleheroes.core.data.InboxRepository
@@ -238,6 +239,25 @@ class FakeHeroServices(val now: Instant = Instant.parse("2026-12-25T18:00:00Z"))
         override suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant? {
             record("sendMessage ${heroId ?: "all"} $text")
             return null
+        }
+        override val fromKids = MutableStateFlow(emptyList<HeroMessage>())
+        override suspend fun sendVoice(heroId: String?, audio: ByteArray, clientId: String): Instant? {
+            record("sendVoice ${heroId ?: "all"} ${audio.size}")
+            return null
+        }
+        override suspend fun recording(messageId: String): ByteArray {
+            record("recording $messageId")
+            return byteArrayOf(1, 2, 3)
+        }
+        override suspend fun markSeen(messageIds: List<String>) {
+            record("markSeen ${messageIds.joinToString(" ")}")
+            fromKids.update { all -> all.map { if (it.id in messageIds) it.copy(isNew = false) else it } }
+            messages.update { all -> all.map { if (it.id in messageIds) it.copy(isReplyNew = false) else it } }
+        }
+        override suspend fun deleteMessages(messageIds: List<String>) {
+            record("deleteMessages ${messageIds.joinToString(" ")}")
+            fromKids.update { all -> all.filterNot { it.id in messageIds } }
+            messages.update { all -> all.filterNot { it.id in messageIds } }
         }
     }
 

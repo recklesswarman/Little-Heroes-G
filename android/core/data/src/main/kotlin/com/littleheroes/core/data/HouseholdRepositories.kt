@@ -4,6 +4,7 @@ import com.littleheroes.core.contract.LedgerIds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.transform
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -162,6 +164,10 @@ internal class HouseholdFamily(
 private const val RECENT_MESSAGES = 10L
 private const val MAX_MESSAGE_WINDOW = 300L
 
+/** The kids' own messages are in the same collection, and mustn't push a parent's off the list. */
+private const val ROOM_FOR_KIDS_OWN = 40L
+private const val RECENT_FROM_KIDS = 100L
+
 internal fun messageWindowLimit(kidCount: Int): Long =
     ((kidCount.coerceAtLeast(1) + 1) * RECENT_MESSAGES).coerceAtMost(MAX_MESSAGE_WINDOW)
 
@@ -176,6 +182,9 @@ internal class HouseholdInbox(
     scope: CoroutineScope,
     stopTimeoutMillis: Long = DEFAULT_STOP_TIMEOUT_MILLIS,
 ) : InboxRepository {
+    /** The mark goes at once. The server's copy follows. */
+    private val seenHere = MutableStateFlow(emptySet<String>())
+
     override val requests = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
         // A removed kid's points are gone, so the server can't answer their requests any more.
@@ -188,13 +197,18 @@ internal class HouseholdInbox(
     override val messages = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
         kids
-            .map { activeKids -> messageWindowLimit(activeKids.size) }
+            .map { activeKids -> messageWindowLimit(activeKids.size) + ROOM_FOR_KIDS_OWN }
             .distinctUntilChanged()
             .flatMapLatest { limit ->
                 documents.watchAll("$path/kid_messages", orderBy = "sentAt" to true, limit = limit)
-                    .list { docs -> docs.mapNotNull { it.toMessage(now()) }.sortedByDescending { it.sentAt } }
+                    .list { docs -> docs.mapNotNull { it.toMessage(now(), home.uid) }.sortedByDescending { it.sentAt } }
             }
-    }
+    }.combine(seenHere) { all, seen -> all.map { if (it.id in seen) it.copy(isReplyNew = false) else it } }
+
+    override val fromKids = account.sharedLive(scope, stopTimeoutMillis) { home ->
+        documents.watchAll("households/${home.householdCode}/kid_messages", "toParent" to true, "sentAt" to true, RECENT_FROM_KIDS)
+            .list { docs -> docs.mapNotNull { it.toHeroMessage(now(), home.uid) }.sortedByDescending { it.sentAt } }
+    }.combine(seenHere) { all, seen -> all.map { if (it.id in seen) it.copy(isNew = false) else it } }
 
     override val missed = account.sharedLive(scope, stopTimeoutMillis) { home ->
         val path = "households/${home.householdCode}"
@@ -254,11 +268,47 @@ internal class HouseholdInbox(
         }
     }
 
-    override suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant? {
+    override suspend fun sendMessage(heroId: String?, text: String, clientId: String): Instant? =
+        sendToKid("clientUuid" to clientId, "text" to text.trim(), "heroId" to heroId)
+
+    override suspend fun sendVoice(heroId: String?, audio: ByteArray, clientId: String): Instant? =
+        sendToKid("clientUuid" to clientId, "audio" to audio.toBase64(), "heroId" to heroId)
+
+    private suspend fun sendToKid(vararg message: Pair<String, Any?>): Instant? {
         val code = account.ready().householdCode
-        return session.withParent(WaitingTask(ParentTask.SendMessage)) {
-            ledger.run(code, "sendKidMessage", "clientUuid" to clientId, "text" to text.trim(), "heroId" to heroId)
-        }.time("alertWaitsUntil")
+        return session.withParent(WaitingTask(ParentTask.SendMessage)) { ledger.run(code, "sendKidMessage", *message) }.time("alertWaitsUntil")
+    }
+
+    /** Listening pays nothing, so a parent's own account needs no PIN for it. A shared tablet still does. */
+    override suspend fun recording(messageId: String): ByteArray {
+        val code = account.ready().householdCode
+        return try {
+            ledger.run(code, "getVoiceMessage", "messageId" to messageId)
+        } catch (e: HeroException) {
+            if (!e.isSessionEnded) throw e
+            session.withParent(WaitingTask(ParentTask.HearMessage)) { ledger.run(code, "getVoiceMessage", "messageId" to messageId) }
+        }.recording()
+    }
+
+    override suspend fun markSeen(messageIds: List<String>) {
+        val new = messageIds.filter { it !in seenHere.value }.take(MAX_IDS)
+        if (new.isEmpty()) return
+        seenHere.update { it + new }
+        try {
+            ledger.run(account.ready().householdCode, "markMessagesSeen", "messageIds" to new)
+        } catch (_: HeroException) {
+            seenHere.update { it - new.toSet() }
+        }
+    }
+
+    override suspend fun deleteMessages(messageIds: List<String>) {
+        val code = account.ready().householdCode
+        session.withParent(WaitingTask(ParentTask.DeleteMessage)) { ledger.run(code, "deleteMessages", "messageIds" to messageIds) }
+    }
+
+    private companion object {
+        /** The most that the server takes at once (functions-ledger/src/voiceMessages.ts). */
+        const val MAX_IDS = 50
     }
 }
 

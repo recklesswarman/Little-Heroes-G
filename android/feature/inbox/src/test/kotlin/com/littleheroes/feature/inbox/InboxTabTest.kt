@@ -1,5 +1,6 @@
 package com.littleheroes.feature.inbox
 
+import com.littleheroes.core.testing.FakeVoice
 import com.littleheroes.core.testing.assertFits
 import android.content.Context
 import android.graphics.Bitmap
@@ -42,6 +43,7 @@ import coil3.decode.DataSource
 import coil3.request.ErrorResult
 import coil3.request.SuccessResult
 import com.littleheroes.core.data.Kid
+import com.littleheroes.core.data.HeroMessage
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.design.LittleHeroesTheme
@@ -73,6 +75,7 @@ class InboxTabTest {
     val compose = createAndroidComposeRule<ComponentActivity>()
 
     private val family = TestFamily()
+    private val device = FakeVoice()
     private val oldZone = TimeZone.getDefault()
     private var photoLoads = true
 
@@ -99,7 +102,7 @@ class InboxTabTest {
     )
 
     private fun open() = compose.setContent {
-        LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { InboxTab(family, family.clock) } }
+        LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { InboxTab(family, family.clock, tools = device.tools) } }
     }
 
     private fun label(text: String): SemanticsNodeInteraction = compose.onNodeWithContentDescription(text)
@@ -159,7 +162,7 @@ class InboxTabTest {
     fun openingAnotherPageSendsTheDecision() {
         open()
         label("Approve Make the bed for Otis").performClick()
-        label("Send a message to the kids").performClick()
+        label("Messages with the kids").performClick()
         compose.waitForIdle()
         assertEquals(listOf("approve req_2"), family.answers())
     }
@@ -271,7 +274,7 @@ class InboxTabTest {
     fun aMessageIsSentAndBedtimeIsExplained() {
         family.alertAt = Instant.parse("2026-12-26T07:00:00Z")
         open()
-        label("Send a message to the kids").performClick()
+        label("Messages with the kids").performClick()
         compose.onNodeWithText("Kids can tap the message to hear it. Between 9 PM and 7 AM it waits until morning.").assertExists()
         compose.onNodeWithText("Otis").performClick().assertIsSelected()
         compose.onNodeWithText("Dinner is ready").performClick()
@@ -286,7 +289,7 @@ class InboxTabTest {
     @Test
     fun theMessageSurvivesARotation() {
         open()
-        label("Send a message to the kids").performClick()
+        label("Messages with the kids").performClick()
         label("Your message").performTextInput("Shoes on, please")
         compose.onNodeWithText("Juniper").performClick()
         compose.activityRule.scenario.recreate()
@@ -298,11 +301,71 @@ class InboxTabTest {
     @Test
     fun theCounterShowsNearTheLimit() {
         open()
-        label("Send a message to the kids").performClick()
+        label("Messages with the kids").performClick()
         label("Your message").performTextInput("a".repeat(150))
         compose.onNodeWithText("50 characters left").assertDoesNotExist()
         label("Your message").performTextInput("a".repeat(49))
         compose.onNodeWithText("1 character left").assertExists()
+    }
+
+    private fun fromTheKids() {
+        val now = family.fake.now
+        family.fromKidsList.value = listOf(
+            HeroMessage("k1", "hero_1", "Voice message", now.minusSeconds(120), voiceSeconds = 9, isNew = true),
+            HeroMessage("k2", "hero_2", "Can we have pancakes?", now.minusSeconds(1500), isNew = true),
+            HeroMessage("k3", "hero_2", "Voice message", now.minusSeconds(9000), voiceSeconds = 21, answerTo = "Come downstairs"),
+            HeroMessage("k4", "hero_1", "I fed the dog", now.minusSeconds(90_000)),
+        )
+        val at = now.minusSeconds(7200)
+        family.messageList.value = listOf(
+            KidMessage("m4", "hero_1", "Voice message", false, at, "voice", at, voiceSeconds = 14),
+            KidMessage("m5", "hero_2", "Come downstairs", false, at, "voice", at),
+        )
+    }
+
+    private fun voicePictures(name: String) {
+        fromTheKids()
+        open()
+        savePicture("voice-inbox-$name")
+        label("Messages with the kids, 2 new").performClick()
+        savePicture("voice-messages-$name")
+        compose.onNodeWithText("Juniper answered out loud").performScrollTo()
+        savePicture("voice-messages-end-$name")
+        compose.onAllNodesWithText("Answer Otis").onFirst().performScrollTo().performClick()
+        wait(12_050)
+        assertTrue(device.isOn)
+        compose.onNodeWithText("18 seconds left").assertExists()
+        savePicture("voice-recording-$name")
+        compose.onNodeWithText("Stop").performScrollTo().performClick()
+        savePicture("voice-ready-$name")
+        compose.onNodeWithText("Send to Otis").performClick()
+        wait(100)
+        assertEquals("sendVoice hero_2 40", family.calls.last())
+    }
+
+    @Test
+    fun voiceOnAPhone() = voicePictures("phone")
+
+    @Test
+    @Config(qualifiers = "w360dp-h792dp-xhdpi", fontScale = 1.5f)
+    fun voiceWithLargeText() = voicePictures("phone-large-text")
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun voiceOnATablet() = voicePictures("tablet")
+
+    @Test
+    fun aMessageIsDeletedOnlyAfterAYes() {
+        fromTheKids()
+        open()
+        label("Messages with the kids, 2 new").performClick()
+        label("Delete the message from Juniper").performClick()
+        compose.onNodeWithText("Keep it").performClick()
+        assertTrue(family.calls.none { it.startsWith("delete") })
+        label("Delete the message from Juniper").performClick()
+        compose.onNodeWithText("Delete").performClick()
+        wait(100)
+        assertTrue("deleteMessages k1" in family.calls)
     }
 
     @Test

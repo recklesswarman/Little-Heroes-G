@@ -27,7 +27,9 @@ import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -90,14 +92,19 @@ import com.littleheroes.core.pictures.PetPicture
 import com.littleheroes.core.pictures.Price
 import com.littleheroes.core.pictures.groundShadow
 import com.littleheroes.core.pictures.softEnd
+import com.littleheroes.core.voice.VoiceTools
 import com.littleheroes.feature.gifts.GiftBox
 import kotlinx.coroutines.flow.catch
 
 /** Boards 9 and 10. Wide: the pet and the parent's message stand beside the list. Tall: above it. */
 @Composable
-internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: PhotoCamera? = null) {
+internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: PhotoCamera? = null, tools: VoiceTools? = null) {
     val model = viewModel { QuestsViewModel(scope.services.kid) }
     val context = LocalContext.current
+    // Of this kid alone: what one kid said never goes out under another kid's name.
+    val talk = viewModel(key = "talk ${scope.kid.id}") { TalkModel(scope.services.kid.parentTalk, tools ?: VoiceTools.of(context.applicationContext)) }
+    QuietWhenAway(talk)
+    val say = rememberTalk(talk)
     // Kept here, so the list is where it was after a photo.
     val place = rememberLazyGridState()
     val today by model.quests.collectAsStateWithLifecycle(null)
@@ -124,6 +131,7 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
         return
     }
 
+    TalkBox(talk, say)
     val isPhone = isPhoneWindow()
     val edge = if (isPhone) 16.dp else 24.dp
     Column(Modifier.fillMaxSize().padding(start = edge, top = if (isPhone) 10.dp else 24.dp, end = edge), Arrangement.spacedBy(if (isPhone) 10.dp else 16.dp)) {
@@ -137,10 +145,15 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                         TabsAndGoal(model, scope, isWide = true)
                         QuestGrid(quests, model, scope, place, GridCells.Adaptive(230.dp), pictureHeight = 158)
                     }
-                    Column(Modifier.width(284.dp).fillMaxHeight().padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
-                        PetCard(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
-                        MessageCard(model, isWide = false)
+                    // On a low screen the cards need all the room, so they scroll and the pet comes last.
+                    val isLow = this@BoxWithConstraints.maxHeight < 600.dp * LocalDensity.current.fontScale
+                    val side = Modifier.width(284.dp).fillMaxHeight()
+                    Column(if (isLow) side.verticalScroll(rememberScrollState()).padding(bottom = 20.dp) else side.padding(bottom = 20.dp), Arrangement.spacedBy(14.dp)) {
+                        if (!isLow) PetCard(scope, Modifier.fillMaxWidth().weight(1f, fill = false).height(424.dp))
+                        MessageCard(model, talk, isWide = false, onTalk = say)
+                        TalkCard(talk) { say(null) }
                         BrushingDays(model)
+                        if (isLow) PetCard(scope, Modifier.fillMaxWidth().height(200.dp))
                     }
                 }
             } else {
@@ -152,7 +165,8 @@ internal fun QuestsScreen(scope: KidScope, photoOf: String? = null, camera: Phot
                             Row(Modifier.height(IntrinsicSize.Min), Arrangement.spacedBy(16.dp)) {
                                 if (columns > 1) PetCard(scope, Modifier.width(200.dp).heightIn(min = 190.dp).fillMaxHeight())
                                 Column(Modifier.weight(1f), Arrangement.spacedBy(16.dp)) {
-                                    MessageCard(model, isWide = columns > 1)
+                                    MessageCard(model, talk, isWide = columns > 1, onTalk = say)
+                                    TalkCard(talk) { say(null) }
                                     BrushingDays(model)
                                 }
                             }

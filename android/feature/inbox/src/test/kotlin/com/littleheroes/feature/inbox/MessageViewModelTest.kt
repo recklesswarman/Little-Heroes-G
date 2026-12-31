@@ -3,6 +3,7 @@ package com.littleheroes.feature.inbox
 import androidx.lifecycle.SavedStateHandle
 import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.testing.FakeVoice
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -33,7 +34,7 @@ class MessageViewModelTest {
     fun tearDown() = Dispatchers.resetMain()
 
     private fun TestScope.open(saved: SavedStateHandle = SavedStateHandle()): MessageViewModel {
-        val model = MessageViewModel(family, saved, backgroundScope)
+        val model = MessageViewModel(family, saved, FakeVoice().tools, backgroundScope)
         backgroundScope.launch { model.state.collect {} }
         runCurrent()
         return model

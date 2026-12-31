@@ -7,7 +7,11 @@
         <item quantity="other">%d requests waiting for you</item>
     </plurals>
     <string name="inbox_message">Message</string>
-    <string name="inbox_message_label">Send a message to the kids</string>
+    <string name="inbox_message_label">Messages with the kids</string>
+    <plurals name="inbox_message_new_label">
+        <item quantity="one">Messages with the kids, %d new</item>
+        <item quantity="other">Messages with the kids, %d new</item>
+    </plurals>
     <string name="inbox_loading">Loading requests</string>
     <string name="inbox_caught_up">All caught up</string>
     <string name="inbox_caught_up_detail">New requests from the kids show up here.</string>
@@ -132,7 +136,7 @@
     <string name="request_coins">Coins, already paid</string>
     <string name="request_approve_points">Approve %s</string>
 
-    <string name="message_title">Send a message</string>
+    <string name="messages_title">Messages</string>
     <string name="message_who">Who is it for?</string>
     <string name="message_all_kids">All kids</string>
     <string name="message_text">Your message</string>
@@ -170,5 +174,45 @@
     <string name="message_reply_laugh">%s sent a laugh</string>
     <string name="message_reply_party">%s sent a party popper</string>
     <string name="message_reply_hug">%s sent a hug</string>
+    <string name="message_reply_voice">%s answered out loud</string>
+    <string name="messages_new">New from your kids</string>
+    <string name="messages_from_kids">From your kids</string>
+    <string name="messages_new_mark">New</string>
+    <string name="messages_answer_to">Answer to “%s”</string>
+    <string name="messages_answer_to_voice">Answer to your voice message</string>
+    <string name="messages_answer">Answer %s</string>
+    <string name="messages_show_all">Show older messages</string>
+    <string name="messages_show_fewer">Show fewer messages</string>
+    <string name="message_delete">Delete</string>
+    <string name="message_delete_from">Delete the message from %s</string>
+    <string name="message_delete_yours">Delete your message “%s”</string>
+    <string name="message_delete_title">Delete this message?</string>
+    <string name="message_delete_detail">It goes away for the kids and for the other parent too.</string>
+    <string name="message_delete_no">Keep it</string>
+    <string name="message_not_deleted">Not deleted. %s</string>
+    <string name="voice_play_from">Play the message from %s</string>
+    <string name="voice_play_yours">Play your message</string>
+    <string name="voice_stop_playing">Stop playing</string>
+    <string name="voice_record">Record your voice</string>
+    <plurals name="voice_record_detail">
+        <item quantity="one">Up to %d second</item>
+        <item quantity="other">Up to %d seconds</item>
+    </plurals>
+    <string name="voice_recording_all">Recording for all kids</string>
+    <string name="voice_recording_one">Recording for %s</string>
+    <string name="voice_recording_spoken">The microphone is on</string>
+    <plurals name="voice_seconds_left">
+        <item quantity="one">%d second left</item>
+        <item quantity="other">%d seconds left</item>
+    </plurals>
+    <string name="voice_cancel">Cancel</string>
+    <string name="voice_finish">Stop</string>
+    <string name="voice_yours">Your voice message</string>
+    <string name="voice_again">Again</string>
+    <string name="voice_hears_all">Only your kids and the parents can hear it. It is deleted after 30 days.</string>
+    <string name="voice_hears_one">Only %s and the parents can hear it. It is deleted after 30 days.</string>
+    <string name="voice_not_allowed">The microphone is off for this app. You can turn it on in your phone\'s settings, under Little Heroes, Permissions.</string>
+    <string name="voice_not_recorded">Nothing was recorded. Try again, and check that no other app uses the microphone.</string>
+    <string name="voice_not_loaded">The message can\'t be played right now. Check the internet and try again.</string>
     <string name="message_reply_other">%s answered</string>
 </resources>

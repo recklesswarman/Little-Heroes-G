@@ -55,6 +55,7 @@ A page has to fit these devices, whatever size its sketch has:
 | 397 to 404 | [Parent: weekly shop items](weekly-items/pictures.md), [notes](weekly-items/README.md) | `feature/inbox` |
 | 405 to 409 | [Kids: goals for days in a row](habit-goals/pictures.md), [notes](habit-goals/README.md) | `feature/quests`, `feature/gifts` |
 | 416 to 448 | [Parent: the new reward studio](ai-studio/README.md), [how to build it](ai-studio/HANDOFF.md) | `feature/studio` |
+| 452 to 459 | [Kids and parent: voice messages](voice-messages/README.md) | `feature/inbox`, `feature/quests`, `core/voice` |
 
 More pictures: [widgets](widgets), and the finished pages on a phone and a small tablet: [phone-menu](phone-menu), [phone-pages](phone-pages), [small-tablet](small-tablet), [spelling-app](spelling-app), [spelling-website](spelling-website).
 
@@ -79,7 +80,7 @@ The owner has the original, and it opens only for them. No agent has to wait for
 
 ## A new screen
 
-1. The next free number is **452**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
+1. The next free number is **460**. Draw in the same style: look at the group it belongs to first. Draw parent screens at **360 x 792**, and kids' screens at that size too when the page is used on the phone.
 2. Show it to the owner, in the owner's copy or as pictures, and **wait for the yes**.
 3. Then add the pictures here, in the group's folder, with a line on what it does, and build it.
 

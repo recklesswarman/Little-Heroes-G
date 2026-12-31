@@ -2,7 +2,6 @@ package com.littleheroes.core.voice
 
 import android.content.Context
 import android.media.AudioAttributes
-import android.media.MediaDataSource
 import android.media.MediaPlayer
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
@@ -102,18 +101,6 @@ class AndroidStorySpeaker(
         } finally {
             engine.stop()
             engine.shutdown()
-        }
-    }
-
-    /** Kids' words never touch the disk. */
-    private class InMemory(private val bytes: ByteArray) : MediaDataSource() {
-        override fun getSize() = bytes.size.toLong()
-        override fun close() = Unit
-        override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
-            if (position >= bytes.size) return -1
-            val count = minOf(size.toLong(), bytes.size - position).toInt()
-            bytes.copyInto(buffer, offset, position.toInt(), position.toInt() + count)
-            return count
         }
     }
 

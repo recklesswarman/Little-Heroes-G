@@ -41,6 +41,14 @@
       ]
     },
     {
+      "collectionGroup": "kid_messages",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "toParent", "order": "ASCENDING" },
+        { "fieldPath": "sentAt", "order": "DESCENDING" }
+      ]
+    },
+    {
       "collectionGroup": "chatHistory",
       "queryScope": "COLLECTION",
       "fields": [
@@ -92,6 +100,17 @@
       "collectionGroup": "kid_messages",
       "fieldPath": "expireAt",
       "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "voice_clips",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "voice_clips",
+      "fieldPath": "audio",
       "indexes": []
     },
     {

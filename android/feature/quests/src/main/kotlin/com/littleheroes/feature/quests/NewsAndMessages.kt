@@ -27,19 +27,28 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.littleheroes.core.data.KidMessage
 import com.littleheroes.core.data.QuestNews
+import com.littleheroes.core.data.VOICE_REPLY
 import com.littleheroes.core.data.messageReplies
 import com.littleheroes.core.design.KidIconButton
 import com.littleheroes.core.design.KidIcons
 import com.littleheroes.core.design.KidType
+import com.littleheroes.core.design.LocalReadAloud
+import com.littleheroes.core.design.PlayButton
 import com.littleheroes.core.design.ReadAloudButton
 import com.littleheroes.core.design.readAloud
+import com.littleheroes.core.design.voiceLength
+import com.littleheroes.core.pictures.KidTone
+import com.littleheroes.core.voice.VoiceProblem
 
 private class NewsLook(val icon: ImageVector, val back: Color, val ink: Color, val title: String, val detail: String)
 
@@ -150,10 +159,12 @@ private fun Moment.look(): NewsLook {
 
 /** The parent's newest message and the kid's one answer. [isWide] puts all answers in one row. */
 @Composable
-internal fun MessageCard(model: QuestsViewModel, isWide: Boolean) {
+internal fun MessageCard(model: QuestsViewModel, talk: TalkModel, isWide: Boolean, onTalk: (KidMessage) -> Unit) {
+    val aloud = LocalReadAloud.current
+    val voice by talk.voice.state.collectAsStateWithLifecycle()
     val messages by model.messages.collectAsStateWithLifecycle(emptyList())
     val message = messages.firstOrNull() ?: return
-    val answer = message.reply ?: model.answers[message.id]
+    val answer = message.reply ?: model.answers[message.id] ?: VOICE_REPLY.takeIf { message.id in talk.answered }
     val colors = MaterialTheme.colorScheme
     Column(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(colors.inverseSurface).padding(horizontal = 16.dp, vertical = 14.dp),
@@ -165,9 +176,33 @@ internal fun MessageCard(model: QuestsViewModel, isWide: Boolean) {
                     stringResource(if (answer == null) R.string.message_from_parent else R.string.message_answered),
                     style = KidType.body.copy(fontSize = 15.sp, lineHeight = 20.sp), color = colors.inverseOnSurface,
                 )
-                Text(message.text, style = KidType.section, color = colors.background)
+                val seconds = message.voiceSeconds
+                Text(
+                    if (seconds == null) message.text else stringResource(R.string.message_voice, voiceLength(seconds)),
+                    style = KidType.section, color = colors.background,
+                )
             }
-            ReadAloudButton(message.text, label = stringResource(R.string.message_hear))
+            if (message.voiceSeconds == null) {
+                ReadAloudButton(message.text, label = stringResource(R.string.message_hear))
+            } else {
+                val isPlaying = voice.playing == message.id
+                val isLoading = voice.loading == message.id
+                PlayButton(
+                    stringResource(if (isPlaying || isLoading) R.string.talk_stop_playing else R.string.message_hear), isPlaying, isLoading,
+                    onClick = {
+                        aloud.stop()
+                        talk.hear(message)
+                    },
+                    size = 52.dp, color = colors.onSurface, background = colors.surface,
+                )
+            }
+        }
+        if (voice.problem == VoiceProblem.NotLoaded && talk.page == null) {
+            Text(stringResource(R.string.message_not_played), Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = KidType.body, color = colors.background)
+        }
+        if (answer == VOICE_REPLY) {
+            Text(stringResource(R.string.message_answered_voice), style = KidType.body, color = colors.background)
+            return@Column
         }
         val replies = messageReplies.entries.toList()
         replies.chunked(if (isWide) replies.size else 3).forEach { row ->
@@ -185,6 +220,11 @@ internal fun MessageCard(model: QuestsViewModel, isWide: Boolean) {
                     ) { Text(emoji, fontSize = 24.sp) }
                 }
             }
+        }
+        if (answer == null) {
+            CardButton(
+                stringResource(R.string.message_answer_voice), KidIcons.Microphone, colors.tertiaryContainer, colors.onTertiary, KidTone.Blue.edge, { onTalk(message) },
+            )
         }
     }
 }

@@ -34,6 +34,7 @@ import coil3.request.SuccessResult
 import com.littleheroes.core.data.Reason
 import com.littleheroes.core.data.ShopPart
 import com.littleheroes.core.design.LittleHeroesTheme
+import com.littleheroes.core.testing.FakeVoice
 import com.littleheroes.core.testing.assertFits
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
@@ -91,7 +92,7 @@ class WeeklyItemsTest {
     }
 
     private fun openInbox() = compose.setContent {
-        LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { InboxTab(family, family.clock, onOpenRewards = { timesToRewards++ }) } }
+        LittleHeroesTheme { Surface(Modifier.fillMaxSize()) { InboxTab(family, family.clock, tools = FakeVoice().tools, onOpenRewards = { timesToRewards++ }) } }
     }
 
     private fun openSettings() = compose.setContent {
