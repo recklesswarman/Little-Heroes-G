@@ -80,8 +80,11 @@ const after = await balances();
 assert.deepEqual([after.HABIT_TOKENS - before.HABIT_TOKENS, after.GOLD_POINTS - before.GOLD_POINTS], [20, 10], JSON.stringify(first));
 
 // --- A battle pays too, and every kind has the rule that older families got ---
+const levelOf = async () => (await hRef('STARTER1').collection('wallets').doc('kid_a').get()).data().heroLevel;
+const levelBefore = await levelOf();
 const brushed = await call('STARTER1', 'recordActivity', { heroId: 'kid_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'cookie_colossus', cycleId: '2026-12-25_morning_brush' });
-assert.equal((await balances()).HABIT_TOKENS - after.HABIT_TOKENS, 50, JSON.stringify(brushed));
+// Each new level brings 50 coins of its own.
+assert.equal((await balances()).HABIT_TOKENS - after.HABIT_TOKENS - 50 * ((await levelOf()) - levelBefore), 50, JSON.stringify(brushed));
 const isKind = (rule) => rule.ruleId === rule.activityType;
 const plain = ({ updatedAt, ...rule }) => rule;
 const byRule = (a, b) => a.ruleId.localeCompare(b.ruleId);
