@@ -5,13 +5,15 @@ Boards 416 to 448, for app version 4. Everything in them is made up: names, pric
 - **416 to 433:** the owner saw these and told the team to have the screens built (30 December).
 - **434 to 448:** drawn after that. The owner said they are good (30 December).
 
+- **418, 419 and 431** were redrawn on 30 December to show what was built (#1121): they are the app's own pictures.
+
 `Tab A9+` is 1280 x 800 dp, `Tab S10` is 1408 x 880 dp, the phone is 360 x 792 dp.
 
 | Board | Screen | What it does | Tablet |
 |---|---|---|---|
 | [416](416-StudioStart.webp) | Reward studio start | Eight kinds, and Things you made. Replaces 315. | 430 |
 | [417](417-StudioIdea.webp) | Describe it | Idea box, Add a drawing, Make it, idea chips. Replaces 316. | 430 |
-| [418](418-StudioCheckDrawing.webp) | Check the drawing | Crop to the paper, confirm, Use as it is or Make it 3D. | 431 |
+| [418](418-StudioCheckDrawing.webp) | Check the drawing | Crop to the paper, confirm, Use as it is or Make it 3D. Only Make it 3D sends the drawing. | 431 |
 | [419](419-StudioNothingSent.webp) | Nothing was sent | The photo failed the drawing check. | [A9+](419-StudioNothingSent-A9.webp) [S10](419-StudioNothingSent-S10.webp) |
 | [420](420-StudioMaking.webp) | Making it | Progress, with Cancel. | [A9+](420-StudioMaking-A9.webp) [S10](420-StudioMaking-S10.webp) |
 | [421](421-StudioInPlace.webp) | In place: pet gear | Item on the pet, details, Gift and Publish. | 432 |
