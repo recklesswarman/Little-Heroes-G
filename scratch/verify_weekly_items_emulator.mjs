@@ -7,6 +7,7 @@
 import './_require_firestore_emulator.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import { initializeTestEnvironment, assertFails, assertSucceeds } from '@firebase/rules-unit-testing';
 import { collection, doc, getDoc, getDocs } from 'firebase/firestore';
@@ -17,6 +18,7 @@ const { getFirestore } = ledgerRequire('firebase-admin/firestore');
 const { dispatchLedgerAction } = ledgerRequire('./lib/handler.js');
 const { deliverAlerts } = ledgerRequire('./lib/push.js');
 const { runWeeklyItems, MAX_DRAWINGS, MAX_REMAKES } = ledgerRequire('./lib/weeklyItems.js');
+const { drawPicture } = ledgerRequire('./lib/weeklyPicture.js');
 const { PARTS } = ledgerRequire('./lib/weeklyParts.js');
 
 const PROJECT_ID = 'little-heroes-quest-8842';
@@ -117,13 +119,31 @@ try {
   await run(SATURDAY + 4 * HALF_HOUR);
   assert.equal(drawings.length, 0, 'nothing is made before Sunday evening');
 
-  // --- Sunday: the limit is reached in the middle, and the next run goes on ---
+  // --- Sunday: the picture service is down at first. No try is used up, and nobody gets an alert ---
+  const down = createServer((req, res) => { req.resume(); res.writeHead(502).end('{}'); });
+  await new Promise((done) => { down.listen(0, '127.0.0.1', done); });
+  process.env.CLOUDFLARE_IMAGE_API_URL = `http://127.0.0.1:${down.address().port}`;
+  answer = (thing) => drawPicture(thing, 1, ai());
+  await run(SUNDAY);
+  delete process.env.CLOUDFLARE_IMAGE_API_URL;
+  await new Promise((done) => { down.close(done); down.closeAllConnections(); });
+  assert.equal(drawings.length, 3, 'three items in a row are enough to know');
+  assert.equal(new Set(drawings).size, 3);
+  assert.match(asked[0].contents, /theme is: Space/);
+  assert.match(asked[0].config.systemInstruction, /never mention: spiders/);
+  assert.ok(Object.values((await series(WEEK)).items).every((item) => item.status === 'new' && item.drawings === 0));
+  assert.deepEqual((await config()).weeks[WEEK], { stage: 'making', waiting: 0, trying: 11, leftOut: 0 });
+  assert.deepEqual(await alerts(), []);
+  // One item that the service never draws doesn't hold up the others.
+  answer = (thing) => ({ problem: thing.part === drawings[0] ? 'offline' : 'limit' });
+  await run(SUNDAY);
+  assert.equal(drawings.length, 2);
+
+  // --- Then the limit is reached in the middle, and the next run goes on ---
   let left = 5;
   answer = (thing) => (thing.part === 'loot' ? { problem: 'bad' } : left-- > 0 ? { picture: Buffer.from(thing.part) } : { problem: 'limit' });
   await run(SUNDAY);
   assert.equal(drawings.length, 6);
-  assert.match(asked[0].contents, /theme is: Space/);
-  assert.match(asked[0].config.systemInstruction, /never mention: spiders/);
   assert.deepEqual((await config()).weeks[WEEK], { stage: 'ready', waiting: 5, trying: 6, leftOut: 0 });
   assert.deepEqual(await alerts(), ['parent:weekly_items']);
   await clearAlerts();
@@ -169,6 +189,9 @@ try {
   const again = await call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' });
   assert.equal(Buffer.from(again.item.picture.split(',')[1], 'base64').toString(), 'a new badge');
   assert.ok(!stored.has(oldFile));
+  answer = () => ({ problem: 'offline' });
+  await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'unavailable');
+  assert.equal((await series(WEEK)).items.badge.remakes, 1, 'nothing was drawn, so it does not count');
   answer = () => ({ problem: 'bad' });
   for (let i = 1; i < MAX_REMAKES; i++) await rejects(call(PARENT, 'remakeWeeklyItem', { week: WEEK, part: 'badge' }), 'failed-precondition');
   drawings = [];
