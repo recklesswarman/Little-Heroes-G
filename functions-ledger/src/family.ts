@@ -3,12 +3,13 @@ import { HttpsError } from "firebase-functions/v2/https";
 import { AuthContext, householdRef, requireMember, requireParentSession } from "./auth";
 import { minutesOfTime, normalizeBedtime } from "./core/bedtime.js";
 import { queueAlert, quietUntilMs } from "./push";
-import { MAX_MESSAGE_LENGTH, MESSAGE_KEEP_DAYS, MESSAGE_REPLIES } from "./core/messages.js";
+import { MAX_MESSAGE_LENGTH, MESSAGE_KEEP_DAYS, MESSAGE_REPLIES, VOICE_MESSAGE_TEXT } from "./core/messages.js";
+import { readVoice, voiceClip } from "./voiceClip";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 
-function requireId(raw: unknown, label: string): string {
+export function requireId(raw: unknown, label: string): string {
   const id = String(raw ?? "").trim();
   if (!ID_PATTERN.test(id)) {
     throw new HttpsError("invalid-argument", `${label} must be 1 to 64 letters, digits, - or _`);
@@ -42,6 +43,8 @@ export async function handleSetBedtime(
 /**
  * Sends one message to one kid (heroId) or to every kid (no heroId). Each kid gets their
  * own document, so each can answer. Sending the same clientUuid again changes nothing.
+ * With audio it is a voice message: the recording is kept once, in voice_clips, which no
+ * device can read directly (see getVoiceMessage).
  */
 export async function handleSendKidMessage(
   db: Firestore,
@@ -52,7 +55,9 @@ export async function handleSendKidMessage(
 ): Promise<Record<string, unknown>> {
   await requireParentSession(db, code, auth, nowMs);
   const clientUuid = requireId(args.clientUuid, "clientUuid");
-  const text = typeof args.text === "string" ? args.text.trim() : "";
+  const voice = readVoice(args.audio);
+  const written = typeof args.text === "string" ? args.text.trim() : "";
+  const text = written || (voice ? VOICE_MESSAGE_TEXT : "");
   if (!text || text.length > MAX_MESSAGE_LENGTH) {
     throw new HttpsError("invalid-argument", `text must be 1 to ${MAX_MESSAGE_LENGTH} characters`);
   }
@@ -75,6 +80,10 @@ export async function handleSendKidMessage(
     const household = await tx.get(hRef.collection("ledger_config").doc("household"));
     const refs = kids.map((kid) => hRef.collection("kid_messages").doc(`${clientUuid}_${kid.id}`));
     const existing = await tx.getAll(...refs);
+    const expireAt = Timestamp.fromMillis(nowMs + MESSAGE_KEEP_DAYS * DAY_MS);
+    if (voice && existing.some((snap) => !snap.exists)) {
+      tx.set(hRef.collection("voice_clips").doc(clientUuid), voiceClip(voice, kids.map((kid) => kid.id), expireAt));
+    }
     let created = 0;
     kids.forEach((kid, i) => {
       if (existing[i].exists) return;
@@ -87,7 +96,8 @@ export async function handleSendKidMessage(
         sentBy: auth.uid,
         sentAt: new Date(nowMs).toISOString(),
         // Deleted by the Firestore TTL policy on kid_messages.expireAt (firestore.indexes.json).
-        expireAt: Timestamp.fromMillis(nowMs + MESSAGE_KEEP_DAYS * DAY_MS)
+        expireAt,
+        ...(voice ? { voice: { clipId: clientUuid, seconds: voice.seconds } } : {})
       });
       queueAlert(tx, hRef, { to: "kid", heroId: kid.id, kind: "message", text, refId: refs[i].id }, nowMs);
     });
@@ -133,7 +143,8 @@ export async function handleReplyToMessage(
       if (message.reply === reply) return { replied: true, alreadyDone: true };
       throw new HttpsError("failed-precondition", "This message already has an answer");
     }
-    tx.update(ref, { reply, repliedAt: new Date(nowMs).toISOString() });
+    // seenBy: the parents who have seen the answer (markMessagesSeen).
+    tx.update(ref, { reply, repliedAt: new Date(nowMs).toISOString(), seenBy: [] });
     queueAlert(tx, hRef, { to: "parent", heroId, kind: "reply", text: reply, refId: messageId }, nowMs);
     return { replied: true, alreadyDone: false };
   });

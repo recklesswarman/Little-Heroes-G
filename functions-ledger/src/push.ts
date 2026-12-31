@@ -30,7 +30,7 @@ export const ALERT_SWEEP_TIMEOUT_SECONDS = 240;
 const GONE_CODES = new Set(["messaging/installation-id-not-registered", "messaging/registration-token-not-registered"]);
 
 export type AlertKind =
-  | "request" | "reply" | "spelling" | "app_update" | "missed" // to parents
+  | "request" | "reply" | "spelling" | "app_update" | "missed" | "kid_message" // to parents
   | "approved" | "redo" | "reward_approved" | "reward_rejected" | "shop" | "message"; // to kids
 
 export interface Alert {
@@ -87,6 +87,11 @@ async function mapWithConcurrency<T, R>(
   return results;
 }
 
+/** Where an alert waits. The same change always gets the same one, so nobody is alerted twice. */
+export function alertId(alert: Pick<Alert, "kind" | "refId" | "heroId">): string {
+  return [alert.kind, alert.refId, alert.heroId ?? "all"].join("_").replace(/\//g, "_");
+}
+
 /** Adds an alert to the queue in the same transaction as the change it is about. */
 export function queueAlert(
   tx: Transaction,
@@ -94,8 +99,7 @@ export function queueAlert(
   alert: Alert,
   nowMs: number
 ): void {
-  const id = [alert.kind, alert.refId, alert.heroId ?? "all"].join("_").replace(/\//g, "_");
-  tx.set(hRef.collection("push_queue").doc(id), {
+  tx.set(hRef.collection("push_queue").doc(alertId(alert)), {
     ...alert,
     createdAt: Timestamp.fromMillis(nowMs),
     dueAt: Timestamp.fromMillis(nowMs + (alert.kind === "shop" ? SHOP_WAIT_MS : 0)),
