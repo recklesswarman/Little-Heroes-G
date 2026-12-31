@@ -43,6 +43,8 @@ class BattleParityTest {
     fun aVillainThatGotAwayAndOneAParentNamed() {
         compare(Scenario(seed = 8, boss = 4, isAway = true))
         compare(Scenario(seed = 9, boss = 2, name = "Captain Goo", every = 90))
+        // Stands in for the Plaque Kraken, so it must not bring up tentacles.
+        compare(Scenario(seed = 11, boss = 1, total = 120, name = "Grumpy Cocoa Cube", every = 90))
         compare(Scenario(seed = 10, boss = 11, isCalm = true, every = 90))
     }
 

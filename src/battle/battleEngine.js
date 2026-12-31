@@ -342,7 +342,7 @@ export function createBattleEngine(options = {}) {
           this.an = this.ac.createAnalyser();
           this.an.fftSize = 512;
           this.bus.talk.connect(this.an);
-          for (const k of ['fx', 'g', 'rex', 'x', 'y', 't', 'v' + this.state.boss]) this.load(k);
+          for (const k of ['fx', 'g', 'rex', 'x', 'y', 't', 'v' + this.voiceOf(this.state.boss)]) this.load(k);
         }
         if (this.ac.state === 'suspended')
           Promise.resolve(this.ac.resume())
@@ -412,7 +412,7 @@ export function createBattleEngine(options = {}) {
       const g = this.g;
       if (g.t - (g.lastB ?? -9) < (gap || 0.16)) return;
       g.lastB = g.t;
-      this.fx('v' + this.state.boss + 'abc'[Math.floor(Math.random() * 3)], vol ?? 0.55);
+      this.fx('v' + this.voiceOf(this.state.boss) + 'abc'[Math.floor(Math.random() * 3)], vol ?? 0.55);
     }
     say(who, key, pri) {
       const s = this.state,
@@ -472,7 +472,7 @@ export function createBattleEngine(options = {}) {
       const s = this.state;
       if (this.ac && this.bus) {
         if (!s.song && s.beat && s.view === 'play' && s.run && !s.opt) this.fx('beat', 0.4, 0.5, 1);
-        this.load('v' + s.boss);
+        this.load('v' + this.voiceOf(s.boss));
       }
     }
     roll() {
@@ -1206,7 +1206,7 @@ export function createBattleEngine(options = {}) {
         this.act('roar', 1.3);
         g.mad = 1.3;
         g.shake = 0.8;
-        this.fx('v' + s.boss + 'r', 0.8);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.8);
         this.say('v', 'rage', 3);
         g.q = ['rex', 'rage', 2, g.t];
         g.next = Math.max(g.next, 3);
@@ -1279,6 +1279,8 @@ export function createBattleEngine(options = {}) {
       let k = pick();
       if (k === g.lk) k = pick();
       g.lk = k;
+      // The special attack belongs to the drawn villain (tentacles, fire swords), so a parent's villain throws candy.
+      if (k === 'special' && BOSS[s.boss].custom) k = 'candy';
       if (S.mood === 4 && Math.random() < 0.3) k = Math.random() < 0.5 ? 'dodge' : 'peek';
       if (S.mood === 2 && Math.random() < 0.3) k = 'lunge';
       g.next = S.mood === 1 ? 5.2 : 4;
@@ -1311,7 +1313,7 @@ export function createBattleEngine(options = {}) {
       }
       if (k === 'lunge') {
         this.act('lunge', 1);
-        this.fx('v' + s.boss + 'r', 0.75);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.75);
         g.shake = 0.6;
         for (const t of g.teeth) t.jump = 1;
         g.next = 2.4;
@@ -1360,7 +1362,7 @@ export function createBattleEngine(options = {}) {
       }
       if (near && s.view === 'ready' && p.y < TY + PY - 90) {
         this.act('hop', 0.8);
-        this.fx('v' + s.boss + 'r', 0.5, 0.8);
+        this.fx('v' + this.voiceOf(s.boss) + 'r', 0.5, 0.8);
         this.say('v', 'taunt', 1);
         return;
       }
@@ -2739,7 +2741,7 @@ export function createBattleEngine(options = {}) {
       this.g.stick = [];
       this.setState({ boss: i });
       if (silent) return;
-      this.load('v' + i);
+      this.load('v' + this.voiceOf(i));
       this.act('hop', 0.8);
       this.say('rex', 'n' + i, 3);
     }
@@ -4428,15 +4430,22 @@ export function createBattleEngine(options = {}) {
         };
       if (who === 't' || LN.t[key]) A('t', LN.t[key], key);
       else if (who === 'v') {
-        A('v' + B, LN.v[B][key], key);
-        A('y', LN.y[B + key], B + key);
+        const b = this.voiceOf(B);
+        A('v' + b, LN.v[b][key], key);
+        // The extra lines are about the drawn villain's looks.
+        if (!BOSS[B].custom) A('y', LN.y[B + key], B + key);
       } else {
         A('rex', LN.rex[key], key);
         A('x', LN.x[key], key);
       }
-      // The recordings say the drawn villain's own name, so a renamed one skips those.
-      if (BOSS[B].custom) return key === 'n' + B ? [] : O.filter((q) => !q.text.includes(VILLAINS[B].name));
-      return O;
+      // The recordings say the drawn villain's own name and looks, so a parent's villain skips those.
+      if (!BOSS[B].custom) return O;
+      if (key === 'n' + B) return [];
+      return who !== 'v' ? O : O.filter((q) => !q.text.includes(VILLAINS[0].name) && !q.text.includes('crown'));
+    }
+    /** A parent's villain has no tentacles or shell to talk about, so it sounds like the first one, plain lines only. */
+    voiceOf(B) {
+      return BOSS[B].custom ? 0 : B;
     }
     bossPic(b) {
       return BOSS[b].pic;
@@ -5157,7 +5166,7 @@ export function createBattleEngine(options = {}) {
         g.shake = 1;
         b.arm = 1;
         this.fx('slam', 0.9);
-        this.fx('v' + B + 'r', 0.7);
+        this.fx('v' + this.voiceOf(B) + 'r', 0.7);
         this.pop(
           b.x,
           GY - 60,

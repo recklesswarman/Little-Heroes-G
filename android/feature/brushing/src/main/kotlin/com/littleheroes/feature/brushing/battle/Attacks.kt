@@ -441,6 +441,10 @@ internal fun BattleEngine.director() {
         k = pick()
     }
     g.lk = k
+    // The special attack belongs to the drawn villain (tentacles, fire swords), so a parent's villain throws candy.
+    if (k == "special" && isRenamed(s.boss)) {
+        k = "candy"
+    }
     if (S.mood == 4 && random() < 0.3) {
         k = if (random() < 0.5) "dodge" else "peek"
     }
@@ -477,7 +481,7 @@ internal fun BattleEngine.director() {
     }
     if (k == "lunge") {
         act("lunge", 1.0)
-        fx("v" + s.boss + "r", 0.75)
+        fx("v" + voiceOf(s.boss) + "r", 0.75)
         g.shake = 0.6
         for (t in g.teeth) {
             t.jump = 1.0

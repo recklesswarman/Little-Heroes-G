@@ -147,6 +147,9 @@ internal class BattleEngine(
 
     fun isRenamed(i: Int) = renamed?.first == i
 
+    /** A parent's villain has no tentacles or shell to talk about, so it sounds like the first one, plain lines only. */
+    fun voiceOf(i: Int) = if (isRenamed(i)) 0 else i
+
     fun villainName(i: Int) = renamed?.takeIf { it.first == i }?.second ?: BattleData.villains[i].name
 
     fun reset() {

@@ -33,7 +33,7 @@ internal fun BattleEngine.poke(p: Placed): Boolean {
     }
     if (near && s.view == "ready" && p.y < TY + PY - 90) {
         act("hop", 0.8)
-        fx("v" + s.boss + "r", 0.5, 0.8)
+        fx("v" + voiceOf(s.boss) + "r", 0.5, 0.8)
         say("v", "taunt", 1)
         return true
     }
