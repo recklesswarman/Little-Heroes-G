@@ -32,10 +32,11 @@ import kotlinx.coroutines.tasks.await
 import java.io.File
 import java.security.SecureRandom
 import java.time.Instant
+import java.util.concurrent.TimeUnit
 
-internal class FunctionsTransport(private val functions: FirebaseFunctions) : LedgerTransport {
+internal class FunctionsTransport(private val functions: FirebaseFunctions, private val name: String = "ledger", private val timeoutSeconds: Long = 70) : LedgerTransport {
     override suspend fun call(payload: Fields): Any? =
-        functions.getHttpsCallable("ledger").call(payload).await().getData()
+        functions.getHttpsCallable(name).withTimeout(timeoutSeconds, TimeUnit.SECONDS).call(payload).await().getData()
 }
 
 internal class CloudQuestHelpers(private val storage: FirebaseStorage, private val functions: FirebaseFunctions) : QuestHelpers {

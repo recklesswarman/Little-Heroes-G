@@ -1,6 +1,6 @@
 # Parent: weekly shop items
 
-Screens 397 to 404. Built in: not built yet (#1037). Everything in the pictures is made up. How to use them: [../README.md](../README.md).
+Screens 397 to 404. Built in: `feature/inbox`. Everything in the pictures is made up. How to use them: [../README.md](../README.md).
 
 | | | |
 |---|---|---|

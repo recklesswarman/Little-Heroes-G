@@ -8,9 +8,12 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.littleheroes.core.data.ApprovalRequest
 import com.littleheroes.core.data.HeroException
 import com.littleheroes.core.data.HeroServices
+import com.littleheroes.core.data.ItemSeries
 import com.littleheroes.core.data.Kid
 import com.littleheroes.core.data.MissedChore
 import com.littleheroes.core.data.Reason
+import com.littleheroes.core.data.SeriesStage
+import com.littleheroes.core.data.WeeklyOverview
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.update
@@ -18,11 +21,14 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.stateIn
+import java.time.LocalDate
 
 internal data class InboxState(
     /** Null while loading. */
@@ -40,7 +46,12 @@ internal data class InboxState(
     val answering: Set<String> = emptySet(),
     /** Why the last such answer didn't arrive. */
     val missedProblem: Pair<Reason, String?>? = null,
-)
+    val weekly: WeeklyOverview = WeeklyOverview(),
+    /** The new items of the weeks that wait, with their pictures. Only while the parent has the app unlocked. */
+    val newItems: Map<LocalDate, ItemSeries> = emptyMap(),
+) {
+    val isNothing: Boolean get() = requests.isNullOrEmpty() && missed.isEmpty() && weekly.forInbox.isEmpty()
+}
 
 internal class InboxViewModel(private val services: HeroServices, private val queue: DecisionQueue) : ViewModel() {
     private val answering = MutableStateFlow(emptySet<String>())
@@ -61,13 +72,38 @@ internal class InboxViewModel(private val services: HeroServices, private val qu
         )
     }
 
-    val state: StateFlow<InboxState> = combine(
+    private val weekly = services.weeklyItems.overview.keepTrying().map { it.value ?: WeeklyOverview() }
+    private val newItems = MutableStateFlow(emptyMap<LocalDate, ItemSeries>())
+
+    init {
+        viewModelScope.launch {
+            combine(weekly, services.unlock.unlockedUntil) { overview, until ->
+                // Small pictures on a card are no reason to ask for the PIN.
+                if (until == null) emptyList() else overview.forInbox.filter { it.stage == SeriesStage.Ready }.map { it.week to it.waiting }
+            }.distinctUntilChanged().collectLatest { weeks ->
+                newItems.value = weeks.mapNotNull { (week, _) ->
+                    try {
+                        week to services.weeklyItems.series(week)
+                    } catch (_: HeroException) {
+                        // The card then only says how many there are.
+                        null
+                    }
+                }.toMap()
+            }
+        }
+    }
+
+    private val inboxState = combine(
         requestsState,
         services.inbox.missed.keepTrying(),
         answering,
         missedProblem,
     ) { state, missed, sending, problem ->
         state.copy(missed = missed.value.orEmpty(), answering = sending, missedProblem = problem)
+    }
+
+    val state: StateFlow<InboxState> = combine(inboxState, weekly, newItems) { state, overview, items ->
+        state.copy(weekly = overview, newItems = items)
     }.stateIn(viewModelScope, WhileShown, InboxState())
 
     fun count(chore: MissedChore) = answer(chore) { services.inbox.countMissed(it) }

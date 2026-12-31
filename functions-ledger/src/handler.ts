@@ -40,6 +40,10 @@ import {
 } from "./habitGoals";
 import { approvalAlert, handleRegisterPush, handleUnregisterPush, queueAlert } from "./push";
 import { handleRemoveMissedChore, handleReportMissedChore, missedChoreId, readLogLine } from "./missedChores";
+import {
+  handleAnswerWeeklyItems, handleChangeWeeklyItem, handleGetWeeklySeries, handleRemakeWeeklyItem, handleSaveWeeklyItems, handleSetWeeklyTheme,
+  type Tools as WeeklyTools
+} from "./weeklyItems";
 import { isSecurityAudited, logSecurityEvent } from "./securityAudit";
 import {
   errorSummary,
@@ -67,6 +71,8 @@ export interface DispatchOptions {
   callerIp?: string | null;
   verifyPasskeyAuth?: Parameters<typeof handlePasskeyAuthFinish>[5];
   verifyPasskeyRegister?: Parameters<typeof handlePasskeyRegisterFinish>[5];
+  /** What draws and keeps the weekly items' pictures. Only `ledgerPictures` can draw, so only it sets this. */
+  weekly?: WeeklyTools;
   /**
    * Set only by countMissedChore, never from a request: the refused chore a parent is counting.
    * It may be older than MAX_LATE_MS and go past the day's limit.
@@ -467,7 +473,8 @@ const LEDGER_PARENT_MONEY_ACTIONS = new Set([
 // Saying no never pays, so a parent's own account may do it without the PIN (the owner's decision).
 const LEDGER_NO_PIN_ACTIONS = new Set(["rejectTask", "rejectReward", "removeMissedChore"]);
 
-const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush"]);
+const LEDGER_FAMILY_ACTIONS = new Set(["setBedtime", "saveParentSettings", "saveKidLearning", "saveSpelling", "saveScreenMinutes", "saveKidProfile", "saveChore", "removeChore", "logStorySafety", "sendKidMessage", "replyToMessage", "registerPush", "unregisterPush",
+  "saveWeeklyItems", "setWeeklyTheme", "getWeeklySeries", "changeWeeklyItem", "answerWeeklyItems", "remakeWeeklyItem"]);
 
 function ledgerActionCategory(action: string): string {
   if (LEDGER_MONEY_ACTIONS.has(action)) return "money";
@@ -808,6 +815,26 @@ async function dispatchLedgerActionInner(
   }
   if (action === "unregisterPush") {
     return handleUnregisterPush(db, code, auth, args);
+  }
+
+  // --- Weekly new shop items ---
+  if (action === "saveWeeklyItems") {
+    return handleSaveWeeklyItems(db, code, auth, args, nowMs);
+  }
+  if (action === "setWeeklyTheme") {
+    return handleSetWeeklyTheme(db, code, auth, args, nowMs);
+  }
+  if (action === "getWeeklySeries") {
+    return handleGetWeeklySeries(db, code, auth, args, nowMs, opts.weekly?.files);
+  }
+  if (action === "changeWeeklyItem") {
+    return handleChangeWeeklyItem(db, code, auth, args, nowMs);
+  }
+  if (action === "answerWeeklyItems") {
+    return handleAnswerWeeklyItems(db, code, auth, args, nowMs, opts.weekly?.files);
+  }
+  if (action === "remakeWeeklyItem" && opts.weekly) {
+    return handleRemakeWeeklyItem(db, code, auth, args, opts.weekly);
   }
 
   // --- Household creation ---

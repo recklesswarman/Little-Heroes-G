@@ -34,6 +34,8 @@ class PushAlertTest {
         val cases = listOf(
             "request" to PushDestination.ParentInbox,
             "reply" to PushDestination.ParentInbox,
+            "weekly_theme" to PushDestination.ParentInbox,
+            "weekly_items" to PushDestination.ParentInbox,
             "spelling" to PushDestination.ParentSpelling,
             "app_update" to PushDestination.ParentUpdates,
             "approved" to PushDestination.KidQuests("hero_1"),
