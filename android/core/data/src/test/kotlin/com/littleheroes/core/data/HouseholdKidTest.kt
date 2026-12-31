@@ -255,6 +255,13 @@ class HouseholdKidTest {
     }
 
     @Test
+    fun `a kid who never picked a pet earns sparks for the first one`() = runTest {
+        val setup = juniperPlays(device = FakeDevice().apply { kidId = "hero_2" })
+        setup.services.kid.activities.record(Activity.habit("make_bed", "Make the bed"))
+        assertEquals(listOf("hero_2", "1"), listOf("heroId", "petId").map { setup.recorded().single()[it] })
+    }
+
+    @Test
     fun `only what can be repeated gets an ID of its own`() = runTest {
         val setup = juniperPlays()
         val activities = setup.services.kid.activities

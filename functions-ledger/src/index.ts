@@ -27,6 +27,10 @@ function getDb(): Firestore {
   return dbInstance;
 }
 
+// A trigger on a document makes its own connection for the event before our code runs, and then
+// these settings are refused. So on Google's servers ours is made first.
+if (process.env.K_SERVICE) getDb();
+
 function extractCallerIp(rawRequest?: {
   ip?: string;
   headers?: Record<string, unknown>;

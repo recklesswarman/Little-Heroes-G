@@ -12,6 +12,7 @@ import { rewardRuleItemDocId } from '../shared/ledger/ids.js';
 import { buildStarterHabitIslands } from '../shared/heroPersonalizationPresets.js';
 import { ROUTINES, HABIT_ISLANDS } from '../src/constants/routines.js';
 import { starterListIds } from '../src/state/starterLists.js';
+import { buildRewardRules } from '../scripts/ledger/seed_ledger.mjs';
 
 const ledgerRequire = createRequire(new URL('../functions-ledger/package.json', import.meta.url));
 const { initializeApp, getApps } = ledgerRequire('firebase-admin/app');
@@ -78,12 +79,22 @@ await call('STARTER1', 'recordActivity', done);
 const after = await balances();
 assert.deepEqual([after.HABIT_TOKENS - before.HABIT_TOKENS, after.GOLD_POINTS - before.GOLD_POINTS], [20, 10], JSON.stringify(first));
 
+// --- A battle pays too, and every kind has the rule that older families got ---
+const brushed = await call('STARTER1', 'recordActivity', { heroId: 'kid_a', petId: '1', activityType: 'toothbrush_battle', activityId: 'cookie_colossus', cycleId: '2026-12-25_morning_brush' });
+assert.equal((await balances()).HABIT_TOKENS - after.HABIT_TOKENS, 50, JSON.stringify(brushed));
+const isKind = (rule) => rule.ruleId === rule.activityType;
+const plain = ({ updatedAt, ...rule }) => rule;
+const byRule = (a, b) => a.ruleId.localeCompare(b.ruleId);
+// Big arcade games have their amounts in the code (shared/ledger/playRewards.js).
+const older = buildRewardRules({}).filter((rule) => isKind(rule) && rule.activityType !== 'arcade').map(plain).sort(byRule);
+assert.deepEqual((await listOf('STARTER1', 'reward_rules')).filter(isKind).map(plain).sort(byRule), older);
+
 // --- No list, or an item the server doesn't know: the lists stay where they were ---
 for (const [code, asked] of [['STARTER2', undefined], ['STARTER3', { tasks: ['made_up'], habits: [] }]]) {
   await create(code, asked);
   assert.equal('domainSyncMode' in (await hRef(code).get()).data(), false);
   assert.equal((await listOf(code, 'tasks')).length, 0);
-  assert.equal((await listOf(code, 'reward_rules')).length, 0);
+  assert.equal((await listOf(code, 'reward_rules')).filter((rule) => ['task', 'habit'].includes(rule.activityType)).length, 0);
 }
 assert.equal(starterListIds({ ...device, taskForest: [{ ...ROUTINES[0], coins: 99 }] }), null, 'a changed chore');
 
