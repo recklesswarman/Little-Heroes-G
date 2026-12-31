@@ -160,7 +160,7 @@ internal fun BattleEngine.draw(c: Pen) {
             c.fillStyle = 0xFFBDEFFF
             c.fill()
             c.lineWidth = 7.0
-            c.strokeStyle = INK
+            c.strokeStyle = 0xFF0C1A26
             c.stroke()
             c.fillStyle = 0xFFA3E635
             c.beginPath()
