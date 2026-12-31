@@ -4,6 +4,7 @@ import crypto from "node:crypto";
 import { onCall, HttpsError } from "firebase-functions/v2/https";
 import * as logger from "firebase-functions/logger";
 import { GoogleGenAI, Type } from "@google/genai";
+import { GEMMA_MODEL, gemmaClientOrOff, kidsAiSecrets, kidsUseGemma } from "./kidsAi";
 import { getApps, initializeApp } from "firebase-admin/app";
 import {
   DocumentReference,
@@ -1134,8 +1135,10 @@ export async function handleGetParentInsights(
       : undefined,
   };
 
+  const useGemma = kidsUseGemma();
   const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_API_KEY;
-  const ai = deps.ai || new GoogleGenAI({ apiKey: apiKey || undefined });
+  const ai = deps.ai || (useGemma ? gemmaClientOrOff(45_000) : new GoogleGenAI({ apiKey: apiKey || undefined }));
+  const model = useGemma ? GEMMA_MODEL : "gemini-3.8-flash";
 
   const household = data.householdName || "The Hero Family";
   const weekLabel = data.weekLabel || "This Week";
@@ -1194,7 +1197,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     let response;
     try {
       response = await ai.models.generateContent({
-        model: "gemini-3.8-flash",
+        model,
         contents: prompt,
         config: {
           systemInstruction: "You are an expert pediatric psychologist and positive parenting guide. Provide encouraging, constructive, actionable family habit insights in strict structured JSON.",
@@ -1234,14 +1237,15 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
               "recommendedReward"
             ]
           },
-          maxOutputTokens: 500
+          // Gemma writes a little longer, and a cut-off report can't be read.
+          maxOutputTokens: useGemma ? 1200 : 500
         }
       });
     } catch (callErr: any) {
       await releaseParentInsightsReservation(db, auth.uid, householdCode, reservation);
       logGeminiUsage({
         feature: "parent_insights",
-        model: "gemini-3.8-flash",
+        model,
         response: null,
         latencyMs: elapsed(),
         outcome: "error",
@@ -1253,7 +1257,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
     }
     logGeminiUsage({
       feature: "parent_insights",
-      model: "gemini-3.8-flash",
+      model,
       response,
       latencyMs: elapsed(),
       outcome: "ok",
@@ -1290,7 +1294,7 @@ Generate a concise, uplifting Parent Insight report in valid JSON:
   }
 }
 
-export const getParentInsights = onCall({ secrets: ["GEMINI_API_KEY"], cors: true }, async (request) => {
+export const getParentInsights = onCall({ secrets: kidsAiSecrets(), cors: true }, async (request) => {
   return runCallableWithTrace(request, async (traceCtx, cleanData) => {
     const auth = extractParentAuthContext(request.auth);
     const requestId =
