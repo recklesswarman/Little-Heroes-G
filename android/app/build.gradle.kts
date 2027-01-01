@@ -47,6 +47,11 @@ android {
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfigs.findByName("release")?.let { signingConfig = it }
+            // With -Pbeside: as fast as the real app, to measure with, but installed beside it.
+            if (providers.gradleProperty("beside").isPresent) {
+                applicationIdSuffix = ".beside"
+                signingConfig = signingConfigs.getByName("debug")
+            }
         }
     }
 

@@ -175,6 +175,11 @@ internal fun BattleEngine.face(q: Pen, st: Int) {
 
 internal fun BattleEngine.muck(q: Pen) {
     val g = this.g
+    fun R(x: Double, y: Double, r: Double) {
+        q.beginPath()
+        q.arc(x, y, r, 0.0, 6.2832)
+        q.fill()
+    }
     q.save()
     for (o in blobs()) {
         val f = max(0.0, min(1.0, ((o.k + 1).toDouble() / o.n - zp(o.z)) * o.n * 1.6))
@@ -183,11 +188,12 @@ internal fun BattleEngine.muck(q: Pen) {
         }
         val r = o.r * (0.35 + 0.65 * f)
         val wb = sin(g.t * 2 + o.x) * 1.5
+        // Four shapes of one color: together in one path they take far longer to draw.
         fun P(e: Double) {
+            R(o.x, o.y + wb, r + e)
+            R(o.x + r * 0.85, o.y + r * 0.3, r * 0.62 + e)
+            R(o.x - r * 0.8, o.y + r * 0.22, r * 0.56 + e)
             q.beginPath()
-            q.arc(o.x, o.y + wb, r + e, 0.0, 6.2832)
-            q.arc(o.x + r * 0.85, o.y + r * 0.3, r * 0.62 + e, 0.0, 6.2832)
-            q.arc(o.x - r * 0.8, o.y + r * 0.22, r * 0.56 + e, 0.0, 6.2832)
             q.roundRect(o.x - r * 0.3 - e, o.y, r * 0.5 + e * 2, r * 1.75 + e + wb * 2, r * 0.26 + e)
             q.fill()
         }

@@ -163,14 +163,18 @@ internal open class Named(val name: String, override var width: Double = 800.0, 
     override val solid = BooleanArray(10000) { hypot(it % 100 - 50.0, it / 100 - 50.0) < 42 }
 }
 
-internal class RecordingArt(private val out: (List<Any>) -> Unit) : Art {
+/** @param told what is painted on a still, which happens only once */
+internal class RecordingArt(private val told: (List<Any>) -> Unit = {}, private val out: (List<Any>) -> Unit) : Art {
     private val names = ArrayDeque(listOf("sv", "c1", "c2", "c3"))
+    private var stills = 0
 
     override fun picture(file: String) = Named(file)
     override fun web(url: String) = Named("web")
     override fun sheet(looks: List<String>) = Named("sheet")
     override fun golden(picture: Picture) = Named("golden ${(picture as Named).name}")
-    override fun layer(): Layer = object : Named(names.removeFirst(), 0.0, 0.0), Layer {
+    override fun layer(): Layer = names.removeFirstOrNull()?.let { layer(it, out) } ?: layer("still ${stills++}", told)
+
+    private fun layer(name: String, out: (List<Any>) -> Unit): Layer = object : Named(name, 0.0, 0.0), Layer {
         override val pen = RecordingPen(name, out)
         override fun clear(width: Double, height: Double) {
             this.width = width

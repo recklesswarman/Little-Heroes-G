@@ -223,6 +223,23 @@ internal class BattleEngine(
         paint(sv.pen, k, g.sur.night, col, GY + PY * (if (g.p > 0.5) 1 else 0))
     }
 
+    private val stills = mutableMapOf<String, Layer>()
+
+    /** A picture that is the same every time. It is painted once, twice as sharp as the stage, and kept. */
+    fun still(c: Pen, key: String, x: Double, y: Double, w: Double, h: Double, by: Double = 1.0, paint: (Pen) -> Unit) {
+        val sheet = stills.getOrPut(key) {
+            art.layer().also {
+                it.clear(w * 2, h * 2)
+                it.pen.scale(2.0, 2.0)
+                it.pen.translate(-x, -y)
+                it.pen.lineJoin = "round"
+                it.pen.lineCap = "round"
+                paint(it.pen)
+            }
+        }
+        c.drawImage(sheet, x * by, y * by, w * by, h * by)
+    }
+
     fun nearestTooth(x: Double) = (0..4).minBy { abs(tooth(it).x - x) }
 
     /** What a toothbrush rocket flies to. */

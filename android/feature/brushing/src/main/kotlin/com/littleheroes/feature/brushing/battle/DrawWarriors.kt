@@ -9,6 +9,173 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
 
+private fun toothPaint(q: Pen, i: Int, mood: String, goo: Boolean) {
+    val cap = i == 2
+    val win = mood == "win"
+    val sad = mood == "sad"
+    fun path() {
+        q.beginPath()
+        q.moveTo(-42.0, -52.0)
+        q.bezierCurveTo(-24.0, -66.0, -10.0, -54.0, 0.0, -52.0)
+        q.bezierCurveTo(10.0, -54.0, 24.0, -66.0, 42.0, -52.0)
+        q.bezierCurveTo(62.0, -34.0, 52.0, 4.0, 44.0, 26.0)
+        q.bezierCurveTo(40.0, 50.0, 40.0, 78.0, 26.0, 78.0)
+        q.bezierCurveTo(12.0, 78.0, 16.0, 44.0, 0.0, 42.0)
+        q.bezierCurveTo(-16.0, 44.0, -12.0, 78.0, -26.0, 78.0)
+        q.bezierCurveTo(-40.0, 78.0, -40.0, 50.0, -44.0, 26.0)
+        q.bezierCurveTo(-52.0, 4.0, -62.0, -34.0, -42.0, -52.0)
+        q.closePath()
+    }
+    path()
+    q.lineWidth = 11.0
+    q.strokeStyle = 0xFF0C1A26
+    q.stroke()
+    q.fillStyle = 0xFFFFFFFF
+    q.fill()
+    q.save()
+    path()
+    q.clip()
+    q.fillStyle = 0xFFC9E3F2
+    q.beginPath()
+    q.ellipse(46.0, 20.0, 28.0, 90.0, 0.16, 0.0, 6.28)
+    q.fill()
+    if (goo) {
+        q.fillStyle = 0xFFFF7DB8
+        q.fillRect(-70.0, -70.0, 140.0, 42.0)
+        for (k in 0 until 5) {
+            q.beginPath()
+            q.ellipse((-44 + k * 22).toDouble(), -30.0, 13.0, (22 + k % 3 * 13).toDouble(), 0.0, 0.0, 6.28)
+            q.fill()
+        }
+    }
+    q.restore()
+    q.lineWidth = 7.0
+    q.strokeStyle = 0xFF0C1A26
+    if (cap) {
+        q.fillStyle = 0xFFFFC83D
+        q.beginPath()
+        q.moveTo(-42.0, -52.0)
+        q.lineTo(-48.0, -96.0)
+        q.lineTo(-22.0, -74.0)
+        q.lineTo(0.0, -108.0)
+        q.lineTo(22.0, -74.0)
+        q.lineTo(48.0, -96.0)
+        q.lineTo(42.0, -52.0)
+        q.quadraticCurveTo(0.0, -38.0, -42.0, -52.0)
+        q.fill()
+        q.stroke()
+        q.fillStyle = 0xFFFF5A6E
+        q.beginPath()
+        q.arc(0.0, -66.0, 8.0, 0.0, 6.28)
+        q.fill()
+        q.stroke()
+    } else {
+        q.fillStyle = TC[i]
+        q.beginPath()
+        q.moveTo(-52.0, -38.0)
+        q.bezierCurveTo(-54.0, -92.0, 54.0, -92.0, 52.0, -38.0)
+        q.quadraticCurveTo(0.0, -56.0, -52.0, -38.0)
+        q.fill()
+        q.stroke()
+        q.fillStyle = 0xFFFFFFFF
+        q.beginPath()
+        q.moveTo(0.0, -78.0)
+        q.lineTo(7.0, -64.0)
+        q.lineTo(0.0, -52.0)
+        q.lineTo(-7.0, -64.0)
+        q.fill()
+    }
+    val EY = -14
+    q.strokeStyle = 0xFF0C1A26
+    q.fillStyle = 0xFF0C1A26
+    q.lineWidth = 6.0
+    if (win) {
+        for (x in listOf(-19, 19)) {
+            q.beginPath()
+            q.arc(x.toDouble(), (EY + 3).toDouble(), 9.0, 3.4, 6.02)
+            q.stroke()
+        }
+    } else if (goo) {
+        for (x in listOf(-19, 19)) {
+            q.beginPath()
+            q.moveTo((x - 7).toDouble(), (EY - 7).toDouble())
+            q.lineTo((x + 7).toDouble(), (EY + 7).toDouble())
+            q.moveTo((x + 7).toDouble(), (EY - 7).toDouble())
+            q.lineTo((x - 7).toDouble(), (EY + 7).toDouble())
+            q.stroke()
+        }
+    } else {
+        for (x in listOf(-19, 19)) {
+            q.beginPath()
+            q.ellipse(x.toDouble(), EY.toDouble(), 9.0, (if (sad) 7 else 11).toDouble(), 0.0, 0.0, 6.28)
+            q.fill()
+        }
+        q.fillStyle = 0xFFFFFFFF
+        for (x in listOf(-22, 16)) {
+            q.beginPath()
+            q.arc(x.toDouble(), (EY - 4).toDouble(), 3.6, 0.0, 6.28)
+            q.fill()
+        }
+        q.beginPath()
+        if (sad) {
+            q.moveTo(-32.0, (EY - 12).toDouble())
+            q.lineTo(-12.0, (EY - 19).toDouble())
+            q.moveTo(32.0, (EY - 12).toDouble())
+            q.lineTo(12.0, (EY - 19).toDouble())
+        } else {
+            q.moveTo(-32.0, (EY - 20).toDouble())
+            q.lineTo(-11.0, (EY - 11).toDouble())
+            q.moveTo(32.0, (EY - 20).toDouble())
+            q.lineTo(11.0, (EY - 11).toDouble())
+        }
+        q.stroke()
+    }
+    q.fillStyle = 0xFFFFA9BD
+    for (x in listOf(-33, 33)) {
+        q.beginPath()
+        q.ellipse(x.toDouble(), (EY + 17).toDouble(), 7.0, 5.0, 0.0, 0.0, 6.28)
+        q.fill()
+    }
+    q.beginPath()
+    if (sad || goo) {
+        q.arc(0.0, (EY + 34).toDouble(), 11.0, 3.6, 5.8)
+    } else {
+        q.arc(0.0, (EY + 14).toDouble(), 13.0, 0.1, 3.04)
+        q.closePath()
+        q.fillStyle = 0xFFE4456C
+        q.fill()
+    }
+    q.stroke()
+}
+
+private fun brushPaint(q: Pen, i: Int) {
+    q.lineWidth = 7.0
+    q.strokeStyle = 0xFF0C1A26
+    q.fillStyle = TC[i]
+    q.beginPath()
+    q.roundRect(-34.0, -13.0, 84.0, 26.0, 11.0)
+    q.fill()
+    q.stroke()
+    q.fillStyle = 0xFFFFFFFF
+    q.beginPath()
+    q.roundRect(-20.0, -13.0, 14.0, 26.0, 2.0)
+    q.fill()
+    q.fillStyle = 0xFFE8F3FA
+    q.beginPath()
+    q.roundRect(46.0, -17.0, 38.0, 34.0, 9.0)
+    q.fill()
+    q.stroke()
+    q.fillStyle = 0xFF5FD0FF
+    for (k in 0 until 4) {
+        q.beginPath()
+        q.roundRect((50 + k * 8).toDouble(), -30.0, 6.0, 14.0, 2.0)
+        q.fill()
+    }
+    q.strokeStyle = 0xFF0C1A26
+    q.lineWidth = 5.0
+    q.strokeRect(48.0, -30.0, 34.0, 13.0)
+}
+
 internal fun BattleEngine.drawTooth(c: Pen, i: Int, win: Boolean) {
     val g = this.g
     val s = state
@@ -30,13 +197,13 @@ internal fun BattleEngine.drawTooth(c: Pen, i: Int, win: Boolean) {
         c.rotate(g.t * 0.9)
         c.fillStyle = TC[i]
         c.globalAlpha = 0.62
+        c.beginPath()
         for (k in 0 until 10) {
             val r = 108 + sin(g.t * 6 + k) * 8
-            c.beginPath()
             c.moveTo(0.0, 0.0)
             c.arc(0.0, 0.0, r, k * 0.628, k * 0.628 + 0.3)
-            c.fill()
         }
+        c.fill()
         c.globalAlpha = 0.5
         c.beginPath()
         c.arc(0.0, 0.0, 82.0, 0.0, 6.28)
@@ -54,141 +221,9 @@ internal fun BattleEngine.drawTooth(c: Pen, i: Int, win: Boolean) {
         c.ellipse(0.0, 78 + hop, 74 + sin(g.t * 8) * 5, 18.0, 0.0, 0.0, 6.28)
         c.stroke()
     }
-    fun path() {
-        c.beginPath()
-        c.moveTo(-42.0, -52.0)
-        c.bezierCurveTo(-24.0, -66.0, -10.0, -54.0, 0.0, -52.0)
-        c.bezierCurveTo(10.0, -54.0, 24.0, -66.0, 42.0, -52.0)
-        c.bezierCurveTo(62.0, -34.0, 52.0, 4.0, 44.0, 26.0)
-        c.bezierCurveTo(40.0, 50.0, 40.0, 78.0, 26.0, 78.0)
-        c.bezierCurveTo(12.0, 78.0, 16.0, 44.0, 0.0, 42.0)
-        c.bezierCurveTo(-16.0, 44.0, -12.0, 78.0, -26.0, 78.0)
-        c.bezierCurveTo(-40.0, 78.0, -40.0, 50.0, -44.0, 26.0)
-        c.bezierCurveTo(-52.0, 4.0, -62.0, -34.0, -42.0, -52.0)
-        c.closePath()
-    }
-    path()
-    c.lineWidth = 11.0
-    c.strokeStyle = 0xFF0C1A26
-    c.stroke()
-    c.fillStyle = 0xFFFFFFFF
-    c.fill()
-    c.save()
-    path()
-    c.clip()
-    c.fillStyle = 0xFFC9E3F2
-    c.beginPath()
-    c.ellipse(46.0, 20.0, 28.0, 90.0, 0.16, 0.0, 6.28)
-    c.fill()
-    if (t.goo > 0) {
-        c.fillStyle = 0xFFFF7DB8
-        c.fillRect(-70.0, -70.0, 140.0, 42.0)
-        for (k in 0 until 5) {
-            c.beginPath()
-            c.ellipse((-44 + k * 22).toDouble(), -30.0, 13.0, (22 + k % 3 * 13).toDouble(), 0.0, 0.0, 6.28)
-            c.fill()
-        }
-    }
-    c.restore()
-    val hc = TC[i]
-    c.lineWidth = 7.0
-    c.strokeStyle = 0xFF0C1A26
-    if (cap) {
-        c.fillStyle = 0xFFFFC83D
-        c.beginPath()
-        c.moveTo(-42.0, -52.0)
-        c.lineTo(-48.0, -96.0)
-        c.lineTo(-22.0, -74.0)
-        c.lineTo(0.0, -108.0)
-        c.lineTo(22.0, -74.0)
-        c.lineTo(48.0, -96.0)
-        c.lineTo(42.0, -52.0)
-        c.quadraticCurveTo(0.0, -38.0, -42.0, -52.0)
-        c.fill()
-        c.stroke()
-        c.fillStyle = 0xFFFF5A6E
-        c.beginPath()
-        c.arc(0.0, -66.0, 8.0, 0.0, 6.28)
-        c.fill()
-        c.stroke()
-    } else {
-        c.fillStyle = hc
-        c.beginPath()
-        c.moveTo(-52.0, -38.0)
-        c.bezierCurveTo(-54.0, -92.0, 54.0, -92.0, 52.0, -38.0)
-        c.quadraticCurveTo(0.0, -56.0, -52.0, -38.0)
-        c.fill()
-        c.stroke()
-        c.fillStyle = 0xFFFFFFFF
-        c.beginPath()
-        c.moveTo(0.0, -78.0)
-        c.lineTo(7.0, -64.0)
-        c.lineTo(0.0, -52.0)
-        c.lineTo(-7.0, -64.0)
-        c.fill()
-    }
-    val EY = -14
-    val happy = win
-    c.strokeStyle = 0xFF0C1A26
-    c.fillStyle = 0xFF0C1A26
-    c.lineWidth = 6.0
-    if (happy) {
-        for (x in listOf(-19, 19)) {
-            c.beginPath()
-            c.arc(x.toDouble(), (EY + 3).toDouble(), 9.0, 3.4, 6.02)
-            c.stroke()
-        }
-    } else if (t.goo > 0) {
-        for (x in listOf(-19, 19)) {
-            c.beginPath()
-            c.moveTo((x - 7).toDouble(), (EY - 7).toDouble())
-            c.lineTo((x + 7).toDouble(), (EY + 7).toDouble())
-            c.moveTo((x + 7).toDouble(), (EY - 7).toDouble())
-            c.lineTo((x - 7).toDouble(), (EY + 7).toDouble())
-            c.stroke()
-        }
-    } else {
-        for (x in listOf(-19, 19)) {
-            c.beginPath()
-            c.ellipse(x.toDouble(), EY.toDouble(), 9.0, (if (sad) 7 else 11).toDouble(), 0.0, 0.0, 6.28)
-            c.fill()
-        }
-        c.fillStyle = 0xFFFFFFFF
-        for (x in listOf(-22, 16)) {
-            c.beginPath()
-            c.arc(x.toDouble(), (EY - 4).toDouble(), 3.6, 0.0, 6.28)
-            c.fill()
-        }
-        c.beginPath()
-        if (sad) {
-            c.moveTo(-32.0, (EY - 12).toDouble())
-            c.lineTo(-12.0, (EY - 19).toDouble())
-            c.moveTo(32.0, (EY - 12).toDouble())
-            c.lineTo(12.0, (EY - 19).toDouble())
-        } else {
-            c.moveTo(-32.0, (EY - 20).toDouble())
-            c.lineTo(-11.0, (EY - 11).toDouble())
-            c.moveTo(32.0, (EY - 20).toDouble())
-            c.lineTo(11.0, (EY - 11).toDouble())
-        }
-        c.stroke()
-    }
-    c.fillStyle = 0xFFFFA9BD
-    for (x in listOf(-33, 33)) {
-        c.beginPath()
-        c.ellipse(x.toDouble(), (EY + 17).toDouble(), 7.0, 5.0, 0.0, 0.0, 6.28)
-        c.fill()
-    }
-    c.beginPath()
-    if (sad || t.goo > 0) {
-        c.arc(0.0, (EY + 34).toDouble(), 11.0, 3.6, 5.8)
-    } else {
-        c.arc(0.0, (EY + 14).toDouble(), 13.0, 0.1, 3.04)
-        c.closePath()
-        c.fillStyle = 0xFFE4456C
-        c.fill()
-    }
-    c.stroke()
+    val mood = if (win) "win" else if (sad) "sad" else ""
+    val goo = t.goo > 0
+    still(c, "tooth$i$mood${if (goo) "goo" else ""}", -66.0, -114.0, 132.0, 200.0) { q -> toothPaint(q, i, mood, goo) }
     if (!win) {
         c.save()
         val gx = if (i < 3) 44 else -44
@@ -198,31 +233,7 @@ internal fun BattleEngine.drawTooth(c: Pen, i: Int, win: Boolean) {
         val f = if (cos(ang) < 0) -1 else 1
         c.scale(1.0, f.toDouble())
         c.translate(-t.rec * 16, 0.0)
-        c.lineWidth = 7.0
-        c.strokeStyle = 0xFF0C1A26
-        c.fillStyle = hc
-        c.beginPath()
-        c.roundRect(-34.0, -13.0, 84.0, 26.0, 11.0)
-        c.fill()
-        c.stroke()
-        c.fillStyle = 0xFFFFFFFF
-        c.beginPath()
-        c.roundRect(-20.0, -13.0, 14.0, 26.0, 2.0)
-        c.fill()
-        c.fillStyle = 0xFFE8F3FA
-        c.beginPath()
-        c.roundRect(46.0, -17.0, 38.0, 34.0, 9.0)
-        c.fill()
-        c.stroke()
-        c.fillStyle = 0xFF5FD0FF
-        for (k in 0 until 4) {
-            c.beginPath()
-            c.roundRect((50 + k * 8).toDouble(), -30.0, 6.0, 14.0, 2.0)
-            c.fill()
-        }
-        c.strokeStyle = 0xFF0C1A26
-        c.lineWidth = 5.0
-        c.strokeRect(48.0, -30.0, 34.0, 13.0)
+        still(c, "brush$i", -40.0, -36.0, 130.0, 60.0) { q -> brushPaint(q, i) }
         if (t.flash > 0.05) {
             c.fillStyle = if (cap) 0xFFFFE48A else 0xFFD5F6FF
             c.globalAlpha = t.flash
@@ -394,6 +405,62 @@ internal fun BattleEngine.badge(c: Pen, i: Int, x: Double, y: Double, r: Double,
     c.restore()
 }
 
+private fun tailPaint(q: Pen, col: Long) {
+    val f = q.createLinearGradient(-136.0, 0.0, 0.0, 0.0)
+    f.addColorStop(0.0, col.alpha(0))
+    f.addColorStop(1.0, col)
+    q.fillGradient = f
+    q.beginPath()
+    q.moveTo(-136.0, 0.0)
+    q.quadraticCurveTo(-40.0, -42.0, 0.0, -38.0)
+    q.lineTo(0.0, 38.0)
+    q.quadraticCurveTo(-40.0, 42.0, -136.0, 0.0)
+    q.fill()
+}
+
+private fun markPaint(q: Pen, kind: Int?) {
+    q.scale(2.0, 2.0)
+    q.fillStyle = 0xFFFFFFFF
+    q.strokeStyle = 0xFFFFFFFF
+    q.lineWidth = 3.6
+    if (kind == 0) {
+        q.beginPath()
+        for (k in 0 until 3) {
+            val e = k * 1.047
+            q.moveTo(-cos(e) * 12, -sin(e) * 12)
+            q.lineTo(cos(e) * 12, sin(e) * 12)
+        }
+        q.stroke()
+    } else if (kind == 1) {
+        q.beginPath()
+        q.moveTo(-13.0, 0.0)
+        q.quadraticCurveTo(0.0, -13.0, 13.0, 0.0)
+        q.quadraticCurveTo(0.0, 13.0, -13.0, 0.0)
+        q.fill()
+    } else if (kind == 2) {
+        q.beginPath()
+        for (k in 0 until 10) {
+            val e = if (k % 2 != 0) 6 else 14
+            q.lineTo(sin(k * 0.6283) * e, -cos(k * 0.6283) * e)
+        }
+        q.fill()
+    } else if (kind == 3) {
+        q.beginPath()
+        q.moveTo(3.0, -14.0)
+        q.lineTo(-8.0, 2.0)
+        q.lineTo(-1.0, 2.0)
+        q.lineTo(-4.0, 14.0)
+        q.lineTo(8.0, -3.0)
+        q.lineTo(1.0, -3.0)
+        q.closePath()
+        q.fill()
+    } else {
+        q.beginPath()
+        q.arc(0.0, 0.0, 9.0, 0.0, 6.2832)
+        q.stroke()
+    }
+}
+
 internal fun BattleEngine.drawShots(c: Pen) {
     val g = this.g
     val INK = 0xFF0C1A26
@@ -405,20 +472,11 @@ internal fun BattleEngine.drawShots(c: Pen) {
         val a = atan2(o.vy, o.vx)
         val r = o.r * min(1.0, 0.5 + o.a * 6)
         val col = TC.getOrElse(o.i) { 0xFF7FE3FF }
-        val L = r * 3.4
+        val kind = if (o.i in TC.indices) o.i else null
         c.save()
         c.translate(o.x, o.y)
         c.rotate(a)
-        val q = c.createLinearGradient(-L, 0.0, 0.0, 0.0)
-        q.addColorStop(0.0, col.alpha(0))
-        q.addColorStop(1.0, col)
-        c.fillGradient = q
-        c.beginPath()
-        c.moveTo(-L, 0.0)
-        c.quadraticCurveTo(-r, -r * 1.05, 0.0, -r * 0.95)
-        c.lineTo(0.0, r * 0.95)
-        c.quadraticCurveTo(-r, r * 1.05, -L, 0.0)
-        c.fill()
+        still(c, "tail$kind", -138.0, -44.0, 140.0, 88.0, r / 40) { q -> tailPaint(q, col) }
         c.fillStyle = 0xCCFFFFFF
         for (k in 1 until 4) {
             R(-r * (1.1 + k * 0.6), sin(o.a * 26 + k * 2) * r * 0.5, r * (0.3 - k * 0.055))
@@ -442,51 +500,12 @@ internal fun BattleEngine.drawShots(c: Pen) {
                 c.fill()
             }
         }
-        c.save()
-        c.rotate(o.a * 7)
-        c.scale(r / 20, r / 20)
-        c.fillStyle = 0xFFFFFFFF
-        c.strokeStyle = 0xFFFFFFFF
-        c.lineCap = "round"
-        c.lineWidth = 3.6
         if (!o.mega) {
-            if (o.i == 0) {
-                c.beginPath()
-                for (k in 0 until 3) {
-                    val e = k * 1.047
-                    c.moveTo(-cos(e) * 12, -sin(e) * 12)
-                    c.lineTo(cos(e) * 12, sin(e) * 12)
-                }
-                c.stroke()
-            } else if (o.i == 1) {
-                c.beginPath()
-                c.moveTo(-13.0, 0.0)
-                c.quadraticCurveTo(0.0, -13.0, 13.0, 0.0)
-                c.quadraticCurveTo(0.0, 13.0, -13.0, 0.0)
-                c.fill()
-            } else if (o.i == 2) {
-                c.beginPath()
-                for (k in 0 until 10) {
-                    val e = if (k % 2 != 0) 6 else 14
-                    c.lineTo(sin(k * 0.6283) * e, -cos(k * 0.6283) * e)
-                }
-                c.fill()
-            } else if (o.i == 3) {
-                c.beginPath()
-                c.moveTo(3.0, -14.0)
-                c.lineTo(-8.0, 2.0)
-                c.lineTo(-1.0, 2.0)
-                c.lineTo(-4.0, 14.0)
-                c.lineTo(8.0, -3.0)
-                c.lineTo(1.0, -3.0)
-                c.closePath()
-                c.fill()
-            } else {
-                R(0.0, 0.0, 9.0)
-                c.stroke()
-            }
+            c.save()
+            c.rotate(o.a * 7)
+            still(c, "mark$kind", -34.0, -34.0, 68.0, 68.0, r / 40) { q -> markPaint(q, kind) }
+            c.restore()
         }
-        c.restore()
         c.fillStyle = 0xE6FFFFFF
         c.beginPath()
         c.ellipse(-r * 0.42, -r * 0.5, r * 0.26, r * 0.15, -0.7, 0.0, 6.28)
