@@ -2953,19 +2953,22 @@ export function createBattleEngine(options = {}) {
       if (g.shake > 0) c.translate((Math.random() - 0.5) * 22 * g.shake, (Math.random() - 0.5) * 22 * g.shake);
       const PC = PL[g.sur.place],
         col = PC ? PC.sky : win ? ['#0f6f63', '#15897a', '#8ff5d8'] : B.sky;
-      c.fillStyle = col[0];
-      c.fillRect(-20, -20, W + 40, H + 40);
-      c.save();
-      c.translate(b.x, b.y);
-      c.rotate(g.t * 0.07);
-      c.fillStyle = col[1];
-      for (let i = 0; i < 14; i++) {
-        c.beginPath();
-        c.moveTo(0, 0);
-        c.arc(0, 0, 1500, i * 0.4488, i * 0.4488 + 0.2244);
-        c.fill();
+      // Every place but the plain sky is painted over all of this, and the turning rays cost a slow tablet a lot.
+      if (!PC) {
+        c.fillStyle = col[0];
+        c.fillRect(-20, -20, W + 40, H + 40);
+        c.save();
+        c.translate(b.x, b.y);
+        c.rotate(g.t * 0.07);
+        c.fillStyle = col[1];
+        for (let i = 0; i < 14; i++) {
+          c.beginPath();
+          c.moveTo(0, 0);
+          c.arc(0, 0, 1500, i * 0.4488, i * 0.4488 + 0.2244);
+          c.fill();
+        }
+        c.restore();
       }
-      c.restore();
       this.scenery(c, col);
       this.drawBack(c);
       const gl = c.createRadialGradient(b.x, b.y, 20, b.x, b.y, BS * 0.75);

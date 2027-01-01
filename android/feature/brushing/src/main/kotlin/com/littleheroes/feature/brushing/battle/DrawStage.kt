@@ -24,19 +24,22 @@ internal fun BattleEngine.draw(c: Pen) {
     }
     val PC = PL[g.sur.place]
     val col = if (PC != null) PC.sky else if (win) listOf(0xFF0F6F63, 0xFF15897A, 0xFF8FF5D8) else B.sky
-    c.fillStyle = col[0]
-    c.fillRect(-20.0, -20.0, W + 40, H + 40)
-    c.save()
-    c.translate(b.x, b.y)
-    c.rotate(g.t * 0.07)
-    c.fillStyle = col[1]
-    for (i in 0 until 14) {
-        c.beginPath()
-        c.moveTo(0.0, 0.0)
-        c.arc(0.0, 0.0, 1500.0, i * 0.4488, i * 0.4488 + 0.2244)
-        c.fill()
+    // Every place but the plain sky is painted over all of this, and the turning rays cost a slow tablet a lot.
+    if (PC == null) {
+        c.fillStyle = col[0]
+        c.fillRect(-20.0, -20.0, W + 40, H + 40)
+        c.save()
+        c.translate(b.x, b.y)
+        c.rotate(g.t * 0.07)
+        c.fillStyle = col[1]
+        for (i in 0 until 14) {
+            c.beginPath()
+            c.moveTo(0.0, 0.0)
+            c.arc(0.0, 0.0, 1500.0, i * 0.4488, i * 0.4488 + 0.2244)
+            c.fill()
+        }
+        c.restore()
     }
-    c.restore()
     scenery(c, col)
     drawBack(c)
     val gl = c.createRadialGradient(b.x, b.y, 20.0, b.x, b.y, BS * 0.75)
