@@ -130,6 +130,65 @@ class BattlePicturesTest {
         }
     }
 
+    /** Whole circles, ovals and boxes are drawn without a path. [asPath] adds a point that shows nothing, so they take one. */
+    private fun shapes(asPath: Boolean): IntArray {
+        val bitmap = createBitmap(600, 400)
+        val pen = CanvasPen(null)
+        pen.start(Canvas(bitmap))
+        fun paint(shape: () -> Unit) {
+            pen.beginPath()
+            shape()
+            if (asPath) pen.moveTo(0.0, 0.0)
+            pen.fill()
+            pen.stroke()
+        }
+        pen.lineWidth = 6.0
+        pen.fillStyle = 0xFFFFC83D
+        pen.strokeStyle = 0x990C1A26
+        paint { pen.arc(70.0, 70.0, 50.0, 0.0, 6.2832) }
+        paint { pen.arc(190.0, 70.0, 40.0, 1.0, 1.0 + 6.28) }
+        paint { pen.ellipse(320.0, 70.0, 60.0, 25.0, 0.6, 0.0, 6.28) }
+        paint { pen.roundRect(410.0, 20.0, 150.0, 90.0, 24.0) }
+        pen.save()
+        pen.translate(120.0, 260.0)
+        pen.rotate(0.4)
+        pen.scale(1.5, 0.8)
+        paint { pen.ellipse(0.0, 0.0, 60.0, 40.0, -0.5, 0.0, 6.2832) }
+        pen.restore()
+        val glow = pen.createLinearGradient(260.0, 200.0, 400.0, 320.0)
+        glow.addColorStop(0.0, 0xFFFF0000)
+        glow.addColorStop(1.0, 0xFF0000FF)
+        pen.fillGradient = glow
+        paint { pen.ellipse(330.0, 260.0, 90.0, 40.0, 0.7, 0.0, 6.2832) }
+        // Begun in one place and painted from another.
+        pen.fillStyle = 0xFF78D7FF
+        pen.beginPath()
+        pen.arc(500.0, 260.0, 50.0, 0.0, 6.2832)
+        if (asPath) pen.moveTo(0.0, 0.0)
+        pen.save()
+        pen.translate(30.0, 20.0)
+        pen.scale(2.0, 2.0)
+        pen.fill()
+        pen.restore()
+        // More is added to the circle.
+        pen.beginPath()
+        pen.arc(470.0, 360.0, 20.0, 0.0, 6.2832)
+        pen.lineTo(580.0, 380.0)
+        pen.stroke()
+        pen.end()
+        return IntArray(600 * 400).also { bitmap.getPixels(it, 0, 600, 0, 0, 600, 400) }
+    }
+
+    @Test
+    fun aWholeShapeLooksTheSameWithoutAPath() {
+        val (alone, path) = shapes(asPath = false) to shapes(asPath = true)
+        assertTrue("nothing was drawn", path.count { it != 0 } > 50_000)
+        val others = path.indices.count { at ->
+            listOf(0, 8, 16, 24).any { kotlin.math.abs((path[at] ushr it and 0xFF) - (alone[at] ushr it and 0xFF)) > 40 }
+        }
+        assertTrue("$others points differ", others < 300)
+    }
+
     @Test
     fun aGoldenVillainKeepsItsShape() {
         val plain = runBlocking { loadWebPicture(context, "/assets/battle/villain-sugar-bandit.webp") }!!

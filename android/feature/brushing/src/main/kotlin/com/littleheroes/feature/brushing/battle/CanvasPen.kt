@@ -16,8 +16,12 @@ import android.graphics.Shader
 import android.graphics.Typeface
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withClip
+import androidx.core.graphics.withRotation
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.min
+import kotlin.math.sin
 
 /** A [Pen] that draws on an Android canvas. */
 internal class CanvasPen(private val typeface: Typeface?) : Pen {
@@ -26,20 +30,30 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     private val kept = ArrayDeque<Kept>()
 
     private data class Styles(
-        val fill: Long = BLACK, val fillGradient: Gradient? = null, val stroke: Long = BLACK, val strokeGradient: Gradient? = null, val width: Float = 1f,
-        val cap: Paint.Cap = Paint.Cap.BUTT, val join: Paint.Join = Paint.Join.MITER, val dash: FloatArray? = null, val dashAt: Float = 0f,
-        val alpha: Double = 1.0, val size: Float = 10f, val align: Paint.Align = Paint.Align.LEFT, val isAtop: Boolean = false,
+        var fill: Long = BLACK, var fillGradient: Gradient? = null, var stroke: Long = BLACK, var strokeGradient: Gradient? = null, var width: Float = 1f,
+        var cap: Paint.Cap = Paint.Cap.BUTT, var join: Paint.Join = Paint.Join.MITER, var dash: FloatArray? = null, var dashAt: Float = 0f,
+        var alpha: Double = 1.0, var size: Float = 10f, var align: Paint.Align = Paint.Align.LEFT, var isAtop: Boolean = false,
     )
 
-    private class Kept(val styles: Styles, val matrix: Matrix, val count: Int)
+    private class Kept(val styles: Styles, val place: Place, val count: Int)
 
     /** The moves so far, on top of where [start] found the canvas. */
-    private var matrix = Matrix()
+    private var place = Place.START
 
-    // A path belongs to the matrix it was begun with, whatever moves after that.
+    // A path belongs to the place it was begun in, whatever moves after that.
     private val path = Path()
-    private var pathMatrix = Matrix()
+    private var pathPlace = Place.START
     private var isEmpty = true
+
+    // Most of the battle is whole circles, ovals and boxes. The graphics chip draws those by itself, far faster than a
+    // path. So a shape waits here, and only becomes part of a path when more is added to it.
+    private var shape = Shape.None
+    private val shapeBox = RectF()
+
+    /** How far an oval is turned, in degrees, or how round the corners of a box are. */
+    private var shapeTurn = 0f
+
+    private enum class Shape { None, Oval, Box }
 
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -56,9 +70,8 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
         this.canvas = canvas
         styles = Styles()
         kept.clear()
-        matrix = Matrix()
-        path.rewind()
-        isEmpty = true
+        place = Place.START
+        beginPath()
         canvas.save()
     }
 
@@ -70,117 +83,162 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     override var fillStyle: Long
         get() = styles.fill
         set(value) {
-            styles = styles.copy(fill = value, fillGradient = null)
+            styles.fill = value
+            styles.fillGradient = null
         }
     override var fillGradient: Gradient?
         get() = styles.fillGradient
         set(value) {
-            styles = styles.copy(fillGradient = value)
+            styles.fillGradient = value
         }
     override var strokeStyle: Long
         get() = styles.stroke
         set(value) {
-            styles = styles.copy(stroke = value, strokeGradient = null)
+            styles.stroke = value
+            styles.strokeGradient = null
         }
     override var strokeGradient: Gradient?
         get() = styles.strokeGradient
         set(value) {
-            styles = styles.copy(strokeGradient = value)
+            styles.strokeGradient = value
         }
     override var lineWidth: Double
         get() = styles.width.toDouble()
         set(value) {
-            if (value > 0) styles = styles.copy(width = value.toFloat())
+            if (value > 0) styles.width = value.toFloat()
         }
     override var lineCap: String
         get() = styles.cap.name.lowercase()
         set(value) {
-            styles = styles.copy(cap = Paint.Cap.valueOf(value.uppercase()))
+            styles.cap = when (value) {
+                "round" -> Paint.Cap.ROUND
+                "square" -> Paint.Cap.SQUARE
+                else -> Paint.Cap.BUTT
+            }
         }
     override var lineJoin: String
         get() = styles.join.name.lowercase()
         set(value) {
-            styles = styles.copy(join = Paint.Join.valueOf(value.uppercase()))
+            styles.join = when (value) {
+                "round" -> Paint.Join.ROUND
+                "bevel" -> Paint.Join.BEVEL
+                else -> Paint.Join.MITER
+            }
         }
     override var lineDashOffset: Double
         get() = styles.dashAt.toDouble()
         set(value) {
-            styles = styles.copy(dashAt = value.toFloat())
+            styles.dashAt = value.toFloat()
         }
     override var globalAlpha: Double
         get() = styles.alpha
         set(value) {
-            if (value in 0.0..1.0) styles = styles.copy(alpha = value)
+            if (value in 0.0..1.0) styles.alpha = value
         }
     override var fontSize: Double
         get() = styles.size.toDouble()
         set(value) {
-            styles = styles.copy(size = value.toFloat())
+            styles.size = value.toFloat()
         }
     override var textAlign: String
         get() = styles.align.name.lowercase()
         set(value) {
-            styles = styles.copy(align = Paint.Align.valueOf(value.uppercase()))
+            styles.align = when (value) {
+                "center" -> Paint.Align.CENTER
+                "right" -> Paint.Align.RIGHT
+                else -> Paint.Align.LEFT
+            }
         }
     override var isAtop: Boolean
         get() = styles.isAtop
         set(value) {
-            styles = styles.copy(isAtop = value)
+            styles.isAtop = value
         }
 
     override fun save() {
-        kept += Kept(styles, Matrix(matrix), canvas.save())
+        kept += Kept(styles.copy(), place, canvas.save())
     }
 
     override fun restore() {
         val last = kept.removeLastOrNull() ?: return
         canvas.restoreToCount(last.count)
         styles = last.styles
-        matrix = last.matrix
+        place = last.place
     }
 
-    private fun move(change: Matrix) {
-        matrix = Matrix(matrix).apply { preConcat(change) }
-        canvas.concat(change)
+    override fun translate(x: Double, y: Double) {
+        place = place.then(Place(e = x, f = y))
+        canvas.translate(x.toFloat(), y.toFloat())
     }
 
-    override fun translate(x: Double, y: Double) = move(Matrix().apply { setTranslate(x.toFloat(), y.toFloat()) })
-    override fun rotate(angle: Double) = move(Matrix().apply { setRotate(angle.degrees()) })
-    override fun scale(x: Double, y: Double) = move(Matrix().apply { setScale(x.toFloat(), y.toFloat()) })
+    override fun rotate(angle: Double) {
+        place = place.then(Place(cos(angle), sin(angle), -sin(angle), cos(angle)))
+        canvas.rotate(angle.degrees())
+    }
+
+    override fun scale(x: Double, y: Double) {
+        place = place.then(Place(a = x, d = y))
+        canvas.scale(x.toFloat(), y.toFloat())
+    }
 
     override fun setTransform(a: Double, b: Double, c: Double, d: Double, e: Double, f: Double) {
-        val wanted = Matrix().apply {
-            setValues(floatArrayOf(a.toFloat(), c.toFloat(), e.toFloat(), b.toFloat(), d.toFloat(), f.toFloat(), 0f, 0f, 1f))
-        }
-        val back = Matrix()
+        val wanted = Place(a, b, c, d, e, f)
         // A picture squeezed to nothing can't be undone, and nothing of it shows.
-        if (matrix.invert(back)) canvas.concat(back)
-        canvas.concat(wanted)
-        matrix = wanted
+        place.back()?.let { canvas.concat(it.matrix()) }
+        canvas.concat(wanted.matrix())
+        place = wanted
     }
 
     override fun beginPath() {
         path.rewind()
+        shape = Shape.None
         isEmpty = true
     }
 
-    /** Adds to the path with the matrix of now, though the path may have been begun with another. */
+    /** Adds to the path from the place of now, though the path may have been begun in another. */
     private inline fun add(step: Path.() -> Unit) {
-        if (isEmpty) pathMatrix = matrix
-        if (pathMatrix === matrix || pathMatrix == matrix) {
+        settle()
+        if (isEmpty) pathPlace = place
+        if (pathPlace == place) {
             path.step()
         } else {
-            val back = Matrix()
-            if (pathMatrix.invert(back)) {
-                back.preConcat(matrix)
-                path.addPath(Path().apply(step), back)
-            }
+            pathPlace.back()?.let { path.addPath(Path().apply(step), it.then(place).matrix()) }
         }
         isEmpty = false
     }
 
+    /** Keeps a [shape] that is the whole path so far. */
+    private fun only(shape: Shape, x: Double, y: Double, width: Double, height: Double, turn: Float) {
+        this.shape = shape
+        shapeBox.set(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat())
+        shapeTurn = turn
+        pathPlace = place
+        isEmpty = false
+    }
+
+    /** More comes after the shape, so it has to be part of a path after all. */
+    private fun settle() {
+        when (shape) {
+            Shape.None -> return
+            Shape.Oval -> path.turnedOval()
+            Shape.Box -> path.box()
+        }
+        shape = Shape.None
+    }
+
+    private fun Path.turnedOval() {
+        around(shapeBox, 0.0, FULL, true)
+        if (shapeTurn != 0f) transform(Matrix().apply { setRotate(shapeTurn, shapeBox.centerX(), shapeBox.centerY()) })
+    }
+
+    private fun Path.box() {
+        addRoundRect(shapeBox, shapeTurn, shapeTurn, Path.Direction.CW)
+        moveTo(shapeBox.left, shapeBox.top)
+    }
+
     override fun closePath() {
-        if (!isEmpty) path.close()
+        // A whole shape is closed as it is.
+        if (!isEmpty && shape == Shape.None) path.close()
     }
 
     override fun moveTo(x: Double, y: Double) = add { moveTo(x.toFloat(), y.toFloat()) }
@@ -199,13 +257,15 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     override fun arc(x: Double, y: Double, radius: Double, from: Double, to: Double) = ellipse(x, y, radius, radius, 0.0, from, to)
 
     override fun ellipse(x: Double, y: Double, rx: Double, ry: Double, turn: Double, from: Double, to: Double) {
-        val isFirst = isEmpty
         val sweep = if (to - from >= FULL) FULL else (to - from).mod(FULL)
+        if (isEmpty && sweep > NEARLY_FULL) return only(Shape.Oval, x - rx, y - ry, rx * 2, ry * 2, if (rx == ry) 0f else turn.degrees())
+        val isFirst = isEmpty
         add {
+            oval.set((x - rx).toFloat(), (y - ry).toFloat(), (x + rx).toFloat(), (y + ry).toFloat())
             if (turn == 0.0) {
-                around(x, y, rx, ry, from, sweep, isFirst)
+                around(oval, from, sweep, isFirst)
             } else {
-                val turned = Path().apply { around(x, y, rx, ry, from, sweep, true) }
+                val turned = Path().apply { around(oval, from, sweep, true) }
                 turned.transform(Matrix().apply { setRotate(turn.degrees(), x.toFloat(), y.toFloat()) })
                 addPath(turned)
             }
@@ -213,38 +273,50 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     }
 
     /** As the web does, this joins on to what the path has with a straight line. */
-    private fun Path.around(x: Double, y: Double, rx: Double, ry: Double, from: Double, sweep: Double, isFirst: Boolean) {
-        oval.set((x - rx).toFloat(), (y - ry).toFloat(), (x + rx).toFloat(), (y + ry).toFloat())
+    private fun Path.around(box: RectF, from: Double, sweep: Double, isFirst: Boolean) {
         // Android draws nothing for a whole turn at once.
-        arcTo(oval, from.degrees(), (sweep / 2).degrees(), isFirst)
-        arcTo(oval, (from + sweep / 2).degrees(), (sweep / 2).degrees(), false)
+        arcTo(box, from.degrees(), (sweep / 2).degrees(), isFirst)
+        arcTo(box, (from + sweep / 2).degrees(), (sweep / 2).degrees(), false)
     }
 
     override fun roundRect(x: Double, y: Double, width: Double, height: Double, radius: Double) {
         val round = min(radius, min(width, height) / 2).coerceAtLeast(0.0).toFloat()
+        if (isEmpty && width > 0 && height > 0) return only(Shape.Box, x, y, width, height, round)
         add {
             addRoundRect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat(), round, round, Path.Direction.CW)
             moveTo(x.toFloat(), y.toFloat())
         }
     }
 
-    /** The path as the matrix of now sees it. */
+    /** The path as the place of now sees it. */
     private fun placed(): Path? {
         if (isEmpty) return null
-        if (pathMatrix === matrix || pathMatrix == matrix) return path
-        val back = Matrix()
-        if (!matrix.invert(back)) return null
-        back.preConcat(pathMatrix)
-        return Path().also { path.transform(back, it) }
+        settle()
+        if (pathPlace == place) return path
+        val back = place.back() ?: return null
+        return Path().also { path.transform(back.then(pathPlace).matrix(), it) }
     }
 
-    override fun fill() {
-        placed()?.let { canvas.drawPath(it, filled()) }
+    /** Draws a whole shape without a path. False when it takes one. */
+    private fun drewShape(paint: Paint): Boolean {
+        if (shape == Shape.None || pathPlace != place || paint.pathEffect != null) return false
+        when {
+            shape == Shape.Box -> canvas.drawRoundRect(shapeBox, shapeTurn, shapeTurn, paint)
+            shapeTurn == 0f -> canvas.drawOval(shapeBox, paint)
+            // The colors of a gradient don't turn with the oval.
+            paint.shader != null -> return false
+            else -> canvas.withRotation(shapeTurn, shapeBox.centerX(), shapeBox.centerY()) { drawOval(shapeBox, paint) }
+        }
+        return true
     }
 
-    override fun stroke() {
-        placed()?.let { canvas.drawPath(it, lined()) }
+    private fun draw(paint: Paint) {
+        if (!drewShape(paint)) placed()?.let { canvas.drawPath(it, paint) }
     }
+
+    override fun fill() = draw(filled())
+
+    override fun stroke() = draw(lined())
 
     override fun clip() {
         placed()?.let(canvas::clipPath)
@@ -257,7 +329,7 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
         canvas.drawRect(x.toFloat(), y.toFloat(), (x + width).toFloat(), (y + height).toFloat(), lined())
 
     override fun setLineDash(vararg dash: Double) {
-        styles = styles.copy(dash = if (dash.isEmpty()) null else FloatArray(dash.size) { dash[it].toFloat() })
+        styles.dash = if (dash.isEmpty()) null else FloatArray(dash.size) { dash[it].toFloat() }
     }
 
     private fun filled(paint: Paint = fillPaint) = paint.colored(styles.fill, styles.fillGradient)
@@ -328,7 +400,34 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     private companion object {
         const val BLACK = 0xFF000000
         const val FULL = 2 * PI
+
+        /** The web's engine writes a whole turn as 6.28 or 6.2832. */
+        const val NEARLY_FULL = 6.27
         fun Double.degrees() = Math.toDegrees(this).toFloat()
+    }
+}
+
+/** Moves, turns and stretches, as the six numbers of a web canvas. Android's own [Matrix] costs a call out of Kotlin each time. */
+private data class Place(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val e: Double = 0.0, val f: Double = 0.0) {
+    /** This one, and [next] inside it. */
+    fun then(next: Place) = Place(
+        a * next.a + c * next.b, b * next.a + d * next.b, a * next.c + c * next.d, b * next.c + d * next.d,
+        a * next.e + c * next.f + e, b * next.e + d * next.f + f,
+    )
+
+    /** What undoes this one, or null when it squeezes everything to nothing. */
+    fun back(): Place? {
+        val size = a * d - b * c
+        if (abs(size) < 1e-12) return null
+        return Place(d / size, -b / size, -c / size, a / size, (c * f - d * e) / size, (b * e - a * f) / size)
+    }
+
+    fun matrix() = Matrix().apply {
+        setValues(floatArrayOf(a.toFloat(), c.toFloat(), e.toFloat(), b.toFloat(), d.toFloat(), f.toFloat(), 0f, 0f, 1f))
+    }
+
+    companion object {
+        val START = Place()
     }
 }
 
