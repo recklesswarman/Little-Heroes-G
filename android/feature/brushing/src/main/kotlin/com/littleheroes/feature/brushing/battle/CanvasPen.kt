@@ -35,14 +35,14 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
         var alpha: Double = 1.0, var size: Float = 10f, var align: Paint.Align = Paint.Align.LEFT, var isAtop: Boolean = false,
     )
 
-    private class Kept(val styles: Styles, val place: Place, val count: Int)
+    private class Kept(val styles: Styles, val place: Moves, val count: Int)
 
     /** The moves so far, on top of where [start] found the canvas. */
-    private var place = Place.START
+    private var place = Moves.START
 
     // A path belongs to the place it was begun in, whatever moves after that.
     private val path = Path()
-    private var pathPlace = Place.START
+    private var pathPlace = Moves.START
     private var isEmpty = true
 
     // Most of the battle is whole circles, ovals and boxes. The graphics chip draws those by itself, far faster than a
@@ -70,7 +70,7 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
         this.canvas = canvas
         styles = Styles()
         kept.clear()
-        place = Place.START
+        place = Moves.START
         beginPath()
         canvas.save()
     }
@@ -167,22 +167,22 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
     }
 
     override fun translate(x: Double, y: Double) {
-        place = place.then(Place(e = x, f = y))
+        place = place.then(Moves(e = x, f = y))
         canvas.translate(x.toFloat(), y.toFloat())
     }
 
     override fun rotate(angle: Double) {
-        place = place.then(Place(cos(angle), sin(angle), -sin(angle), cos(angle)))
+        place = place.then(Moves(cos(angle), sin(angle), -sin(angle), cos(angle)))
         canvas.rotate(angle.degrees())
     }
 
     override fun scale(x: Double, y: Double) {
-        place = place.then(Place(a = x, d = y))
+        place = place.then(Moves(a = x, d = y))
         canvas.scale(x.toFloat(), y.toFloat())
     }
 
     override fun setTransform(a: Double, b: Double, c: Double, d: Double, e: Double, f: Double) {
-        val wanted = Place(a, b, c, d, e, f)
+        val wanted = Moves(a, b, c, d, e, f)
         // A picture squeezed to nothing can't be undone, and nothing of it shows.
         place.back()?.let { canvas.concat(it.matrix()) }
         canvas.concat(wanted.matrix())
@@ -408,18 +408,18 @@ internal class CanvasPen(private val typeface: Typeface?) : Pen {
 }
 
 /** Moves, turns and stretches, as the six numbers of a web canvas. Android's own [Matrix] costs a call out of Kotlin each time. */
-private data class Place(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val e: Double = 0.0, val f: Double = 0.0) {
+private data class Moves(val a: Double = 1.0, val b: Double = 0.0, val c: Double = 0.0, val d: Double = 1.0, val e: Double = 0.0, val f: Double = 0.0) {
     /** This one, and [next] inside it. */
-    fun then(next: Place) = Place(
+    fun then(next: Moves) = Moves(
         a * next.a + c * next.b, b * next.a + d * next.b, a * next.c + c * next.d, b * next.c + d * next.d,
         a * next.e + c * next.f + e, b * next.e + d * next.f + f,
     )
 
     /** What undoes this one, or null when it squeezes everything to nothing. */
-    fun back(): Place? {
+    fun back(): Moves? {
         val size = a * d - b * c
         if (abs(size) < 1e-12) return null
-        return Place(d / size, -b / size, -c / size, a / size, (c * f - d * e) / size, (b * e - a * f) / size)
+        return Moves(d / size, -b / size, -c / size, a / size, (c * f - d * e) / size, (b * e - a * f) / size)
     }
 
     fun matrix() = Matrix().apply {
@@ -427,7 +427,7 @@ private data class Place(val a: Double = 1.0, val b: Double = 0.0, val c: Double
     }
 
     companion object {
-        val START = Place()
+        val START = Moves()
     }
 }
 
