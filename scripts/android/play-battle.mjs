@@ -133,9 +133,16 @@ export function playBattle(scenario, print) {
   const sheet = () => {
     const canvas = {};
     // The engine keeps its sheets under these names. Others only measure a picture.
-    const getName = () => ['sv', 'c1', 'c2', 'c3'].find((key) => e?.[key] === canvas);
+    const getName = () => {
+      const still = Object.values(e?.stills ?? {}).indexOf(canvas);
+      return still < 0 ? ['sv', 'c1', 'c2', 'c3'].find((key) => e?.[key] === canvas) : `still ${still}`;
+    };
     Object.defineProperty(canvas, 'name', { get: getName });
-    const pen = new Recorder('', (line) => getName() && out([getName(), ...line.slice(1)]));
+    // A still is painted once, so it is always told.
+    const pen = new Recorder('', (line) => {
+      const name = getName();
+      if (name) (name.startsWith('still') ? print : out)([name, ...line.slice(1)]);
+    });
     for (const side of ['width', 'height']) {
       let is = 0;
       Object.defineProperty(canvas, side, { get: () => is, set: (x) => { is = x; pen.fresh(); } });

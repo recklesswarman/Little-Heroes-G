@@ -32,12 +32,12 @@ internal fun BattleEngine.draw(c: Pen) {
         c.translate(b.x, b.y)
         c.rotate(g.t * 0.07)
         c.fillStyle = col[1]
+        c.beginPath()
         for (i in 0 until 14) {
-            c.beginPath()
             c.moveTo(0.0, 0.0)
             c.arc(0.0, 0.0, 1500.0, i * 0.4488, i * 0.4488 + 0.2244)
-            c.fill()
         }
+        c.fill()
         c.restore()
     }
     scenery(c, col)
@@ -46,7 +46,7 @@ internal fun BattleEngine.draw(c: Pen) {
     gl.addColorStop(0.0, col[2].alpha(0xAA))
     gl.addColorStop(1.0, col[2].alpha(0x00))
     c.fillGradient = gl
-    c.fillRect(0.0, 0.0, W, H)
+    c.fillRect(b.x - BS * 0.75, b.y - BS * 0.75, BS * 1.5, BS * 1.5)
     c.lineWidth = 3.0
     for (i in 0 until 12) {
         val x = (i * 137 + sin(g.t + i) * 24) % W

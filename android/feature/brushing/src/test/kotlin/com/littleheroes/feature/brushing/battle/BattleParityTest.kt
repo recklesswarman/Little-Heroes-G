@@ -80,7 +80,7 @@ class BattleParityTest {
         var isRecording = false
         val random = Seeded(scenario.seed)
         val engine = BattleEngine(
-            art = RecordingArt { if (isRecording) drawn += it }, sound = Silent, calm = scenario.isCalm,
+            art = RecordingArt(told = { drawn += it }) { if (isRecording) drawn += it }, sound = Silent, calm = scenario.isCalm,
             state = BattleState(boss = scenario.boss, duo = scenario.duo, hero = "Ace", mate = "Bo"),
             level = scenario.level, golden = scenario.golden, night = scenario.night, shieldBonus = 2.0, chance = random::next,
         )
